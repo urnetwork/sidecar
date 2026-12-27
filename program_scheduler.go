@@ -12,7 +12,8 @@ import (
 )
 
 // Outcome values in the existing kind 59 last_outcome field. A claimed
-// run stays active until its terminal record, even across a daemon restart.
+// run stays active until its terminal record, which the runner's next look
+// writes for a run that ended with its process (program_schedule_settle.go).
 const (
 	ProgramScheduleRunning   = "running"
 	ProgramScheduleCompleted = "completed"
@@ -20,16 +21,18 @@ const (
 	// Stopped by the personal plan its model runs on: the plan at its limit, or its login or model gone (§30.11, §46.13).
 	ProgramScheduleStoppedPlanLimit = "stopped_plan_limit"
 	ProgramScheduleStoppedPlanEnded = "stopped_plan_ended"
-	ProgramSchedulePausedTimeout    = "paused_timeout"
-	ProgramScheduleSkippedLate      = "skipped_late"
-	ProgramScheduleSkippedBusy      = "skipped_running"
-	ProgramScheduleSkippedLimit     = "skipped_daily_limit"
+	// The run ended with its process and is not repeated. No failure of the program's.
+	ProgramScheduleInterrupted   = "interrupted"
+	ProgramSchedulePausedTimeout = "paused_timeout"
+	ProgramScheduleSkippedLate   = "skipped_late"
+	ProgramScheduleSkippedBusy   = "skipped_running"
+	ProgramScheduleSkippedLimit  = "skipped_daily_limit"
 )
 
 // The outcomes of a run that ended short of its own end.
 func programScheduleCutShort(outcome string) bool {
 	switch outcome {
-	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+	case ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 		return true
 	}
 	return false
@@ -126,13 +129,15 @@ func (self *programScheduleCatalog) history() (*programScheduleHistory, error) {
 		return nil, err
 	}
 	history := &programScheduleHistory{heads: heads, entries: map[Id]*programScheduleVersion{}}
-	for _, v := range self.versions {
+	// a version that can only stop its schedule is evidence of nothing
+	line, _ := self.lines()
+	for _, v := range line {
 		if v.writtenMillis <= 0 || v.body.GetLastTimeMillis() < 0 {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		history.entries[v.entryId] = v
 	}
-	for _, v := range self.versions {
+	for _, v := range line {
 		previous := history.entries[recordIdOf(v.body.GetReplaces())]
 		if previous != nil && v.body.GetLastTimeMillis() < previous.body.GetLastTimeMillis() {
 			return nil, ErrProgramStandingHistoryUnproved
@@ -161,8 +166,8 @@ func (self *programScheduleHistory) activation(head *programScheduleVersion) (*p
 
 // Account for the program across all of this member's schedules, and
 // keep the UTC date independent of the display or trigger time zone.
-func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLimit int) (string, error) {
-	count, busy, err := self.usage(program, now)
+func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLimit int, ended func(*programScheduleVersion) bool) (string, error) {
+	count, busy, err := self.usage(program, now, ended)
 	if err != nil {
 		return "", err
 	}
@@ -178,8 +183,10 @@ func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLi
 // Count each unique claim at its signed start time, across all schedules
 // for one program. A skip while a run is busy leaves that run active. A
 // schedule that is off, or that has another runner now, refuses each further
-// step of an earlier run, whose claim then holds back no later one.
-func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool, error) {
+// step of an earlier run, whose claim then holds back no later one. A claim
+// that ended says so of its run counts as a start, and keeps nothing busy.
+// Nil says it of none.
+func (self *programScheduleHistory) usage(program Id, now time.Time, ended func(*programScheduleVersion) bool) (int, bool, error) {
 	counts := map[Id]bool{}
 	active := false
 	day := now.UTC()
@@ -192,7 +199,7 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 		for v := head; v != nil; v = self.entries[recordIdOf(v.body.GetReplaces())] {
 			id := recordIdOf(v.body.GetLastRunId())
 			switch v.body.GetLastOutcome() {
-			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramSchedulePausedTimeout:
+			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramScheduleStoppedPlanLimit, ProgramScheduleStoppedPlanEnded, ProgramScheduleInterrupted, ProgramSchedulePausedTimeout:
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}
@@ -203,7 +210,8 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 				}
 				previous := self.entries[recordIdOf(v.body.GetReplaces())]
 				claimed := previous == nil || !bytes.Equal(previous.body.GetLastRunId(), v.body.GetLastRunId())
-				active = active || on && claimed && !finished[id] && bytes.Equal(v.body.GetRunnerSidecarId(), head.body.GetRunnerSidecarId())
+				active = active || on && claimed && !finished[id] && bytes.Equal(v.body.GetRunnerSidecarId(), head.body.GetRunnerSidecarId()) &&
+					(ended == nil || !ended(v))
 				written := time.UnixMilli(v.writtenMillis).UTC()
 				// Walk newest to oldest. A later approval may have copied the
 				// running row, so the earliest claim determines its UTC day.

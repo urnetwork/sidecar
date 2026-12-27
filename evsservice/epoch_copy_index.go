@@ -23,6 +23,9 @@ import (
 // sparse, open-addressed file of fixed rows. It maps each source epoch and path (epoch zero for the new
 // path) to an order row. Every occupied row is authenticated under this run's memory-only key.
 type copyMoveIndex struct {
+	// where its spools are made (newEvacuateSpool)
+	place spoolPlace
+
 	data   *evacuateSpool
 	order  *evacuateSpool
 	points *evacuateSpool
@@ -48,7 +51,7 @@ const (
 )
 
 func newCopyMoveIndex(place spoolPlace) (*copyMoveIndex, error) {
-	index := &copyMoveIndex{slots: copyMoveInitialSlots}
+	index := &copyMoveIndex{place: place, slots: copyMoveInitialSlots}
 	var sealKey [chacha20poly1305.KeySize]byte
 	if _, err := rand.Read(sealKey[:]); err != nil {
 		return nil, err
@@ -326,7 +329,7 @@ func (self *copyMoveIndex) put(ctx context.Context, epoch uint64, path sidecar.E
 }
 
 func (self *copyMoveIndex) grow(ctx context.Context) error {
-	next, err := newEvacuateSpool(self.points.place)
+	next, err := newEvacuateSpool(self.place)
 	if err != nil {
 		return err
 	}

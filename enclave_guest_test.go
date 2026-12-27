@@ -963,11 +963,35 @@ func TestEnclaveGuestBrokerHttp(t *testing.T) {
 	}
 }
 
+// A TEE's quoter whose quote holds nothing.
+type testEnclaveGuestEmptyQuoter struct{}
+
+func (testEnclaveGuestEmptyQuoter) Quote(context.Context, [attestReportDataByteCount]byte) (*EnclaveGuestQuote, error) {
+	return &EnclaveGuestQuote{}, nil
+}
+
 // A room with no TEE of its own answers its keys and no evidence (CO-54), which the guest still binds to its B.
 func TestEnclaveGuestUnattestedAnswersKeysAlone(t *testing.T) {
 	quote, err := (EnclaveGuestUnattested{}).Quote(context.Background(), [attestReportDataByteCount]byte{})
 	if err != nil || len(quote.Evidence) != 0 || len(quote.CertificateTable) != 0 {
 		t.Errorf("an unattested quote: %v, %v", quote, err)
+	}
+	settings := DefaultEnclaveGuestSettings()
+	nonce := func(fill byte) []byte { return bytes.Repeat([]byte{fill}, settings.Formats.NonceByteCount) }
+	guest, _, end := testEnclaveGuestAtPoll(t, EnclaveGuestUnattested{}, settings)
+	defer end()
+	if answer, err := guest.Evidence(context.Background(), nonce(1)); err != nil || len(answer.GetEvidence()) != 0 || enclavePublicKeysCheck(answer.GetKeys()) != nil {
+		t.Errorf("a room's keys: %v, %v", answer, err)
+	}
+	// a session asks for evidence, which a room has none of
+	if answer, err := guest.quoteEvidence(context.Background(), nonce(2), []byte("a session's exchange hash")); answer != nil || err == nil {
+		t.Errorf("a room answered a session: %v, %v", answer, err)
+	}
+	// a guest with a TEE whose quote comes empty answers nothing
+	attested, _, endAttested := testEnclaveGuestAtPoll(t, testEnclaveGuestEmptyQuoter{}, settings)
+	defer endAttested()
+	if answer, err := attested.Evidence(context.Background(), nonce(1)); answer != nil || !errors.Is(err, ErrEnclaveGuestQuote) {
+		t.Errorf("an empty quote: %v, %v", answer, err)
 	}
 	if enclaveGuestBuildQuoter == nil {
 		if _, err := EnclaveGuestBuildQuoter(DefaultEnclaveGuestSettings()); !errors.Is(err, ErrEnclaveGuestQuote) {

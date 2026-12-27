@@ -72,6 +72,9 @@ const (
 	SidecarApiCodeRestoreRequired = "restore_required"
 	// A 401's code for a session the server ended, which §18.5 maps to session_ended.
 	SidecarApiCodeSessionRevoked = "session_revoked"
+	// A 401's code for a token api itself signed whose network was deleted with its account, which §18.5 maps to
+	// network_deleted. api says it to nobody else.
+	SidecarApiCodeNetworkDeleted = "network_deleted"
 	// POST /sidecar/bind's 403 for a revoked sidecar.
 	SidecarApiCodeSidecarRevoked = "sidecar_revoked"
 	// POST /sidecar/bind's 400 for a bad signature, a malformed body, or a binding that names
@@ -82,9 +85,21 @@ const (
 	SidecarApiCodeGenerationConflict = "generation_conflict"
 	// POST /sidecar/bind's 409 for a client already bound with other bytes: a client binds once.
 	SidecarApiCodeClientBound = "client_bound"
+	// POST /sidecar/bind's 403 for the next generation on a client of another member than the one bound now
+	// (identity_member.go), as ErrSidecarOtherMember.
+	SidecarApiCodeOtherMember = "other_member"
+	// POST /sidecar/bind's 409 for the first device of a network that was made a Team and isn't paid for yet: nothing is
+	// set up, and trying again once the plan is bought works.
+	SidecarApiCodeTeamUnpaid = "team_unpaid"
 	// POST /oauth/token's 400 for a DPoP proof that did not verify (§7.4), whichever check failed.
 	sidecarApiCodeInvalidDpopProof = "invalid_dpop_proof"
 )
+
+// Whether a set-up was refused because the network is a Team that isn't paid for yet.
+func SidecarTeamUnpaid(err error) bool {
+	var refusal *SidecarApiError
+	return errors.As(err, &refusal) && refusal.Code == SidecarApiCodeTeamUnpaid
+}
 
 // The longest structured code read from an answer. A longer one is not a code.
 const sidecarApiMaxCodeByteCount = 64
@@ -106,6 +121,9 @@ type SidecarApiError struct {
 	// delay-seconds, or its HTTP-date less the api's clock, a date already past asking for no wait.
 	// Zero: no hint. Past a uint32 is its largest.
 	RetryAfterMs uint32
+	// For a purchase past a limit, the most that can be bought now, in nano-USD: the body's max_nano_usd. Zero: none
+	// was said.
+	MaxNanoUsd int64
 	// A refusal by a sidecar limit (§20.7): the body's QuotaRefusal, whatever the status, 402 and 429
 	// alike, read whole only where its limit_key is a well formed key and each field its type (api_limits.go).
 	// Nil for any other refusal. It holds numbers and a key, nothing of the server's text.
@@ -123,16 +141,16 @@ func (self *SidecarApiError) localStore() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store"
 }
 
-// The route, status and code, and the limit met in this build's own words: nothing the server wrote but its code.
+// The route, status and code: nothing the server wrote but its code. A limit's refusal is the
+// sentence a person reads of it (quota_refusal_text.go), since ur prints it as it is.
 func (self *SidecarApiError) Error() string {
-	text := fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)
-	if self.Code != "" {
-		text += " " + self.Code
+	if self.QuotaRefusal != nil {
+		return self.quotaWords()
 	}
-	if sentence := LimitSentence(self.QuotaRefusal); sentence != "" {
-		text += ": " + sentence
+	if self.Code == "" {
+		return fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)
 	}
-	return text
+	return fmt.Sprintf("sidecar api %s refused: %d %s", self.Route, self.Status, self.Code)
 }
 
 // The net/http client of api (§5.4). Construct with newSidecarApi.
@@ -300,6 +318,17 @@ func (self *SidecarApi) lastApiTime() (time.Time, time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.apiDate, self.apiDateReceivedAt
+}
+
+// The time now by the api's clock: the newest accepted Date and the time since its receipt, false before the first. A
+// device whose clock is set after the receipt moves nothing here, since both of its readings carry Go's monotonic one.
+// That one may stop while the device sleeps, so after a sleep, until the next answer, this is early and never late.
+func (self *SidecarApi) serverTime() (time.Time, bool) {
+	date, receivedAt := self.lastApiTime()
+	if date.IsZero() {
+		return time.Time{}, false
+	}
+	return date.Add(max(self.now().Sub(receivedAt), 0)), true
 }
 
 // The api's clock by this device's and the newest offset: what a Retry-After given as a date is
@@ -705,6 +734,7 @@ type sidecarApiErrorBody struct {
 	Code         json.RawMessage `json:"code"`
 	Error        json.RawMessage `json:"error"`
 	RetryAfterMs json.RawMessage `json:"retry_after_ms"`
+	MaxNanoUsd   json.RawMessage `json:"max_nano_usd"`
 }
 
 // The refusal a non-2xx answer carries, read from its body and headers: a code only where one is
@@ -730,6 +760,10 @@ func newSidecarApiError(route string, response *http.Response, body []byte, now 
 		var retryAfterMs float64
 		if json.Unmarshal(errorBody.RetryAfterMs, &retryAfterMs) == nil {
 			apiErr.RetryAfterMs = clampRetryAfterMs(retryAfterMs)
+		}
+		var maxNanoUsd int64
+		if json.Unmarshal(errorBody.MaxNanoUsd, &maxNanoUsd) == nil {
+			apiErr.MaxNanoUsd = max(maxNanoUsd, 0)
 		}
 		apiErr.QuotaRefusal = decodeSidecarApiQuotaRefusal(body)
 	}
@@ -766,6 +800,10 @@ type sidecarApiResultError struct {
 	// auth-client's limits (connect/api/bringyour.yml's AuthNetworkClientResult)
 	ClientLimitExceeded bool `json:"client_limit_exceeded"`
 	UpgradeRequired     bool `json:"upgrade_required"`
+	// which of them, and how much of it is used; none from an older api
+	LimitKey string `json:"limit_key"`
+	Limit    int64  `json:"limit"`
+	Used     int64  `json:"used"`
 }
 
 // The refusal a 200's error object makes, with its code, or auth-client's limit as one.
@@ -779,9 +817,13 @@ func (self *sidecarApiResultError) apiError(route string) *SidecarApiError {
 	case self.ClientLimitExceeded:
 		code = "client_limit_exceeded"
 	}
-	return &SidecarApiError{
+	apiErr := &SidecarApiError{
 		Route:  route,
 		Status: http.StatusOK,
 		Code:   code,
 	}
+	if isSidecarApiCode(self.LimitKey) {
+		apiErr.QuotaRefusal = &QuotaRefusal{LimitKey: self.LimitKey, Limit: self.Limit, Used: self.Used, Upgrade: self.UpgradeRequired}
+	}
+	return apiErr
 }

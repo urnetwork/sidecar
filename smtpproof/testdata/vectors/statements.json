@@ -3,12 +3,14 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0303-aes128gcm-c8",
-   "public_inputs": 2466,
-   "sha256": "e20787941534ff00e00a0cf0ac46677fddbdfb89c04ad0b6ef56daf80750c1db",
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 549644,
+   "constraints": 546406,
+   "statement_byte_count": 599,
+   "sha256": "db53f5ab4cbcc017331112355f4bb19e12132e1bb1448e820171f66eed2100c0",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "2696a2040b9e5e46ef1b342288bf7ce2d9c29bebb6d4b0497964f605f6db9a4a0e349ccac2894c11dc449831c5618d01ff8951414c46747d40c3826b8651c68d",
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
    "templates": [
     "EHLO o1.out.relay.example\r\n"
    ]
@@ -16,12 +18,14 @@
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "dd97499148c60602dc515bb3cb301c022332a4d9ac3e0d194d7603274265c157",
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 66718,
+   "constraints": 55655,
+   "statement_byte_count": 868,
+   "sha256": "e5589ffb3cd1ccbe6258df3cf7e464aa7ea76b9af54783944606dbd6d4a9b1f8",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "2696a2040b9e5e46ef1b342288bf7ce2d9c29bebb6d4b0497964f605f6db9a4a0e349ccac2894c11dc449831c5618d01ff8951414c46747d40c3826b8651c68d",
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
    "templates": [
     "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
     "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
@@ -31,13 +35,15 @@
   {
    "index": 3,
    "mode": 1,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "1956d01ba81e9b9fe8b93908c2b7ece4d0ab43bede3f7c415342eeefc8e775a0",
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 218978,
+   "constraints": 220256,
+   "statement_byte_count": 1322,
+   "sha256": "585f1a54ed8bcc678bdb98146861b3c721687c395b61b6e1ffc2c16797951b19",
    "reply_count": 3,
    "header_record_count": 1,
-   "key_commitment": "2696a2040b9e5e46ef1b342288bf7ce2d9c29bebb6d4b0497964f605f6db9a4a0e349ccac2894c11dc449831c5618d01ff8951414c46747d40c3826b8651c68d",
-   "carry_out": "22411c833b735b7931ac3500b72d31713bea5f9c8b94377c7bb977ba5df61b8b26788a8533a78a92d19821fd5ab3ad42abae1eed802678c1cf83ad914ab38dbc",
+   "key_commitment": "af5d62a2770f8a9536ef2219c8d7dd27f38bdc545892b930fbd55185d3e7982a",
+   "carry_out": "c10614e66d7015e3c39081c7952a2895fd4618db33d516bfd5782d74c7db6c87",
    "templates": [
     "BDAT 497 LAST\r\n",
     "QUIT\r\n"
@@ -48,12 +54,14 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0303-aes128gcm-c8",
-   "public_inputs": 2466,
-   "sha256": "fdc894020c62f22f4394a11f083bcc11528895c1862d28d6978a45c2eda52f4a",
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 550050,
+   "constraints": 546812,
+   "statement_byte_count": 596,
+   "sha256": "9649bd542a8b8b925e9a07943a6b48590dbb4220e61a1fb74a63c535b69f5d53",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
    "templates": [
     "EHLO o1.out.relay.example\r\n"
    ]
@@ -61,12 +69,14 @@
   {
    "index": 2,
    "mode": 2,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "96b32023afe3d1cefb41631cfc380064eb61ce0ee32796ba54e2ae338e2e3161",
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 64684,
+   "constraints": 52798,
+   "statement_byte_count": 910,
+   "sha256": "f27d420ee1415ba77374974ef38e9295a7fb1c5c6a22312a0a397a02c9f96624",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
    "templates": [
     "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
     "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
@@ -77,61 +87,71 @@
   {
    "index": 3,
    "mode": 2,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "090789a3cc09136c6e14ffee71f34b16277d8153d5e5e385d63cc6d1afa15ebe",
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 221759,
+   "constraints": 222365,
+   "statement_byte_count": 1296,
+   "sha256": "555939949b66a4ca203f6020fc01d3d2c2f8c58adff374a6d213701a65f0acf8",
    "reply_count": 4,
    "header_record_count": 1,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
-   "carry_out": "21d0b17ca3fa0b1d833f14cdc7a7f23dd0c64e890fe8c9450f96192fcfaa29750b0289210d2ce5aa87fa99b72c31a8bb32c38e1a5424a85738b19efda9ef342e"
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_out": "907108502577073afc30d34f2ac9de9be4755ec6122710d4642b110051aab550"
   },
   {
    "index": 4,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "cf4a4d8901f82f69ade4e3ac10040b5d4ebf96c38535ed69084d8d956238d701",
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "814d6f599c201509794c211f095a8cf671804aa6fefc686fa8407dad7d63b2d9",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
-   "carry_in": "262eb3502e342ba52270f024ea36c11bb3b59b25ff28a5783f98bea96df521ff17fe5b9f5603724913a4ab0edde0f588d8be51d97f6f1e2c4c3857716c421199",
-   "carry_out": "245c6ba212c2269c4fdd2515f3e01cb29f7c8ed09dbedc08f86d7db08ceccf330e92cb52477ca5ba5c4170ae8a3422df67aa1d2e52f3ef6d68ba75c3c03c5124"
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "779cbb73eb49b7751d0c405560d0d562e1257320619e06b1ca192acba023dd34"
   },
   {
    "index": 5,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "6187f4c6c76f5640bc89cd9a09deb8d0ee04029b2999e49ce37fba8d69046e1f",
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "f94efa9fc38f3bb8ce6db2e64ef61b7f77a54db9582b75030608d32901ce63d8",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
-   "carry_in": "245c6ba212c2269c4fdd2515f3e01cb29f7c8ed09dbedc08f86d7db08ceccf330e92cb52477ca5ba5c4170ae8a3422df67aa1d2e52f3ef6d68ba75c3c03c5124",
-   "carry_out": "220873907b08d1ff853ed997f2f31566c2a66e8cd1810e48c2751570ffec20f011315c791217c78f8a4a39f9b0b701f0a0e18c49a48550d9e54e838df1ca438e"
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "779cbb73eb49b7751d0c405560d0d562e1257320619e06b1ca192acba023dd34",
+   "carry_out": "bd677a0b5965906129620eccf975a936ceffc3e22e55d976614d15197049d2dd"
   },
   {
    "index": 6,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "dda3456b40fa4c73931c8dcaec4db3dc740f872d2dad3c3a1f15418c285ef893",
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 89211,
+   "constraints": 87713,
+   "statement_byte_count": 645,
+   "sha256": "cc01c29cd5aa88eb1bf8c7012abcf01a0f6874dbe32a308848bddd0ea53dae67",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
-   "carry_in": "220873907b08d1ff853ed997f2f31566c2a66e8cd1810e48c2751570ffec20f011315c791217c78f8a4a39f9b0b701f0a0e18c49a48550d9e54e838df1ca438e",
-   "carry_out": "241312140a816e199dea37547d3337b56f288991c53f2bee017dc2d99147aef624eaade7b31266fc6d11a4d5d3f89248f6ae9c3e66e36dfff2e838b682636561"
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "bd677a0b5965906129620eccf975a936ceffc3e22e55d976614d15197049d2dd",
+   "carry_out": "866bd21fa2923cac742c0d7b2ad745caa954f5c68123d5a290e4a68e3437bad0"
   },
   {
    "index": 7,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "32426b6666a0087825da9df9373fdbc05efe02475a04e53bca6b569314343364",
+   "circuit": "smtpproof/body12-aes/1",
+   "witness_bits": 91267,
+   "constraints": 88080,
+   "statement_byte_count": 721,
+   "sha256": "db35316a89ec9511a68c9926b84e047c7c1fe2ca31d02975f57310ae5a669ac6",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "20f638b841078f5f284c0e6696c8485cfdd5f2dfb2f18733c3c05b6dc0fa18300ef773432c86989148aeefd2545688859b9c1083e8ab8d047df39f4d4b3c2d48",
-   "carry_in": "241312140a816e199dea37547d3337b56f288991c53f2bee017dc2d99147aef624eaade7b31266fc6d11a4d5d3f89248f6ae9c3e66e36dfff2e838b682636561",
-   "carry_out": "256c3592bcd9082ac0b4b0ec9bf6c2234be8a4a9f14ae52a897caea0f78f593c18942953cb70c34b9fedc1381f21a7944906329a204ee8a0584c9931f8b1e563",
+   "key_commitment": "3e1659201c7950e5a9b0aaa3f66811d95fb0ffb8145c1eb131096ce8b310f926",
+   "carry_in": "866bd21fa2923cac742c0d7b2ad745caa954f5c68123d5a290e4a68e3437bad0",
+   "carry_out": "3f8c1f98888ed82cd32474893fc4a78c94eb9600f76809485b1170bf7cfa3c9a",
    "templates": [
     ".\r\n",
     "QUIT\r\n"
@@ -142,12 +162,14 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0303-aes128gcm-c8",
-   "public_inputs": 2466,
-   "sha256": "00810bbaf8b5ac29a98715a503b466aa51d9ce0a48f346989a61e2ad9acaf2aa",
+   "circuit": "smtpproof/key12-aes/1",
+   "witness_bits": 550074,
+   "constraints": 546836,
+   "statement_byte_count": 596,
+   "sha256": "7e09622b1b9afc349071ace3a49069bc432618769fd95e91e65d39c2ed314081",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
    "templates": [
     "EHLO o1.out.relay.example\r\n"
    ]
@@ -155,12 +177,14 @@
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "6293010dbb83cca421b7c3466e0f7653073e381b32f463e503f3b24be1c1ffb9",
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 59966,
+   "constraints": 53323,
+   "statement_byte_count": 719,
+   "sha256": "42ae70f57ec26ddf367eed5f1d1d18b0a4c0c8f05aa58b8f13747a31042e0131",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
    "templates": [
     "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
    ]
@@ -168,12 +192,14 @@
   {
    "index": 3,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "3ad1a8e98574146d98be4dd6a30576e1da46676e3164a298b54e5eee2c1b226c",
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 49964,
+   "constraints": 45952,
+   "statement_byte_count": 655,
+   "sha256": "d829f0d5e916fc43633ddd1b320b81c0fe4fea4217e7f52016b91cbef3d5d554",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
    "templates": [
     "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
    ]
@@ -181,12 +207,14 @@
   {
    "index": 4,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "dded393084af1ed979882ac3c6c1dd5f412323be71f4a9917a662fc10c4ad79d",
+   "circuit": "smtpproof/env12-aes/1",
+   "witness_bits": 50016,
+   "constraints": 46006,
+   "statement_byte_count": 657,
+   "sha256": "c2506fa83e2cf1cba002e52071ebd55b6216ad7cca2030d2a06901273fb75467",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
    "templates": [
     "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
    ]
@@ -194,28 +222,32 @@
   {
    "index": 5,
    "mode": 1,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "2c8e7f79e3b301edebd53f3d26999e1eea4960b0911af3a76899f55ede16f162",
+   "circuit": "smtpproof/msg12-aes/1",
+   "witness_bits": 398775,
+   "constraints": 410593,
+   "statement_byte_count": 1733,
+   "sha256": "5815a420b965e41f37e39165c2097d29c05ff9ef5e269d92a57f272d6cffc02d",
    "reply_count": 1,
    "header_record_count": 2,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
-   "carry_out": "2e90c7f7d6df41415a961f978e77200dd4c2458979a387c48d785cc5a5e3c9821ad23a2ccf632170954afd9d8776ce5f0fb7576561f18b245153fb9cf254a366",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "carry_out": "d21e72130dbe24b04d1e17608b3c1d09ee4c1b6e05b0cf8e8991df068c9c3eff",
    "templates": [
-    "BDAT 1721 LAST\r\n"
+    "BDAT 1694 LAST\r\n"
    ]
   },
   {
    "index": 6,
    "mode": 1,
-   "shape": "hdr-aes128gcm-c2-r76",
-   "public_inputs": 6261,
-   "sha256": "cb95885ff9c71d5d1ea612b06b1bcbc83af9ce1855012a05f3f27769f281384f",
+   "circuit": "smtpproof/hdr12-aes/1",
+   "witness_bits": 296042,
+   "constraints": 267468,
+   "statement_byte_count": 1338,
+   "sha256": "755e99fb91cc570e42f1fb6059a0190f3bc3f8383e199ddbf5adb831307ce02e",
    "reply_count": 0,
    "header_record_count": 2,
-   "key_commitment": "26b9b656b7742aa4784aaf526103eff62953e9c2a571dc3df60e7e229b68cdaa0d38b61173857929edbd441367b14cd27b220e693f4f59962f6674be10387637",
-   "carry_in": "2e90c7f7d6df41415a961f978e77200dd4c2458979a387c48d785cc5a5e3c9821ad23a2ccf632170954afd9d8776ce5f0fb7576561f18b245153fb9cf254a366",
-   "carry_out": "2105becaf3326d887ffc5c2c51232e99b7eca92df21e12ca2292262c120f46c2076bdd8878c49bdad688b1b52e0ecf951a1b62b4a6bd4254a1e7a1a1e49cf276",
+   "key_commitment": "465e9a4f7ef2b217505bc19295a249a492db97c64019e800504eea5e54741c3c",
+   "carry_in": "d21e72130dbe24b04d1e17608b3c1d09ee4c1b6e05b0cf8e8991df068c9c3eff",
+   "carry_out": "af8111a182abab87080d6c9e487acbefa64f11b949bce780ecfc267adbf9a126",
    "templates": [
     "QUIT\r\n"
    ]
@@ -225,44 +257,50 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-aes128gcm-c8",
-   "public_inputs": 1162,
-   "sha256": "47f2761378edc5816eda2888d7df83392f6345c72edd77e6e04646a878fa0417",
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624378,
+   "constraints": 622604,
+   "statement_byte_count": 488,
+   "sha256": "1ac94037f391470cdf39253cee993e24dcc4987fb6584f9d814c5207f1298baa",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "28a70574f12441b06bbdf68ddd0ec88420654e7b9079f9139e3e25f698eec47e2e52321eee170b0a29ca214fc5f6014df360c70cbd80d7a52c0cb21ed895da37",
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "611905f3336e4081efcec6b7c8f2f2f55fd861673d0fe046f8a4cadb725b4381",
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 67726,
+   "constraints": 56560,
+   "statement_byte_count": 736,
+   "sha256": "155799a641b22b9e959e586d8afa3bc79fd19d272f22f753c6ff56f794ddd04b",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "28a70574f12441b06bbdf68ddd0ec88420654e7b9079f9139e3e25f698eec47e2e52321eee170b0a29ca214fc5f6014df360c70cbd80d7a52c0cb21ed895da37",
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017",
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017",
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 1,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "193efc8d754be26393332e7cbe9cee881ad28df893b24b9fbc3d092f35902ec7",
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 219748,
+   "constraints": 220925,
+   "statement_byte_count": 1176,
+   "sha256": "2de774b0127fe6c39394404dd96866d81a743e47a83c9723a0a313255e775fd0",
    "reply_count": 3,
    "header_record_count": 1,
-   "key_commitment": "28a70574f12441b06bbdf68ddd0ec88420654e7b9079f9139e3e25f698eec47e2e52321eee170b0a29ca214fc5f6014df360c70cbd80d7a52c0cb21ed895da37",
-   "carry_out": "08c97537c0a9a4d3f1afca5479b82f067d46c1b712448f938ef9529c3c94b8082861c3facc06bd41cf6503bc780d3eb644d104212b904b86aca546d5b6a8046b",
+   "key_commitment": "c4b33a26bdfe9b8b22ee44efd701c436336cee80990425a21fbc6ffed58aeb73",
+   "carry_out": "9e590f0fd2e40d46146789747f218d75dd3b4168d7e8f9377d5e787bf7a4106c",
    "templates": [
-    "BDAT 497 LAST\r\n\u0017",
-    "QUIT\r\n\u0017"
+    "BDAT 497 LAST\r\n",
+    "QUIT\r\n"
    ]
   }
  ],
@@ -270,93 +308,107 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-aes128gcm-c8",
-   "public_inputs": 1162,
-   "sha256": "b1b87ef5ae1b612dde5d8b07ea2c0b67db56beabe7b2ae52d6e46a8fcb8e4f42",
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624368,
+   "constraints": 622594,
+   "statement_byte_count": 488,
+   "sha256": "fbb6c72cf9a405ea39341ee7b20c244363e41c5df51bb1dc775fffdc4ae4f086",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 2,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "a5a0b057a66f12964249f6c3646221f869c929548ee9a1bb2927d8abb26472f3",
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 65691,
+   "constraints": 53710,
+   "statement_byte_count": 774,
+   "sha256": "624e635bef74cf531d155bc3335cef7a70d27788bb1947178c0f519432563ca9",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017",
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017",
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017",
-    "DATA\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n",
+    "DATA\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 2,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "095057c09de4039453549eaedb29f60f2eae74bf9c4e73fba01467d212742977",
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 222772,
+   "constraints": 223262,
+   "statement_byte_count": 1160,
+   "sha256": "80ac785f5bd4d65133c2a967a381e92edcfee2a418928cee9e1d8a55ad0d0b9a",
    "reply_count": 4,
    "header_record_count": 1,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
-   "carry_out": "1a46eb59fcf2715746b7902bbc339ad4429f97e9fc9e7ce20670275a2230087a28bf1f33dd823daa5dabb5c26da5cc38cdf829bcdb969e08e40601c790179716"
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_out": "636dd6ccbb28322426d4cbd4f8196a9c6880f0be24ca8ec089fa96139f7f46c1"
   },
   {
    "index": 4,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "0589dc173e140bc66c916303b0475b74e5b408ede64173d619356f8527cc28b4",
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "92e1aa11444ac4972ba4aef1bf47dcffaac8a33711cff8fc1652af188010a6cc",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
-   "carry_in": "262eb3502e342ba52270f024ea36c11bb3b59b25ff28a5783f98bea96df521ff17fe5b9f5603724913a4ab0edde0f588d8be51d97f6f1e2c4c3857716c421199",
-   "carry_out": "0d87291295019bfcc7b5d8b3579fd207f1d6885b835934f3ac3ed61150ec270e2809cadbc1c7589c9b0d18f58c12411422ab1002a347150836c8309e6491e3fa"
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "f8e351ac147da527aa647e0a891fe7af83bf5de19fdc38ff0ec9e7b629499414"
   },
   {
    "index": 5,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "6c91f1917393f9600fb66315515ff28808248b0240b5df29286c617424bef191",
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "9144a712cad090f87d07baf3d494e8f40ada9236c2a77654d39d5a7a0b52671c",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
-   "carry_in": "0d87291295019bfcc7b5d8b3579fd207f1d6885b835934f3ac3ed61150ec270e2809cadbc1c7589c9b0d18f58c12411422ab1002a347150836c8309e6491e3fa",
-   "carry_out": "04ea8ad250f13bcd4b4d692f9a41b839fa0208e6d1f56aa3194af327983a0e782df27ac4e17d64f2a2eb879558214ddf34d28cabbc1540c6807ff9f1db228d84"
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "f8e351ac147da527aa647e0a891fe7af83bf5de19fdc38ff0ec9e7b629499414",
+   "carry_out": "861d9d5f5badb33cd0bcee60be869b6a1670e5833f44c57db05c87ce63422847"
   },
   {
    "index": 6,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "e996c41d5b9021475b14eaf610bad3f9036ed3e36f74c5e7c3b7bda6ec41ad00",
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 89655,
+   "constraints": 88037,
+   "statement_byte_count": 537,
+   "sha256": "86567e2a20b576d89f1e3cf1135bf625a96565ac1e5e9159cbdf0c2c9f14b0f3",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
-   "carry_in": "04ea8ad250f13bcd4b4d692f9a41b839fa0208e6d1f56aa3194af327983a0e782df27ac4e17d64f2a2eb879558214ddf34d28cabbc1540c6807ff9f1db228d84",
-   "carry_out": "2a9c9cce1ab77bf229b89717d29769fe4f7a623c8239cdf8d1fd078fed6904ad2adee49f44c4a3fd8317df7369c6b68d5b167f2d1a376572e5f13d6998f87342"
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "861d9d5f5badb33cd0bcee60be869b6a1670e5833f44c57db05c87ce63422847",
+   "carry_out": "45083fd2450293cd2c1327f9c8f7b356b6bf35f0a6b6dfb0c8bfcca936fcf627"
   },
   {
    "index": 7,
    "mode": 2,
-   "shape": "body-aes128gcm-c2-b81",
-   "public_inputs": 6665,
-   "sha256": "5b80509c554a72fff5d1f4f044a7f5fcb2c354e4048d3c16186d543657e667b1",
+   "circuit": "smtpproof/body13-aes/1",
+   "witness_bits": 91711,
+   "constraints": 88420,
+   "statement_byte_count": 599,
+   "sha256": "f66b32b868bcae14bb662d452b6baeb6cf51bafe27bc23cfd5ac48fbf5024340",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "10dd19ed6ce1fbe801727ea097b71713688e3468496bbb2e5d672b1f7f8231da035aa8305bd2d708e68bb88b5aa12d0abaa507b6630feb4167d7f09db1e029df",
-   "carry_in": "2a9c9cce1ab77bf229b89717d29769fe4f7a623c8239cdf8d1fd078fed6904ad2adee49f44c4a3fd8317df7369c6b68d5b167f2d1a376572e5f13d6998f87342",
-   "carry_out": "22cb08118e20f45b24401aaf4947ff87b8585a11745fd48eecc15c52f7dd662718761aa332642b208f37b25d793ea2929ffeb5c1f3e3b8d2a58d2137c8490d7a",
+   "key_commitment": "558bd058403552b8731b0c4e5806d522ad2ebeb0a3e42d7e43c1a279dc0cf448",
+   "carry_in": "45083fd2450293cd2c1327f9c8f7b356b6bf35f0a6b6dfb0c8bfcca936fcf627",
+   "carry_out": "eef37e47edd0cfbaff972bd66c7126ec7d3ce45024d3639009d8c4dcfe611021",
    "templates": [
-    ".\r\n\u0017",
-    "QUIT\r\n\u0017"
+    ".\r\n",
+    "QUIT\r\n"
    ]
   }
  ],
@@ -364,82 +416,94 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-aes128gcm-c8",
-   "public_inputs": 1162,
-   "sha256": "12dbff808bae02741080f6b3c4352d2c69027ed7f2e67913e620f693f35a9727",
+   "circuit": "smtpproof/key13-aes/1",
+   "witness_bits": 624359,
+   "constraints": 622585,
+   "statement_byte_count": 488,
+   "sha256": "0aa1c4b7840fd951cd1153eee61ba46f8ea0d33a91e14ad1aee906776d8703d4",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "7973215cc16cd15e5c467728d4320251bae1597506628b211cb93228b109e230",
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 60974,
+   "constraints": 54212,
+   "statement_byte_count": 604,
+   "sha256": "fe550591f483a8256af3258f4adc648e1bf29571e59c9e35d4ed4d5e1db24957",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "de3ec841eacc57d6ffd820bcb788bd4f0536796e69a07de0b9b3b4f0bab94fd7",
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 50499,
+   "constraints": 46368,
+   "statement_byte_count": 540,
+   "sha256": "faa415cb4a885956627bc7cd0cf42775c6996bace56f74852430a52c5651bf95",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
    "templates": [
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017"
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 4,
    "mode": 1,
-   "shape": "env-aes128gcm-s40-c40",
-   "public_inputs": 5887,
-   "sha256": "48eda194429978fbc2744f47e37c75e0044369ba2ce2973ffced48b20253c0da",
+   "circuit": "smtpproof/env13-aes/1",
+   "witness_bits": 50551,
+   "constraints": 46422,
+   "statement_byte_count": 542,
+   "sha256": "129c2b38b3439b890ed0c866dc26f12b852e79e4c9c68948765f5eb472d75f2a",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
    "templates": [
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017"
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 5,
    "mode": 1,
-   "shape": "msg-aes128gcm-s17-c4-h52",
-   "public_inputs": 6928,
-   "sha256": "95df8273fd5d0614960021066049ece1a363adbdff5a5b627300716403198e85",
+   "circuit": "smtpproof/msg13-aes/1",
+   "witness_bits": 401430,
+   "constraints": 411547,
+   "statement_byte_count": 1611,
+   "sha256": "c260aa5f9ab3d5e638c935a650d4c13cae25dc061dfbfbc5e10fc9d0606f4ef0",
    "reply_count": 1,
    "header_record_count": 2,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
-   "carry_out": "02dae716ac7772e7b5f37f323cc58a762a3bf538d1cd379527ad5570105e0aac032ab268deb3be5708580ba67308c6ccd24cb2ad455d7004c438a1087ad70de2",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "carry_out": "5cb1b26ee4e389d9d9d269391a22d2c0715e60ab3efd25f27e6ff1db1a60e163",
    "templates": [
-    "BDAT 1721 LAST\r\n\u0017"
+    "BDAT 1694 LAST\r\n"
    ]
   },
   {
    "index": 6,
    "mode": 1,
-   "shape": "hdr-aes128gcm-c2-r76",
-   "public_inputs": 6261,
-   "sha256": "37c813704cabcf9e571a892affc9fc0aa6122cbb0d0fea9f47bc163b77ea0c04",
+   "circuit": "smtpproof/hdr13-aes/1",
+   "witness_bits": 296486,
+   "constraints": 267800,
+   "statement_byte_count": 1223,
+   "sha256": "7846f16391fe384421ce827184c8fe3a70b9210efec9501918bd2d9f34bbdc51",
    "reply_count": 0,
    "header_record_count": 2,
-   "key_commitment": "2063a7711d5a70fed5fc33a20df5958aad627cd231cdc9b42fce3688de3b26c3023261f7409eef93f62909ebe220a573995b3d09d8ddd836ee1346d969f87819",
-   "carry_in": "02dae716ac7772e7b5f37f323cc58a762a3bf538d1cd379527ad5570105e0aac032ab268deb3be5708580ba67308c6ccd24cb2ad455d7004c438a1087ad70de2",
-   "carry_out": "106c50ad75ffe040de6f1ce9ec095e885247e3df88094022ad5de22d5a737dbd046755df01f7a7f4d52d8fcba92fcd60cbdf1c2588c722c5e2b727a2ef09db0f",
+   "key_commitment": "891f0740f216298667aaace04fa104b89920d19bbab35be3d8d4168b0d07f76c",
+   "carry_in": "5cb1b26ee4e389d9d9d269391a22d2c0715e60ab3efd25f27e6ff1db1a60e163",
+   "carry_out": "62a651541728e30339253bdc3025ba24a3fb172f27d5034ea1e082c917422761",
    "templates": [
-    "QUIT\r\n\u0017"
+    "QUIT\r\n"
    ]
   }
  ],
@@ -447,44 +511,50 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-chacha20-c2",
-   "public_inputs": 1156,
-   "sha256": "f7a185117717f6ccd49d87843e07a70adce203faed95915a61e4235675389435",
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649085,
+   "constraints": 649309,
+   "statement_byte_count": 488,
+   "sha256": "de0835198027d17122344b3e5d3a2ba3d196fc0b3cc69a88c0da305ee3ce423b",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "247764d3e5eae78c5c2ae4360f957f04a72be70c9f1070f961527f7e5d75cc001cdd810b089467059066e2f67566a837f2c7446114e750d6158b1ef7a6d9b6d0",
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-chacha20-s19-c20",
-   "public_inputs": 11265,
-   "sha256": "ad8545e97b880e13dda29cca4c9f7fd26268392d92d39ebe02e8873eff363390",
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 119994,
+   "constraints": 120668,
+   "statement_byte_count": 736,
+   "sha256": "b9263195c7b824cb47e9d0227790777a946c18a953333cadf2875b634a8612e0",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "247764d3e5eae78c5c2ae4360f957f04a72be70c9f1070f961527f7e5d75cc001cdd810b089467059066e2f67566a837f2c7446114e750d6158b1ef7a6d9b6d0",
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017",
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017",
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 1,
-   "shape": "msg-chacha20-s13-c2-h19",
-   "public_inputs": 11797,
-   "sha256": "6b8c48494ed2158859fb01ccd340ca25f457258d55e4982c3618ccb45a7e2748",
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 331018,
+   "constraints": 360163,
+   "statement_byte_count": 1176,
+   "sha256": "c599a0b9543830ad0b5ef4944f457b03be50feddd6b3b77c425391447bb2b7e9",
    "reply_count": 3,
    "header_record_count": 1,
-   "key_commitment": "247764d3e5eae78c5c2ae4360f957f04a72be70c9f1070f961527f7e5d75cc001cdd810b089467059066e2f67566a837f2c7446114e750d6158b1ef7a6d9b6d0",
-   "carry_out": "2f1a2cd70949fdeb02fe84284bd08f11a57e2753e7bf5fb2464d37e884f2a41e20159a7e05841dc3ea9dd37146a0cab29f54f652064391547528782f0c309d95",
+   "key_commitment": "dcef565504d8f942c3e1870265ac972e66d89e07b7ab262f3f1769e0dbee4975",
+   "carry_out": "f679612e72dfebee44a5c16e3026dcb2e4a4bcc885f1bf4325c757bb24574ae1",
    "templates": [
-    "BDAT 497 LAST\r\n\u0017",
-    "QUIT\r\n\u0017"
+    "BDAT 497 LAST\r\n",
+    "QUIT\r\n"
    ]
   }
  ],
@@ -492,93 +562,107 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-chacha20-c2",
-   "public_inputs": 1156,
-   "sha256": "ebfdf572c4cf6aea5b2db3ba919f48e681c35c464f50f42fa255ce2c9593aabd",
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649152,
+   "constraints": 649376,
+   "statement_byte_count": 488,
+   "sha256": "0ede68b93e42b0cdf92649ab36dce3587f6aa06d9c657a8be81a6a5e4d679b75",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 2,
-   "shape": "env-chacha20-s19-c20",
-   "public_inputs": 11265,
-   "sha256": "90838349eafbf2fa88449e749e1bb87c701d1128ebc7b17588b68c2087933d1a",
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 126953,
+   "constraints": 127682,
+   "statement_byte_count": 774,
+   "sha256": "2835376a6f741c7f0710174d2b59467e663acc78dde68ba04cd3d712fdc2b63a",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017",
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017",
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017",
-    "DATA\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n",
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n",
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n",
+    "DATA\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 2,
-   "shape": "msg-chacha20-s13-c2-h19",
-   "public_inputs": 11797,
-   "sha256": "3cafbb27311ba03c68b4186df92df01bbbcc34e5f05ca2f3a2225c7c36f3d4bc",
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 322920,
+   "constraints": 352104,
+   "statement_byte_count": 1160,
+   "sha256": "1efad51f554d394575cd04c3ef1e8f3e64c70ac8f37ea7396409ef0fa2a387c0",
    "reply_count": 4,
    "header_record_count": 1,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
-   "carry_out": "242b97f55c524a5f36e53918be2479f3d6ce03f8fb8a0cf7efdd9617981dc5c6203b9b2b7816fdf17c670754476632312c1ebc616b679a3804b663ff86ebfa1d"
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_out": "7b81b5f1cdff0d366699b148e049367f60984c0db6b8d94397a90c3ff04f8edc"
   },
   {
    "index": 4,
    "mode": 2,
-   "shape": "body-chacha20-c2-b40",
-   "public_inputs": 13232,
-   "sha256": "7b5389307f5723f83a522cbaa8f8368460988e1829d4bd55ea9ccc9b34b91bd1",
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "c1b3facb2d3514ae4d3e54daf46fcc4adfe33d1bbe688906473a76181787e19c",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
-   "carry_in": "262eb3502e342ba52270f024ea36c11bb3b59b25ff28a5783f98bea96df521ff17fe5b9f5603724913a4ab0edde0f588d8be51d97f6f1e2c4c3857716c421199",
-   "carry_out": "13131e6e4b53be5ff6f6a65c7bb7fc15e5902fb73dcc6bbb6bb1934b36aaa487269ead18abf90ffd115a6a1c7d2bec9385127a7e371fa0a4239ba75975f84c9d"
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "d75df55c84e8bbd1a2bc61ed50279d4ff3af9586b9bfb6a503ac10442d5aec72",
+   "carry_out": "f0a9ef58e9029e44729a78289cf7123deab5772ab44613c82f1b85f367760959"
   },
   {
    "index": 5,
    "mode": 2,
-   "shape": "body-chacha20-c2-b40",
-   "public_inputs": 13232,
-   "sha256": "5a2c14168c63560742759e7e8b4d839eeafa499e97cae98ab23d262d9abd1bdf",
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "7681a0e4de9e6fe66c7c37bf47efd72da5d8c2131162190f3a6f417261c505d4",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
-   "carry_in": "13131e6e4b53be5ff6f6a65c7bb7fc15e5902fb73dcc6bbb6bb1934b36aaa487269ead18abf90ffd115a6a1c7d2bec9385127a7e371fa0a4239ba75975f84c9d",
-   "carry_out": "28ae85993e8c8897354fdfde2d9814f0dc71752d08f4856cb1e8f41f9f6107af01d5e67913c091f0ae02a46d77b8e63187a48fe5fbc828dc5b515a0bef957398"
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "f0a9ef58e9029e44729a78289cf7123deab5772ab44613c82f1b85f367760959",
+   "carry_out": "2c80b4fdef5b88595dde397b27ecfc0ac24e8d27c1723aa3e0e72b8ed8df482c"
   },
   {
    "index": 6,
    "mode": 2,
-   "shape": "body-chacha20-c2-b40",
-   "public_inputs": 13232,
-   "sha256": "f6276f12363cc658d3f9eb5fbb279f22868361a8ec3fe4a10a39b4008f4dff05",
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 115711,
+   "constraints": 115037,
+   "statement_byte_count": 537,
+   "sha256": "f23391fb95f5b773ff1149bee7873f68582a8df732b066bb1fab6379aae81508",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
-   "carry_in": "28ae85993e8c8897354fdfde2d9814f0dc71752d08f4856cb1e8f41f9f6107af01d5e67913c091f0ae02a46d77b8e63187a48fe5fbc828dc5b515a0bef957398",
-   "carry_out": "0f58f5b0f3f631ec51d7349f84a6c58b5dfb5da201e73afacdbd10744dbd2a712cb0dc04e51c7c56f7b20552dc3ac7e55f12c6daf2175949e3727539cf2bc222"
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "2c80b4fdef5b88595dde397b27ecfc0ac24e8d27c1723aa3e0e72b8ed8df482c",
+   "carry_out": "6567ddfae0c59a5ac79d529041bbbc549d6241ec028e6b35261a87427e92f379"
   },
   {
    "index": 7,
    "mode": 2,
-   "shape": "body-chacha20-c2-b40",
-   "public_inputs": 13232,
-   "sha256": "de0c2e87c9a7145371e2d01536c9a9b8dc5b39bb6726272034dc4c93cf197061",
+   "circuit": "smtpproof/body13-chacha/1",
+   "witness_bits": 135755,
+   "constraints": 135148,
+   "statement_byte_count": 599,
+   "sha256": "a610217c483f8dbb29e3151f0b31ea789cef55413b869344d5405e413c77e79f",
    "reply_count": 0,
    "header_record_count": 1,
-   "key_commitment": "164d5db67b8cd19cd581fe7441f86ccec81a056319c5e080f218e0078868a4e70747e161735bcd979a685f545b5effd0488409da71320302754c989b25639e42",
-   "carry_in": "0f58f5b0f3f631ec51d7349f84a6c58b5dfb5da201e73afacdbd10744dbd2a712cb0dc04e51c7c56f7b20552dc3ac7e55f12c6daf2175949e3727539cf2bc222",
-   "carry_out": "2da001f984bb2ebd32f18527cfd9cdda87d41bdec3797b15051599db559f7bdd07d92a69beda4234e8d5d72ca10f2a86c1819392fbe26d4e5b4d31c1bcb0eada",
+   "key_commitment": "997cbaca6188587c49e67bfa107e12d6bbe42a0561f0de04f856c7375a831a33",
+   "carry_in": "6567ddfae0c59a5ac79d529041bbbc549d6241ec028e6b35261a87427e92f379",
+   "carry_out": "b5e201612a294f2c38bb615705e503c766ba2521f9230129507879f4ba7fb210",
    "templates": [
-    ".\r\n\u0017",
-    "QUIT\r\n\u0017"
+    ".\r\n",
+    "QUIT\r\n"
    ]
   }
  ],
@@ -586,82 +670,94 @@
   {
    "index": 1,
    "mode": 0,
-   "shape": "key-v0304-chacha20-c2",
-   "public_inputs": 1156,
-   "sha256": "a34c66fde034c198419038b70d79f5081533eecbc12ce3c620ba4a985609e449",
+   "circuit": "smtpproof/key13-chacha/1",
+   "witness_bits": 649125,
+   "constraints": 649349,
+   "statement_byte_count": 488,
+   "sha256": "d6e9ecaf482c31d4037448d0c3529858f767210c9c8898e505fa31956e29f406",
    "reply_count": 0,
    "header_record_count": 0,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
    "templates": [
-    "EHLO o1.out.relay.example\r\n\u0017"
+    "EHLO o1.out.relay.example\r\n"
    ]
   },
   {
    "index": 2,
    "mode": 1,
-   "shape": "env-chacha20-s19-c20",
-   "public_inputs": 11265,
-   "sha256": "d5f77f14738727ed3e778a0fb5997c1a202354a9bffdef56aa936ce178906e0d",
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 99478,
+   "constraints": 99648,
+   "statement_byte_count": 604,
+   "sha256": "5e95b5973c8b3db8661e0a50cea88162d434b77e58f53fedde9e8f221403a9bb",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
    "templates": [
-    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n\u0017"
+    "MAIL FROM:<⟨local×8⟩@b.net.root.example>\r\n"
    ]
   },
   {
    "index": 3,
    "mode": 1,
-   "shape": "env-chacha20-s19-c20",
-   "public_inputs": 11265,
-   "sha256": "33ea33020d8a0f34d431b2e60f0e2a41c1af632aad8190292dbdfee1c40915c0",
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 83226,
+   "constraints": 82835,
+   "statement_byte_count": 540,
+   "sha256": "f6fc269e795211fa4988a52fbe916ba6f3054a75d25242236edcc744bf5c6b76",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
    "templates": [
-    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n\u0017"
+    "RCPT TO:<⟨local×3⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 4,
    "mode": 1,
-   "shape": "env-chacha20-s19-c20",
-   "public_inputs": 11265,
-   "sha256": "2ab7ccd557b6fc66de367e4ec341df1fd8d7cedfcdc5016b31a8da54b3fd64c9",
+   "circuit": "smtpproof/env13-chacha/1",
+   "witness_bits": 83278,
+   "constraints": 82889,
+   "statement_byte_count": 542,
+   "sha256": "eceb901572d601ad2bd3782626a04f0e16a397f950e85940a3f04c90d824191e",
    "reply_count": 1,
    "header_record_count": 0,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
    "templates": [
-    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n\u0017"
+    "RCPT TO:<⟨local×5⟩@recipient.example>\r\n"
    ]
   },
   {
    "index": 5,
    "mode": 1,
-   "shape": "msg-chacha20-s13-c2-h19",
-   "public_inputs": 11797,
-   "sha256": "34e2d4dd24e26697652ed1374b001cbd2915195839fe1bb4ad8b8ae5d411686c",
+   "circuit": "smtpproof/msg13-chacha/1",
+   "witness_bits": 536656,
+   "constraints": 601651,
+   "statement_byte_count": 1611,
+   "sha256": "8b3b3b7687433b85a3aaa2f0872032046c7e21741db58fe1dc7c54b3cc7ff4d3",
    "reply_count": 1,
    "header_record_count": 2,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
-   "carry_out": "13b1057b9084b29deb4ffac07c25c41222ff661ffd891f6b0ec534deb6c897d1250c2bdc84b95b5c9ea2b8321ff770266de38a79215a52a41d83971d3ceb32c7",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "carry_out": "d6ccbcdfbc0532d4198ba73b594bbbb69f919a3b12d527b6189948c5380b336e",
    "templates": [
-    "BDAT 1721 LAST\r\n\u0017"
+    "BDAT 1694 LAST\r\n"
    ]
   },
   {
    "index": 6,
    "mode": 1,
-   "shape": "hdr-chacha20-c1-r35",
-   "public_inputs": 11435,
-   "sha256": "9c8b4c258a636f3a0c35107533331e6ff24c62269ef787421f353929ff6eed59",
+   "circuit": "smtpproof/hdr13-chacha/1",
+   "witness_bits": 388244,
+   "constraints": 394090,
+   "statement_byte_count": 1223,
+   "sha256": "e08763c881daf5020c1199a8257dbc0363c26fa3cd5c40ed6dbac607192a44ce",
    "reply_count": 0,
    "header_record_count": 2,
-   "key_commitment": "190072eb8e41bf179d91fd0dae07f9bdefd6109bf9ef481ffa2917aff816319620c28683ca6f90d15ae98dd37ce162b23ebf5853b1055b5e4bd54504d52e0a94",
-   "carry_in": "13b1057b9084b29deb4ffac07c25c41222ff661ffd891f6b0ec534deb6c897d1250c2bdc84b95b5c9ea2b8321ff770266de38a79215a52a41d83971d3ceb32c7",
-   "carry_out": "26c6469fe56a93de9a94ac9f3113dbaff43c2cfcf3dde352e94128b71cdedef62adf032594c59410bb50d733ab32234fb878759db10c2f6f365aff2943f405fd",
+   "key_commitment": "336637f849f61efbd3575497fb3496de5b79f639ad9f4e3e3b3001f06625a844",
+   "carry_in": "d6ccbcdfbc0532d4198ba73b594bbbb69f919a3b12d527b6189948c5380b336e",
+   "carry_out": "3c63dbed763f7b3c422f8a2271e0437950adaf452298882404181039b5f9f7e2",
    "templates": [
-    "QUIT\r\n\u0017"
+    "QUIT\r\n"
    ]
   }
  ]

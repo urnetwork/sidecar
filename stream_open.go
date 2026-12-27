@@ -67,7 +67,7 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 	}
 	if self.settings.StreamTargetMaxByteCount < len(request.Target) || self.settings.StreamMetadataMaxByteCount < len(request.Metadata) ||
 		self.settings.StreamTicketMaxByteCount < len(request.Ticket) {
-		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT, Message: "a stream open past §6.5's budget"}
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT, Message: "a stream open past its budget"}
 	}
 	peerId := connect.Id(clientId)
 	edge := request.Edge || self.role == SubprotocolRoleEdge
@@ -97,6 +97,9 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 			helloSerial = self.standingHelloSerial(peerId)
 			if refusal := self.restrictedOpenRefusal(peerId, request.Restricted); refusal != nil {
 				return nil, helloSerial, refusal
+			}
+			if identity, _, ok := self.peerVerifiedIdentity(peerId); ok && self.peerSuspended(identity) {
+				return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, Message: "the peer is suspended"}
 			}
 		}
 		openCtx, cancelOpen := self.clockContextAt(ctx, deadline)
@@ -265,7 +268,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	body, err := proto.Marshal(open)
 	if err != nil || self.settings.StreamOpenMaxByteCount < len(body) {
 		stream.endLocal(protocol.StreamResetCode_RST_CANCELLED)
-		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT, Message: "a stream open past §6.5's budget"}
+		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT, Message: "a stream open past its budget"}
 	}
 	if !self.addStream(stream) {
 		stream.endLocal(protocol.StreamResetCode_RST_CANCELLED)

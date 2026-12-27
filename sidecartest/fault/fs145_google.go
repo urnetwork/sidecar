@@ -67,16 +67,20 @@ func fs145GoogleSnp(world *fs145World, policy *sidecar.ComputePolicy, settings *
 	profile := gce.SnpProfile("gcp-snp-"+fs145ImageVersion, fs145GoogleImage)
 	profile.GuestVersion, profile.PayloadRootSha256 = fs145ImageVersion, gcp.Profiles[0].PayloadRootSha256
 	gcp.Cpus, gcp.Roots, gcp.Profiles = []string{sidecar.ComputePolicyCpuSnp}, gce.Roots(), []*sidecar.ComputePolicyProfile{profile}
+	gcp.Label = sidecar.ComputeLabelAp
 
 	settings.Cloud, settings.OfferedMachines = sidecar.DefaultCloudSettings(), true
-	release, err := gce.Release(&computetest.FakeCloudReleaseArgs{Version: fs145ImageVersion, Machines: []*computetest.FakeCloudReleaseMachine{
+	release, err := gce.Release(&computetest.FakeGceReleaseArgs{Version: fs145ImageVersion, Machines: []*computetest.FakeGceReleaseMachine{
 		{Cloud: sidecar.CloudReleaseCloudGcp, MachineType: settings.Cloud.Clouds[sidecar.CloudGcp].ShapeMachineTypes["cpu-2"], Vcpus: 2, Profile: profile},
 		{Cloud: sidecar.CloudReleaseCloudAws, MachineType: settings.Cloud.Clouds[sidecar.CloudAws].ShapeMachineTypes["cpu-2"], Vcpus: 2, Profile: aws.Profiles[0]},
 	}})
 	if err != nil {
 		return err
 	}
-	settings.Cloud.Enclave.Release = release.Source(fs145ImageVersion)
+	if settings.Enclaves.Release, err = release.Source(); err != nil {
+		return err
+	}
+	settings.Enclaves.ReleaseKeys = release.Keys
 	settings.Enclaves.Vtpm = google.vtpm
 	if settings.Enclaves.Collateral, err = gce.CollateralClient(tee.Clock()); err != nil {
 		return err

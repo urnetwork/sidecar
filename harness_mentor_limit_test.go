@@ -108,14 +108,23 @@ func TestHarnessMentorPlanLimitAsksBesideWorker(t *testing.T) {
 	}
 }
 
-// A limited mentor offers only what can stand in for it: not the worker's own model, nor a paid one the person's
-// pairing does not let read the run. Where only waiting is left, nothing is asked.
+// A limited mentor offers only what can stand in for it: not the worker's own model, nor a paid one of another label or
+// tier that the person's pairing does not let read the run. Where only waiting is left, nothing is asked.
 func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 	const local = "local-gemma-4-26b-a4b-off"
 	mentor := testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh)
 	paid := testInferRemoteEntry("engy", "standin", ComputeLabelA1, InferEffortHigh)
 	worker := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	open := testInferRemoteEntry("engy", "open", ComputeLabelNone, InferEffortHigh)
+	// the policy lists the worker and its mentor alone, so paid has their label under a lower tier
+	policy := &ComputePolicy{Providers: []*ComputePolicyProvider{{Id: "engy", Label: ComputeLabelA1, Models: []*ComputePolicyModel{
+		{Model: "glm-5.2", ProviderModelId: "glm-5.2"}, {Model: "mentor", ProviderModelId: "mentor"}}}}}
+	listed := func(entry *InferCatalogEntry) *InferCatalogEntry {
+		under := *entry
+		under.policyModel = &inferCatalogPolicyModel{policy: policy, provider: entry.Provider, model: entry.Model, kind: entry.Kind, label: entry.Label,
+			defaultEffort: entry.DefaultEffort, providerEffort: entry.DefaultEffort, providerModelId: entry.Remote.ProviderModelId}
+		return &under
+	}
 	for _, test := range []struct {
 		name         string
 		model        string
@@ -132,6 +141,11 @@ func TestHarnessMentorPlanLimitOffersStandIns(t *testing.T) {
 			want: []string{PlanLimitWait, PlanLimitPaidMentor}},
 		{name: "a paid model of another label", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{worker, mentor, open},
 			want: []string{PlanLimitWait, PlanLimitLocalMentor}},
+		{name: "a paid model of another tier", model: "engy-glm-5.2-high", memoryGib: 64, entries: []*InferCatalogEntry{listed(worker), listed(mentor), paid},
+			want: []string{PlanLimitWait, PlanLimitLocalMentor}},
+		{name: "a paid model of another tier under an acknowledged pairing", model: "engy-glm-5.2-high", memoryGib: 64,
+			entries: []*InferCatalogEntry{listed(worker), listed(mentor), paid}, acknowledged: true,
+			want: []string{PlanLimitWait, PlanLimitLocalMentor, PlanLimitPaidMentor}},
 		{name: "waiting alone", model: local, memoryGib: 64, entries: []*InferCatalogEntry{mentor}, acknowledged: true,
 			want: []string{PlanLimitWait}},
 	} {

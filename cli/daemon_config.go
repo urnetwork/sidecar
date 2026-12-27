@@ -18,12 +18,13 @@
 // names does it install SCIM's queue source over the Sidecar's api, GET /sidecar/scim-changes (urDaemonScimSource), which
 // its ConfigScimSigner signs the queued removals of members outside the AdminSet from (§7.6, D-TEAM-25).
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
@@ -72,10 +73,12 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 	return scimSigner
 }
 
-// The daemon builds each store's follower over that store's head reader, keys, and file client. joined hears each
-// follower that replaces another as the device joins its network's own store.
-func urConfigFollowerArgs(running *sidecar.Sidecar, joined func(follower *sidecar.SidecarConfigFollower), log sidecar.Logger) *sidecar.SidecarConfigFollowerArgs {
-	args := &sidecar.SidecarConfigFollowerArgs{Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true}
+// The daemon builds each store's follower over that store's head reader, keys, and file client. followed hears the
+// follower that takes this one's place when the device joins another store.
+func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollowerArgs {
+	args := &sidecar.SidecarConfigFollowerArgs{
+		Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true, PairedWaits: urInAppArgs.Load() != nil,
+	}
 	if urDaemonGkmClient != nil {
 		args.RecordEvs = func() (*sidecar.EvsClient, error) {
 			clients, err := urNetworkClientsOf(running)
@@ -108,7 +111,7 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, joined func(follower *sideca
 					return err
 				}
 			}
-			joinedArgs := urConfigFollowerArgs(running, joined, log)
+			joinedArgs := urConfigFollowerArgs(running, log, followed...)
 			joinedArgs.BootstrapFirstOwner = false
 			follower, err := running.FollowConfig(joinedArgs)
 			if err != nil {
@@ -116,24 +119,22 @@ func urConfigFollowerArgs(running *sidecar.Sidecar, joined func(follower *sideca
 				return err
 			}
 			startUrConfigMounts(running, follower, log)
-			joined(follower)
+			for _, call := range followed {
+				call(follower)
+			}
 			return nil
 		}, nil
 	}
 	return args
 }
 
-// Starts the first config follower and the network components that follow its published authority.
-func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.SidecarConfigFollower {
-	return startUrConfigFollowerJoining(running, func(*sidecar.SidecarConfigFollower) {}, log)
-}
-
-// startUrConfigFollower, with joined hearing each later follower, which replaces this one's as the device joins its
-// network's own store.
-func startUrConfigFollowerJoining(running *sidecar.Sidecar, joined func(follower *sidecar.SidecarConfigFollower), log sidecar.Logger) *sidecar.SidecarConfigFollower {
+// Starts the first config follower and the network components that follow its published authority. followed hears this
+// follower, and each one after it that takes its place as the device joins another store: what is built over one
+// follower reads nothing once that has closed, so it is built again over the next (urFollowedParts).
+func startUrConfigFollower(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollower {
 	// The exit components run beside every store's config follower.
 	installUrFetchExits(running, log)
-	follower, err := running.FollowConfig(urConfigFollowerArgs(running, joined, log))
+	follower, err := running.FollowConfig(urConfigFollowerArgs(running, log, followed...))
 	if err != nil {
 		log.Warningf("[ur]a network follows no config, and nothing is admitted on it: %s", err)
 		return nil
@@ -159,17 +160,52 @@ func startUrConfigFollowerJoining(running *sidecar.Sidecar, joined func(follower
 	}
 	startUrScimSigner(running, log)
 	startUrConfigMounts(running, follower, log)
+	for _, call := range followed {
+		call(follower)
+	}
 	return follower
+}
+
+// What the daemon builds over a network's config follower: ended and built again over the follower that takes its place.
+type urFollowedParts struct {
+	running *sidecar.Sidecar
+	// builds them over follower; the answer ends them, nil for nothing to end
+	start func(follower *sidecar.SidecarConfigFollower) func()
+
+	// orders the starts, each of which waits for the parts before it to end; no part takes it
+	startLock sync.Mutex
+	end       func()
+}
+
+// Builds the parts over follower, unless another took its place already.
+func (self *urFollowedParts) follow(follower *sidecar.SidecarConfigFollower) {
+	self.startLock.Lock()
+	defer self.startLock.Unlock()
+	if self.running.ConfigFollower() != follower {
+		return
+	}
+	if self.end != nil {
+		self.end()
+	}
+	self.end = self.start(follower)
 }
 
 func startUrConfigMounts(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
 	if evsClient := urDaemonEvsClient; evsClient != nil && urDaemonClients != nil && urDaemonClients.StateDirectory != "" && urDaemonClients.GitPath != "" {
-		// Recover persisted pushes without waiting for a git session. Closing the follower also ends the wait.
+		// Recover persisted pushes without waiting for a git session, and then try refs that wait for a rule again as
+		// the config moves. Closing the follower ends both.
 		go func() {
-			if _, err := follower.WaitStanding(context.Background()); err == nil {
-				if _, err := evsClient(running); err != nil {
-					log.Warningf("[ur]the network's git mounts could not start: %s", err)
-				}
+			config, err := follower.WaitStanding(context.Background())
+			if err != nil {
+				return
+			}
+			client, err := evsClient(running)
+			if err != nil {
+				log.Warningf("[ur]the network's git mounts could not start: %s", err)
+				return
+			}
+			if mounts, err := client.Mounts(); err == nil {
+				mounts.FollowRuleWaits(config)
 			}
 		}()
 	}
@@ -189,6 +225,8 @@ type urBridgeBuildArgs struct {
 	// The shared bridge backends for device attachment and for connected services' private names, never a separate
 	// listener.
 	DaemonBridges func() *sidecar.DaemonBridges
+	// What tells the daemon's MCP sessions of each network's changes (daemon_mcp_watch.go). Nil tells them of none.
+	McpWatches *urMcpWatches
 	// The prompts the daemon's hooks reported, which each network's gate may take for the person's yes
 	// (urHarnessEvidence). Nil on a daemon that takes no hooks.
 	Harness *mcp.HarnessEvidenceStore
@@ -239,6 +277,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			StateDirectory:   args.StateDirectory,
 			DaemonListeners:  args.daemonListeners,
 			SidecarSettings:  args.Settings,
+			McpWatches:       args.McpWatches,
 			Log:              args.Log,
 		})
 		if err != nil {
@@ -248,7 +287,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		network.follower = follower
+		network.current = func() bool { return running.ConfigFollower() == follower }
 		removeSsh, err := args.installDeviceSsh(ctx, running, network, wire.bridge)
 		if err != nil {
 			// A missing roster disables the device client. Preserve the
@@ -259,10 +298,11 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			removeSsh = func() {}
 		}
 		// the network's private names for what the person connects at home (bridge_service_overlay.go)
-		removeOverlay, err := args.installServiceOverlay(running, networkId, wire.bridge)
+		removeOverlay, err := args.installServiceOverlay(running, network, wire)
 		if err != nil {
+			// connected services and calendar links then reach public hosts alone
 			if args.Log != nil {
-				args.Log.Warningf("[bridge]%s connected services reach no private name: %s", networkId, err)
+				args.Log.Warningf("[bridge]%s private names serve no connected service: %v", networkId, err)
 			}
 			removeOverlay = func() {}
 		}
@@ -270,8 +310,8 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
 		closeNetwork := network.close
 		network.close = func() {
-			removeSsh()
 			removeOverlay()
+			removeSsh()
 			unbindListeners()
 			if closeNetwork != nil {
 				closeNetwork()

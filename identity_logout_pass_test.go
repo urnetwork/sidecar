@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !js && !ios_extension
 
-// Sidecar.Logout beside a pass of the run loop that read the network before the logout took it away (§5.6): the wipe
+// Sidecar.Logout beside a pass of the run loop that read the network before the logout took it away (§5.6): the erase
 // waits for that pass and what it started, and the pass puts no signed-out identity back.
 
 package sidecar
@@ -68,10 +68,11 @@ func TestLogoutWaitsForThePassThatStartsAGeneration(t *testing.T) {
 			err := <-ended
 			files := len(networkFiles(t, world.backend, identity.NetworkId))
 			close(platform.release)
-			if !errors.Is(err, context.Canceled) || files == 0 {
+			if !errors.Is(err, ErrSidecarErasePending) || files == 0 {
 				t.Errorf("a logout given up while a generation starts: %v, with %d files of the network left", err, files)
 			}
-			if err := running.Logout(t.Context()); err != nil {
+			// the device is signed out by then, so the next one names the network that the person means
+			if err := running.LogoutWith(t.Context(), &SidecarLogoutArgs{NetworkId: identity.NetworkId, Origin: SidecarActConfirmed}); err != nil {
 				t.Fatalf("the next logout: %v", err)
 			}
 			if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || running.Identity() != nil {
@@ -133,7 +134,7 @@ func TestLogoutSignsOutADeviceWhoseClientDoesNotStart(t *testing.T) {
 	identity := world.sidecar.currentIdentity()
 	world.startAgain(t, testSidecarSettings(testShutPlatform{testSidecarPlatform: newTestSidecarPlatform()}), nil)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	if err := world.sidecar.awaitPassEnded(t.Context()); err != nil {
+	if err := world.sidecar.WaitSettled(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if world.sidecar.currentIdentity() == nil || world.sidecar.runningGeneration() != nil || world.sidecar.sidecarApi.currentByJwt() != "" {
@@ -163,7 +164,7 @@ func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
 	world.startAgain(t, testSidecarSettings(testShutPlatform{testSidecarPlatform: newTestSidecarPlatform()}), nil)
 	running := world.sidecar
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
-	if err := running.awaitPassEnded(t.Context()); err != nil {
+	if err := running.WaitSettled(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	running.enrollLock.Lock()
@@ -198,35 +199,40 @@ func (self testRunLoopStepContext) Done() <-chan struct{} {
 func TestLogoutReturnsOnceTheDeviceIsOffItsNetwork(t *testing.T) {
 	world := newRecoverTestWorld(t, false)
 	running, networkId := world.sidecar, world.net.networkId
-	// as the logout of a device whose generation runs reaches the wipe, its run loop in no pass
+	// as the logout of a device whose generation runs reaches the network's end, its run loop in no pass
 	loopEnded := make(chan struct{})
 	running.done = loopEnded
 	defer close(loopEnded)
-	running.reconciledInstanceState.Set(SidecarInstanceOpen)
 	running.runningGenerationNumber.Set(1)
-	running.networkId = nil
 	stepCount := 0
 	ctx := testRunLoopStepContext{Context: t.Context(), step: func() {
 		stepCount += 1
-		if stepCount == 1 {
+		switch stepCount {
+		case 1:
+			// the end of a pass that began before the logout took the network away says nothing
+			running.passes.Set(sidecarPass{wakeCount: running.wakes.Value() - 1, instanceState: SidecarInstanceOpen})
+		case 2:
 			running.runningGenerationNumber.Set(0)
-			return
+			running.leaveForUnenrolled("")
+			running.passes.Set(sidecarPass{wakeCount: running.wakes.Value(), instanceState: SidecarInstanceOpen})
 		}
-		running.leaveForUnenrolled("")
 	}}
 	if status := running.Status(); status.State != SidecarStateOffline || status.Generation != 1 {
 		t.Fatalf("the fixture's device is %+v", status)
 	}
-	if err := running.forgetEndedNetwork(ctx, networkId); err != nil {
+	if err := running.endNetwork(ctx, networkId, false); err != nil {
 		t.Fatal(err)
 	}
+	if number := running.runningGenerationNumber.Value(); number != 0 {
+		t.Errorf("the logout ended beside generation %d", number)
+	}
 	if status := running.Status(); status.State != SidecarStateUnenrolled {
-		t.Errorf("after the logout's wipe the device is %+v", status)
+		t.Errorf("after the network's end the device is %+v", status)
 	}
 	if err := running.checkEnrollable(&SidecarEnrollCredential{}); errors.Is(err, ErrSidecarEnrolled) {
 		t.Errorf("the next enrollment is refused: %v", err)
 	}
-	if stepCount != 2 {
-		t.Errorf("the logout waited %d times, for the generation's end and the state after it", stepCount)
+	if stepCount < 2 {
+		t.Errorf("the logout waited %d times, for the pass it woke and not for the one before", stepCount)
 	}
 }

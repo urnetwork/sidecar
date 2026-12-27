@@ -244,7 +244,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		work.restartable = tier == HarnessToolTierRead
 	case "write", "edit":
 		work.bytes = int64(len(args))
-	case HarnessToolGit:
+	case HarnessToolGit, HarnessToolJj:
 	case harnessToolBash:
 		work.kind = harnessCommandKind(args)
 		work.shell = true
@@ -439,8 +439,8 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "workspace copy"}}
 }
 
-// Measure the parent tree before copying. Any failure releases the
-// reservation with the new workspace's ordinary rollback path.
+// Measure the parent tree before copying (copyLease). Any failure releases
+// the reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
 	// In the agents' image every agent works on the container's own files, and an attempt or a later item in the clone
 	// its parent made for it: none has a second tree to fill.
@@ -489,7 +489,8 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 func (self *harnessAgent) copyLease(ctx context.Context, parent *harnessAgent) (*harnessHostLease, error) {
 	claim := harnessKeyClaimOf(ctx, parent.id)
 	for {
-		size, err := parent.workspace.Usage()
+		// counted anew, since a copy past the reservation fails
+		size, err := parent.workspace.Recount()
 		if err != nil {
 			return nil, err
 		}

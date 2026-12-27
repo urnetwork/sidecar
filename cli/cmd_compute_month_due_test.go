@@ -1,7 +1,7 @@
 // The status display names the enclave whose reserved month the balance
 // cannot renew, and what the next one needs (TIER-10).
 
-package main
+package cli
 
 import (
 	"strings"

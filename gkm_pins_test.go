@@ -9,9 +9,12 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -394,5 +397,63 @@ func TestHeadsNameOnlyWhatBothPeersHold(t *testing.T) {
 	}
 	if _, held := agent.client.GroupHead(world.groupId); held {
 		t.Errorf("an agent's epoch pin")
+	}
+}
+
+// A device without a leaf, as every Sidecar with key delivery is, knows from its start which groups it holds. A group whose
+// repo isn't known counts as shared with somebody else, so a device alone could write nothing more in it once nobody
+// confirmed its log for some days. What its keychain doesn't show yet comes with the next resync.
+func TestADeviceOfKeyDeliveryHoldsItsHeadsFromItsStart(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	early := world.admitAgent("early", false)
+	late := world.admitAgent("late", false)
+	world.stateFor()
+	world.hold(early.gkmWorldDevice, world.gen1)
+	world.hold(late.gkmWorldDevice, world.gen1)
+	attach := func(device *gkmFlowDevice) *sidecar.GkmHints {
+		device.restart()
+		ctx, cancel := context.WithCancel(world.ctx)
+		t.Cleanup(cancel)
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(hints.Close)
+		device.client.AttachHints(ctx, hints)
+		return hints
+	}
+	attach(early)
+	if head, held := early.client.GenHead(world.groupId); !held || head.GetGeneration() != 1 {
+		t.Fatalf("a device that started: %v %v", head, held)
+	}
+
+	// what is in the keychain only once this device runs, as with one that was locked at the start
+	name := hex.EncodeToString(world.repoId[:]) + "/pins"
+	pins, err := late.secrets.Get(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := late.secrets.Delete(name); err != nil {
+		t.Fatal(err)
+	}
+	hints := attach(late)
+	if _, held := late.client.GenHead(world.groupId); held {
+		t.Fatal("a group nothing was read of is held")
+	}
+	if err := late.secrets.Put(name, pins); err != nil {
+		t.Fatal(err)
+	}
+	hints.Resync()
+	deadline := time.After(sidecar.ScaledForTest(30 * time.Second))
+	for {
+		_, passed := hints.Passes()
+		if _, held := late.client.GenHead(world.groupId); held {
+			break
+		}
+		select {
+		case <-passed:
+		case <-deadline:
+			t.Fatal("the resync did not load what the device holds")
+		}
 	}
 }

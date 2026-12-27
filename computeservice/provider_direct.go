@@ -188,7 +188,7 @@ func (self *computeDirectProviderReach) sign(ctx context.Context, request *http.
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", errComputeDirectProvider, self.id, err)
 	}
-	signature, err := signer.SignBtauth(ctx, self.id, message)
+	signature, err := signer.SignBtauth(ctx, self.id, message, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %s: K_P's signer refused the read", errComputeDirectProvider, self.id)
 	}

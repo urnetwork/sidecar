@@ -2,11 +2,10 @@
 // versionless files' bytes, its search index's bytes apart from content, and the versioned paths whose history holds
 // most of its storage (sidecar.EvsStorageStatusLines), with ids, counts and the person's own path names only.
 //
-// The daemon answers them from its evs clients, which its composition builds once it builds an evs client for each
-// network: urDaemonVersionless is that seam, as urDaemonCoverage is coverage's. No host builds one yet (CORE's), so until
-// it does the daemon answers that it keeps no evs client and `ur status` says so in one line.
+// The daemon answers them through urDaemonVersionless, which daemon_status.go fills from each network's evs client. They
+// name paths, so an agent's shell gets none (daemon_method_rules.go).
 
-package main
+package cli
 
 import (
 	"context"
@@ -18,12 +17,11 @@ import (
 // The control method `ur status` reads the versionless lines by.
 const urMethodStatusVersionless = "status.versionless"
 
-// A hosted Sidecar's versionless lines, which the daemon's composition assigns once it builds an evs client; nil until
-// then.
+// A hosted Sidecar's versionless lines (daemon_status.go); nil in a build that composes no clients.
 var urDaemonVersionless func(ctx context.Context, running *sidecar.Sidecar) ([]string, error)
 
-// What the daemon answers while it builds no evs client.
-var errUrNoVersionlessSource = errors.New("this daemon builds no evs client for its networks yet")
+// What the daemon answers with no evs client composed.
+var errUrNoVersionlessSource = errors.New("this daemon reads no storage")
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStatusVersionlessMethods)

@@ -1,6 +1,6 @@
 // Shows the selected agent's authorized work snapshots as terminal text.
 
-package main
+package cli
 
 import (
 	"context"

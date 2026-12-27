@@ -2,12 +2,14 @@
 // verifies, and shows on the terminal alone the 12 words that derive exactly that binding; --compromise rides the
 // call and lists the member's other devices; and the bind method is a Confirm one (D-CORE-13).
 
-package main
+package cli
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,21 +27,87 @@ type testUrRecoveryTarget struct {
 	// What the rotation answers beside the new binding's name: the binding it replaced, and a post still going.
 	previousKeySha256 []byte
 	pending           bool
+	// D-CORE-25's offer
+	offer bool
+	// Why the person did not unlock for the code, empty where they did.
+	unlockRefused sidecar.PersonUnlockReason
+	// where others have to sign the binding first
+	proposalId []byte
 }
 
-func (self *testUrRecoveryTarget) recoveryAnchor(network string) (sidecar.Id, []byte, error) {
+// The daemon's own methods over a target.
+func testUrRecoveryMethods(target sidecar.DaemonRecoveryTarget) []*sidecar.DaemonMethod {
+	return sidecar.DaemonRecoveryMethods(&sidecar.DaemonRecoveryArgs{Target: target})
+}
+
+func (self *testUrRecoveryTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrRecoveryMethods(self)
+}
+
+func (self *testUrRecoveryTarget) Enrollment() sidecar.SidecarEnrollment {
+	return sidecar.SidecarEnrollment{}
+}
+
+func (self *testUrRecoveryTarget) RecoveryAnchor() (sidecar.Id, []byte, error) {
 	return self.networkId, self.genesisSha256, nil
 }
 
-func (self *testUrRecoveryTarget) bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
+func (self *testUrRecoveryTarget) IslandRecoveryBindOffer() (bool, error) {
+	return self.offer, nil
+}
+
+func (self *testUrRecoveryTarget) RecoverWithCode(ctx context.Context, code *sidecar.RecoveryCode, origin sidecar.SidecarActOrigin) (*sidecar.SidecarRecovery, error) {
+	code.Erase()
+	return nil, errors.New("no recovery in this test")
+}
+
+func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool, origin sidecar.SidecarActOrigin,
+	check sidecar.SidecarPresenceCheck) (*sidecar.RecoveryRotation, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
+	if self.unlockRefused != "" {
+		return nil, &sidecar.PersonUnlockRefusal{Reason: self.unlockRefused}
+	}
 	self.bindings = append(self.bindings, binding)
 	self.compromises = append(self.compromises, compromise)
 	return &sidecar.RecoveryRotation{
 		KeySha256:         sidecar.RecoveryKeySha256(binding.SigningPublicKey),
 		PreviousKeySha256: self.previousKeySha256,
 		Pending:           self.pending,
+		ProposalId:        self.proposalId,
 		Devices:           self.devices,
 	}, nil
+}
+
+// Nobody unlocked the computer: no code is bound and none is shown, and ur says why, and what to do when this computer
+// has nothing to ask with (owner decisions 1151 and 1475).
+func TestKeychainRecoveryRotateWithoutTheUnlock(t *testing.T) {
+	genesisSha256 := sha256.Sum256([]byte("a synthetic Signed Genesis"))
+	ways := []string{"on another device of yours", "Install it, then", "Set one, then"}
+	for reason, way := range map[sidecar.PersonUnlockReason]string{sidecar.PersonUnlockDeclined: "", sidecar.PersonUnlockNoAgent: ways[0],
+		sidecar.PersonUnlockNotInstalled: ways[1], sidecar.PersonUnlockNotSetUp: ways[2]} {
+		target := &testUrRecoveryTarget{networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], unlockRefused: reason}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-rotate"}); code != urExitFailed || len(target.bindings) != 0 {
+			t.Errorf("%s: exit %d, %d bindings", reason, code, len(target.bindings))
+		}
+		said := stderr.String()
+		if !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[reason]) {
+			t.Errorf("%s: %q", reason, said)
+		}
+		for _, other := range ways {
+			if strings.Contains(said, other) != (other == way) {
+				t.Errorf("%s: %q", reason, said)
+			}
+		}
+		if strings.Contains(tty.written.String(), "new recovery code, shown") || stdout.Len() != 0 {
+			t.Errorf("%s: a code that binds nothing was shown", reason)
+		}
+	}
 }
 
 func TestKeychainRecoveryRotateShowsTheCodeOnce(t *testing.T) {
@@ -153,16 +221,43 @@ func TestKeychainRecoveryRotateSaysWhenItReplacesNoCode(t *testing.T) {
 
 // keychain.recovery_bind is a Confirm method: only a confirmed control call runs it, never MCP or an unconfirmed call.
 func TestKeychainRecoveryBindIsConfirmOnly(t *testing.T) {
-	methods := urKeychainRecoveryMethods(&testUrRecoveryTarget{})
+	methods := urRecoveryMethods(&testUrRecoveryTarget{})
 	for _, method := range methods {
-		if method.Name == urMethodKeychainRecoveryBind && !method.Confirm {
+		if method.Name == sidecar.DaemonMethodRecoveryBind && !method.Confirm {
 			t.Error("keychain.recovery_bind runs unconfirmed")
 		}
 	}
-	if len(methods) != 2 {
+	if len(methods) != 3 {
 		t.Errorf("%d methods", len(methods))
 	}
-	if methods := urKeychainRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+	if methods := urRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the recovery methods")
+	}
+}
+
+// A code that an Owner or Admin has to approve is said not to count yet, with what they run, and whether an old one works
+// until then.
+func TestKeychainRecoveryRotateSaysThatTheCodeDoesNotCountYet(t *testing.T) {
+	genesisSha256, proposalId, previous := sha256.Sum256([]byte("a synthetic Signed Genesis")), sha256.Sum256([]byte("a synthetic proposal")), sha256.Sum256([]byte("a synthetic earlier binding"))
+	for _, replaced := range [][]byte{nil, previous[:]} {
+		target := &testUrRecoveryTarget{
+			networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], proposalId: proposalId[:], previousKeySha256: replaced,
+			devices: []sidecar.MemberDevice{{SidecarId: sidecar.NewId(), This: true, State: "live"}},
+		}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-rotate"}); code != urExitOk || len(target.bindings) != 1 {
+			t.Fatalf("exit %d, %d bindings", code, len(target.bindings))
+		}
+		written := tty.written.String()
+		if !strings.Contains(written, "This code doesn't count yet. An Owner or Admin has to approve it, and nobody approves their own:") || !strings.Contains(written, fmt.Sprintf("ur admin changes sign %x", proposalId)) ||
+			strings.Contains(written, "Keep the old code until they do.") != (replaced != nil) || strings.Contains(written, "you have none in effect until they do.") != (replaced == nil) {
+			t.Errorf("replaces %t: %q", replaced != nil, written)
+		}
+		if printed := stdout.String(); !strings.Contains(printed, "recovery code change pending") || strings.Contains(printed, "recovery code rotated") {
+			t.Errorf("replaces %t: %q", replaced != nil, printed)
+		}
 	}
 }

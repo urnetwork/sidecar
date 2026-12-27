@@ -18,7 +18,7 @@
 // socket, so there the daemon binds the port itself at its start. An uninstall takes the socket unit away whatever it
 // held.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -68,6 +68,8 @@ type unitEnv struct {
 	uid int
 	// a Linux host with no graphical session, which needs linger to start the unit at boot
 	headless bool
+	// the person's programs Windows starts at sign-in, nil elsewhere (app_daemon_sign_in.go)
+	runKey urRunKey
 }
 
 // Every place the instance's unit may stand in, this environment's first. Some programs move XDG_CONFIG_HOME for what they
@@ -167,7 +169,7 @@ func unitPlanFor(env *unitEnv, instance string, executable string, gatewayPort i
 		socketPath := filepath.Join(configHome, "systemd", "user", socketUnit)
 		plan := &unitPlan{
 			path:           filepath.Join(configHome, "systemd", "user", unit+unitSystemdServiceSuffix),
-			content:        systemdUserUnit(executable, instance, unitStopTimeout()),
+			content:        systemdUserUnit(executable, instance, false, unitStopTimeout()),
 			install:        [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", "--now", unit}},
 			removePaths:    []string{socketPath},
 			uninstall:      [][]string{{"systemctl", "--user", "disable", "--now", socketUnit}, {"systemctl", "--user", "disable", "--now", unit}},
@@ -293,15 +295,20 @@ func unitStopTimeout() time.Duration {
 // The systemd user unit: the daemon, restarted on failure, as the user. A stop signals the daemon alone, not the local
 // engine a call in flight runs on, and gives it stopTimeout. The unit's cgroup is the daemon's to divide, and the daemon
 // runs in a subgroup of it, so a local engine gets a group of its own beside (DESIGN-COMPUTE §35.19). A systemd before
-// 254 leaves the daemon where it was, and the engine runs at its lowered priority alone.
-func systemdUserUnit(executable string, instance string, stopTimeout time.Duration) []byte {
+// 254 leaves the daemon where it was, and the engine runs at its lowered priority alone. whileThere
+// starts it only while executable is there, for one that a package may take away with the unit left in the person's home.
+func systemdUserUnit(executable string, instance string, whileThere bool, stopTimeout time.Duration) []byte {
+	condition := ""
+	if whileThere {
+		condition = "ConditionFileIsExecutable=" + executable + "\n"
+	}
 	quoted := []string{}
 	for _, argument := range unitDaemonArguments(executable, instance) {
 		quoted = append(quoted, `"`+argument+`"`)
 	}
 	return []byte(`[Unit]
 Description=URnetwork sidecar daemon, instance ` + instance + `
-
+` + condition + `
 [Service]
 Type=simple
 ExecStart=` + strings.Join(quoted, " ") + `
@@ -409,7 +416,7 @@ func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, i
 // The command that restarts instance's unit-run daemon through its unit once another release is at ur's stable path
 // (DESIGN-COMPUTE §45.8, D-UPD-9; daemon_update.go), run by that daemon itself: systemd's user unit ur@<i>, restarted
 // without waiting, so the daemon that asks is stopped and started again on the release its unit names. Nil elsewhere:
-// only a Linux install updates in place, and there the daemon's job asks for no restart.
+// there the daemon ends, which launchd's KeepAlive answers with another.
 func unitRestartCommand(goos string, instance string) []string {
 	if goos != "linux" {
 		return nil

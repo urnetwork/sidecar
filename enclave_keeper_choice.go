@@ -115,7 +115,9 @@ func enclaveKeeperChoice(choice string) (Id, error) {
 }
 
 // The same current signer rules apply whether the person is assigning this
-// device or another. A network indexer may move between its administrators.
+// device or another. The keeper reads the enclave's settings file, which only
+// its member's own devices can. A network indexer's keeper has to be an
+// Owner's or Admin's as well.
 // Answers why the device is refused, empty for one that may keep the enclave.
 func (self *EnclaveKeeperSettings) refusal(state *ConfigState, deviceId Id, actor *EnclaveLaunchReview) string {
 	if state.Parked(deviceId) || state.Suspended(deviceId) {
@@ -129,12 +131,11 @@ func (self *EnclaveKeeperSettings) refusal(state *ConfigState, deviceId Id, acto
 	if !member || configRowEnclave(row) {
 		return enclaveKeeperNoPerson
 	}
-	if actor.Role == "indexer" {
-		if !configRoleAdmitsMembers(state.Member(memberId).GetRole()) {
-			return enclaveKeeperNoAdmin
-		}
-	} else if memberId != actor.MemberId {
+	if memberId != actor.MemberId {
 		return enclaveKeeperOtherMember
+	}
+	if actor.Role == "indexer" && !configRoleAdmitsMembers(state.Member(memberId).GetRole()) {
+		return enclaveKeeperNoAdmin
 	}
 	acl, err := state.Acl()
 	if err != nil || acl == nil {
@@ -179,11 +180,11 @@ func (self *EnclaveKeeperSettings) terms(next Id, indexer bool) string {
 	if next == (Id{}) {
 		return "Unattended restarts are off."
 	}
-	terms := "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop. Its keychain stays open while it watches. "
+	const keychain = " Its keychain stays open while it watches."
 	if indexer {
-		return terms + fmt.Sprintf("Only permitted machines are eligible, with at most %d new machines each week. Owners and Admins are notified.", self.local.store.settings.KeeperNewMachineMaxPerWeek)
+		return fmt.Sprintf("If the provider loses this computer, or the balance stopped it and is topped up, the keeper starts a new one by itself, at most %d times a week. Owners and Admins are told each time. It cannot undo a stop."+keychain, self.local.store.settings.KeeperNewMachineMaxPerWeek)
 	}
-	return terms + "Only a previously used chip or an A2 machine is eligible."
+	return "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop." + keychain + " Only a previously used chip or an A2 machine is eligible."
 }
 
 // Resolve the name and the eligible signer from current data even on a

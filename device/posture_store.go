@@ -50,6 +50,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -82,7 +83,9 @@ type PostureStore interface {
 const postureManifestName = "posture"
 
 // What a record's name may be: lowercase letters, digits and dashes, starting with a letter or digit.
-var postureRecordNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+var postureRecordNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+})
 
 // The manifest format's values.
 const (
@@ -543,7 +546,7 @@ func decodePostureManifest(encoded []byte) (*postureManifest, error) {
 		return nil, failed("version %d", version)
 	}
 	for _, name := range []string{manifest.rowsRecord, manifest.entriesRecord, manifest.stateRecord} {
-		if name != "" && !postureRecordNamePattern.MatchString(name) {
+		if name != "" && !postureRecordNamePattern().MatchString(name) {
 			return nil, failed("names a record outside the store")
 		}
 	}
@@ -640,7 +643,7 @@ func NewFilePostureStore(directoryPath string) (PostureStore, error) {
 
 // The record's path, or an error for a name outside the store.
 func (self *filePostureStore) path(name string) (string, error) {
-	if !postureRecordNamePattern.MatchString(name) {
+	if !postureRecordNamePattern().MatchString(name) {
 		return "", fmt.Errorf("%w: a record name outside the store", ErrPostureStoreFailed)
 	}
 	return filepath.Join(self.directoryPath, name), nil
@@ -734,7 +737,7 @@ func (self *filePostureStore) List() ([]string, error) {
 	}
 	names := []string{}
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && postureRecordNamePattern.MatchString(entry.Name()) {
+		if entry.Type().IsRegular() && postureRecordNamePattern().MatchString(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

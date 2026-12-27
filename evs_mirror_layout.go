@@ -364,6 +364,8 @@ type EvsMirrorStore struct {
 	writeLock sync.Mutex
 	// A full sync or mount can need objects before a verified ref is recorded.
 	keepContents bool
+	// A full sync's store, which may not have recorded its first ref yet.
+	full bool
 	// Explicit mirror removals invalidate the cache's earlier custody decisions.
 	cacheRevision uint64
 }
@@ -729,6 +731,8 @@ func (self *EvsMirrorStore) Forget() error {
 //	born/<ref_id>             section 9's born journal, fed by replay
 //	journal/<ref_id>          EvsJournalRef (EVS1-M2-36)
 //	import/<id>               an import's EvsImportRecord, so a rerun resumes it (EVS1-M2-34)
+//	trim/<ref_id>             the cached segments of versions replay applied that wait for the holder's word
+//	                          (evs_local_trim.go; JJ-13)
 const evsLocalStateDirectory = "local"
 
 // A family of a repo's local state, by its directory there.
@@ -749,6 +753,8 @@ const (
 	EvsLocalJournals EvsLocalFamily = "journal"
 	// An import's record, by import id.
 	EvsLocalImports EvsLocalFamily = "import"
+	// The cached segments a trim may drop once the holder showed them, by ref id.
+	EvsLocalTrims EvsLocalFamily = "trim"
 )
 
 // The versions one page of the tips log holds (8.2.2).
@@ -782,7 +788,7 @@ func ParseEvsImportId(text string) (EvsImportId, error) {
 // One file of a repo's local state: its family and the ids its name holds.
 type EvsLocalKey struct {
 	Family EvsLocalFamily
-	// ref, tips, held, born and journal's ref.
+	// ref, tips, held, born, journal and trim's ref.
 	RefId Id
 	// A tips page's number.
 	Page uint64
@@ -801,7 +807,7 @@ func evsLocalStatePrefix(repoId Id) string {
 func (self EvsLocalKey) Name() (string, error) {
 	family := string(self.Family)
 	switch self.Family {
-	case EvsLocalRefs, EvsLocalHeld, EvsLocalBorn, EvsLocalJournals:
+	case EvsLocalRefs, EvsLocalHeld, EvsLocalBorn, EvsLocalJournals, EvsLocalTrims:
 		return family + "/" + evsUrlId(self.RefId), nil
 	case EvsLocalTips:
 		return family + "/" + evsUrlId(self.RefId) + "/" + evsMirrorNumber(self.Page), nil
@@ -827,7 +833,7 @@ func ParseEvsLocalName(name string) (EvsLocalKey, error) {
 	var key EvsLocalKey
 	ok := false
 	switch family := EvsLocalFamily(segments[0]); family {
-	case EvsLocalRefs, EvsLocalHeld, EvsLocalBorn, EvsLocalJournals:
+	case EvsLocalRefs, EvsLocalHeld, EvsLocalBorn, EvsLocalJournals, EvsLocalTrims:
 		if len(segments) == 2 {
 			key.Family = family
 			key.RefId, ok = refId(segments[1])

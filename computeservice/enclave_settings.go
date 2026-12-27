@@ -23,8 +23,11 @@ type EnclaveOrchestratorSettings struct {
 	// How often a batch of removed enclaves past their retention is erased: 1 hour, so 128 a pass keep up with 3,072
 	// removed enclaves a day.
 	SweepInterval time.Duration
-	// Poll the private primary for due stop intents, also following a broker restart.
+	// Poll the private primary for due stop intents and for a held network's rooms, also following a broker restart.
 	BalanceStopInterval time.Duration
+	// The most times a keeper starts the network's indexer enclave again within the window: 2 in any 7 days.
+	IndexerKeeperStartMaxCount int
+	IndexerKeeperStartWindow   time.Duration
 	// How often every room is reviewed that no request will finish: 1 minute, a tenth of the shortest state timeout. A
 	// room its provider lost is charged at most this long past the loss.
 	ReviewInterval time.Duration
@@ -60,5 +63,8 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		LostRoomWait:        10 * time.Minute,
 		StopGrace:           guest.LivenessInterval + guest.StopTimeout,
 		SeenInterval:        guest.LivenessInterval / 2,
+
+		IndexerKeeperStartMaxCount: 2,
+		IndexerKeeperStartWindow:   7 * 24 * time.Hour,
 	}
 }

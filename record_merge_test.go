@@ -40,8 +40,12 @@ type testRecordMerge struct {
 	driver      *testRecordDevice
 	migrationId sidecar.Id
 	genesis     []byte
+	// the source's rights, nil for the source world's
+	sourceAuth func() sidecar.RecordAuthView
 	// the merge's scratch, kept across runs as the mover's sealed store is
 	store sidecar.SidecarStore
+	// the record's directory that the driver wrote the source from, nil for none (transferArgs)
+	sourceRecord sidecar.SidecarStore
 
 	stateLock sync.Mutex
 	alarms    []*sidecar.RecordAlarm
@@ -105,12 +109,16 @@ func (self *testRecordMerge) run(destination sidecar.RecordStreams) (*sidecar.Re
 	if destination == nil {
 		destination = self.destination.streams.For(self.driver.sidecarId)
 	}
+	sourceAuth := self.sourceAuth
+	if sourceAuth == nil {
+		sourceAuth = func() sidecar.RecordAuthView { return self.source.auth.Tip() }
+	}
 	return sidecar.RecordMergeVault(self.t.Context(), &sidecar.RecordVaultMergeArgs{
 		MigrationId:         self.migrationId,
 		SidecarId:           self.driver.sidecarId,
 		SourceLogId:         self.source.vaultId,
 		Source:              self.source.streams.For(self.driver.sidecarId),
-		SourceAuth:          func() sidecar.RecordAuthView { return self.source.auth.Tip() },
+		SourceAuth:          sourceAuth,
 		DestinationLogId:    self.destination.vaultId,
 		Destination:         destination,
 		DestinationAuth:     func() sidecar.RecordAuthView { return self.destination.auth.Tip() },
@@ -201,11 +209,11 @@ func (self *testRecordMergeTap) fails(count *int) bool {
 	return true
 }
 
-func (self *testRecordMergeTap) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte) error {
+func (self *testRecordMergeTap) CloseMerged(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, moved []byte, writerKeys [][]byte) error {
 	if self.fails(&self.failClose) {
 		return errTestRecordMergeKilled
 	}
-	return self.RecordMergeStreams.CloseMerged(ctx, repoId, migrationId, moved)
+	return self.RecordMergeStreams.CloseMerged(ctx, repoId, migrationId, moved, writerKeys)
 }
 
 func (self *testRecordMergeTap) ConsumeMerge(ctx context.Context, repoId sidecar.Id, migrationId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {
@@ -267,6 +275,29 @@ func testRecordPushTo(t *testing.T, world *testRecordWorld, writer *testRecordDe
 	}
 	if _, err := world.streams.For(writer.sidecarId).Append(t.Context(), world.vaultId, push); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Puts a third vault's entry on the merge ref, its writer known to the destination.
+func (self *testRecordMerge) depositForeign() {
+	self.t.Helper()
+	stranger := newTestRecordWorld(self.t).device(true)
+	self.know(stranger)
+	foreign := stranger.handChain().seal("a third vault's")
+	batchBytes, err := proto.Marshal(&protocol.RecordDepositBatch{Entries: []*protocol.RecordDeposit{foreign.Deposit()}})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	driverMerge := self.destination.streams.For(self.driver.sidecarId).(sidecar.RecordMergeStreams)
+	_, err = driverMerge.MergeDeposit(self.t.Context(), self.destination.vaultId, self.migrationId, &sidecar.RecordStreamDeposit{
+		PushId:             sidecar.NewEvsPushId(),
+		DepositorSidecarId: self.driver.sidecarId,
+		DepositId:          sidecar.NewId(),
+		Batch:              sidecar.BlobOf(batchBytes),
+		AuthPin:            self.destination.auth.Tip().Pin(),
+	})
+	if err != nil {
+		self.t.Fatal(err)
 	}
 }
 
@@ -635,34 +666,12 @@ func TestRecordMergedReaderRequiresClosedHistory(t *testing.T) {
 // filed; an entry naming the source vault, pushed to its writer's own stream of the destination, is refused by a
 // reader with bad_entry; and deposited there, an ingester consumes it unrecorded with the same alarm.
 func TestRecordSourceLogIdOutsideAMergeStreamRefused(t *testing.T) {
-	ctx := t.Context()
 	merge := newTestRecordMerge(t)
 	source, destination := merge.source, merge.destination
 
-	stranger := newTestRecordWorld(t).device(true)
-	merge.know(stranger)
-	foreign := stranger.handChain().seal("a third vault's")
-	batchBytes, err := proto.Marshal(&protocol.RecordDepositBatch{Entries: []*protocol.RecordDeposit{foreign.Deposit()}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	driverMerge := destination.streams.For(merge.driver.sidecarId).(sidecar.RecordMergeStreams)
-	_, err = driverMerge.MergeDeposit(ctx, destination.vaultId, merge.migrationId, &sidecar.RecordStreamDeposit{
-		PushId:             sidecar.NewEvsPushId(),
-		DepositorSidecarId: merge.driver.sidecarId,
-		DepositId:          sidecar.NewId(),
-		Batch:              sidecar.BlobOf(batchBytes),
-		AuthPin:            destination.auth.Tip().Pin(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := merge.run(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Refused != 1 || result.Filed != 0 || result.Version != 0 {
-		t.Fatalf("the merge did %+v", result)
+	merge.depositForeign()
+	if result, err := merge.run(nil); err == nil || errors.Is(err, sidecar.ErrStorageMergeRefused) {
+		t.Fatalf("the merge over a third vault's entry did %+v, %v", result, err)
 	}
 	if reasons := merge.reasons(); !slices.Equal(reasons, []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmBadEntry}) {
 		t.Fatalf("a third vault's entry raised %v", reasons)
@@ -898,11 +907,11 @@ func (self *testRecordHolderAway) DepositRefs(ctx context.Context, repoId sideca
 	return self.RecordStreams.DepositRefs(ctx, repoId)
 }
 
-func (self *testRecordHolderAway) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
+func (self *testRecordHolderAway) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, opens func(deposit *sidecar.RecordStreamDepositVersion) bool, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
 	if err := self.offline(); err != nil {
 		return err
 	}
-	return self.RecordStreams.ReadDeposits(ctx, repoId, depositorSidecarId, visit)
+	return self.RecordStreams.ReadDeposits(ctx, repoId, depositorSidecarId, opens, visit)
 }
 
 func (self *testRecordHolderAway) Consume(ctx context.Context, repoId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {

@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -87,7 +88,8 @@ func (self *mailRemoteSidecar) Place(ctx context.Context, holdsMail bool) (*Mail
 	if remembered := self.rememberedReceiver(); remembered != nil && mailRemotePaired(paired, remembered.SidecarId) {
 		return &MailPlace{Kind: MailPlaceRemote, Receiver: remembered, Online: false}, nil
 	}
-	if self.client.enabledForPlace(ctx) {
+	// read first where nothing said yet whether the network has mail, which can be off on this device alone
+	if self.client.enabledForPlace(ctx) || self.client.networkHasMail() {
 		return &MailPlace{Kind: MailPlaceOnReceiver}, nil
 	}
 	return local, nil
@@ -236,6 +238,15 @@ type mailRemoteSidecarCaller struct {
 
 // The offline error for the receiver, cause its dial's.
 func (self *mailRemoteSidecarCaller) offline(cause error) error {
+	return self.offlineAfter(cause, false)
+}
+
+// As offline. dialed is whether a stream to the receiver opened: it may then have done what the call asked, and the
+// cause says so.
+func (self *mailRemoteSidecarCaller) offlineAfter(cause error, dialed bool) error {
+	if dialed {
+		cause = fmt.Errorf("the call %w: %w", errAnswerLost, cause)
+	}
 	self.binding.relist()
 	return &EvsHolderOfflineError{HolderId: self.receiver.SidecarId, Holder: self.receiver.Name, Err: cause}
 }
@@ -259,6 +270,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 	target := *candidate
 	target.expectedKeySha256 = admitted.IdentityKeySha256
 	holder := &StorageHolder{SidecarId: target.SidecarId, Mark: SocketStoreAppModeIsland, StoreGenesis: target.StoreGenesis}
+	dialed := atomic.Bool{}
 	transport, err := NewStorageTransport(&StorageTransportArgs{
 		Dial: func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 			conn, err := sidecar.DialStoreHolder(ctx, holder, kind)
@@ -269,6 +281,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 				conn.Close()
 				return nil, err
 			}
+			dialed.Store(true)
 			return conn, nil
 		},
 		Settings: sidecar.storageSettings(),
@@ -294,7 +307,7 @@ func (self *mailRemoteSidecarCaller) Call(ctx context.Context, call string, requ
 			// another key answered than the one this island admits: no receiver of this pairing
 			return nil, fmt.Errorf("%w: %w", ErrMailRemoteRefused, err)
 		}
-		return nil, self.offline(err)
+		return nil, self.offlineAfter(err, dialed.Load())
 	}
 	settings := self.binding.client.remoteSettings()
 	return mailRemoteReplyOf(response, settings, closeIdle)

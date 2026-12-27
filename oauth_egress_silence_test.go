@@ -22,6 +22,8 @@ type testServiceExitsSilent struct {
 	// the exit a choice answers
 	other Id
 	asked chan struct{}
+	// the windows this device may have open, which the pinned exit's waits for a place among; nil bounds none
+	room *DeviceLimit
 
 	stateLock sync.Mutex
 	noWindow  bool
@@ -49,6 +51,14 @@ func (self *testServiceExitsSilent) silence(ctx context.Context) error {
 func (self *testServiceExitsSilent) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	if args.ClientId == nil {
 		return &testServiceExitWindow{exits: self, exit: self.other, answers: true}, nil
+	}
+	if self.room != nil {
+		call, _ := ctx.Value(deviceCallContextKey{}).(*DeviceCall)
+		place, err := self.room.takeWindow(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		defer place.GiveBack()
 	}
 	if noWindow, _ := self.get(); noWindow {
 		return nil, self.silence(ctx)
@@ -170,6 +180,111 @@ func TestServiceEgressSilenceAddsUpOverCalls(t *testing.T) {
 		if egress.silences.left(first.ClientId) != 20*time.Second {
 			t.Errorf("windows %t: the exit no record keeps is still counted", windows)
 		}
+	}
+}
+
+// The time a call waits for a free window of this device's own is none of its exit's silence, and an exit that so had less
+// than its time is not failed: the call ends without an answer, and only a later one that gave the exit the rest of its
+// time replaces it. A call that got no window says nothing of the exit.
+func TestServiceEgressWindowWaitIsNoSilence(t *testing.T) {
+	clock := newHarnessTestClock()
+	room := NewDeviceLimit(&DeviceLimitArgs{On: "one window at once", MaxCount: 1, Clock: clock})
+	exits := &testServiceExitsSilent{other: testConfigId("the other exit"), asked: make(chan struct{}, 1), room: room}
+	exits.set(true, false)
+	settings := DefaultServiceEgressSettings()
+	settings.ExitAnswerAgainTimeout = time.Second
+	egress, err := NewServiceEgress(&ServiceEgressArgs{Settings: settings, Dialer: exits, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recordLock sync.Mutex
+	first := &ServiceExit{ClientId: testConfigId("the kept exit"), ChosenMs: clock.Now().UnixMilli()}
+	record := first
+	kept := func() *ServiceExit {
+		recordLock.Lock()
+		defer recordLock.Unlock()
+		return record
+	}
+	call := func() <-chan error {
+		t.Helper()
+		session, err := egress.Session(&ServiceEgressSessionArgs{
+			Policy: &ComputeRoutePolicy{Enabled: true, Egress: AclComputeEgressAuto},
+			Route:  &ServiceRoute{Exit: kept()},
+			Hosts:  []*ServiceEgressHost{{Name: "api.service.example", Port: 443}},
+			KeepExit: func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
+				recordLock.Lock()
+				defer recordLock.Unlock()
+				record = next
+				return next, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.service.example/v1/items", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers := make(chan error, 1)
+		go func() {
+			defer session.Close()
+			response, err := session.Do(request)
+			if err == nil {
+				response.Body.Close()
+			}
+			answers <- err
+		}()
+		return answers
+	}
+	// another call has the only window
+	taken := func() *DevicePlace {
+		t.Helper()
+		place, err := room.Take(t.Context(), newDeviceCall(&DeviceCallArgs{Timeout: settings.ExitAnswerTimeout, Clock: clock}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return place
+	}
+	left := func(what string, want time.Duration) {
+		t.Helper()
+		if left := egress.silences.left(first.ClientId); left != want {
+			t.Fatalf("%s: the exit has %s left, want %s", what, left, want)
+		}
+		if exit := kept(); !exit.same(first) {
+			t.Fatalf("%s: the record keeps %+v", what, exit)
+		}
+	}
+
+	place := taken()
+	answers := call()
+	awaitTestState(t, "the call that waits for a window", func() bool { return room.WaiterCount() == 1 })
+	clock.Advance(settings.ExitAnswerTimeout / 2)
+	if err := <-answers; ServiceErrorCodeOf(err) != ServiceCodeRateLimited {
+		t.Fatalf("a call that got no window: %v", err)
+	}
+	place.GiveBack()
+	left("no window", settings.ExitAnswerTimeout)
+
+	place = taken()
+	answers = call()
+	awaitTestState(t, "the next call that waits for a window", func() bool { return room.WaiterCount() == 1 })
+	clock.Advance(6 * time.Second)
+	place.GiveBack()
+	<-exits.asked
+	clock.Advance(settings.ExitAnswerTimeout - 6*time.Second)
+	if err := <-answers; ServiceErrorCodeOf(err) != ServiceCodeTimeout {
+		t.Fatalf("a call that waited for its window and then for its exit: %v", err)
+	}
+	left("six seconds without a window, then silence", 6*time.Second)
+
+	answers = call()
+	<-exits.asked
+	clock.Advance(6 * time.Second)
+	if err := <-answers; ServiceErrorCodeOf(err) != ServiceCodeUnreachable {
+		t.Fatalf("the call that replaced the exit: %v", err)
+	}
+	if exit := kept(); exit.ClientId != exits.other || len(exit.Changes) != 1 || exit.Changes[0].Reason != ServiceExitReasonUnanswered {
+		t.Fatalf("the record keeps %+v", exit)
 	}
 }
 

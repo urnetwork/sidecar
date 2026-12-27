@@ -91,7 +91,7 @@ func TestCloudStackRecordRefusesWhatItDoesNotKnow(t *testing.T) {
 	if _, err := parseCloudStackRecord(data, NewId(), settings); !errors.Is(err, ErrCloudStackUnreadable) {
 		t.Fatalf("another stack's record: %v", err)
 	}
-	// the account of a create under way is a project, and the resources name it once there are any
+	// where a create is under way is a project, and the resources name it once there are any
 	for _, c := range []struct {
 		account string
 		made    bool
@@ -102,7 +102,8 @@ func TestCloudStackRecordRefusesWhatItDoesNotKnow(t *testing.T) {
 		{account: "Not a project"},
 	} {
 		record := testCloudStackRecord(stackId, testConfigId("a device"))
-		record.Account, record.Resources = c.account, nil
+		record.Planned = &CloudStackResources{StackId: stackId, Cloud: record.Cloud, Account: c.account, Region: record.Region}
+		record.Resources = nil
 		if c.made {
 			record.Resources = &CloudStackResources{StackId: stackId, Cloud: record.Cloud, Account: c.account, Region: record.Region}
 		}

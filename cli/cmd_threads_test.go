@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -17,7 +17,7 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 	id := strings.Repeat("1", 32)
 	attempts := 0
 	confirmed := []*sidecar.ThreadChoice{}
-	methods := []string{sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply, sidecar.ThreadDaemonList}
+	methods := []string{sidecar.ThreadDaemonPreview, sidecar.ThreadDaemonApply, sidecar.ThreadDaemonList, sidecar.DaemonMethodKeptCount, sidecar.DaemonMethodApprovalsAppRequests}
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, name := range methods {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -26,6 +26,10 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 					return nil, err
 				}
 				switch name {
+				case sidecar.DaemonMethodKeptCount:
+					return &sidecar.DaemonKeptReply{}, nil
+				case sidecar.DaemonMethodApprovalsAppRequests:
+					return &sidecar.DaemonApprovalsAppReply{}, nil
 				case sidecar.ThreadDaemonList:
 					return &sidecar.ThreadReview{}, nil
 				case sidecar.ThreadDaemonPreview:
@@ -73,6 +77,62 @@ func TestUrThreadsNeedsTheReviewedChoiceOnTheTty(t *testing.T) {
 	}
 }
 
+// The weekly summary is one line above the list, with counts of what is still open, and settled once a person saw it: a
+// script leaves it to them.
+func TestUrThreadsSaysTheWeeklySummaryOnce(t *testing.T) {
+	row := func(id string, closedMillis int64) *sidecar.ThreadReviewRow {
+		row := &sidecar.ThreadReviewRow{ClosedMillis: closedMillis}
+		row.Id, row.Title = id, "work "+id
+		return row
+	}
+	review := &sidecar.ThreadReview{Work: 3, Digest: &sidecar.ThreadDigest{Id: "notice", New: []string{"a", "b", "done", "gone"}, Amber: []string{"c"}},
+		Groups: []sidecar.ThreadReviewGroup{{Name: "repo", Rows: []*sidecar.ThreadReviewRow{row("a", 0), row("b", 0), row("c", 0), row("done", 1)}}}}
+	settled := []string{}
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for name, answer := range map[string]func(params *sidecar.ThreadDaemonParams) any{
+			sidecar.DaemonMethodKeptCount:            func(*sidecar.ThreadDaemonParams) any { return &sidecar.DaemonKeptReply{} },
+			sidecar.DaemonMethodApprovalsAppRequests: func(*sidecar.ThreadDaemonParams) any { return &sidecar.DaemonApprovalsAppReply{} },
+			sidecar.ThreadDaemonList:                 func(*sidecar.ThreadDaemonParams) any { return review },
+			sidecar.ThreadDaemonAck: func(params *sidecar.ThreadDaemonParams) any {
+				settled = append(settled, params.Notice)
+				review.Digest = nil
+				return &struct{}{}
+			},
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.ThreadDaemonParams{}
+				if err := json.Unmarshal(call.Params, params); err != nil {
+					return nil, err
+				}
+				return answer(params), nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, out, errs := newTestUrCli(started.socketPath)
+	terminal := false
+	cli.stdoutIsTerminal = func() bool { return terminal }
+	const line = "Since the last weekly summary: 2 new, 1 waiting for over a week\n"
+	for _, step := range []struct {
+		terminal bool
+		said     bool
+		settled  int
+	}{{false, true, 0}, {true, true, 1}, {true, false, 1}} {
+		terminal = step.terminal
+		out.Reset()
+		if code := testUrRun(cli, "threads"); code != urExitOk || strings.HasPrefix(out.String(), line) != step.said || len(settled) != step.settled {
+			t.Errorf("%+v: exit %d, settled %v\n%s%s", step, code, settled, out, errs)
+		}
+	}
+	if len(settled) != 1 || settled[0] != "notice" {
+		t.Errorf("settled %v", settled)
+	}
+}
+
+// Read, and none of it.
+var testUrNothingLeftHere = urLeftHere{kept: urKeptCount{read: true}, held: urHeldCount{read: true}}
+
 // HSTR-10. A reported problem reads as one, with how many runs reported it. Other rows say neither.
 func TestUrThreadsLinesNameAProblemAndItsReports(t *testing.T) {
 	review := &sidecar.ThreadReview{Problems: 2, Questions: 1, Groups: []sidecar.ThreadReviewGroup{{Kind: "waiting", Name: "Waiting on you", Rows: []*sidecar.ThreadReviewRow{
@@ -82,7 +142,7 @@ func TestUrThreadsLinesNameAProblemAndItsReports(t *testing.T) {
 	}}}}
 	want := []string{"Waiting on you (3)", "  a  Problem: tests can't run", "    2 reports", "  b  [untrusted] Problem: the port is closed", "    1 report",
 		"  c  Which suite first?", "    "}
-	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
+	if lines := urThreadsLines(review, testUrNothingLeftHere); !slices.Equal(lines, want) {
 		t.Fatalf("ur threads prints %q, want %q", lines, want)
 	}
 }
@@ -96,7 +156,7 @@ func TestUrThreadsLinesSayWhatIsAtRiskAndHowOldTheRefsAre(t *testing.T) {
 	}}}}
 	want := []string{"/src/app (1)", "  a  worktree try: 1 file not committed",
 		"    commit or discard the changes · /src/app /tmp/try · at risk in a temporary folder · remote refs read 3d ago · 1h · Claude Code on dana-laptop"}
-	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
+	if lines := urThreadsLines(review, testUrNothingLeftHere); !slices.Equal(lines, want) {
 		t.Fatalf("ur threads prints %q, want %q", lines, want)
 	}
 }

@@ -2,7 +2,7 @@
 // does, and git needs trees on disk, though the daemon's own state is in memory alone. They hold what the job's own
 // clone on the same disk holds, no key, and go with the daemon.
 
-package main
+package cli
 
 import (
 	"errors"

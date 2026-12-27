@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur socket listen's --expires (§9.9; owner decision 687) against an in-process daemon whose socket.listen a test
 // stands in for: the flag rides the call as expires_ms, in Go's durations or whole days; omitted, the call names no

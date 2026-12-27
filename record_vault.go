@@ -2,7 +2,7 @@
 
 // RecordVault.Ensure (proposed; RECORD-M3-12; plan-RECORD-small-readings#3, QD-218; §11.12's kinds, §16.8's logs
 // table): member M's vault is M's live vault repo whose RepoCreate has the lowest log position, and the first
-// consented, not read_only device of M with an entry to write files that RepoCreate.
+// consented, not read_only device of M to stand files that RepoCreate (record_vault_member.go runs it).
 //
 //	held      a vault the newest verified state names (RecordAuthView.Vault) is the answer, and nothing is filed
 //	file      otherwise only a consented, not read_only device of its own member files (§8.5's consented(d, M), ACL's
@@ -18,7 +18,8 @@
 //	          this device's comes later in the log
 //	restart   the journal names the repo it filed and how far it got: Ensure resumes the creation or the deletion
 //	          from there, so a device killed between filing and deleting leaves no second live vault; a filing cut
-//	          short is filed again only while the client's verified state does not hold the repo
+//	          short is filed again only while the client's verified state does not hold the repo. A journal whose repo
+//	          the state holds as deleted is done with, whoever deleted it, and Ensure starts over by the rule
 //	waits     ErrRecordVaultWait when the state has not reached the RepoCreate within the waits: the journal keeps the
 //	          step, and the next Ensure goes on from it
 //
@@ -84,13 +85,23 @@ type RecordVaultSettings struct {
 	StateWait time.Duration
 	// How many waits before ErrRecordVaultWait: §8.9 brings a statement to every device within 5 s.
 	StateWaitCount int
+	// How long an enrolled device waits after a failure before it looks at its member's vault again, doubling to
+	// RetryDelayMax (record_vault_member.go).
+	RetryDelay    time.Duration
+	RetryDelayMax time.Duration
+	// How long after its RepoCreate, or after this device first saw it so, a vault evs never took as active is left to the
+	// device that makes it (record_vault_unfinished.go).
+	UnfinishedWait time.Duration
 }
 
-// One second at a time, for a minute.
+// One second at a time, for a minute; then again after 5 s, doubling to 5 minutes. An unfinished vault is left 2 minutes.
 func DefaultRecordVaultSettings() *RecordVaultSettings {
 	return &RecordVaultSettings{
 		StateWait:      time.Second,
 		StateWaitCount: 60,
+		RetryDelay:     5 * time.Second,
+		RetryDelayMax:  5 * time.Minute,
+		UnfinishedWait: 2 * time.Minute,
 	}
 }
 
@@ -205,6 +216,14 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 	if err != nil {
 		return Id{}, err
 	}
+	if journal != nil && self.deleted(journal.RepoId) {
+		// done with: this device's own RepoDelete, whose answer it may have lost, or another device's of the member, which
+		// put a new vault in the place of one left unfinished (record_vault_unfinished.go)
+		if err := self.writeJournal(nil); err != nil {
+			return Id{}, err
+		}
+		journal = nil
+	}
 	if journal == nil {
 		auth := self.auth()
 		memberId, ok := auth.Member(self.sidecarId)
@@ -285,6 +304,15 @@ func (self *RecordVault) filed(repoId Id) bool {
 	}
 	state := self.client.args.Config()
 	return state != nil && state.Repo(repoId) != nil
+}
+
+// Whether the client's verified state holds a RepoDelete of repoId that no RepoRestore took back.
+func (self *RecordVault) deleted(repoId Id) bool {
+	if self.client.args.Config == nil {
+		return false
+	}
+	state := self.client.args.Config()
+	return state != nil && !aclRepoRowStands(state.Repo(repoId))
 }
 
 // The vault the rule names once a state sees one: see the file header's race row.

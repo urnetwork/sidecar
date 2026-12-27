@@ -10,7 +10,7 @@
 // The daemon checks again whatever ur sends, so a same-uid process that forges ur_confirmed reaches no more than
 // owner decision 47 discloses.
 
-package main
+package cli
 
 import (
 	"context"
@@ -42,16 +42,16 @@ func urDirectoryBackends(network *urDaemonNetwork) *sidecar.DaemonDirectoryBacke
 	return &sidecar.DaemonDirectoryBackends{
 		Revoke: sidecar.DirectoryRevokeBackend,
 		Decide: func(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) (any, error) {
-			return urDirectoryDecideBackend(ctx, running, network.checkedDirectoryDecision(running, args))
+			return urDirectoryDecideBackend(ctx, running, network.checkedDirectoryDecision(ctx, running, args))
 		},
 		Erase: sidecar.DirectoryEraseBackend,
 	}
 }
 
 // args with this host's presence check, as ur approve's decisions take it.
-func (self *urDaemonNetwork) checkedDirectoryDecision(running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) *sidecar.DirectoryDecideArgs {
+func (self *urDaemonNetwork) checkedDirectoryDecision(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) *sidecar.DirectoryDecideArgs {
 	checked := *args
-	checked.Check = self.presenceCheck(running)
+	checked.Check = self.presenceCheck(ctx, running)
 	return &checked
 }
 

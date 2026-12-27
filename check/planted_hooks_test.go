@@ -446,7 +446,7 @@ func TestHygieneFailsOnALegLinkingAFileTheRulesSkip(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli linux/amd64")
 	fixture.write("testdata/planted/planted.go", "package planted\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/testdata/planted\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/testdata/planted\"\n")
 	wantFindings(t, fixture.open().legHookFileFindings(t), "cli linux/amd64 links planted.go in @module@/testdata/planted, which no source rule read")
 }
 
@@ -455,7 +455,7 @@ func TestHygieneFailsOnALegLinkingAFileTheRulesSkip(t *testing.T) {
 func TestHygieneFailsOnACgoFileAnsweringToTheTag(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli darwin/arm64 keychain fallback")
-	fixture.write("cli/keychain_darwin.go", "//go:build (darwin && !ios && !sdk_mobile_bind) || sidecar_testhooks\n\npackage main\n\nimport \"C\"\n")
+	fixture.write("cli/keychain_darwin.go", "//go:build (darwin && !ios && !sdk_mobile_bind) || sidecar_testhooks\n\npackage cli\n\nimport \"C\"\n")
 	wantFindings(t, fixture.open().legHookFileFindings(t),
 		"cli darwin/arm64 keychain fallback links keychain_darwin.go in @module@/cli, which answers to sidecar_testhooks")
 }
@@ -465,7 +465,7 @@ func TestHygieneFailsOnALegLinkingACgoFileTheRulesSkip(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs("cli darwin/arm64 keychain fallback")
 	fixture.write("testdata/planted/keychain_darwin.go", "package planted\n\nimport \"C\"\n")
-	fixture.write("cli/planted.go", "package main\n\nimport _ \"@module@/testdata/planted\"\n")
+	fixture.write("cli/planted.go", "package cli\n\nimport _ \"@module@/testdata/planted\"\n")
 	wantFindings(t, fixture.open().legHookFileFindings(t),
 		"cli darwin/arm64 keychain fallback links keychain_darwin.go in @module@/testdata/planted, which no source rule read")
 }
@@ -527,7 +527,7 @@ func buildFixtureBinary(t *testing.T, fixture *fixture, tags string) string {
 	if tags != "" {
 		arguments = append(arguments, "-tags="+tags)
 	}
-	if _, err := runGo(filepath.Join(fixture.directory, "sidecar", "cli"), goEnvironment("CGO_ENABLED=0"), append(arguments, ".")...); err != nil {
+	if _, err := runGo(filepath.Join(fixture.directory, "sidecar", "cli"), goEnvironment("CGO_ENABLED=0"), append(arguments, "./ur")...); err != nil {
 		t.Fatal(err)
 	}
 	return binaryPath

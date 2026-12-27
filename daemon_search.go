@@ -11,6 +11,10 @@
 //	sessions  each control session is a search session of its own, its cursors, limits and hit ids its own; once
 //	          the session ends each engine it searched in ends what it held there, as an MCP session's close does
 //	          (D-MCP-25)
+//	device    search.status with device answers what this device holds of one repo, or of every repo, in one summary:
+//	          Sidecar.GetSearchStatus, which an app's search settings show, on the wire the sdk reads it from
+//	mail      search with mail searches the person's own mail repos by name (MailClient.SearchRepos), so a repo without
+//	          an index is searched by its message list's entries; the reply's coverage says what was left out of each
 //	sign-in   a hit that shows sign-in mail is withheld unless the call's network reads the person's sign_in_mail as
 //	          allow (Sidecar.SignInMail; search_tools.go's sign-in row; QD-1617), on one network and on every
 //	          network the daemon hosts (daemon_search_all.go), each network's hits by its own switch, since an agent's
@@ -114,9 +118,11 @@ type DaemonSearchBackends struct {
 	sessionEnded func(session Id)
 }
 
-// search's control params: the tool's arguments, the call's network, and whether to stream search.progress.
+// search's control params: the tool's arguments, the call's network, whether to search the person's own mail alone in
+// place of naming repos, and whether to stream search.progress.
 type daemonSearchParams struct {
 	SearchToolArgs
+	Mail     bool   `json:"mail,omitempty"`
 	Network  string `json:"network,omitempty"`
 	Progress bool   `json:"progress,omitempty"`
 }
@@ -132,6 +138,42 @@ type daemonSearchStatusParams struct {
 	SearchStatusToolArgs
 	Network string `json:"network,omitempty"`
 	Scope   string `json:"scope,omitempty"`
+	// This device's summary in place of the tool's list, of RepoId or of every repo.
+	Device bool `json:"device,omitempty"`
+	RepoId *Id  `json:"repo_id,omitempty"`
+}
+
+// search.status' reply with device: SearchStatus as an app shows it. Times are unix milliseconds, 0 for none.
+type DaemonSearchDeviceStatus struct {
+	IndexOn         bool `json:"index_on"`
+	FormatSupported bool `json:"format_supported"`
+	// The policy in force, and this network's remote mode.
+	Policy                 string `json:"policy"`
+	Remote                 string `json:"remote"`
+	LatestFromMillis       int64  `json:"latest_from_millis,omitempty"`
+	AllCachedThroughMillis int64  `json:"all_cached_through_millis,omitempty"`
+	AllCachedByteCount     int64  `json:"all_cached_byte_count,omitempty"`
+	AllMissingByteCount    int64  `json:"all_missing_byte_count,omitempty"`
+	Uncovered              int    `json:"uncovered,omitempty"`
+}
+
+// What the device holds of repoId, or of every repo.
+func daemonSearchDeviceStatus(sidecar *Sidecar, repoId *Id) (*DaemonSearchDeviceStatus, error) {
+	status, err := sidecar.GetSearchStatus(repoId)
+	if err != nil {
+		return nil, err
+	}
+	reply := &DaemonSearchDeviceStatus{
+		IndexOn: status.IndexOn, FormatSupported: status.FormatSupported, Policy: status.Policy, Remote: status.Remote,
+		AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount, Uncovered: status.Uncovered,
+	}
+	if !status.LatestFrom.IsZero() {
+		reply.LatestFromMillis = status.LatestFrom.UnixMilli()
+	}
+	if !status.AllCachedThrough.IsZero() {
+		reply.AllCachedThroughMillis = status.AllCachedThrough.UnixMilli()
+	}
+	return reply, nil
 }
 
 // The daemon's control-mode search methods over backends: search, search.agents and search.status, each on its call's
@@ -230,6 +272,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					return nil, err
 				}
 				if params.Scope == "all" || strings.HasPrefix(params.Cursor, daemonSearchAllPrefix) {
+					if params.Mail {
+						return nil, ErrSearchToolArguments
+					}
 					return daemonSearchAll(ctx, call, params, envOf, matcherOf)
 				}
 				tools, env, err := envOf(call)
@@ -238,6 +283,12 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				}
 				if err := matcherOf(call, env); err != nil {
 					return nil, err
+				}
+				var unreadGroups func() []Id
+				if params.Mail {
+					if unreadGroups, err = daemonSearchMail(ctx, call.Sidecar, &params.SearchToolArgs); err != nil {
+						return nil, err
+					}
 				}
 				if params.Progress && call.Notify != nil {
 					env.Report = func(progress *SearchToolProgress) {
@@ -248,6 +299,14 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				result, err := tools.Search(ctx, env, &params.SearchToolArgs)
 				if err == nil && call.Hello != nil && call.Hello.Mode == DaemonModeControl {
 					daemonSearchFilePaths(result.Hits)
+					daemonSearchMailPaths(tools, env.Session, result.Hits)
+				}
+				if err == nil && unreadGroups != nil {
+					for _, repoId := range unreadGroups() {
+						result.Coverage = append(result.Coverage, &SearchToolCoverage{
+							RepoId: repoId.String(), State: SearchExcludedUnbuilt, Mail: true, LeftOut: &SearchLeftOut{Unread: true},
+						})
+					}
 				}
 				return result, err
 			},
@@ -278,6 +337,19 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				params := &daemonSearchStatusParams{}
 				if err := decode(call, params); err != nil {
 					return nil, err
+				}
+				if params.Device {
+					if params.Scope != "" || len(params.Repos) > 0 {
+						return nil, ErrSearchToolArguments
+					}
+					if call.Sidecar == nil {
+						return nil, ErrSidecarSearchUnavailable
+					}
+					return daemonSearchDeviceStatus(call.Sidecar, params.RepoId)
+				}
+				if params.RepoId != nil {
+					// the tool's list names its repos in repos
+					return nil, ErrSearchToolArguments
 				}
 				if params.Scope == "all" {
 					if params.Network != "" || len(params.Repos) > 0 {
@@ -317,6 +389,38 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 	}
 }
 
+// Names the person's own mail repos in a new search's arguments, and answers what gives the groups among them that
+// couldn't be read. A cursor's search has its repos, and reading the mail's table again would end it.
+func daemonSearchMail(ctx context.Context, sidecar *Sidecar, args *SearchToolArgs) (func() []Id, error) {
+	if sidecar == nil {
+		return nil, ErrSidecarSearchUnavailable
+	}
+	if len(args.Repos) != 0 || args.Ref != "" || args.Scope != "" {
+		return nil, ErrSearchToolArguments
+	}
+	client, err := sidecar.Mail()
+	if err != nil {
+		return nil, err
+	}
+	if args.Cursor == "" {
+		repoIds, err := client.SearchRepos(ctx)
+		if err != nil {
+			return nil, err
+		}
+		args.Scope = "repo"
+		for _, repoId := range repoIds {
+			args.Repos = append(args.Repos, repoId.String())
+		}
+	}
+	return func() []Id {
+		join, err := client.searchJoin()
+		if err != nil {
+			return nil
+		}
+		return client.searchUnreadGroups(join)
+	}, nil
+}
+
 // The desktop SDK presents a file hit's path from its display fields. Use only
 // the path the search tool already released in a plain evs_read action.
 func daemonSearchFilePaths(hits []*SearchToolHit) {
@@ -332,5 +436,26 @@ func daemonSearchFilePaths(hits []*SearchToolHit) {
 			hit.Fields = map[string]string{}
 		}
 		hit.Fields["path"] = path
+	}
+}
+
+// A mail hit opens by its message's month and id, which only its path spells: a hit's id opens inside the daemon alone,
+// and mail.read takes the message's. A stub keeps none.
+func daemonSearchMailPaths(tools *SearchTools, session Id, hits []*SearchToolHit) {
+	for _, hit := range hits {
+		if hit == nil || hit.Stub || hit.Doc.Type != "message" {
+			continue
+		}
+		ref, err := tools.OpenHit(session, hit.HitId)
+		if err != nil {
+			continue
+		}
+		if _, _, ok := ParseMailMessagePath(ref.Path); !ok {
+			continue
+		}
+		if hit.Fields == nil {
+			hit.Fields = map[string]string{}
+		}
+		hit.Fields["path"] = ref.Path
 	}
 }

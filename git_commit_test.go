@@ -2,14 +2,16 @@
 
 // GIT-M13-05's commit and init tests (DESIGN-COMPUTE §13.5's commit and init rows; owner decision 81): commits carry
 // this sidecar's client as committer and read back in stock git; an amend is refused once the commit is pushed; init
-// of a new repo needs the policy's leave; and commit's own lines read as stock git's.
+// of a new repo is the person's alone; and commit's own lines read as stock git's.
 
 package sidecar_test
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,6 +61,25 @@ func (self *gitPorcelain) try(args ...string) *sidecar.GitResult {
 		FileSystem: self.fileSystem, Dir: self.dir, Settings: self.settings, Args: args, Committer: self.committer,
 		Connect: self.connect,
 	})
+}
+
+// Stock git's amend of the branch's commit, committed as the porcelain commits.
+func (self *gitPorcelain) stockAmend(args ...string) {
+	self.t.Helper()
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		self.t.Skip("no git on this host")
+	}
+	command := exec.Command(gitPath, append([]string{"commit", "--amend"}, args...)...)
+	command.Dir = self.dir
+	command.Env = []string{
+		"HOME=" + self.t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH"),
+		"GIT_COMMITTER_NAME=" + self.committer.Name, "GIT_COMMITTER_EMAIL=" + sidecar.SidecarCommitterEmail(self.committer.ClientId),
+		fmt.Sprintf("GIT_COMMITTER_DATE=@%d +0000", self.settings.Clock.Now().Unix()),
+	}
+	if out, err := command.CombinedOutput(); err != nil {
+		self.t.Fatalf("git commit --amend: %v: %s", err, out)
+	}
 }
 
 // Writes a worktree file.
@@ -138,7 +159,7 @@ func TestAmendRefusedAfterPush(t *testing.T) {
 		t: t, dir: worktree, fileSystem: fileSystem, settings: sidecar.DefaultGitSettings(),
 		committer: &sidecar.GitCommitter{ClientId: bundled.ClientId, Name: "bundled"},
 		connect: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
-			return &sidecar.GitEvsArgs{Evs: bundled.Client, Taint: func(ctx context.Context) error { return nil }}, nil
+			return &sidecar.GitEvsArgs{Evs: bundled.Client, Directory: worktree, Taint: func(ctx context.Context) error { return nil }}, nil
 		},
 	}
 	porcelain.write("b.txt", "b\n")
@@ -155,14 +176,92 @@ func TestAmendRefusedAfterPush(t *testing.T) {
 	}
 }
 
-// init of a new repo is refused with no policy's leave, before anything is written; with it, the repo it made is the
+// The object bytes of the branch's commit.
+func (self *gitPorcelain) headCommit() string {
+	self.t.Helper()
+	return gitStock(self.t, self.dir, "cat-file", "commit", "HEAD")
+}
+
+// Points main at a commit another tool wrote over the index's tree: its author, and headers and message as they are.
+func (self *gitPorcelain) foreignCommit(author string, headers string, message string) string {
+	self.t.Helper()
+	repository, err := sidecar.OpenGitRepository(self.t.Context(), &sidecar.GitOpenArgs{FileSystem: self.fileSystem, Settings: self.settings})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	tree := strings.TrimSpace(gitStock(self.t, self.dir, "write-tree"))
+	content := "tree " + tree + "\nauthor " + author + " <person@example.com> 1700000000 +0100\n" +
+		"committer A Person <person@example.com> 1700000000 +0100\n" + headers + "\n" + message
+	oid, err := repository.Objects().WriteGitObject("commit", []byte(content))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if err := repository.Refs().Set(sidecar.GitBranchPrefix+"main", oid); err != nil {
+		self.t.Fatal(err)
+	}
+	return oid.String()
+}
+
+// The headers a commit another tool made carries (jj's change-id, a signature, a legacy encoding) go through an amend
+// as stock git's amend takes them, to the same oid: kept in their order and bytes, the signatures dropped, and a
+// commit in another encoding re-encoded as UTF-8 with its encoding header gone (D-JJ-6; JJ-9).
+func TestAmendKeepsExtraHeaders(t *testing.T) {
+	change := "change-id kkmpptxzrspxrzommnulwmwkkqwworpl\n"
+	signature := "gpgsig -----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n \n -----END SSH SIGNATURE-----\n"
+	signature256 := "gpgsig-sha256 -----BEGIN PGP SIGNATURE-----\n iHUEABYK\n -----END PGP SIGNATURE-----\n"
+	mergeTag := "mergetag object 0123456789012345678901234567890123456789\n type commit\n tag v1\n \n a tag\n"
+	trees := "jj:trees 0123456789012345678901234567890123456789\n"
+	for _, c := range []struct {
+		name    string
+		author  string
+		headers string
+		message string
+		args    []string
+		want    string
+	}{
+		{name: "a jj commit", author: "A Person", headers: change, message: "work\n", want: change},
+		{name: "a jj commit, signed", author: "A Person", headers: signature + change + signature256 + trees, message: "work\n",
+			args: []string{"-m", "reworded"}, want: change + trees},
+		{name: "a merged tag", author: "A Person", headers: mergeTag + change, message: "work\n", want: mergeTag + change},
+		{name: "signed alone", author: "A Person", headers: signature, message: "work\n", want: ""},
+		{name: "a legacy encoding", author: "J\xf6rg", headers: "encoding ISO-8859-1\n" + change, message: "K\xf6nig\n", want: change},
+		{name: "a legacy encoding, reworded", author: "J\xf6rg", headers: change + "encoding ISO-8859-1\n", message: "K\xf6nig\n",
+			args: []string{"-m", "K\u00f6nig, reworded"}, want: change},
+		{name: "an encoding nothing names", author: "A Person", headers: "encoding x-no-such\n" + change, message: "work\n", want: change},
+	} {
+		porcelain := newGitPorcelain(t)
+		porcelain.run("init")
+		porcelain.write("a.txt", "one\n")
+		porcelain.run("add", "-A")
+		foreign := porcelain.foreignCommit(c.author, c.headers, c.message)
+		// stock git's own amend of the same commit, by the same committer at the same time
+		porcelain.stockAmend(append([]string{"--no-edit"}, c.args...)...)
+		want := porcelain.headCommit()
+		gitStock(t, porcelain.dir, "update-ref", "refs/heads/main", foreign)
+
+		porcelain.run(append([]string{"commit", "--amend"}, c.args...)...)
+		got := porcelain.headCommit()
+		if got != want {
+			t.Errorf("%s: the amend wrote\n%q\nstock git's wrote\n%q", c.name, got, want)
+		}
+		head, _, _ := strings.Cut(got, "\n\n")
+		_, committed, _ := strings.Cut(head+"\n", "\ncommitter ")
+		_, headers, _ := strings.Cut(committed, "\n")
+		if headers != c.want {
+			t.Errorf("%s: the amend kept %q, want %q", c.name, headers, c.want)
+		}
+		gitStock(t, porcelain.dir, "fsck", "--strict", "--no-dangling")
+	}
+}
+
+// init of a new repo is refused where the caller makes none, before anything is written; else the repo it made is the
 // worktree's remote; init of an existing repo takes its remote only through the caller's resolution, which refuses
 // one evs_repos does not list, and with none is refused, before anything is written; anything but ur:// is refused.
-func TestInitNewRepoNeedsPolicy(t *testing.T) {
+func TestInitNewRepoNeedsPerson(t *testing.T) {
 	porcelain := newGitPorcelain(t)
 	refused := porcelain.try("init", "ur://network.example")
-	if refused.ExitCode != 128 || !strings.Contains(refused.Stderr, "policy") {
-		t.Fatalf("init of a new repo with no policy: %d %q", refused.ExitCode, refused.Stderr)
+	if refused.ExitCode != 128 || !strings.Contains(refused.Stderr, "ur repo create") {
+		t.Fatalf("init of a new repo by nobody who may: %d %q", refused.ExitCode, refused.Stderr)
 	}
 	if entries, _ := os.ReadDir(porcelain.dir); len(entries) != 0 {
 		t.Fatalf("a refused init wrote %d entries", len(entries))
@@ -178,7 +277,7 @@ func TestInitNewRepoNeedsPolicy(t *testing.T) {
 		},
 	})
 	if result.ExitCode != 0 || !strings.HasPrefix(result.Stdout, "Initialized empty Git repository in ") {
-		t.Fatalf("init with the policy's leave: %d %q %q", result.ExitCode, result.Stdout, result.Stderr)
+		t.Fatalf("init by the person: %d %q %q", result.ExitCode, result.Stdout, result.Stderr)
 	}
 	repository, err := sidecar.OpenGitRepository(t.Context(), &sidecar.GitOpenArgs{FileSystem: porcelain.fileSystem})
 	if err != nil || repository.Remote() != "ur://network.example/id:"+made.String() {

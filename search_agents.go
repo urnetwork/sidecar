@@ -68,8 +68,8 @@ type SearchAgentsResult struct {
 	// Untrusted hits returned as stubs, and hits withheld for holding a credential.
 	UntrustedWithheld int
 	SecretWithheld    int
-	// Every hit was read: no page left, and no more than SearchGroupSettings.AgentsHitCount. What the search could not
-	// look in is progress's to say.
+	// Every hit was read: no page left, and no more than SearchGroupSettings.AgentsHitCount. On a measured host also of
+	// every ref (searchVisible). What the search could not look in is progress's to say.
 	Complete bool
 	// Untrusted text is in the groups: Taint ran first.
 	Untrusted bool
@@ -78,7 +78,9 @@ type SearchAgentsResult struct {
 	// The hits grouped, whole, and the cursor token that gave them, whose session their hit ids open in.
 	hits   []SearchHit
 	cursor string
-	// The search's last progress, whose coverage names its gaps.
+	// The search's ended stream and its last progress, whose coverage names its gaps: what proves its hits' document ids
+	// too (search_mcp_delivery.go).
+	stream   *searchEngineStream
 	progress SearchProgress
 }
 
@@ -104,7 +106,7 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if err != nil {
 		return nil, err
 	}
-	stream.setAdmission(newSearchAdmission(request.ExcludeMail, request.Admit, request.Visible))
+	stream.setAdmission(newSearchView(request.ExcludeMail, request.Admit, request.Visible))
 	// its pages end with the call; the cursor stays, so its hits' ids open until it idles out
 	defer self.cursors.finish(session, cursor)
 	// the open's own wait for a sync comes out of the call's
@@ -119,11 +121,11 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if request.Admit != nil {
 		hits = slices.DeleteFunc(hits, func(hit SearchHit) bool { return !request.Admit(hit.Repo, hit.Path) })
 	}
-	hits = searchVisibleHits(ctx, hits, request.Visible)
+	hits, whole := searchVisible(ctx, request.Visible, hits, &progress)
 	if request.Fold != nil {
 		hits = request.Fold(hits)
 	}
-	result := &SearchAgentsResult{Counts: progress.Counts, Complete: done, hits: hits, cursor: cursor, progress: progress}
+	result := &SearchAgentsResult{Counts: progress.Counts, Complete: done && whole, hits: hits, cursor: cursor, stream: stream, progress: progress}
 	searchJudgeTrust(hits, request.Reader)
 	withheld, err := searchWithhold(ctx, hits, &searchWithholdArgs{
 		reader: request.Reader, include: request.Include, taint: request.Taint, secret: request.Secret,
@@ -199,17 +201,51 @@ func searchCollect(ctx context.Context, stream *searchEngineStream, clock Clock,
 	return hits, progress, done, nil
 }
 
+// The hits a measured host lets its caller see, with progress cut down to them: the search's own counts and coverage also
+// tell of the hits left out here, of those of pages not read yet, and of the repos they are in. Whether the search read
+// all of its breadth is then one answer, with no word of which refs or how many. A nil visible leaves all of it, and true.
+func searchVisible(ctx context.Context, visible func(ctx context.Context, hit *SearchHitRef) bool, hits []SearchHit, progress *SearchProgress) ([]SearchHit, bool) {
+	if visible == nil {
+		return hits, true
+	}
+	hits = slices.DeleteFunc(hits, func(hit SearchHit) bool {
+		return !visible(ctx, &SearchHitRef{
+			RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind,
+		})
+	})
+	whole := progress.readWhole()
+	counts := SearchHitCounts{}
+	refs := map[[2]Id]bool{}
+	for _, hit := range hits {
+		switch hit.State {
+		case SearchVerified, SearchConfirmed:
+			counts.Confirmed += 1
+		case SearchNear:
+			counts.Near += 1
+		default:
+			counts.Possible += 1
+		}
+		refs[[2]Id{hit.Repo, hit.Ref}] = true
+	}
+	counts.Repos = len(refs)
+	progress.Counts, progress.Excluded, progress.TooBroad = counts, nil, false
+	progress.Coverage = slices.DeleteFunc(progress.Coverage, func(coverage SearchRepoCoverage) bool {
+		return !refs[[2]Id{coverage.RepoId, coverage.RefId}]
+	})
+	return hits, whole
+}
+
+// Whether the search read every ref of its breadth by its index, the older shards too, with no partition too broad. The
+// repos of a kind that never has an index, the config and the mail settings, are no gap: every network has one.
+func (self *SearchProgress) readWhole() bool {
+	return !self.TooBroad && !slices.ContainsFunc(self.Excluded, func(exclusion SearchExclusion) bool {
+		return exclusion.Reason != SearchExcludedNoIndex
+	}) && !slices.ContainsFunc(self.Coverage, func(coverage SearchRepoCoverage) bool {
+		return coverage.State != "searched" || 0 < coverage.AllTotal && coverage.All != SearchAllCurrent
+	})
+}
+
 // A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
 func searchHitIsMail(hit SearchHit) bool {
 	return searchDocumentIsMail(hit.DocKind, hit.Path)
-}
-
-// The hits whose exact version visible lets the caller see, nil letting every one.
-func searchVisibleHits(ctx context.Context, hits []SearchHit, visible func(ctx context.Context, hit *SearchHitRef) bool) []SearchHit {
-	if visible == nil {
-		return hits
-	}
-	return slices.DeleteFunc(hits, func(hit SearchHit) bool {
-		return !visible(ctx, &SearchHitRef{RepoId: hit.Repo, RefId: hit.Ref, RefName: hit.refName, Path: hit.Path, Version: hit.Version, DocKey: hit.DocKey, DocKind: hit.DocKind})
-	})
 }

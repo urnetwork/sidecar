@@ -69,6 +69,12 @@ type harnessSessionNode struct {
 	node      *HarnessJournalNode
 	journaled *SessionJournaled
 	native    *SessionJournal
+	// its place on its path, the root's 1, 0 before a render finds it; under the journal's lock
+	depth int
+	// its place in a context, nil before its first render (harness_record_render.go)
+	shape atomic.Pointer[harnessNodeShape]
+	// the hash of its text, where the text was released to the session (harness_record_release.go), nil where it is held
+	textSha256 *[sha256.Size]byte
 	// The vault a continuation read and verified the node in when it took it (session_continue.go), zero for a node no
 	// continuation took.
 	continuedLogId Id
@@ -77,7 +83,17 @@ type harnessSessionNode struct {
 // One run's nodes, by key, and its last call's context.
 type harnessSessionRun struct {
 	keyNodes map[string]*harnessSessionNode
-	call     *protocol.CallContext
+	// the nodes of other runs its path goes on into, where it continues one (harness_run_forget.go)
+	inherited map[string]*harnessSessionNode
+	// journaled here and not closed since
+	open bool
+	// continuations now starting from its adopted nodes
+	adoptionCount int
+	call          *protocol.CallContext
+	// the last call's render, under its own lock, and whether a node it holds was replaced since
+	render   harnessRunRender
+	replaced bool
+	release  harnessTextRelease
 }
 
 // The Harness's context journal over CTXH's session journal and harness-3.
@@ -86,6 +102,8 @@ type harnessSessionJournal struct {
 	renderer SessionRenderer
 	// told of each node once it is journaled, nil for none
 	recorder *harnessRecorder
+	// reads released text back, nil for none, which releases none
+	reader harnessNodeReader
 
 	stateLock sync.Mutex
 	runs      map[Id]*harnessSessionRun
@@ -124,12 +142,12 @@ func (self *harnessSessionJournal) sessionNodeOf(store harnessSessionStore, node
 	if !ok {
 		return nil, nil, fmt.Errorf("%w: a continuation's root names no node", ErrSessionNodeRefused)
 	}
-	parentNodeId, chain, ok := store.Node(*node.ParentRunId, parentKey)
-	if held, adopted := self.heldNode(*node.ParentRunId, parentKey); !ok && adopted {
-		// a run another device journaled, whose path a continuation took in (session_continue.go)
-		parentNodeId, chain, ok = held.journaled.NodeId, held.journaled.ChainSha256, true
-	}
-	if !ok {
+	var parentNodeId Id
+	var chain [sha256.Size]byte
+	if held, ok := self.heldNode(*node.ParentRunId, parentKey); ok {
+		// an open run's, or one whose path a continuation took in (session_continue.go)
+		parentNodeId, chain = held.journaled.NodeId, held.journaled.ChainSha256
+	} else if parentNodeId, chain, ok = store.Node(*node.ParentRunId, parentKey); !ok {
 		return nil, nil, fmt.Errorf("%w: the continued run's node is not journaled here", ErrSessionNodeRefused)
 	}
 	// the root is the continuation's own: its parent named by the other run's node, never by its key in this run
@@ -183,7 +201,7 @@ func (self *harnessSessionJournal) journalCopy(ctx context.Context, node *Harnes
 	return self.journal(context.WithValue(ctx, harnessTurnAppendKey{}, (*harnessTurnReceipt)(nil)), node, false)
 }
 
-// The nodes of the path from key to its root, root first, as this journal holds them.
+// The nodes of the path from key to its root, root first, as this journal holds them, a released one without its text.
 func (self *harnessSessionJournal) branchPath(runId Id, key string) ([]*HarnessJournalNode, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -231,7 +249,7 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	if err != nil {
 		return err
 	}
-	journaled, err := store.Journal(ctx, run, sessionNode)
+	journaled, err := self.journalNode(ctx, store, run, node, sessionNode, record)
 	if err != nil {
 		return err
 	}
@@ -242,12 +260,14 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 	committedModelChange := func() *HarnessPiEntry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		sessionRun, ok := self.runs[node.RunId]
-		if !ok {
-			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
-			self.runs[node.RunId] = sessionRun
+		sessionRun := self.runWithLock(node.RunId)
+		sessionRun.open = true
+		if node.ParentRunId != nil {
+			self.inheritWithLock(sessionRun, node)
 		}
-		sessionRun.keyNodes[node.Entry.Id()] = &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		held := &harnessSessionNode{node: node, journaled: journaled[0], native: native}
+		sessionRun.keyNodes[node.Entry.Id()] = held
+		sessionRun.release.added = append(sessionRun.release.added, held)
 		if self.recorder != nil && record {
 			return harnessModelChangeAfterAppend(sessionRun, node.Entry)
 		}
@@ -257,9 +277,24 @@ func (self *harnessSessionJournal) journal(ctx context.Context, node *HarnessJou
 		receipt.takeAppend(self, native, node, sessionNode, journaled[0])
 	}
 	if self.recorder != nil && record {
-		self.recorder.journaled(ctx, node, journaled[0], committedModelChange)
+		self.recorder.journaled(node, journaled[0], committedModelChange)
 	}
 	return nil
+}
+
+// Journals the node, a tool's result in one append with its tool_call where the recorder writes to the same record. The
+// entries the run queued before it go first, so the tool_call passes none of them.
+func (self *harnessSessionJournal) journalNode(ctx context.Context, store harnessSessionStore, run *SessionRun, node *HarnessJournalNode, sessionNode *SessionNode, record bool) ([]*SessionJournaled, error) {
+	native, ok := store.(*SessionJournal)
+	if ok && self.recorder != nil && record && self.recorder.writesTo(native) {
+		if toolCall := self.recorder.toolCallOf(node); toolCall != nil {
+			if err := self.recorder.wait(ctx, node.RunId); err != nil {
+				return nil, err
+			}
+			return native.JournalWith(ctx, run, toolCall, sessionNode)
+		}
+	}
+	return store.Journal(ctx, run, sessionNode)
 }
 
 // A model change takes effect at its entry, or at the named tail of its system patch chain for a strength transition.
@@ -292,19 +327,17 @@ func harnessModelChangeAfterAppend(run *harnessSessionRun, entry *HarnessPiEntry
 	return nil
 }
 
-// The node of key in run, crossing into another run this journal holds where a continuation's root names one.
+// The node of key on the run's paths: its own, or one of a run it continues.
 func (self *harnessSessionJournal) nodeWithLock(runId Id, key string) (*harnessSessionNode, bool) {
-	if sessionRun, ok := self.runs[runId]; ok {
-		if node, ok := sessionRun.keyNodes[key]; ok {
-			return node, true
-		}
+	sessionRun, ok := self.runs[runId]
+	if !ok {
+		return nil, false
 	}
-	for _, sessionRun := range self.runs {
-		if node, ok := sessionRun.keyNodes[key]; ok {
-			return node, true
-		}
+	if node, ok := sessionRun.keyNodes[key]; ok {
+		return node, true
 	}
-	return nil, false
+	node, ok := sessionRun.inherited[key]
+	return node, ok
 }
 
 // The path from the input node to its root, root first, as this journal holds it.
@@ -345,30 +378,41 @@ func (self *harnessSessionJournal) hasInterruptedStrengthTransition(runId Id, in
 	return len(harnessCompleteStrengthPath(nodes)) < len(nodes)
 }
 
-// A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
-// request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result as its
-// reference, which names the hash of the text the model read in the text's place, as a rebuild reads it (§24.9;
-// QD-1631).
+// A path's nodes as a render takes them, one of harnessRenderNode for each.
 func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRenderNode, error) {
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
-		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
-		if node.node.fileEdit != nil {
-			renderNode.Type = SessionNodeFileEdit
-		}
-		if recorded {
-			renderNode.Item = node.journaled.Item
-			renderNode.Parts = node.journaled.Parts
-		} else {
-			item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()
-			if err != nil {
-				return nil, err
-			}
-			renderNode.Item = item
+		renderNode, err := harnessRenderNode(node, recorded)
+		if err != nil {
+			return nil, err
 		}
 		nodes = append(nodes, renderNode)
 	}
 	return nodes, nil
+}
+
+// A node as a render takes it: live, the entry as the loop journaled it, with its trust, for the request sent; or as
+// recorded, the journal's item and parts, for the request's hash, a mail tool's result as its reference, which names
+// the hash of the text the model read in the text's place, as a rebuild reads it (§24.9; QD-1631).
+func harnessRenderNode(node *harnessSessionNode, recorded bool) (*SessionRenderNode, error) {
+	if node.textSha256 != nil {
+		return nil, fmt.Errorf("%w: node %s", errHarnessTextAway, node.node.Entry.Id())
+	}
+	renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
+	if node.node.fileEdit != nil {
+		renderNode.Type = SessionNodeFileEdit
+	}
+	if recorded {
+		renderNode.Item = node.journaled.Item
+		renderNode.Parts = node.journaled.Parts
+		return renderNode, nil
+	}
+	item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()
+	if err != nil {
+		return nil, err
+	}
+	renderNode.Item = item
+	return renderNode, nil
 }
 
 // The call's params as CallContext.params holds them: its model, maxima, run, agent and budget, RFC 8785.
@@ -399,18 +443,26 @@ func harnessRenderParams(args *HarnessRenderArgs, untrustedResults []Id) ([]byte
 // The request for a call: harness-3's render of the run's path as the loop journaled it, with the call's params; and
 // the call's context, kept for its model_call: its nodes, harness-3, the params and the hash of the path as recorded.
 func (self *harnessSessionJournal) Render(ctx context.Context, args *HarnessRenderArgs) (*InferRequest, error) {
-	return self.renderTurn(args, nil)
+	return self.renderTurn(ctx, args, nil)
 }
 
 // Renders the original request and optionally retains its native receipt scope from that same view.
-func (self *harnessSessionJournal) renderTurn(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	request, recorded, err := self.renderCallWithLock(args, receipt)
+func (self *harnessSessionJournal) renderTurn(ctx context.Context, args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, error) {
+	if self.recorder != nil {
+		// the entries beside the call's context, recorded before it is sent (IC-19)
+		if err := self.recorder.wait(ctx, args.RunId); err != nil {
+			return nil, err
+		}
+	}
+	request, recorded, err := self.render(ctx, args, receipt)
 	if err != nil {
 		return nil, err
 	}
-	self.runs[args.RunId].call = recorded
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if sessionRun, ok := self.runs[args.RunId]; ok {
+		sessionRun.call = recorded
+	}
 	return request, nil
 }
 
@@ -432,12 +484,7 @@ func (self *harnessRenderSnapshot) recordedContext() *protocol.CallContext {
 
 // Captures the native render and recorded context independently of the run's last-call cache.
 func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*harnessRenderSnapshot, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.runs[args.RunId] == nil {
-		return nil, fmt.Errorf("%w: the call's run is not journaled here", ErrSessionRenderRefused)
-	}
-	request, recorded, err := self.renderWithLock(args)
+	request, recorded, err := self.render(context.Background(), args, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -451,12 +498,18 @@ func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*har
 // Renders a compaction's summary request beside the run's turns, with the context its model_call records and the vault
 // holding the node it ends at, zero where that node is not sealed yet. The run's last rendered call stays its turn's.
 func (self *harnessSessionJournal) renderSummary(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, Id, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	request, recorded, err := self.renderWithLock(args)
+	if self.recorder != nil {
+		// as a turn's (renderTurn)
+		if err := self.recorder.wait(context.Background(), args.RunId); err != nil {
+			return nil, nil, Id{}, err
+		}
+	}
+	request, recorded, err := self.render(context.Background(), args, nil)
 	if err != nil {
 		return nil, nil, Id{}, err
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	vault := Id{}
 	if input, ok := self.nodeWithLock(args.RunId, args.InputNodeId); ok && harnessSealedSessionEntry(input.journaled.Entry) {
 		vault = input.journaled.Entry.LogId
@@ -464,21 +517,11 @@ func (self *harnessSessionJournal) renderSummary(args *HarnessRenderArgs) (*Infe
 	return request, recorded, vault, nil
 }
 
-// Renders the live request and its recorded context from one journal view.
-func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, error) {
-	return self.renderCallWithLock(args, nil)
-}
-
-// Renders the journal view and takes the optional receipt's native path from that same view.
-func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
-	path, err := self.pathWithLock(args.RunId, args.InputNodeId)
-	if err != nil {
-		return nil, nil, err
-	}
-	system, ok := self.nodeWithLock(args.RunId, args.SystemNodeId)
-	if !ok {
-		return nil, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
-	}
+// Renders the live request and its recorded context from the whole path, twice: harness_record_render.go's requests, for
+// a renderer it does not go on from and as its tests' reference.
+func (self *harnessSessionJournal) renderWhole(path []*harnessSessionNode, system *harnessSessionNode, args *HarnessRenderArgs,
+	receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
+	var err error
 	systemNodeId := system.journaled.NodeId
 	renderer := self.renderer
 	for _, node := range path {
@@ -547,17 +590,7 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 	if err != nil {
 		return nil, nil, err
 	}
-	exact := true
-	for _, node := range path {
-		if harnessNodeMarked(node.journaled) {
-			exact = false
-		}
-		for _, part := range node.journaled.Parts {
-			if part.GetOmitted() {
-				exact = false
-			}
-		}
-	}
+	exact := !slices.ContainsFunc(path, func(node *harnessSessionNode) bool { return harnessNodeInexact(node.journaled) })
 	input := path[len(path)-1]
 	call := &protocol.CallContext{
 		InputNodeId:   input.journaled.NodeId.Bytes(),
@@ -639,10 +672,6 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 	if len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
 		return
 	}
-	record, ok := input.native.record.(*SidecarRecord)
-	if !ok || record == nil || record.writer == nil {
-		return
-	}
 	vault := input.journaled.Entry.LogId
 	// the run's own nodes, which its first one links to the node before it where the run continues another
 	own := slices.IndexFunc(path, func(held *harnessSessionNode) bool { return held.node.RunId == self.runId })
@@ -664,8 +693,7 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 				held.journaled.Entry.LogId != vault {
 				return
 			}
-		} else if held.node.archived == nil || held.journaled != held.node.archived || held.node.recorded == nil ||
-			held.node.untrustedAccounting || held.node.archivedLogId != vault {
+		} else if !held.readBackOwn() || held.node.archivedLogId != vault {
 			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
 			return
 		}
@@ -693,7 +721,20 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 			return
 		}
 	}
-	sent, err := SessionRequestSha256Of(request)
+	self.takeOwned(input, vault, call, func() ([sha256.Size]byte, error) { return SessionRequestSha256Of(request) })
+}
+
+// Retains the call whose path, up to input, is this run's whole in vault, and the hash of its request as sent.
+func (self *harnessTurnReceipt) takeOwned(input *harnessSessionNode, vault Id, call *protocol.CallContext,
+	sentSha256 func() ([sha256.Size]byte, error)) {
+	if input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) || input.journaled.Entry.LogId != vault {
+		return
+	}
+	record, ok := input.native.record.(*SidecarRecord)
+	if !ok || record == nil || record.writer == nil {
+		return
+	}
+	sent, err := sentSha256()
 	if err != nil {
 		return
 	}
@@ -751,23 +792,19 @@ func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store
 	self.context.OutputNodeIds = [][]byte{output.NodeId.Bytes()}
 }
 
-// The context of the run's last rendered call, with the response's node as its output, nil for none.
-func (self *harnessSessionJournal) callContext(runId Id, outputKey string) *protocol.CallContext {
+// The context of the run's last rendered call, its output not yet named, nil for none.
+func (self *harnessSessionJournal) callContext(runId Id) *protocol.CallContext {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	sessionRun, ok := self.runs[runId]
 	if !ok || sessionRun.call == nil {
 		return nil
 	}
-	call := &protocol.CallContext{
+	return &protocol.CallContext{
 		InputNodeId: sessionRun.call.InputNodeId, SystemNodeId: sessionRun.call.SystemNodeId,
 		RequestSha256: sessionRun.call.RequestSha256, Exact: sessionRun.call.Exact, Renderer: sessionRun.call.Renderer,
 		Params: sessionRun.call.Params,
 	}
-	if node, ok := sessionRun.keyNodes[outputKey]; ok {
-		call.OutputNodeIds = [][]byte{node.journaled.NodeId.Bytes()}
-	}
-	return call
 }
 
 // Lets the turn's session entries leave in the run's push.
@@ -777,13 +814,6 @@ func (self *harnessSessionJournal) TurnEnd(ctx context.Context, runId Id) error 
 		return err
 	}
 	return store.TurnEnd(ctx, runId)
-}
-
-// Forgets a closed run's nodes.
-func (self *harnessSessionJournal) forget(runId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.runs, runId)
 }
 
 // What a recorder writes through.
@@ -807,9 +837,16 @@ type harnessRecorderArgs struct {
 	List func() *RedactionList
 }
 
-// One run as the recorder follows it.
+// One run as the recorder follows it: its state is its queue's writes' alone, but for what stands under the recorder's
+// lock.
 type harnessRecordRun struct {
+	queue *harnessRecordQueue
+	// each tool call's start, by its id, under the recorder's stateLock
+	toolStarted map[string]time.Time
+
 	agentId Id
+	// see harnessAgent.helperOf
+	helperOf Id
 	// a stage-1 context written
 	started bool
 	// a prompt is being worked on
@@ -821,13 +858,25 @@ type harnessRecordRun struct {
 	// the run's entries' chain positions, for its coverage
 	firstSeq uint64
 	lastSeq  uint64
-	// each tool call's start, by its id
-	toolStarted map[string]time.Time
 	// the call in flight: its start, its response's node and attestation
-	callStarted time.Time
-	responseKey string
-	attestation *protocol.AttestationResult
-	cost        *RecordRunCost
+	callStarted    time.Time
+	responseNodeId *Id
+	attestation    *protocol.AttestationResult
+	cost           *RecordRunCost
+}
+
+// A run with nothing recorded, its queue of at most entryCount entries.
+func newHarnessRecordRun(agentId Id, entryCount int) *harnessRecordRun {
+	return &harnessRecordRun{queue: newHarnessRecordQueue(entryCount), agentId: agentId, toolStarted: map[string]time.Time{},
+		cost: &RecordRunCost{}}
+}
+
+// ContextBody.helper_of_run_id: empty for an agent that leads its session.
+func (self *harnessRecordRun) helperOfRunId() []byte {
+	if self.helperOf == (Id{}) {
+		return nil
+	}
+	return self.helperOf.Bytes()
 }
 
 // The model's name as a context entry holds it: a catalog's name (InferSettings.NameMaxByteCount) can be longer, and the
@@ -884,7 +933,7 @@ func (self *harnessRecorder) bind(harness *Harness) {
 func (self *harnessRecorder) runWithLock(runId Id, agentId Id) *harnessRecordRun {
 	run, ok := self.runs[runId]
 	if !ok {
-		run = &harnessRecordRun{agentId: agentId, toolStarted: map[string]time.Time{}, cost: &RecordRunCost{}}
+		run = newHarnessRecordRun(agentId, self.queueEntryCount())
 		self.runs[runId] = run
 	}
 	return run
@@ -924,12 +973,7 @@ func (self *harnessRecorder) append(ctx context.Context, runId Id, run *harnessR
 // Writes through the supplied append path with the ordinary run metadata and coverage accounting.
 func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harnessRecordRun, draft *RecordDraft,
 	appendDraft func(*RecordDraft) ([]*RecordEntryRef, error)) bool {
-	draft.Source = RecordSourceObserved
-	draft.RunId = &runId
-	if draft.AgentId == nil {
-		agentId := run.agentId
-		draft.AgentId = &agentId
-	}
+	harnessStampDraft(draft, runId, run.agentId)
 	refs, err := appendDraft(draft)
 	if err == nil {
 		for _, ref := range refs {
@@ -954,27 +998,37 @@ func (self *harnessRecorder) appendWith(ctx context.Context, runId Id, run *harn
 	return false
 }
 
-// The agent's registered name and the model its next call runs on, "" where the Harness does not hold it.
-func (self *harnessRecorder) agentOf(agentId Id) (string, string) {
-	harness := self.harness.Load()
-	if harness == nil {
-		return "", ""
+// Names the run and, where the draft names none, its agent.
+func harnessStampDraft(draft *RecordDraft, runId Id, agentId Id) {
+	draft.Source = RecordSourceObserved
+	draft.RunId = &runId
+	if draft.AgentId == nil {
+		draft.AgentId = &agentId
 	}
-	agent, ok := harness.Agent(agentId)
-	if !ok {
-		return "", ""
-	}
-	return agent.Name(), HarnessAgentModel(agent)
 }
 
-// A context entry of the run at stage: its harness, version, agent, model, and the title or the prompts.
-func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id, run *harnessRecordRun, stage uint32) {
-	label, model := self.agentOf(run.agentId)
+// The agent's registered name, the model its next call runs on and whose helper it is (harnessAgent.helperOf), each
+// empty where the Harness does not hold it.
+func (self *harnessRecorder) agentOf(agentId Id) (string, string, Id) {
+	harness := self.harness.Load()
+	if harness == nil {
+		return "", "", Id{}
+	}
+	agent, ok := harness.agentOf(agentId)
+	if !ok {
+		return "", "", Id{}
+	}
+	return agent.Name(), HarnessAgentModel(agent), agent.helperOf
+}
+
+// A context entry of the run at stage: its harness, version, the agent's label, the model, and the title or the prompts.
+// agentModel is the model of an agent whose run has journaled none.
+func (self *harnessRecorder) writeContext(ctx context.Context, runId Id, run *harnessRecordRun, stage uint32, label string, agentModel string) {
 	if run.model == "" {
-		run.model = model
+		run.model = agentModel
 	}
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
-		AgentLabel: label, Model: run.contextModel()}
+		AgentLabel: label, Model: run.contextModel(), HelperOfRunId: run.helperOfRunId()}
 	if stage == 1 && 0 < len(run.prompts) {
 		body.Title = self.cut(run.prompts[0], 120)
 	}
@@ -1007,6 +1061,25 @@ func (self *harnessRecorder) cut(text string, byteCount int) string {
 	return cut[:redactor.WholeEnd([]byte(text), len(cut))]
 }
 
+// Has a run that a prompt goes on with counted in the day's inventory, which each day starts empty (record_inventory.go).
+func (self *harnessRecorder) noteRun(runId Id, run *harnessRecordRun, label string) {
+	if self.args.Writer == nil {
+		return
+	}
+	writer, err := self.args.Writer()
+	if err != nil {
+		return
+	}
+	noter, ok := writer.(interface{ noteRun(draft *RecordDraft) })
+	if !ok {
+		return
+	}
+	draft := &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{Stage: 2, Harness: harnessRecordHarness,
+		HarnessVersion: self.args.Version, AgentLabel: label, Model: run.contextModel()}}
+	harnessStampDraft(draft, runId, run.agentId)
+	noter.noteRun(draft)
+}
+
 // text cut to at most byteCount bytes, on a rune boundary.
 func harnessRecordCut(text string, byteCount int) string {
 	if len(text) <= byteCount {
@@ -1024,48 +1097,112 @@ func harnessUtf8Boundary(text string, at int) bool {
 	return at == len(text) || text[at]&0xC0 != 0x80
 }
 
-// What the journal tells the recorder of each node once it is journaled: a user's prompt, a committed model change,
-// or a tool result whose tool_call names the session entry that holds it.
-func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournalNode, journaled *SessionJournaled, committedModelChange *HarnessPiEntry) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(node.RunId, node.AgentId)
+// What the journal tells the recorder of each node once it is journaled: a user's prompt, a committed model change, a
+// response, or a tool result whose tool_call names the session entry that holds it. Called on the run's own path, it
+// waits only while the run's queue is full.
+func (self *harnessRecorder) journaled(node *HarnessJournalNode, journaled *SessionJournaled, committedModelChange *HarnessPiEntry) {
+	ctx := context.Background()
+	runId := node.RunId
+	role := HarnessPiRole("")
+	var message *HarnessPiMessage
+	if node.Entry.Type() == HarnessPiEntryMessage {
+		message = node.Entry.Message()
+		role = message.Role()
+	}
+	switch role {
+	case HarnessPiRoleUser, HarnessPiRoleAssistant, HarnessPiRoleToolResult:
+	default:
+		if committedModelChange == nil {
+			return
+		}
+	}
 	if committedModelChange != nil {
 		model := committedModelChange.object.str("modelId")
-		previous := run.model
-		run.model = model
-		if previous != "" && previous != model {
-			self.writeContextWithLock(ctx, node.RunId, run, 2)
-		}
+		label, agentModel, helperOf := self.agentOf(node.AgentId)
+		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
+			previous := run.model
+			run.model, run.helperOf = model, helperOf
+			if previous != "" && previous != model {
+				self.writeContext(ctx, runId, run, 2, label, agentModel)
+			}
+		})
 	}
-	if node.Entry.Type() != HarnessPiEntryMessage {
-		return
-	}
-	message := node.Entry.Message()
-	switch message.Role() {
+	switch role {
 	case HarnessPiRoleUser:
-		run.addPrompt(self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount, self.cut)
-		if !run.started {
-			run.started = true
-			self.writeContextWithLock(ctx, node.RunId, run, 1)
-		}
+		label, agentModel, helperOf := self.agentOf(node.AgentId)
+		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
+			run.addPrompt(self.redact(runId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount, self.cut)
+			if !run.started {
+				run.started, run.helperOf = true, helperOf
+				self.writeContext(ctx, runId, run, 1, label, agentModel)
+				return
+			}
+			self.noteRun(runId, run, label)
+		})
 	case HarnessPiRoleAssistant:
 		// the response's node, journaled before its message_end
-		run.responseKey = node.Entry.Id()
+		nodeId := journaled.NodeId
+		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) { run.responseNodeId = &nodeId })
 	case HarnessPiRoleToolResult:
-		self.writeToolCallWithLock(ctx, node, run, message, journaled)
+		if journaled.hasCompanion {
+			// it went in with its node, and only counts here
+			self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) {
+				self.appendWith(ctx, runId, run, &RecordDraft{Kind: RecordKindToolCall}, func(*RecordDraft) ([]*RecordEntryRef, error) {
+					return journaled.companion, journaled.companionErr
+				})
+			})
+			return
+		}
+		draft := self.toolCallDraft(node, message)
+		if journaled.Entry != nil && !journaled.Entry.Spooled {
+			draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
+		}
+		self.enqueue(runId, node.AgentId, func(run *harnessRecordRun) { self.append(ctx, runId, run, draft) })
 	}
 }
 
-// A tool call's tool_call entry: empty input and output, its content the session entry holding its result and
-// details, and the action id joining them.
-func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *HarnessJournalNode, run *harnessRecordRun, message *HarnessPiMessage, journaled *SessionJournaled) {
-	toolCallId, now := message.ToolCallId(), self.args.Clock.Now()
+// Whether the recorder writes through the journal's own writer, so one append can take both their entries.
+func (self *harnessRecorder) writesTo(journal *SessionJournal) bool {
+	native, ok := journal.record.Writer().(*recordWriter)
+	if !ok || self.args.Writer == nil {
+		return false
+	}
+	writer, err := self.args.Writer()
+	own, isNative := writer.(*recordWriter)
+	return err == nil && isNative && own == native
+}
+
+// What builds a tool result's tool_call as its node is journaled, nil for any other node.
+func (self *harnessRecorder) toolCallOf(node *HarnessJournalNode) func() *RecordDraft {
+	if node.Entry.Type() != HarnessPiEntryMessage || node.Entry.Message().Role() != HarnessPiRoleToolResult {
+		return nil
+	}
+	return func() *RecordDraft {
+		draft := self.toolCallDraft(node, node.Entry.Message())
+		harnessStampDraft(draft, node.RunId, node.AgentId)
+		return draft
+	}
+}
+
+// When a tool call of the run started, taken once.
+func (self *harnessRecorder) takeToolStarted(runId Id, agentId Id, toolCallId string) (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run := self.runWithLock(runId, agentId)
+	started, ok := run.toolStarted[toolCallId]
+	delete(run.toolStarted, toolCallId)
+	return started, ok
+}
+
+// A tool call's tool_call entry: empty input and output, its content, which the caller adds, the session entry holding
+// its result and details, and the action id joining them.
+func (self *harnessRecorder) toolCallDraft(node *HarnessJournalNode, message *HarnessPiMessage) *RecordDraft {
+	toolCallId := message.ToolCallId()
+	now := self.args.Clock.Now()
 	body := &protocol.ToolCallBody{ToolName: message.ToolName(), ToolUseId: toolCallId, EndedMillis: now.UnixMilli()}
-	body.Links, body.Paths = self.fileActivity(node, run.agentId, toolCallId, now)
-	if started, ok := run.toolStarted[toolCallId]; ok {
+	body.Links, body.Paths = self.fileActivity(node, node.AgentId, toolCallId, now)
+	if started, ok := self.takeToolStarted(node.RunId, node.AgentId, toolCallId); ok {
 		body.StartedMillis = harnessRecordStartedMillis(started, now, now.Sub(started))
-		delete(run.toolStarted, toolCallId)
 	}
 	draft := &RecordDraft{Kind: RecordKindToolCall, Body: body}
 	if body.ToolName == WebSearchToolName && node.Tool != nil && node.Tool.billingAgentId != nil &&
@@ -1075,10 +1212,7 @@ func (self *harnessRecorder) writeToolCallWithLock(ctx context.Context, node *Ha
 	if actionId, err := RecordToolActionId(node.RunId, toolCallId); err == nil {
 		draft.ActionId = actionId[:]
 	}
-	if journaled.Entry != nil && !journaled.Entry.Spooled {
-		draft.Content = []*RecordContentRef{{LogId: journaled.Entry.LogId, EntryId: journaled.Entry.EntryId, Commitment: journaled.Entry.Commitment}}
-	}
-	self.append(ctx, node.RunId, run, draft)
+	return draft
 }
 
 // When a call that ended at ended began, for its record. The two times are the wall clock's, which its keeper sets back
@@ -1089,8 +1223,15 @@ func harnessRecordStartedMillis(started time.Time, ended time.Time, elapsed time
 	return min(started.UnixMilli(), ended.Add(-elapsed).UnixMilli())
 }
 
-// One of the Harness's events, in its loop's order: what the recorder reads of calls, tools and idles.
+// One of the Harness's events, in its loop's order: what the recorder reads of calls, tools and idles. The caller holds
+// the agent's own emit lock, so the event is told only once what it follows is recorded, and no other agent waits.
 func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *harnessTurnReceipt) {
+	switch event.Type {
+	case HarnessEventToolExecutionStart, HarnessEventMessageStart, HarnessEventAttestation, HarnessEventMessageEnd,
+		HarnessEventTurnEnd, HarnessEventAgentEnd, HarnessEventAgentStart, HarnessEventAgentSettled, HarnessEventFile, HarnessEventHumanInput:
+	default:
+		return
+	}
 	harness := self.harness.Load()
 	if harness == nil {
 		return
@@ -1101,60 +1242,88 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 	}
 	runId := agent.Run().Id()
 	ctx := context.Background()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(runId, agentId)
 	now := self.args.Clock.Now()
 	switch event.Type {
 	case HarnessEventToolExecutionStart:
 		toolCallId := ""
 		event.Decode("toolCallId", &toolCallId)
-		run.toolStarted[toolCallId] = now
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.runWithLock(runId, agentId).toolStarted[toolCallId] = now
+		}()
 	case HarnessEventMessageStart:
 		if receipt != nil {
 			if receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != agentId {
-				break
+				return
 			}
 			if receipt.startedAt.IsZero() {
 				receipt.startedAt = now
 			}
 		} else if message := event.Message(); message == nil || message.Role() != HarnessPiRoleAssistant {
-			break
+			return
 		}
-		run.callStarted, run.attestation, run.responseKey = now, nil, ""
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+			run.callStarted, run.attestation, run.responseNodeId = now, nil, nil
+		})
+		return
 	case HarnessEventAttestation:
-		raw := event.Field("result")
-		if raw != nil {
-			result := &protocol.AttestationResult{}
-			if err := protojson.Unmarshal(raw, result); err == nil {
-				run.attestation = result
-			}
+		if raw := event.Field("result"); raw != nil {
+			self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+				result := &protocol.AttestationResult{}
+				if err := protojson.Unmarshal(raw, result); err == nil {
+					run.attestation = result
+				}
+			})
 		}
+		return
 	case HarnessEventMessageEnd:
 		if receipt != nil {
-			self.writeTurnReceiptWithLock(ctx, runId, run, receipt, now, true)
-		} else if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
-			self.writeModelCallWithLock(ctx, runId, run, message, event.localModelCall, now)
+			self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+				self.writeTurnReceipt(ctx, runId, run, receipt, now, true)
+			})
+			break
 		}
+		message := event.Message()
+		if message == nil || message.Role() != HarnessPiRoleAssistant {
+			return
+		}
+		localModelCall := event.localModelCall
+		var call *protocol.CallContext
+		if self.journal != nil {
+			call = self.journal.callContext(runId)
+		}
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+			self.writeModelCall(ctx, runId, run, message, call, localModelCall, now)
+		})
 	case HarnessEventAgentStart:
-		run.running = true
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) { run.running = true })
+		return
 	case HarnessEventAgentSettled:
-		run.running = false
-		self.writeIdleWithLock(ctx, runId, run)
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+			run.running = false
+			self.writeIdle(ctx, runId, run)
+		})
 	case HarnessEventFile:
-		if file := event.File(); file != nil {
-			self.countFileWithLock(ctx, runId, run, file.Action)
+		file := event.File()
+		if file == nil {
+			return
 		}
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) { self.countFile(ctx, runId, run, file.Action) })
 	case HarnessEventHumanInput:
-		if input := event.HumanInput(); input != nil {
-			self.countHumanInputWithLock(ctx, runId, run, input)
+		input := event.HumanInput()
+		if input == nil {
+			return
 		}
+		self.enqueue(runId, agentId, func(run *harnessRecordRun) { self.countHumanInput(ctx, runId, run, input) })
 	}
+	self.wait(ctx, runId)
 }
 
 // A finished call's model_call: InferModelCall's body of the call as its message names it, with its context, the
 // response's node its output. A call the record cannot hold is the run's gap.
-func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId Id, run *harnessRecordRun, message *HarnessPiMessage, localModelCall bool, now time.Time) {
+func (self *harnessRecorder) writeModelCall(ctx context.Context, runId Id, run *harnessRecordRun, message *HarnessPiMessage,
+	call *protocol.CallContext, localModelCall bool, now time.Time) {
 	model := message.Model()
 	var entry *InferCatalogEntry
 	if self.args.Catalog != nil {
@@ -1184,9 +1353,10 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 		self.modelCallGap(ctx, runId, err)
 		return
 	}
-	if self.journal != nil {
-		body.Context = self.journal.callContext(runId, run.responseKey)
+	if call != nil && run.responseNodeId != nil {
+		call.OutputNodeIds = [][]byte{run.responseNodeId.Bytes()}
 	}
+	body.Context = call
 	run.cost.AddCall(body, self.args.Cost)
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindModelCall, Body: body})
 }
@@ -1196,31 +1366,32 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 // record only when the compaction installs it. Its cost is the run's, and it is written beside its context, in vault
 // where that is known.
 func (self *harnessRecorder) recordSummaryCall(ctx context.Context, runId Id, agentId Id, args *InferModelCallArgs, call *protocol.CallContext, vault Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(runId, agentId)
+	// the entry is written after the compaction may have ended
+	ctx = context.WithoutCancel(ctx)
 	args.Duration = self.args.Clock.Now().Sub(args.StartedAt)
-	body, err := InferModelCall(args)
-	if err != nil {
-		self.modelCallGap(ctx, runId, err)
-		return
-	}
-	body.Context = call
-	run.cost.AddCall(body, self.args.Cost)
-	draft := &RecordDraft{Kind: RecordKindModelCall, Body: body}
-	if vault == (Id{}) || self.args.Writer == nil {
-		self.append(ctx, runId, run, draft)
-		return
-	}
-	self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
-		writer, err := self.args.Writer()
+	self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+		body, err := InferModelCall(args)
 		if err != nil {
-			return nil, err
+			self.modelCallGap(ctx, runId, err)
+			return
 		}
-		if native, ok := writer.(*recordWriter); ok {
-			return native.appendModelCallInVault(draft, vault)
+		body.Context = call
+		run.cost.AddCall(body, self.args.Cost)
+		draft := &RecordDraft{Kind: RecordKindModelCall, Body: body}
+		if vault == (Id{}) || self.args.Writer == nil {
+			self.append(ctx, runId, run, draft)
+			return
 		}
-		return writer.Append(draft)
+		self.appendWith(ctx, runId, run, draft, func(draft *RecordDraft) ([]*RecordEntryRef, error) {
+			writer, err := self.args.Writer()
+			if err != nil {
+				return nil, err
+			}
+			if native, ok := writer.(*recordWriter); ok {
+				return native.appendModelCallInVault(draft, vault)
+			}
+			return writer.Append(draft)
+		})
 	})
 }
 
@@ -1234,23 +1405,25 @@ func (self *harnessRecorder) modelCallGap(ctx context.Context, runId Id, err err
 	}
 }
 
-// Closes a checked dispatch that cannot produce its ordinary assistant message_end.
+// Closes a checked dispatch that cannot produce its ordinary assistant message_end. The receipt is the recorder's from
+// here on.
 func (self *harnessRecorder) abandonTurnReceipt(receipt *harnessTurnReceipt) {
 	self.closeTurnReceipt(receipt, false)
 }
 
-// Closes a call no message_end follows, answered where its answer is journaled.
+// Closes a call no message_end follows, answered where its answer is journaled. The receipt is the recorder's from here
+// on.
 func (self *harnessRecorder) closeTurnReceipt(receipt *harnessTurnReceipt, answered bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(receipt.runId, receipt.agentId)
-	self.writeTurnReceiptWithLock(context.Background(), receipt.runId, run, receipt, self.args.Clock.Now(), answered)
+	now := self.args.Clock.Now()
+	self.enqueue(receipt.runId, receipt.agentId, func(run *harnessRecordRun) {
+		self.writeTurnReceipt(context.Background(), receipt.runId, run, receipt, now, answered)
+	})
 }
 
 // Charges the actual call once and writes its original output association only into the assistant's signed vault. A cut
 // call is signed with the context it was sent and what is kept of its answer, or no output, so nothing of the run is
 // missing.
-func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId Id, run *harnessRecordRun,
+func (self *harnessRecorder) writeTurnReceipt(ctx context.Context, runId Id, run *harnessRecordRun,
 	receipt *harnessTurnReceipt, now time.Time, messageEnded bool) {
 	if receipt.consumed || receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != run.agentId {
 		return
@@ -1262,7 +1435,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 		return
 	}
 	usage := receipt.usage
-	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
+	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name, anySeller: selected.anySeller}, Usage: usage,
 		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)
@@ -1275,6 +1448,8 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 				OutputTokens: usage.OutputTokens, CacheReadTokens: usage.CachedTokens, CacheWriteTokens: usage.CacheWriteTokens}
 			if selected.entry.Kind == InferCatalogKindPlan {
 				cost.Route = RecordModelCallRoutePlan
+			} else if selected.entry.Kind == InferCatalogKindKey {
+				cost.Route = RecordModelCallRouteKey
 			} else if selected.entry.Kind != InferCatalogKindLocal {
 				cost.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 			}
@@ -1311,16 +1486,16 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 }
 
 // At an idle: the run's coverage, source harness, and its cost.
-func (self *harnessRecorder) writeIdleWithLock(ctx context.Context, runId Id, run *harnessRecordRun) {
-	gaps := self.writeCoverageWithLock(ctx, runId, run)
+func (self *harnessRecorder) writeIdle(ctx context.Context, runId Id, run *harnessRecordRun) {
+	gaps := self.writeCoverage(ctx, runId, run)
 	if body, ok := run.cost.Body(gaps); ok {
 		draft := RecordRunCostDraft(runId, body)
 		self.append(ctx, runId, run, draft)
 	}
 }
 
-// The run's coverage, answering the gaps it names.
-func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id, run *harnessRecordRun) []string {
+// The run's coverage, answering the gaps it names. One of the run's queued writes.
+func (self *harnessRecorder) writeCoverage(ctx context.Context, runId Id, run *harnessRecordRun) []string {
 	gaps := []string{}
 	var files *protocol.FileCounts
 	var private *protocol.PrivateCounts
@@ -1353,7 +1528,7 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
 	}
-	sessionRun := &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
+	keyNodes := map[string]*harnessSessionNode{}
 	checkQuestionStop, _ := ctx.Value(harnessQuestionReopenKey{}).(harnessQuestionReopenCheck)
 	for _, node := range nodes {
 		key := node.Entry.Id()
@@ -1403,11 +1578,12 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 				return err
 			}
 		}
-		sessionRun.keyNodes[key] = &harnessSessionNode{node: node, journaled: journaled}
+		keyNodes[key] = &harnessSessionNode{node: node, journaled: journaled}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.runs[runId] = sessionRun
+	sessionRun := self.runWithLock(runId)
+	sessionRun.keyNodes, sessionRun.open, sessionRun.call, sessionRun.replaced = keyNodes, true, nil, true
 	return nil
 }
 
@@ -1502,29 +1678,58 @@ func harnessRecordedSessionNode(body, held *protocol.SessionEntryBody, entry *Ha
 
 // The run's nodes in the vault's read order; an error where one is not held, so the run is not reopened on less.
 func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*HarnessJournalNode, error) {
+	nodes, _, err := self.recordedRun(ctx, runId)
+	return nodes, err
+}
+
+// Nodes, with what the same read holds of the recorder's state.
+func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
 	record, err := self.sidecar.Record()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reader := record.SessionReader()
 	vaultId, err := reader.VaultId()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view, err := reader.Open(ctx, vaultId, runId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return harnessNodesFromSessionView(view, record.writer.sidecarId)
+	nodes, err := harnessNodesFromSessionView(view, record.writer.sidecarId)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nodes, newHarnessRecordedRun(view, record.writer.sidecarId), nil
+}
+
+// Whether nothing of the run will ever read back.
+func sessionRunErased(view *SessionRunView) bool {
+	return 0 < len(view.Nodes) && !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool { return !node.State.KeyGone() })
+}
+
+// Whether nothing is missing of the run but what will never read back.
+func sessionRunPartGone(view *SessionRunView) bool {
+	return !slices.ContainsFunc(view.Nodes, func(node *SessionReadNode) bool {
+		held, ok := view.itemOf(node)
+		return node.Invalid != nil || ok && held.Invalid != nil || !ok && !node.State.KeyGone()
+	})
 }
 
 // Reads live entries and keeps their original verified archive forms for the
 // next request's hash. A flagged run keeps its flag and its individual entries
 // keep their original payload provenance.
 func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*HarnessJournalNode, error) {
+	if sessionRunErased(view) {
+		return nil, errHarnessRunErased
+	}
 	nodes := []*HarnessJournalNode{}
 	for _, read := range view.Nodes {
 		held, ok := view.itemOf(read)
+		if !ok && sessionRunPartGone(view) {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, errHarnessRunPartGone)
+		}
 		if !ok || read.Invalid != nil || held.Invalid != nil {
 			return nil, fmt.Errorf("%w: a node is not held or did not check", ErrHarnessReopenUnread)
 		}
@@ -1562,12 +1767,10 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	if err != nil {
 		return nil, err
 	}
-	entry := &HarnessPiEntry{}
-	if err := json.Unmarshal(item, entry); err != nil {
+	entry, untrusted, sender, err := harnessRecordedEntry(item)
+	if err != nil {
 		return nil, err
 	}
-	untrusted, sender := sessionHarnessEntryTrust(entry)
-	entry.object.remove(sessionHarnessUntrustedMember)
 	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
 	node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
 		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
@@ -1576,6 +1779,17 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 			Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs())}
 	}
 	return node, nil
+}
+
+// The live entry of a recorded item with its parts back, and whose text it holds, which the entry itself does not say.
+func harnessRecordedEntry(item []byte) (entry *HarnessPiEntry, untrusted bool, sender string, err error) {
+	entry = &HarnessPiEntry{}
+	if err := json.Unmarshal(item, entry); err != nil {
+		return nil, false, "", err
+	}
+	untrusted, sender = sessionHarnessEntryTrust(entry)
+	entry.object.remove(sessionHarnessUntrustedMember)
+	return entry, untrusted, sender, nil
 }
 
 // Registers the session journal and recorder as Harness sources.
@@ -1621,6 +1835,7 @@ func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) err
 		},
 		List: sidecar.activeRedactions,
 	}, journal)
+	journal.reader = &harnessRecordNodeReader{record: sidecar.Record}
 	sources.Journal = journal
 	return nil
 }

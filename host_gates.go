@@ -14,7 +14,7 @@
 //
 // A network is in a gate when the gate is enabled and the network is listed, or enabled and the
 // network's bucket, ServiceGateBucket, is under its percent. One bucket serves every gate, so a
-// network at 10% of evs is at 10% of gkm too, and format 2's gate and every reader agree.
+// network at 10% of evs is at 10% of gkm too, and every reader agrees.
 
 package sidecar
 

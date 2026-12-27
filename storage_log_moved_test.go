@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -39,7 +40,7 @@ func TestConfigLogStoppedForItsHandoffTakesNoAppend(t *testing.T) {
 	}
 	restarted := open()
 	moved, err := restarted.MovedTo(ctx, id)
-	if err != nil || moved == nil || moved.Holder != (sidecar.Id{}) || !proto.Equal(moved.Tip, tip) {
+	if err != nil || moved == nil || moved.HolderId != (sidecar.Id{}) || !proto.Equal(moved.Tip, tip) {
 		t.Fatalf("a restarted holder forgot the stop: %+v, %v", moved, err)
 	}
 	signed := fixture.World.MemberAdmit()
@@ -177,9 +178,11 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 		}
 		return continued
 	}
-	// a run verified under other settings, whose spend check may be another, is not this sequencer's to write
+	// a run verified under other settings, whose spend check is another, is not this sequencer's to write
 	otherSettings := *apiSettings
-	otherSettings.Verifier = sidecar.ConfigLogSettingsWithSpendCheck(nil)
+	otherVerifier := *sidecar.ConfigLogSettingsWithSpendCheck(nil)
+	otherVerifier.AclSpendCheck = sidecar.NewSpendCheck(&sidecar.SpendSettings{DecisionSkew: time.Hour})
+	otherSettings.Verifier = &otherVerifier
 	if err := api.WriteRun(ctx, id, continuation(sidecar.NewConfigSequencer(apiBlobs, &otherSettings, nil))); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
 		t.Fatalf("a run verified under other settings: %v", err)
 	}
@@ -320,7 +323,7 @@ func TestConfigLogIsReleasedToTheDeviceThatReadIt(t *testing.T) {
 	if err := old().CheckRunBack(ctx, id, back, nextId); err != nil {
 		t.Fatalf("the old holder does not take its log back: %v", err)
 	}
-	if moved, err := old().MovedTo(ctx, id); err != nil || moved == nil || moved.Holder != nextId {
+	if moved, err := old().MovedTo(ctx, id); err != nil || moved == nil || moved.HolderId != nextId {
 		t.Fatalf("asking alone took the log back: %+v, %v", moved, err)
 	}
 	if err := old().TakeRunBack(ctx, id, back, nextId); err != nil {

@@ -2,7 +2,7 @@
 
 // The far end of a runner's connection where the OS shows none to ur (gateway_run_peer.go): every call is refused.
 
-package main
+package cli
 
 import (
 	"net"

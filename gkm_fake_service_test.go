@@ -31,6 +31,8 @@ import (
 type gkmFakeSecrets struct {
 	stateLock  sync.Mutex
 	nameValues map[string][]byte
+	// a kill before a write, where it answers an error; nil for none
+	beforePut func(name string) error
 }
 
 func newGkmFakeSecrets() *gkmFakeSecrets {
@@ -50,6 +52,11 @@ func (self *gkmFakeSecrets) Get(name string) ([]byte, error) {
 func (self *gkmFakeSecrets) Put(name string, value []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.beforePut != nil {
+		if err := self.beforePut(name); err != nil {
+			return err
+		}
+	}
 	self.nameValues[name] = bytes.Clone(value)
 	return nil
 }
@@ -112,6 +119,8 @@ type gkmFakeStore struct {
 	// what a test runs once just before the next call of a route acts, with no lock held: another device's flow, so
 	// two race at one object in the order the test chose
 	routeHooks map[string]func()
+	// what a test reads of each creation as it is sent, before anything planted answers it; nil for none
+	onCreate func(request *protocol.GkmGroupCreateRequest)
 
 	groupOwnerRepoIds map[sidecar.Id]sidecar.Id
 	repoForms         map[sidecar.Id][]*bridge.Signed
@@ -388,6 +397,9 @@ func gkmFakeRefusal(status int, winner proto.Message) error {
 }
 
 func (self *gkmFakeApi) CreateGroup(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupCreateRequest) error {
+	if self.store.onCreate != nil {
+		self.store.onCreate(request)
+	}
 	return self.call("CreateGroup", func() error {
 		store := self.store
 		form := &protocol.GroupForm{}

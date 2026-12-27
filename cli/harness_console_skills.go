@@ -1,6 +1,6 @@
 // The personal skills picker owns its terminal keys. It never starts a
 // Harness or forwards a selection, disclosure or answer to one.
-package main
+package cli
 
 import (
 	"cmp"
@@ -57,6 +57,9 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	})
 	return menu, nil
 }
+
+// What stands in place of what the daemon can't do yet, as run a template.
+const urNotYet = "This isn't available yet."
 
 // What a card says of its price, with every digit, as its preview says it. A device with no enclave provider has none to
 // show.
@@ -115,6 +118,10 @@ func (self *urSkillConsole) nextNotice(ctx context.Context, view *urHarnessView)
 		notice := urDisclosureView(list, id)
 		if notice == nil || notice.Version == 0 || notice.Summary == "" {
 			return sidecar.ErrProgramImportUnavailable
+		}
+		if notice.OnPage && !notice.Covered {
+			// the page has switches and a yes of its own, which this console doesn't draw
+			return fmt.Errorf("%s: accept who can read your work with ur models tiers accept, then try again", sidecar.ComputeDisclosureCodeRequired)
 		}
 		if notice.Covered || !notice.Asks {
 			continue

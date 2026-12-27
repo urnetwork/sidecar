@@ -39,6 +39,14 @@ type testActAuthority struct {
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
+// sidecarId's device is a browser by the log, which takes such a device's key and its signatures only from the key origin's
+// own document.
+func (self *testActAuthority) markBrowser(sidecarId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sidecars[sidecarId].Row.Capabilities = configCapabilityBrowser
+}
+
 func newTestActAuthority() *testActAuthority {
 	chain := sha256.Sum256([]byte("a pin"))
 	return &testActAuthority{
@@ -137,7 +145,8 @@ func (self *testActAuthority) apply(entry *SidecarAuthorityEntry) {
 type testDeltaApi struct {
 	stateLock sync.Mutex
 	posts     [][]byte
-	// "ok", "lost" (applied, the answer lost), "refused" or "away" (the device that holds the store does not answer)
+	// "ok", "lost" (applied, the answer lost), "refused", "away" (the device that holds the store does not answer), or a
+	// limit's key: past it
 	answers []string
 	n       uint64
 }
@@ -177,6 +186,8 @@ func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, erro
 		return nil, &EvsHolderOfflineError{HolderId: Id{7}, Holder: "desk", Err: errors.New("no listener")}
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+	case AclTlsEndpointsLimitKey, "config_admissions":
+		return respond(http.StatusPaymentRequired, &QuotaRefusal{LimitKey: answer, Limit: 1, Used: 1, Upgrade: true}), nil
 	}
 	return respond(http.StatusOK, &sidecarConfigPinReply{N: 100 + n, Chain: chain[:]}), nil
 }
@@ -599,6 +610,42 @@ func TestKillAfterCheckRepostsSameBytes(t *testing.T) {
 	}
 }
 
+// A grant's activation past the plan's public addresses is over: it is dropped, so it activates nothing later, when another
+// address ends. Any other statement at a limit waits for room, as an admission does, and so does a grant's at another limit.
+func TestAStatementPastItsLimit(t *testing.T) {
+	grantId := bytes.Repeat([]byte{7}, 32)
+	activate := &protocol.GrantActivate{GrantId: grantId}
+	for _, c := range []struct {
+		signedType bridge.SignedType
+		statement  proto.Message
+		limitKey   string
+		over       bool
+	}{
+		{signedType: bridge.SignedType_SIGNED_GRANT_ACTIVATE, statement: activate, limitKey: AclTlsEndpointsLimitKey, over: true},
+		{signedType: bridge.SignedType_SIGNED_GRANT_ACTIVATE, statement: activate, limitKey: "config_admissions"},
+		{signedType: bridge.SignedType_SIGNED_REPO_CREATE, statement: &protocol.RepoCreate{RepoId: NewId().Bytes()}, limitKey: "config_admissions"},
+	} {
+		sidecar, _, deltaApi := newActTestSidecar(t)
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(c.signedType, c.statement); err != nil {
+			t.Fatal(err)
+		}
+		deltaApi.answers = []string{c.limitKey}
+		_, err = act.Run(t.Context(), nil)
+		limited := (*SidecarApiError)(nil)
+		if !errors.As(err, &limited) || limited.QuotaRefusal == nil || limited.QuotaRefusal.LimitKey != c.limitKey || errors.Is(err, ErrSidecarActRefused) != c.over {
+			t.Errorf("%v at %s: %v", c.signedType, c.limitKey, err)
+		}
+		pendings, err := sidecar.pendingStatements()
+		if err != nil || (len(pendings) == 0) != c.over {
+			t.Errorf("%v at %s: %d pending, %v", c.signedType, c.limitKey, len(pendings), err)
+		}
+	}
+}
+
 // D-CORE-13: mode grants nothing. MCP, a hook and an unconfirmed control call sign no admission, OwnerConfirm, veto or
 // revocation.
 func TestMcpModeCannotSign(t *testing.T) {
@@ -637,6 +684,33 @@ func TestOwnResourceFilingFromAnyMode(t *testing.T) {
 		}
 	}
 	if len(deltaApi.postsSoFar()) != 4 {
+		t.Errorf("%d posts", len(deltaApi.postsSoFar()))
+	}
+}
+
+// A statement that landed has the follower read the log on to its entry with no hint of it, and one at an entry that the
+// follower has already applied has it read nothing.
+func TestALandedStatementHasTheLogFollowed(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	client := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue[uint64](101)}
+	sidecar.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	// testDeltaApi's entries begin at 101
+	for index, wakes := range []int{0, 1} {
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(bridge.SignedType_SIGNED_GRANT_REVOKE, &bridge.GrantRevoke{GrantId: NewId().Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		if pins, err := act.Run(t.Context(), nil); err != nil || len(pins) != 1 || pins[0].GetVersion() != uint64(101+index) {
+			t.Fatalf("statement %d landed at %v: %v", index, pins, err)
+		}
+		if len(client.wake) != wakes {
+			t.Errorf("after the entry %d the follower was woken %d times", 101+index, len(client.wake))
+		}
+	}
+	if len(deltaApi.postsSoFar()) != 2 {
 		t.Errorf("%d posts", len(deltaApi.postsSoFar()))
 	}
 }

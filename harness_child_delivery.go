@@ -43,12 +43,9 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
-	if self.running || self.paused != nil || !item.wake {
-		if item.followUp {
-			self.followUps = append(self.followUps, item)
-		} else {
-			self.steering = append(self.steering, item)
-		}
+	// after a stop it waits for a prompt: the work a person stopped starts nothing by itself
+	if self.running || self.paused != nil || self.stopped || !item.wake {
+		self.queueWithLock(item, !item.followUp)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -65,17 +62,25 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, person: self.person, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions,
-		decided: self.decided, inbox: self.inbox}
+	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, person: self.person, text: self.text, images: self.images, origin: self.origin,
+		step: self.step, job: self.job, calendar: self.calendar, resultOf: self.resultOf, decisions: self.decisions, decided: self.decided, inbox: self.inbox}
 }
 
-// The preceding turn may have drained steering just before a child replied.
-// Claim the first undelivered wake while ending that turn under the same
-// lock, a follow-up's only after every other. A paused prompt keeps the queue for Resume.
-// A steer or follow-up that came for the ending run counts as well once the
-// run ended by itself. One that stopped for another reason keeps them for the person.
+// The preceding turn may have drained its queues just before a person wrote
+// or a child replied. Claim the first undelivered text of the person, else
+// the first wake, a follow-up's only after every other, while ending that turn
+// under the same lock. A paused prompt keeps the queue for Resume, and nothing
+// starts after a stop. A steer or follow-up of anyone's that came for the
+// ending run counts as well once the run ended by itself. One that stopped for
+// another reason keeps them for the person.
 func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessInput) {
-	if self.closed || self.paused != nil || self.lastStopReason == HarnessStopAborted {
+	if self.closed || self.paused != nil || self.stopping {
+		return nil, nil
+	}
+	if runCtx, input := self.claimPersonMessageWithLock(); input != nil {
+		return runCtx, input
+	}
+	if self.lastStopReason == HarnessStopAborted {
 		return nil, nil
 	}
 	for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
@@ -92,6 +97,29 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 		item := (*queue)[i]
 		*queue = slices.Delete(*queue, i, i+1)
 		return runCtx, item.wakeInput()
+	}
+	return nil, nil
+}
+
+// The person's text that starts the next run, in the order in which a turn
+// would have taken it. What was queued while the run still worked waits for
+// another prompt where that run didn't end well, as before.
+func (self *harnessAgent) claimPersonMessageWithLock() (context.Context, *harnessInput) {
+	if self.scheduleFailedWithLock() {
+		return nil, nil
+	}
+	for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
+		for i, item := range *queue {
+			if !item.typed || !item.late && self.lastStopReason != HarnessStopEnded {
+				continue
+			}
+			runCtx, err := self.startRunWithLock()
+			if err != nil {
+				return nil, nil
+			}
+			*queue = append((*queue)[:i:i], (*queue)[i+1:]...)
+			return runCtx, &harnessInput{requested: item.requested, text: item.text, images: item.images, origin: item.origin}
+		}
 	}
 	return nil, nil
 }
@@ -162,7 +190,7 @@ func (self *harnessAgent) tellParent(cut bool, spoke bool) error {
 	}
 	if self.step != nil && (err != nil || out.StopReason != HarnessStopEnded) {
 		// No authored data can escape on refusal or an unsuccessful stop.
-		origin := HarnessRunOrigin(self.run.Id(), self.id, false)
+		origin := HarnessRunOrigin(self.run.Id(), self.id, false).workOf(self)
 		reason := "its answer was withheld"
 		if err == nil {
 			reason = harnessStepStop(out.StopReason)
@@ -204,7 +232,7 @@ func (self *harnessAgent) tellParent(cut bool, spoke bool) error {
 	if step != nil {
 		step.Refused = self.refusedMakes()
 	}
-	return parent.deliverWake(ctx, &harnessQueued{wake: wake, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
+	return parent.deliverWake(ctx, &harnessQueued{wake: wake, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted).workOf(self),
 		text: fmt.Sprintf("%s\n%s", heading, text), step: step, answers: answers})
 }
 
@@ -264,7 +292,6 @@ func (self *harnessAgent) takeBackAnswers(returned []harnessAgentWaitTarget) {
 		return changed
 	}()
 	if taken {
-		steering, followUps := self.queues()
-		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+		self.emitQueues()
 	}
 }

@@ -135,7 +135,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		}()
 		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), leaf, now, message)
 		marks, err := agent.run.Marks()
-		if err != nil || agent.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: agent.run.Id(), AgentId: agent.id,
+		if err != nil || agent.appendNode(ctx, &HarnessJournalNode{RunId: agent.run.Id(), AgentId: agent.id,
 			Entry: entry, Marks: marks, Tainted: agent.run.Tainted()}) != nil {
 			// The completed assistant can still journal and admit this call normally.
 			self.prefixClosed = true
@@ -198,7 +198,7 @@ func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAg
 	}
 	journal := func(withDetails bool) error {
 		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
-		return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
+		return agent.appendNode(ctx, &HarnessJournalNode{
 			names: agent.workspaceNames(), session: agent.name,
 			RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 			Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,

@@ -59,7 +59,8 @@
 //
 // On Community, Write is the write queue's (evs_queue.go; §11.11's queue row, D-SDK-37, D-MCP-36): a write made while
 // a change waits in the queue, or one naming a queued change (`queued:<id>`, EvsWriteArgs.IfQueued), is queued behind
-// it at once, so none overtakes a change made before it; one whose try meets the store's holder away
+// it at once, so none overtakes a change made before it, but for one that another repo alone holds up; one whose try
+// meets the store's holder away
 // (EVS_HOLDER_OFFLINE) is queued with the attempt the try may have sent, which delivery resolves from the history
 // before anything is sent again. Its answer names its queue_id (EvsWriteResult.Queued), and the version each committed
 // write landed at is noted, a later queued write of the path being held to it. WritePaths queues nothing: its callers,
@@ -161,6 +162,16 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	if args != nil {
 		if err := self.checkThreadArchive(ctx, args.Path); err != nil {
 			return nil, err
+		}
+		// before the queue takes it, which delivers for no call
+		tainted, limitedUse, err := self.admitWrites(ctx, args.Path)
+		if err != nil {
+			return nil, err
+		}
+		if tainted || limitedUse {
+			ofRuns := *args
+			ofRuns.Tainted, ofRuns.LimitedUse = args.Tainted || tainted, args.LimitedUse || limitedUse
+			args = &ofRuns
 		}
 	}
 	switch args.Versioning {
@@ -314,6 +325,19 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 // Writes and removes paths on a file-mode ref in one push: see the file header. What KEYS-M2-26's ur evs rekey
 // writes through, each path's ForceCheckpoint set.
 func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	paths := make([]string, len(args.Writes))
+	for i, write := range args.Writes {
+		paths[i] = write.Path
+	}
+	tainted, limitedUse, err := self.admitWrites(ctx, paths...)
+	if err != nil {
+		return nil, err
+	}
+	if tainted || limitedUse {
+		ofRuns := *args
+		ofRuns.Tainted, ofRuns.LimitedUse = args.Tainted || tainted, args.LimitedUse || limitedUse
+		args = &ofRuns
+	}
 	if !args.saves {
 		return self.writePaths(ctx, args, nil)
 	}
@@ -680,6 +704,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	pushId, reply, err := self.sendSealedChecked(ctx, sealed, rebuilds, nil, beforePost, args.guard)
 	if err != nil {
 		return nil, plan, err
+	}
+	for _, path := range sealed.Paths {
+		self.client.epochs.noteAlong(self.repoId, refId, path.Planned.Path, path.Chain, path.SlotIds)
 	}
 	result := &EvsWritePathsResult{PushId: pushId, Version: reply.GetVersion()}
 	pathVersions := map[string]uint64{}

@@ -6,7 +6,7 @@
 // could take it off the host at all: a link-local one stays on its link, as IPv6's gateways do, and the host's own
 // link routes keep it.
 
-package main
+package cli
 
 import (
 	"net/netip"

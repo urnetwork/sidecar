@@ -45,7 +45,7 @@
 // Message-ID, so its record names no send and nothing here follows it. Nothing here logs an address, a domain or a
 // send's id (I-13). Safe for concurrent use.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (mail_send_result_http.go is its twin).
+// Off the sidecar_http leg, whose Worker sends no mail (mail_send_result_http.go is its twin).
 
 package sidecar
 
@@ -86,7 +86,10 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 	now := self.clock.Now()
 	sendId := newMailOutboxSendId()
 	// the message built in a blob of the check's budget and read at offsets, as a send's is (owner decision 815)
-	content, err := (&mailSendContent{draft: mailSendCopyArgs(args)}).message(self, plan, MailOutboxMessageId(sendId, plan.fromDomain), now, self.newBlobBudget())
+	// without its files, which the check counts by their sizes: a pause in the typing reads none of them again
+	draft := mailSendCopyArgs(args)
+	draft.Files = nil
+	content, err := (&mailSendContent{draft: draft}).message(self, plan, MailOutboxMessageId(sendId, plan.fromDomain), now, self.newBlobBudget())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
 	}
@@ -102,6 +105,8 @@ func (self *MailClient) checkSend(ctx context.Context, args *MailSendArgs) (*Smt
 		Recipients: outside,
 		Source:     sendable,
 		CreateTime: now,
+
+		checkByteCount: mailSendFilesByteCount(args.Files),
 	}
 	if plan.binding.Sender != nil {
 		return plan.binding.Sender.Check(ctx, message)
@@ -230,8 +235,23 @@ func mailMemberDeviceKey(state *AclState, sidecarId Id, memberId Id) []byte {
 	return bytes.Clone(admission.IdentityKey)
 }
 
-// See MailClient.SendResult and the file header's result row.
+// See MailClient.SendResult and the file header's result row: what the member's mailbox holds, with what a queued one
+// uploads where this device's sender has taken it up.
 func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	result, err := self.readSendResult(ctx, sendId)
+	if err != nil {
+		return nil, err
+	}
+	if binding, _, err := self.bound(); err == nil {
+		if sender, ok := binding.Sender.(*SmtpSender); ok && sender != nil {
+			sender.fillUploads(result.EffectKey, result.Domains)
+		}
+	}
+	return result, nil
+}
+
+// The send's outcomes as the member's mailbox holds them.
+func (self *MailClient) readSendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
 	if sendId == (Id{}) {
 		return nil, fmt.Errorf("%w: no send_id", ErrMailSendInvalid)
 	}
@@ -370,11 +390,18 @@ type mailSendWatchOutcome struct {
 	ReplyCode        uint32 `json:"reply_code,omitempty"`
 	RetryAfterMillis int64  `json:"retry_after_ms,omitempty"`
 	TlsLevel         uint32 `json:"tls_level,omitempty"`
+	// the plan's limit it is deferred at
+	Limit QuotaRefusal `json:"limit,omitzero"`
 }
 
 // outcome as the watch compares it.
 func mailSendWatchOutcomeOf(outcome *SmtpDomainOutcome) *mailSendWatchOutcome {
+	limit := QuotaRefusal{}
+	if outcome.Limit != nil {
+		limit = *outcome.Limit
+	}
 	return &mailSendWatchOutcome{
+		Limit:            limit,
 		Domain:           outcome.Domain,
 		Outcome:          uint32(outcome.Outcome),
 		Mode:             uint32(outcome.Mode),

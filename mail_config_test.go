@@ -38,7 +38,8 @@ type mailConfigTestVersion struct {
 // A mailcfg repo in memory: every version of every path with its signer, evs's path CAS, and History's reach, every
 // life of a path since QD-888. beforeWrite and beforeRemove run once without a lock before the next CAS.
 // loseAnswer commits the next write and answers it with an error, as a lost reply does. A path in unreadBelow reads
-// as evs answers one it cannot read below the newest life's creation (History's BelowUnknown).
+// as evs answers one it cannot read below the newest life's creation (History's BelowUnknown), and one in unwalked as
+// a path with versions left to walk.
 type mailConfigTestRepo struct {
 	repoId Id
 
@@ -53,6 +54,7 @@ type mailConfigTestRepo struct {
 	writeCount   int
 	failReads    error
 	unreadBelow  map[string]bool
+	unwalked     map[string]bool
 	// paths whose newest version does not open
 	unopened map[string]bool
 }
@@ -264,11 +266,11 @@ func (self *mailConfigTestStore) Versions(ctx context.Context, path string, maxC
 		return nil, ErrEvsPathAbsent
 	}
 	// newest first, through every life to the first creation: History's reach, each creation marked
-	versions := []*mailConfigVersion{}
+	versions := newMailConfigVersions(maxCount)
 	for index := len(all) - 1; 0 <= index; index -= 1 {
 		version := all[index]
 		created := !version.removed && (index == 0 || all[index-1].removed)
-		versions = append(versions, &mailConfigVersion{
+		versions.add(&mailConfigVersion{
 			Version: version.version, SignerSidecarId: version.signerId, Removed: version.removed, Created: created,
 			Versioning: version.versioning,
 		})
@@ -276,10 +278,10 @@ func (self *mailConfigTestStore) Versions(ctx context.Context, path string, maxC
 			return nil, fmt.Errorf("%w: evs could not read below version %d", ErrMailConfigReplayBound, version.version)
 		}
 	}
-	if maxCount < len(versions) {
-		return nil, ErrMailConfigReplayBound
+	if self.repo.unwalked[path] {
+		return nil, ErrMailConfigReplayUnfinished
 	}
-	return versions, nil
+	return versions.list(), nil
 }
 
 func (self *mailConfigTestStore) ReadVersion(ctx context.Context, path string, version uint64, maxByteCount int) ([]byte, error) {
@@ -349,28 +351,50 @@ func (self *mailConfigTestStore) Follow(ctx context.Context, changed func()) (fu
 }
 
 // Policy and the access log as a test sets them: which aliases each sidecar may listen on, by exact name or "*",
-// and which sidecars may change a mailbox's records.
+// which sidecars may change a mailbox's records, and which are an Owner's and an Admin's.
 type mailConfigTestAuthority struct {
 	stateLock       sync.Mutex
 	listenAliases   map[Id][]string
 	mailboxChangers map[Id][]Id
+	owners          []Id
+	admins          []Id
 }
 
 func newMailConfigTestAuthority() *mailConfigTestAuthority {
 	return &mailConfigTestAuthority{listenAliases: map[Id][]string{}, mailboxChangers: map[Id][]Id{}}
 }
 
-func (self *mailConfigTestAuthority) HonorsRecord(creatorSidecarId Id, alias string, now time.Time) bool {
+func (self *mailConfigTestAuthority) HonorsRecord(creatorSidecarId Id, address AclMailAddress, now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	aliases := self.listenAliases[creatorSidecarId]
-	return slices.Contains(aliases, "*") || slices.Contains(aliases, alias)
+	return slices.Contains(aliases, "*") || slices.Contains(aliases, address.Alias)
+}
+
+func (self *mailConfigTestAuthority) MayCreateRecord(sidecarId Id, address AclMailAddress, now time.Time) bool {
+	return self.HonorsRecord(sidecarId, address, now)
 }
 
 func (self *mailConfigTestAuthority) MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Contains(self.mailboxChangers[mailboxRepoId], signerSidecarId)
+}
+
+func (self *mailConfigTestAuthority) MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if slices.Contains(self.owners, signerSidecarId) {
+		return true
+	}
+	return slices.Contains(self.admins, signerSidecarId) && !slices.Contains(self.owners, creatorSidecarId) && !slices.Contains(self.admins, creatorSidecarId)
+}
+
+// Who is an Owner and who an Admin, everybody else neither.
+func (self *mailConfigTestAuthority) roles(owners []Id, admins []Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.owners, self.admins = owners, admins
 }
 
 // The test's authority keeps no history: a version counts while its signer may change the record.
@@ -453,7 +477,7 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			outcome = nil
 		}
 		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
-			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
+			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef), RecordedTime: outcome.RecordedTime}, nil
 		}
 		self.runCount += 1
 		return nil, nil
@@ -1103,7 +1127,7 @@ func TestMailConfigAnUnseatedDeviceCreatesNothing(t *testing.T) {
 	if _, err := phone.config.CreateAddress(ctx, &MailCreateAddressArgs{LocalPart: "grace", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
 		t.Errorf("create: %v", err)
 	}
-	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
+	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigUnseated) {
 		t.Errorf("create burner: %v", err)
 	}
 	if err := phone.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "ada"}); !errors.Is(err, ErrMailConfigUnseated) {
@@ -1406,17 +1430,17 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	})
 	ctx := context.Background()
 	undrawn := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
-	if _, err := undrawn.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigNoGate) {
+	if _, err := undrawn.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); !errors.Is(err, ErrMailConfigNoGate) {
 		t.Fatalf("with no label drawer: %v", err)
 	}
 
 	// the first creation's answer is lost: the same use again finds its label and makes no second burner
 	repo.loseAnswer = errors.New("the answer was lost")
-	first, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId})
+	first, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || first.Label != "otter-4821" || first.State != protocol.MailBurnerState_MAIL_BURNER_LIVE || first.CreatedMillis != 1793923200000 || !first.Granted {
 		t.Fatalf("the first burner: %+v, %v", first, err)
 	}
-	again, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId})
+	again, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || again.Label != "otter-4821" || len(repo.standingPaths()) != 1 {
 		t.Fatalf("the same use again: %+v, %v", again, err)
 	}
@@ -1429,7 +1453,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	}
 
 	// another use draws the same labels and takes the next one that never stood
-	second, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "news", MailboxRepoId: testMailConfigMailboxId})
+	second, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "news", Site: "news.example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || second.Label != "heron-0007" {
 		t.Fatalf("the second burner: %+v, %v", second, err)
 	}
@@ -1485,7 +1509,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	if lookup := phone.resolve(t, "shop@lynx-1234.acme.root.example"); lookup.Known {
 		t.Fatalf("a removed label: %+v", lookup)
 	}
-	_, err = phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "forum", MailboxRepoId: testMailConfigMailboxId})
+	_, err = phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "forum", Site: "forum.example", MailboxRepoId: testMailConfigMailboxId})
 	if !errors.Is(err, ErrMailConfigAddressTaken) || !errors.Is(err, ErrSidecarEffectNotDone) {
 		t.Fatalf("a use whose every label stood: %v", err)
 	}
@@ -1508,7 +1532,7 @@ func TestMailConfigBurnerRecords(t *testing.T) {
 	desktop := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, func(args *MailConfigArgs) {
 		args.BurnerLabels = func(effectKey []byte) []string { return []string{"crow-0002", "wren-0001"} }
 	})
-	if burner, err := desktop.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); err != nil || burner.Label != "wren-0001" {
+	if burner, err := desktop.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); err != nil || burner.Label != "wren-0001" {
 		t.Fatalf("a burner past an ungranted label: %+v, %v", burner, err)
 	}
 }
@@ -1609,6 +1633,30 @@ func TestMailConfigHoldsAReplayToItsBound(t *testing.T) {
 	}
 	if burners, err := phone.config.Burners(); err != nil || len(burners) != 0 {
 		t.Fatalf("burners %v, %v", burners, err)
+	}
+}
+
+// Another member's versions over a record don't count toward the bound: a label it wrote over more often than a reader
+// replays still reaches its owner, and still takes its owner's changes.
+func TestMailConfigOutlastsAnotherMembersVersions(t *testing.T) {
+	repo, authority := newMailConfigTestWorld(t)
+	path := testMailConfigBurnerPath(t, "otter-4821")
+	repo.commit(path, testMailConfigPhoneId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_LIVE))
+	for range 6 {
+		repo.commit(path, testMailConfigOtherId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_PAUSED))
+	}
+	phone := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, func(args *MailConfigArgs) {
+		args.Settings.ReplayVersionMaxCount = 4
+	})
+	phone.sync(t)
+	const address = "shop@otter-4821.acme.root.example"
+	if lookup := phone.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+		t.Fatalf("the label after another member's versions: %+v", lookup)
+	}
+	repo.commit(path, testMailConfigDesktopId, testMailConfigBurnerBytes(t, testMailConfigMailboxId, protocol.MailBurnerState_MAIL_BURNER_PAUSED))
+	phone.sync(t)
+	if lookup := phone.resolve(t, address); lookup.Known {
+		t.Fatalf("the label its owner paused: %+v", lookup)
 	}
 }
 
@@ -1741,7 +1789,7 @@ func newMailConfigEvsDevice(t *testing.T, writer *evsTestWriter, capture *mailCo
 	writer.test.client.http.transport = wrapSidecarApiTransport(writer.test.client.args.Transport)
 	sidecarId := writer.test.client.args.Identity().SidecarId
 	device := &mailConfigTestDevice{gate: newMailConfigTestGate(), authority: authority, clock: &mailTestClock{now: time.UnixMilli(1793923200000)}}
-	device.config = newMailConfig(&mailConfigEvsStore{mailEvsStore: newMailEvsStore(writer.repo, nil, nil)}, &MailConfigArgs{
+	device.config = newMailConfig(newMailConfigEvsStore(writer.repo), &MailConfigArgs{
 		Network:   testMailConfigNetwork,
 		SidecarId: sidecarId,
 		Authority: authority,
@@ -1792,7 +1840,7 @@ func TestMailConfigOverEvsKeepsAliasesFromTheServer(t *testing.T) {
 		t.Fatalf("created %+v", created)
 	}
 	// its own action, since the stand-in gate keys a use by its action's bytes
-	burner, err := owner.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: canary + "-burner", MailboxRepoId: testMailConfigMailboxId})
+	burner, err := owner.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: canary + "-burner", Site: canary + ".example", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil || burner.Label != "otter-4821" {
 		t.Fatalf("the burner: %+v, %v", burner, err)
 	}
@@ -1897,10 +1945,13 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		t.Fatal(err)
 	}
 	authority := &MailConfigAclAuthority{Engine: engine}
-	if !authority.HonorsRecord(creator, "ops-pager", aclTestNow) {
+	if !authority.HonorsRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a creator holding the listen grant is not honored")
 	}
-	if authority.HonorsRecord(creator, "sales", aclTestNow) || authority.HonorsRecord(agent, "ops-pager", aclTestNow) {
+	if !authority.MayCreateRecord(creator, AclMailAddress{Alias: "ops-pager"}, aclTestNow) || authority.MayCreateRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) {
+		t.Error("a device makes another record than its grant's")
+	}
+	if authority.HonorsRecord(creator, AclMailAddress{Alias: "sales"}, aclTestNow) || authority.HonorsRecord(agent, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a record outside its creator's grant is honored")
 	}
 
@@ -1949,11 +2000,11 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		}
 	}
 	// with no alias detail on the device a rule takes no alias, and with no engine or state nothing is allowed
-	if authority.HonorsRecord(laptop, "ops-pager", aclTestNow) {
+	if authority.HonorsRecord(laptop, AclMailAddress{Alias: "ops-pager", MailboxRepoId: mailboxId}, aclTestNow) {
 		t.Error("a rule this device holds no detail of honored a record")
 	}
 	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(laptop, nil, nil, nil)}} {
-		if empty.HonorsRecord(laptop, "ops-pager", aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
+		if empty.HonorsRecord(laptop, AclMailAddress{Alias: "ops-pager", MailboxRepoId: mailboxId}, aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
 			t.Error("an authority with nothing installed allowed something")
 		}
 	}
@@ -1986,13 +2037,13 @@ func TestMailConfigAclAuthorityKeepsARemovedDevicesRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	authority := &MailConfigAclAuthority{Engine: engine}
-	if !authority.HonorsRecord(lost, "ops-pager", aclTestNow) {
+	if !authority.HonorsRecord(lost, AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("a removed device's address no longer takes mail")
 	}
-	if authority.HonorsRecord(lost, "sales", aclTestNow) || authority.HonorsRecord(evsTestId("no sidecar"), "ops-pager", aclTestNow) {
+	if authority.HonorsRecord(lost, AclMailAddress{Alias: "sales"}, aclTestNow) || authority.HonorsRecord(evsTestId("no sidecar"), AclMailAddress{Alias: "ops-pager"}, aclTestNow) {
 		t.Error("an address outside its creator's grant is honored")
 	}
-	if decision := engine.AllowAlias(AclSidecarSubject(lost), protocol.AclAction_ACL_ACTION_LISTEN, "ops-pager", aclTestNow); decision.Allowed {
+	if decision := engine.AllowAlias(AclSidecarSubject(lost), protocol.AclAction_ACL_ACTION_LISTEN, AclMailAddress{Alias: "ops-pager"}, aclTestNow); decision.Allowed {
 		t.Error("the removed device itself may still listen")
 	}
 
@@ -2116,6 +2167,293 @@ func TestMailConfigAFreshReaderHonorsAnOwnersRecreation(t *testing.T) {
 	}
 }
 
+// Who may end the network's admin@ that somebody else made (§15.8): an Owner always, an Admin where its maker is
+// neither Owner nor Admin any more, and nobody else. After it the name is free, and the address made then is the one
+// that stands, for a reader that starts fresh and for one that held the first; a removal that ends nothing leaves the
+// first address where it leads.
+func TestMailConfigWhoMayEndTheNetworksAdminAddress(t *testing.T) {
+	const address = "admin@acme.root.example"
+	maker, other := testMailConfigPhoneId, testMailConfigOtherId
+	for _, c := range []struct {
+		name   string
+		owners []Id
+		admins []Id
+		ends   bool
+	}{
+		{name: "an Owner ends an Admin's", owners: []Id{other}, admins: []Id{maker}, ends: true},
+		{name: "an Owner ends another Owner's", owners: []Id{other, maker}, ends: true},
+		{name: "an Owner ends one whose maker is neither now", owners: []Id{other}, ends: true},
+		{name: "an Admin ends one whose maker is neither now", admins: []Id{other}, ends: true},
+		{name: "an Admin leaves an Admin's", admins: []Id{other, maker}},
+		{name: "an Admin leaves an Owner's", owners: []Id{maker}, admins: []Id{other}},
+		{name: "a Member leaves an Owner's", owners: []Id{maker}},
+		{name: "a Member leaves one whose maker is neither now"},
+	} {
+		t.Log(c.name)
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles(c.owners, c.admins)
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, maker, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, maker))
+		running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		running.sync(t)
+		device := newMailConfigTestDevice(t, repo, authority, other, nil)
+		ctx := context.Background()
+
+		err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+		if c.ends && err != nil || !c.ends && !errors.Is(err, ErrMailConfigNotOwner) {
+			t.Fatalf("the removal: %v", err)
+		}
+		if !c.ends {
+			if repo.versionCount(path) != 1 {
+				t.Fatal("a refused removal wrote")
+			}
+			// a program that asks nobody
+			repo.commit(path, other, nil)
+		}
+		readers := func() []*mailConfigTestDevice {
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			fresh.sync(t)
+			return []*mailConfigTestDevice{running, fresh}
+		}
+		// one that starts now finds no file, whoever removed it, until something stands there again
+		for index, reader := range readers() {
+			if lookup := reader.resolve(t, address); lookup.Known != (!c.ends && reader == running) {
+				t.Errorf("reader %d after the removal: %+v", index, lookup)
+			}
+		}
+		repo.commit(path, other, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, other))
+		mailboxRepoId := testMailConfigMailboxId
+		if c.ends {
+			mailboxRepoId = testMailConfigOtherBoxId
+		}
+		for index, reader := range readers() {
+			for _, alias := range []string{address, "postmaster@acme.root.example"} {
+				if lookup := reader.resolve(t, alias); !lookup.Known || lookup.MailboxRepoId != mailboxRepoId {
+					t.Errorf("reader %d, %s made again: %+v", index, alias, lookup)
+				}
+			}
+		}
+	}
+}
+
+// The rule is admin@'s in the network's own zone alone: an Owner ends no other address of another member's, and none in
+// a scope's zone, whose addresses, admin@ too, are its member's (§15.8).
+func TestMailConfigAnOwnerEndsNoOtherAddress(t *testing.T) {
+	for _, c := range []struct {
+		scope     string
+		localPart string
+		kind      protocol.MailAddressKind
+	}{
+		{localPart: "ada", kind: protocol.MailAddressKind_MAIL_ADDRESS_ID},
+		{scope: "dana", localPart: "admin", kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN},
+	} {
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles([]Id{testMailConfigOtherId}, nil)
+		inScope := func(args *MailConfigArgs) { args.Scope = c.scope }
+		owner := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, inScope)
+		zone, _, err := owner.config.zone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := c.localPart + "@" + zone.Domain()
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, c.kind, testMailConfigMailboxId, testMailConfigPhoneId))
+		owner.sync(t)
+		if err := owner.config.DeleteAddress(context.Background(), &MailDeleteAddressArgs{LocalPart: c.localPart}); !errors.Is(err, ErrMailConfigNotOwner) {
+			t.Errorf("%s: the removal: %v", address, err)
+		}
+		repo.commit(path, testMailConfigOtherId, nil)
+		owner.sync(t)
+		if lookup := owner.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+			t.Errorf("%s after an Owner's removal: %+v", address, lookup)
+		}
+	}
+}
+
+// Another member who takes admin@'s file, or puts one no reader honors in its place, doesn't keep the name from an
+// Owner: the Owner makes the address anew where nothing stands, and removes what stands there first where something
+// does.
+func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, isTaken := range []bool{false, true} {
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles([]Id{testMailConfigOtherId}, []Id{testMailConfigPhoneId})
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		reader.sync(t)
+		repo.commit(path, stranger, nil)
+		if isTaken {
+			repo.commit(path, stranger, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, stranger))
+		}
+		reader.sync(t)
+		if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+			t.Fatalf("taken %t, before the Owner: %+v", isTaken, lookup)
+		}
+		owner := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+		ctx := context.Background()
+		err := owner.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+		if isTaken && err != nil || !isTaken && !errors.Is(err, ErrMailConfigAddressAbsent) {
+			t.Fatalf("taken %t, the Owner's removal: %v", isTaken, err)
+		}
+		if _, err := owner.config.CreateAddress(ctx, &MailCreateAddressArgs{
+			LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+		}); err != nil {
+			t.Fatalf("taken %t, the Owner's address: %v", isTaken, err)
+		}
+		reader.sync(t)
+		fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+		fresh.sync(t)
+		for index, device := range []*mailConfigTestDevice{reader, fresh, owner} {
+			if lookup := device.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+				t.Errorf("taken %t, reader %d: %+v", isTaken, index, lookup)
+			}
+		}
+	}
+}
+
+// A file no reader honors at admin@'s path before any admin@ stood, bytes that are no record or one that names another
+// device as its maker, doesn't keep the name from an Owner either; an Admin clears it unless an Owner or Admin wrote it.
+func TestMailConfigAFileNobodyHonorsDoesntBlockAdmin(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, content := range [][]byte{
+		{0xff, 0xff, 0xff},
+		testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId),
+	} {
+		for _, c := range []struct {
+			name    string
+			owners  []Id
+			admins  []Id
+			removes bool
+		}{
+			{name: "an Owner", owners: []Id{testMailConfigOtherId}, admins: []Id{stranger}, removes: true},
+			{name: "an Admin", admins: []Id{testMailConfigOtherId}, removes: true},
+			{name: "an Admin after an Admin", admins: []Id{testMailConfigOtherId, stranger}},
+			{name: "a Member"},
+		} {
+			repo, authority := newMailConfigTestWorld(t)
+			authority.roles(c.owners, c.admins)
+			path := testMailConfigAddressPath(t, address)
+			repo.commit(path, stranger, content)
+			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			running.sync(t)
+			if lookup := running.resolve(t, address); lookup.Known {
+				t.Fatalf("%s: a file no reader honors: %+v", c.name, lookup)
+			}
+			device := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+			ctx := context.Background()
+			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+			if !c.removes {
+				if !errors.Is(err, ErrMailConfigAddressAbsent) || repo.versionCount(path) != 1 {
+					t.Errorf("%s: the removal: %v", c.name, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: the removal: %v", c.name, err)
+				continue
+			}
+			if _, err := device.config.CreateAddress(ctx, &MailCreateAddressArgs{
+				LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+			}); err != nil {
+				t.Fatalf("%s: the address after it: %v", c.name, err)
+			}
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+			fresh.sync(t)
+			for index, reader := range []*mailConfigTestDevice{running, fresh} {
+				if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+					t.Errorf("%s: reader %d: %+v", c.name, index, lookup)
+				}
+			}
+		}
+	}
+}
+
+// Past the bound no version is read one by one, so where one of them is by somebody who may end admin@ the address is
+// unknown, as where one is by somebody who may change it.
+func TestMailConfigAnOwnersVersionsPastTheBoundLeaveAdminUnread(t *testing.T) {
+	repo, authority := newMailConfigTestWorld(t)
+	path := testMailConfigAddressPath(t, "admin@acme.root.example")
+	repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+	for range 6 {
+		repo.commit(path, testMailConfigOtherId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+	}
+	for _, isOwner := range []bool{false, true} {
+		if isOwner {
+			authority.roles([]Id{testMailConfigOtherId}, nil)
+		}
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, func(args *MailConfigArgs) {
+			args.Settings.ReplayVersionMaxCount = 4
+		})
+		replay, err := reader.config.replay(context.Background(), &mailConfigName{networkAdmin: true, key: "admin@acme.root.example", alias: "admin", path: path}, nil)
+		if isOwner != errors.Is(err, ErrMailConfigReplayBound) || !isOwner && (err != nil || replay.record == nil) {
+			t.Errorf("an Owner's %t: %+v, %v", isOwner, replay, err)
+		}
+	}
+}
+
+// Whose devices may end the network's admin@, by the roles the state holds: the signer's device consented, the maker's
+// counted by its member though the device is gone, and a maker that left the network, an agent or one the state does not
+// hold as neither Owner nor Admin.
+func TestMailConfigAclAuthorityMayEndAdmin(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER))
+	otherOwner := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER))
+	admin := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_ADMIN))
+	otherAdminId := fixture.member(bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	otherAdmin := fixture.invitedDevice(otherAdminId)
+	unconsented := fixture.device(otherAdminId)
+	gone := fixture.invitedDevice(otherAdminId)
+	fixture.admission(gone).Row.RevokedAt = fixture.next()
+	leftId := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	left := fixture.invitedDevice(leftId)
+	delete(fixture.view.members, leftId)
+	member := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER))
+	agent := fixture.agent(otherAdminId, fixture.tag(otherAdminId))
+	unknown := evsTestId("no sidecar")
+	engine := NewAclEngine(owner, nil, nil, nil)
+	if err := engine.Install(fixture.state(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	authority := &MailConfigAclAuthority{Engine: engine}
+	for index, c := range []struct {
+		signerId Id
+		makerId  Id
+		want     bool
+	}{
+		{signerId: owner, makerId: admin, want: true},
+		{signerId: owner, makerId: otherOwner, want: true},
+		{signerId: owner, makerId: member, want: true},
+		{signerId: owner, makerId: unknown, want: true},
+		{signerId: admin, makerId: member, want: true},
+		{signerId: admin, makerId: unknown, want: true},
+		{signerId: admin, makerId: agent, want: true},
+		{signerId: admin, makerId: left, want: true},
+		{signerId: admin, makerId: otherAdmin},
+		{signerId: admin, makerId: owner},
+		{signerId: admin, makerId: gone},
+		{signerId: member, makerId: member},
+		{signerId: agent, makerId: member},
+		{signerId: gone, makerId: member},
+		{signerId: left, makerId: member},
+		{signerId: unconsented, makerId: member},
+		{signerId: unknown, makerId: member},
+	} {
+		if got := authority.MayEndAdminRecord(c.signerId, c.makerId); got != c.want {
+			t.Errorf("case %d: %t", index, got)
+		}
+	}
+	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(owner, nil, nil, nil)}} {
+		if empty.MayEndAdminRecord(owner, member) {
+			t.Error("an authority with nothing installed allowed something")
+		}
+	}
+}
+
 // One record whose bytes do not open stops no other address's mail: a Sync that ended at it left a restarted device
 // answering for no address at all, for as long as the file stood. A reader that held the record goes on with it, and a
 // fresh one answers an error for that address alone, never that the address is unknown, until the path opens again.
@@ -2228,7 +2566,7 @@ func TestMailConfigOverEvsAFreshReaderRefusesATakeover(t *testing.T) {
 	owner := newMailConfigEvsDevice(t, ownerWriter, capture, authority)
 	ctx := context.Background()
 	owner.createId(t, "ada")
-	otherStore := &mailConfigEvsStore{mailEvsStore: newMailEvsStore(otherWriter.repo, nil, nil)}
+	otherStore := newMailConfigEvsStore(otherWriter.repo)
 	_, version, err := otherStore.Read(ctx, path, 1024)
 	if err != nil {
 		t.Fatal(err)

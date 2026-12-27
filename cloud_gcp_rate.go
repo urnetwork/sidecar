@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What a plan's machine and data disk cost on Google Cloud (DESIGN-COMPUTE §6.6.1, §11.3, §11.7; QD-1541, QD-2027,
 // QD-2195), from the Billing Catalog cloud_gcp_price.go streams.
@@ -285,11 +285,11 @@ func (self *CloudGcpAdapter) planCatalog(ctx context.Context) (*cloudGcpCatalog,
 	if setup == nil || kept != nil || now.Before(self.catalogRetry) {
 		return kept, nil
 	}
-	token, err := self.setupToken(setup)
+	token, done, err := self.setupToken(setup)
 	if err != nil {
 		return nil, nil
 	}
-	defer clear(token)
+	defer done()
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := self.api.clock.AfterFunc(self.settings.PriceReadTimeout, cancel)

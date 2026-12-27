@@ -28,7 +28,8 @@
 //	             request anew, to approve it with another grant or to deny it
 //	unsigned     a decision of which nothing was signed yet binds nobody: what the person decides next, the other way or
 //	             on other terms, takes its place, after the same row. An approval whose presence check was refused or
-//	             missing ends with that row at once, so no resume signs what the person did not confirm
+//	             missing, or of an access this device never gives, ends with that row at once, so no resume signs what the
+//	             person did not confirm
 //
 //	duplicates   a decision on a decided notice signs nothing. Racing deciders meet at the rewrite, each rereading on
 //	             a conflict: a denial that finds it decided is void, shown superseded; an approval that finds it
@@ -83,6 +84,9 @@ const (
 	DirectoryDecideSuperseded = "superseded"
 	// The notice was gone: cancelled, closed or past its life.
 	DirectoryDecideGone = "gone"
+	// Nothing was signed and nothing left this device: the person's check failed or was put away, or this device gives
+	// no such access. The journal counts as none, so the request can be decided again, either way.
+	DirectoryDecideWithdrawn = "withdrawn"
 )
 
 var (
@@ -97,6 +101,8 @@ var (
 	// An approval for a worker that names a service the worker does not announce, or whose sealed detail does not
 	// open to the ports the request names.
 	ErrDirectoryDecideServices = errors.New("the request names a service its worker does not announce")
+	// An access that this device never gives by a request, whatever was asked: nothing was signed.
+	ErrDirectoryAccessNotGiven = errors.New("this access is not given by a request")
 	// A cancel that a decision beat: the request shows that decision.
 	ErrDirectoryCancelBeaten = errors.New("the request was decided before its cancel")
 )
@@ -114,7 +120,7 @@ type DirectoryDecideArgs struct {
 	// Prose, at most 512 B.
 	Note string
 	// The person's presence check, where the network's log or an own request takes one; nil where the host holds no
-	// presence key, which signs nothing that needs one.
+	// presence key, which signs nothing that needs one. Never kept: a later run of the journal has none.
 	Check SidecarPresenceCheck
 }
 
@@ -294,6 +300,10 @@ func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, 
 			if err := json.Unmarshal(row.Payload, &ended); err != nil || ended == "" {
 				return nil, fmt.Errorf("%w: a decide notice row that does not read", ErrSidecarStoreFailed)
 			}
+			if ended == DirectoryDecideWithdrawn {
+				state = nil
+				continue
+			}
 			state.ended = ended
 		case DirectoryDecideStepRefused:
 			// the rows after it, where the person decided again, are another decision's
@@ -464,6 +474,12 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	}
 	if args == nil {
 		return nil, directoryRefusal("no decision")
+	}
+	if person := self.bound().Person; person != nil {
+		// before anything is journaled: a later run of the journal signs as the person who decided
+		if err := person(ctx); err != nil {
+			return nil, err
+		}
 	}
 	ctx = withDirectoryDecideCheck(ctx, args.Check)
 	client.syncForAsk(ctx, true)
@@ -676,8 +692,9 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			testHookBarrier("directory.decide.statement.after", hookKey)
 			if err != nil {
 				state.statement = nil
-				if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrApprovalOwnRequest) {
-					// the person let the check go, or this host has none: they decided nothing, and are asked anew
+				if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrApprovalOwnRequest) || errors.Is(err, ErrDirectoryAccessNotGiven) {
+					// the person let the check go, this host has none, or it never gives such an access: they decided nothing,
+					// and are asked anew
 					err = errors.Join(err, journal.append(requestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis))
 				}
 				return decided, err
@@ -982,6 +999,11 @@ func (self *DirectoryAccessRequests) Cancel(ctx context.Context, requestId Id) e
 	}
 	if client.writer == nil {
 		return ErrDirectoryNoWriter
+	}
+	if person := self.bound().Person; person != nil {
+		if err := person(ctx); err != nil {
+			return err
+		}
 	}
 	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()

@@ -308,7 +308,11 @@ func (self *EvsEngine) serveMovedStatement(request *EvsRequest, repo *protocol.E
 		if !self.finishMergeWitnessUpdate(request, repo) {
 			return
 		}
-		merge = &mergeWitnessOffer{arrival: repo, view: view}
+		own, known := self.mergeArrivalOwn(request, view, repo)
+		if !known {
+			return
+		}
+		merge = &mergeWitnessOffer{arrival: repo, view: view, ownDevice: own}
 	}
 	self.fileReseedStatement(request, boundary.RefId, boundary.Version, boundary.Chain, boundary.Signed, merge)
 }

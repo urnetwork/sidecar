@@ -82,11 +82,19 @@ type ConfigForkError struct {
 	Entry []byte
 	// What did not hold, ids and positions only (I-13).
 	Reason string
+	// Whether the entry is a base that links and that this reader refused, rather than a second log.
+	RefusedBase bool
+	// The sidecar whose signature a refused base carries, verified at the state it lands on. Nil for any other fork, and
+	// for a base refused before its signature was checked, which proves nothing about the sidecar it names.
+	BaseSignerId *Id
 	// Set on a hold, not a fork (§16.6's hold; acl_compute_features.go): the authorization features the base at N turns
 	// on that this release does not implement. The log stops there as at a fork, so every path the fork stop stops
 	// stops, but nothing forked: no head_alarm is raised, the client raises upgrade_required, and the hold is no
 	// ErrConfigFork, which it does not unwrap to.
 	UpgradeRequired AuthFeature
+	// Set on a hold of the other kind (owner decision 1247): the policy of the base at N holds a word this release does
+	// not know, an action, a key or a value that a newer one brought. It stops the log as a feature does.
+	UnknownWord bool
 	// Set on a re-derivation's wait (§16.6's update row), never on a stop the log applies nothing past: a restore
 	// found its kept state past a base turning on UpgradeRequired, which the release that kept it did not implement, a
 	// faulty build's. The log applies on, but answers this as its fork until a base past N applies, so nothing acts on
@@ -107,10 +115,17 @@ func (self *ConfigForkError) Error() string {
 	if self.UpgradeRequired != 0 {
 		return fmt.Sprintf("%s at %d: %s (%s)", ErrConfigUpgradeRequired, self.N, self.Reason, self.UpgradeRequired)
 	}
+	if self.UnknownWord {
+		return fmt.Sprintf("%s at %d: %s", ErrConfigUpgradeRequired, self.N, self.Reason)
+	}
 	if self.Refused != nil {
 		return fmt.Sprintf("%s at %d: %s, and this device goes no further until the log reverses that (%x)", ErrConfigFork, self.N, self.Reason, self.RemoteChain[:8])
 	}
-	return fmt.Sprintf("%s at %d: %s (local %x, remote %x)", ErrConfigFork, self.N, self.Reason, self.LocalChain[:8], self.RemoteChain[:8])
+	reason := self.Reason
+	if self.BaseSignerId != nil {
+		reason = fmt.Sprintf("%s, a base %s signed", reason, *self.BaseSignerId)
+	}
+	return fmt.Sprintf("%s at %d: %s (local %x, remote %x)", ErrConfigFork, self.N, reason, self.LocalChain[:8], self.RemoteChain[:8])
 }
 
 // ErrConfigFork, or for a hold ErrConfigUpgradeRequired, or for a re-derivation's wait ErrConfigRederiving.
@@ -118,21 +133,16 @@ func (self *ConfigForkError) Unwrap() error {
 	if self.Rederiving {
 		return ErrConfigRederiving
 	}
-	if self.UpgradeRequired != 0 {
+	if self.UpgradeRequired != 0 || self.UnknownWord {
 		return ErrConfigUpgradeRequired
 	}
 	return ErrConfigFork
 }
 
-// Whether the stop is a hold for features this release lacks, or a re-derivation's wait, not a fork (§16.6's hold and
+// Whether the stop is a hold for what this release cannot read, or a re-derivation's wait, not a fork (§16.6's hold and
 // update rows): neither raises a fork alarm.
 func (self *ConfigForkError) Held() bool {
-	return self != nil && (self.UpgradeRequired != 0 || self.Rederiving)
-}
-
-// Whether the stop is a hold at a base that turns on features this release lacks, not a re-derivation's wait or a fork.
-func (self *ConfigForkError) lacksFeatures() bool {
-	return self != nil && self.UpgradeRequired != 0 && !self.Rederiving
+	return self != nil && (self.UpgradeRequired != 0 || self.UnknownWord || self.Rederiving)
 }
 
 // What one entry came to at its position.
@@ -189,6 +199,8 @@ type configStatement struct {
 	// the entry it takes effect at
 	n      uint64
 	timeMs int64
+	// its signature, header and signer passed, so its type's rule alone can refuse it (judgeStatement)
+	stands bool
 	// the Signed as received; nil for a proposal's statement
 	signed *bridge.Signed
 	// a proposal or cosign that completed its proposal here: the proposed statement as it took effect, which a base's
@@ -206,6 +218,8 @@ type configStatement struct {
 	proposalKind bridge.ProposalKind
 	// whether it takes effect at an ApiTick's activation, Recovery's window having held it (§7.9's activation row)
 	activated bool
+	// whether the recovery key alone lets its device in there (recoversAlone)
+	alone bool
 }
 
 // One proposal an ApiTick activates, and its statement as it takes effect at the tick.
@@ -311,12 +325,17 @@ type ConfigLog struct {
 	// reader goes through keptEntries
 	kept     []*configKeptEntry
 	keptFrom uint64
-	// the rows of the current and previous bases, by rows_sha256, written and read as kept is (setBaseRows, keptRows):
-	// a map once here is replaced whole, never changed
+	// the rows of the current and previous bases, verbatim, by rows_sha256; none in an indexed replay. Written and read as
+	// kept is (setBaseRows, keptRows): a map once here is replaced whole, never changed
 	baseRows map[[sha256.Size]byte][]byte
-	// A transient keyless verifier for a retained run already indexed on disk.
-	// Its rows source provides private buffers, and the run owns their storage.
+	// A transient keyless verifier for a run already indexed on disk: another device's log, as a store join reads it.
+	// Its rows source provides private buffers, and the run owns their storage. It retains nothing (Retained).
 	indexedReplay bool
+	// an indexed replay's newest base's rows without their acl, which the next base's log part is compared with
+	// (checkBaseLogPart). They don't hash to that base's rows_sha256, so they are never kept in baseRows.
+	indexedLogRows []byte
+	// and that base's acl, which the next base's is compared with
+	indexedAcl *protocol.AclRows
 	// guards fork, which the follower records while other goroutines read it through Fork, kept and baseRows
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
@@ -340,6 +359,10 @@ type ConfigLog struct {
 	// a re-derivation's wait, under stateLock (ConfigForkError.Rederiving): answered by Fork until a base past it
 	// applies, while the log applies on
 	rederive *ConfigForkError
+	// what this log learned past a hold, its own or the one it was kept with; nil for none (config_held.go)
+	held atomic.Pointer[configHeld]
+	// the walk past the hold, nil before it began: the follower's alone
+	walk *configHeldWalk
 }
 
 // One retained entry and what it came to.
@@ -352,7 +375,10 @@ type configKeptEntry struct {
 	// whether this reader holds the entry's verdict: it judged it, or took it from a base's tail_verdicts. A new
 	// device holds none for the entries its first base folded (DESIGN-DETAILS 5.2.4's V)
 	verdictHeld bool
-	// a statement that took effect, judged here or taken with a base's verdict; nil for what the first base folded
+	// a base's signer, once its signature verified on the state it lands on
+	baseSignerId *Id
+	// a statement that took effect, judged here or taken with a base's verdict, as a base re-applies it; nil for what the
+	// first base folded
 	statement *configStatement
 	// a tick that took effect, and the proposals it activated
 	tick        *bridge.ApiTick
@@ -438,6 +464,10 @@ func configVerifyGenesis(signed *bridge.Signed) (*bridge.Genesis, error) {
 		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey()) {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
 	}
+	if genesis.GetOwnerCapabilities()&^configCapabilityBrowser != 0 {
+		// the first device is a full one, which only says that it is a browser
+		return nil, fmt.Errorf("%w: genesis capability bits %#x", ErrConfigEntryMalformed, genesis.GetOwnerCapabilities())
+	}
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 {
 		return nil, fmt.Errorf("%w: genesis identity signer", ErrConfigEntryMalformed)
 	}
@@ -448,8 +478,12 @@ func configVerifyGenesis(signed *bridge.Signed) (*bridge.Genesis, error) {
 	return genesis, nil
 }
 
-// The current S(n). Safe for concurrent use, with no lock.
+// The current S(n), past a hold without the people and devices removed since (config_held.go). Safe for concurrent use,
+// with no lock.
 func (self *ConfigLog) State() *ConfigState {
+	if held := self.held.Load(); held != nil && held.state != nil {
+		return held.state
+	}
 	return self.state.Load()
 }
 
@@ -458,9 +492,9 @@ func (self *ConfigLog) Pin() *bridge.AuthPin {
 	return self.state.Load().Pin()
 }
 
-// The fork that stopped this log, or nil: a hold too, a re-derivation's wait while it lasts, and a refused activation
-// until the log stands at its reversal, which stop every path that acts on the log as a fork does. Safe for concurrent
-// use.
+// The fork that stopped this log, or nil: a hold too, a re-derivation's wait while it lasts, a refused activation until
+// the log stands at its reversal, and the hold this log was kept with until it stood where that one had read to, which
+// stop every path that acts on the log as a fork does. Safe for concurrent use.
 func (self *ConfigLog) Fork() *ConfigForkError {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -475,7 +509,10 @@ func (self *ConfigLog) forkWithLock() *ConfigForkError {
 	if self.passing != nil && self.state.Load().n < self.passing.through.GetVersion() {
 		return self.passing.fork
 	}
-	return self.rederive
+	if self.rederive != nil {
+		return self.rederive
+	}
+	return self.keptHold()
 }
 
 // The stop this log applies nothing past, a fork or a hold, never a re-derivation's wait or a refused activation the log
@@ -585,6 +622,33 @@ func (self *ConfigLog) keptEntry(n uint64) *configKeptEntry {
 	return self.kept[n-self.keptFrom]
 }
 
+// Whether entry n is the statement of that id, or a cosign or the activation of the proposal of that id. An entry this
+// log retains no more is known by the replay ring, which names a statement's position and not what a cosign completed.
+func (self *ConfigLog) entryCarries(n uint64, statementId [sha256.Size]byte) bool {
+	kept := self.keptEntry(n)
+	if kept == nil {
+		state := self.state.Load()
+		at, found := state.ringFind(state.n+1, statementId)
+		return found && at == n
+	}
+	if slices.ContainsFunc(kept.activations, func(activation configActivation) bool { return activation.proposalId == statementId }) {
+		return true
+	}
+	if kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+		return false
+	}
+	signedType, id := configEntryStatementId(kept.entry)
+	if id == statementId {
+		return true
+	}
+	if signedType != bridge.SignedType_SIGNED_AUTHORITY_COSIGN {
+		return false
+	}
+	signed, cosign := &bridge.Signed{}, &protocol.AuthorityCosign{}
+	return proto.Unmarshal(kept.entry.GetBody(), signed) == nil && proto.Unmarshal(signed.GetBody(), cosign) == nil &&
+		bytes.Equal(cosign.GetProposalId(), statementId[:])
+}
+
 // Stops the log at a fork, logs it and returns its evidence.
 func (self *ConfigLog) stopAtFork(fork *ConfigForkError) error {
 	func() {
@@ -592,7 +656,7 @@ func (self *ConfigLog) stopAtFork(fork *ConfigForkError) error {
 		defer self.stateLock.Unlock()
 		self.fork = fork
 	}()
-	self.log.Errorf("[config]%s fork at %d: %s", self.networkId, fork.N, fork.Reason)
+	self.log.Errorf("[config]%s %v", self.networkId, fork)
 	return fork
 }
 
@@ -641,6 +705,9 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 			N: entry.GetN(), RemoteChain: chain, Entry: bytes.Clone(entryBytes), Reason: "prev_chain is not this reader's A_{n-1}",
 		})
 	}
+	if fork := self.heldFork(entry, chain, entryBytes); fork != nil {
+		return ConfigVerdict{}, self.stopAtFork(fork)
+	}
 
 	if passing := self.passingRefused(); passing != nil && entry.GetN() == passing.through.GetVersion() && !bytes.Equal(chain[:], passing.through.GetChain()) {
 		return ConfigVerdict{}, self.stopAtFork(&ConfigForkError{
@@ -687,7 +754,7 @@ func (self *ConfigLog) applyEntry(entry *bridge.AuthEntry, entryBytes []byte, ro
 	self.keep(kept)
 	testHookBarrier("config.apply", barrierKey)
 	self.history.push(next, kept)
-	self.state.Store(next)
+	self.storeState(next)
 	return kept.verdict, nil
 }
 
@@ -756,10 +823,19 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 	if statement != nil {
 		kept.verdict.SignedType = statement.signedType
 		kept.verdict.StatementId = statement.id
+		if statement.stands && (self.restsOnUnjudged(state, statement) || err != nil && self.refusalRestsOnUnjudged(state, statement)) {
+			err = fmt.Errorf("%w: it rests on a grant this reader could not judge: %w", ErrConfigAuthority, ErrAclSpendCheckUnbuilt)
+		}
+	}
+	// A reader with no spend check can't say what an approval came to where nothing else refuses it, nor what a later
+	// statement about its grant did. It holds nothing against the next base, and changes nothing before that.
+	if errors.Is(err, ErrAclSpendCheckUnbuilt) {
+		kept.verdictHeld = false
 	}
 	if err == nil {
-		next := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs())
+		next, waiting := newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()), state.waitingCodes()
 		if err = configApplyStatement(next, statement, false); err == nil {
+			configCloseWaitingCodes(next, waiting)
 			kept.statement = statement
 			if statement.completes != nil {
 				kept.verdict.CompletedProposalId = configCompletedProposalId(statement)
@@ -771,6 +847,72 @@ func (self *ConfigLog) applyStatement(state *ConfigState, kept *configKeptEntry)
 	}
 	kept.verdict.Refusal = err
 	return newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()).finish()
+}
+
+// Whether statement is about a grant that a statement since the newest base is about whose verdict this reader left open.
+func (self *ConfigLog) restsOnUnjudged(state *ConfigState, statement *configStatement) bool {
+	grantIds := configStatementGrantIds(statement)
+	if len(grantIds) == 0 {
+		return false
+	}
+	return self.unjudgedSinceBase(state, func(open *configStatement) bool {
+		for _, openId := range configStatementGrantIds(open) {
+			if slices.ContainsFunc(grantIds, func(grantId []byte) bool { return bytes.Equal(grantId, openId) }) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Whether the refusal of statement by its type's rule may come of a verdict this reader left open since the newest base:
+// an access statement's authority can be a grant, as a tagged device's that creates a repo. Which grant it was isn't
+// read, so any open verdict will do: the next base says what the statement came to, and it changes nothing before that.
+func (self *ConfigLog) refusalRestsOnUnjudged(state *ConfigState, statement *configStatement) bool {
+	return statement.purpose == bridge.SignedPurposeAcl && self.unjudgedSinceBase(state, func(open *configStatement) bool { return true })
+}
+
+// Whether match holds for a statement since the newest base whose verdict this reader left open.
+func (self *ConfigLog) unjudgedSinceBase(state *ConfigState, match func(open *configStatement) bool) bool {
+	baseN := uint64(0)
+	if state.base != nil {
+		baseN = state.base.n
+	}
+	for n := state.n; baseN < n; n -= 1 {
+		kept := self.keptEntry(n)
+		if kept == nil {
+			return false
+		}
+		if kept.verdictHeld || kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+			continue
+		}
+		open, err := configParseStatementUnverified(kept.entry)
+		if err == nil && match(open) {
+			return true
+		}
+	}
+	return false
+}
+
+// The grants a statement's rule reads and its effect changes: a GrantActivate's own and the one its fold retires, and
+// the one a GrantRevoke ends. None for every other type, and for a GrantActivate that doesn't hold together, which every
+// reader refuses.
+func configStatementGrantIds(statement *configStatement) [][]byte {
+	switch body := statement.body.(type) {
+	case *bridge.GrantRevoke:
+		return [][]byte{body.GetGrantId()}
+	case *protocol.GrantActivate:
+		activation, err := aclParseGrantActivate(body)
+		if err != nil || !bytes.Equal(body.GetGrantId(), activation.grantId[:]) {
+			return nil
+		}
+		grantIds := [][]byte{activation.grantId[:]}
+		if retiredId := aclGrantRetireOf(activation); retiredId != nil {
+			grantIds = append(grantIds, retiredId)
+		}
+		return grantIds
+	}
+	return nil
 }
 
 // The id of the proposal a statement completed: its own for an AuthorityProposal, its proposal_id for a cosign.
@@ -835,6 +977,7 @@ func (self *ConfigLog) judgeStatementBy(state *ConfigState, entry *bridge.AuthEn
 	if err := configPresenceCheck(state, statement); err != nil {
 		return statement, err
 	}
+	statement.stands = true
 	return statement, configCheckStatement(state, statement)
 }
 
@@ -868,7 +1011,10 @@ func (self *ConfigLog) checkHeaderPast(state *ConfigState, statement *configStat
 	}
 	if at.GetVersion() <= state.n {
 		chain, ok := state.chainAt(at.GetVersion())
-		if !ok || !bytes.Equal(chain[:], at.GetChain()) {
+		// a walk past a hold that api's retention point overtook holds no A_at before it, which refuses no removal
+		// (config_held.go)
+		unread := !ok && state.removedThrough != 0 && at.GetVersion() < state.chainsFrom
+		if !unread && (!ok || !bytes.Equal(chain[:], at.GetChain())) {
 			return fmt.Errorf("%w: at is off this chain", ErrConfigReplay)
 		}
 	}
@@ -917,6 +1063,12 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 // The type's rule at state: 0x11xx by ACL's rules, the rest by the table, a type with no rule refused.
 func configCheckStatement(state *ConfigState, statement *configStatement) error {
 	if statement.signedType>>8 == 0x11 {
+		if statement.signedType == bridge.SignedType_SIGNED_SUSPEND || statement.signedType == bridge.SignedType_SIGNED_UNSUSPEND {
+			// one that would end an Owner's recovery (config_recovery_owner.go), or shut out who manages the network
+			if err := configCheckOwnerSigned(state, statement); err != nil {
+				return err
+			}
+		}
 		return configAcl.check(state, statement)
 	}
 	rule := configStatementRules[statement.signedType]
@@ -956,10 +1108,12 @@ func (self *ConfigLog) applyTick(state *ConfigState, kept *configKeptEntry) (*Co
 		kept.verdict.Refusal = err
 		return next.finish(), nil
 	}
+	waiting := state.waitingCodes()
 	if err := configApplyTick(next, tick, activations); err != nil {
 		kept.verdict.Refusal = err
 		return newConfigStateBuilder(state, kept.n, kept.chain, kept.entry.GetTimeMs()).finish(), nil
 	}
+	configCloseWaitingCodes(next, waiting)
 	// only one that takes effect: a refused tick activates nothing, and a reader that stopped at it would stop alone
 	if err := self.heldVetoFork(state, kept, tick); err != nil {
 		return nil, err

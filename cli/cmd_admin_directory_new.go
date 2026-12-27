@@ -6,7 +6,7 @@
 //
 // The method is a Confirm one and signs with the person's yes on the terminal, so no harness, tool or hook reaches it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func (self *urDaemonNetwork) fileNewTeamDirectory(ctx context.Context, network s
 	if err != nil {
 		return sidecar.Id{}, err
 	}
-	return running.FileNewTeamDirectory(ctx, client, running.ConfirmedStatements(self.presenceCheck(running)))
+	return running.FileNewTeamDirectory(ctx, client, running.ConfirmedStatements(self.presenceCheck(ctx, running)))
 }
 
 // admin.directory.new's answer.

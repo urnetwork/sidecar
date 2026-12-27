@@ -16,7 +16,7 @@
 // cmd_admin_delegations.go adds `ur admin delegations`, and cmd_admin_versioning.go `ur admin versioning`; this file
 // registers the three config parts, and cmd_admin.go the command and its Team parts.
 
-package main
+package cli
 
 import (
 	"context"
@@ -76,14 +76,14 @@ func (self *urDaemonNetwork) planAgentAct(network string, agentId sidecar.Id, ac
 	return running.PlanAgentAct(agentId, act, compromise, sinceN)
 }
 
-// A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so an act
-// the log covers is refused until it lands, never signed without the check.
+// A confirmed control call, the person having answered on /dev/tty. Where the log covers what the act signs, a
+// revocation or a suspension, it runs the daemon's presence prompt (presenceCheck).
 func (self *urDaemonNetwork) signAgentAct(ctx context.Context, network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
-	_, _, err = running.SignAgentAct(ctx, agentId, act, compromise, sinceN, sidecar.SidecarActConfirmed, nil)
+	_, _, err = running.SignAgentAct(ctx, agentId, act, compromise, sinceN, sidecar.SidecarActConfirmed, self.presenceCheck(ctx, running))
 	return err
 }
 
@@ -320,7 +320,7 @@ func runUrAdminAgents(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminAgentAct, params, true, nil); err != nil {
+	if err := cli.callDaemonPresence(ctx, urMethodAdminAgentAct, params, nil); err != nil {
 		return err
 	}
 	cli.printf("%s %s: done\n", act, plan.AgentId)

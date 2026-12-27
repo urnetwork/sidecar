@@ -2,7 +2,7 @@
 // history's totals and the caps' warning with the largest runs; --size asks largest first and --agent one agent; the
 // one tap and the switch ask on the terminal and call the daemon confirmed, nothing before a yes.
 
-package main
+package cli
 
 import (
 	"context"

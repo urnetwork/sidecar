@@ -58,12 +58,16 @@ const (
 	InferRefusedRuleMarks = "marks"
 	// The policy carries no disclosure for the provider.
 	InferRefusedRuleDisclosure = "disclosure"
+	// The store doesn't answer, so the person's settings can't be read, which a remote model needs.
+	InferRefusedRuleConnection = "connection"
 	// The model failed the Harness's probe at the provider (§31.4), so no Harness run goes there.
 	InferRefusedRuleProbe = "probe"
 )
 
 // The policy behind a remote selection changed before the catalog or the call could use it.
 const inferPolicyChangedMessage = "the compute policy changed during model selection, so the model must be resolved again"
+
+const inferNeedsConnectionMessage = "this model needs a connection"
 
 // The newest verified compute policy and the remote-work gate (ATTEST's ComputePolicyGate, §5.4).
 type InferPolicySource interface {
@@ -78,6 +82,12 @@ type InferPolicySource interface {
 // The person's models key (§16.4), as this device reads it now: CACL's Sidecar.ModelsKey.
 type InferModelsKeySource interface {
 	ModelsKey(ctx context.Context) (*HarnessModelsKeyRead, error)
+}
+
+// A source that answers for a model on this device while the store doesn't answer, with the key as this device last read it: CACL's
+// Sidecar.ModelsKeyOnDevice. A read whose Config is OnDevice says nothing for a remote model.
+type inferModelsKeyOnDevice interface {
+	ModelsKeyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error)
 }
 
 // The network's compute block (§16.4): its assurance_floor and providers, CO-18's defaults where the network has none.
@@ -271,7 +281,12 @@ type inferSourceChecker struct {
 	sources  *InferCheckSources
 	// why the sources do not serve: an installer failed or two set one source
 	sourcesErr error
+	// the route of the person's own provider keys, bound as the router is assembled; nil for none
+	keyPath *providerKeyPath
 }
+
+// The context key of a list that is read for one model a caller named, rather than shown.
+type inferCheckNamedKey struct{}
 
 // The checks for sidecar's router: the policy and its gate and the person's models key wired here, the rest from the
 // registered installers.
@@ -354,15 +369,20 @@ func (self *inferSourceChecker) check(ctx context.Context, call *InferCall, sele
 	if call.Entry.Kind == InferCatalogKindPlan {
 		return self.checkPlan(ctx, call)
 	}
+	if call.Entry.Kind == InferCatalogKindKey {
+		return self.checkKey(ctx, call)
+	}
 	local := call.Entry.Kind == InferCatalogKindLocal
-	facts := self.read(ctx, !local)
 	if local {
+		facts := &inferCheckFacts{}
+		facts.key, facts.keyErr = self.keyOnDevice(ctx)
+		facts.network = self.networkOnDevice(ctx)
 		if refused := self.localRefusal(call, facts); refused != nil {
 			return refused
 		}
 		return nil
 	}
-	return self.checkRemote(ctx, call, facts, selectionBound)
+	return self.checkRemote(ctx, call, self.read(ctx, true), selectionBound)
 }
 
 // What the static checks read, once for a call or a list: the person's models key, and for remote models the newest
@@ -378,13 +398,50 @@ type inferCheckFacts struct {
 	networkErr error
 }
 
-// The facts, remote's too where remote.
+// The key for a model on this device. Nil where the source is not wired.
+func (self *inferSourceChecker) keyOnDevice(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if source, ok := self.sources.ModelsKey.(inferModelsKeyOnDevice); ok {
+		return source.ModelsKeyOnDevice(ctx)
+	}
+	if self.sources.ModelsKey == nil {
+		return nil, nil
+	}
+	return self.sources.ModelsKey.ModelsKey(ctx)
+}
+
+// The network's rules as this device last read them, for a model on it: nil where it has read none, which leaves such a
+// model to the person's settings alone.
+func (self *inferSourceChecker) networkOnDevice(ctx context.Context) *ComputeNetworkModels {
+	if self.sources == nil || self.sources.ComputeBlock == nil {
+		return nil
+	}
+	network, err := self.sources.ComputeBlock.ComputeNetworkModels(ctx)
+	if err != nil {
+		return nil
+	}
+	return network
+}
+
+// Whether a remote model lacks the connection that its check needs: the key was not read from the vault now.
+func (self *inferCheckFacts) needsConnection() bool {
+	return self.key != nil && self.key.Config != nil && self.key.Config.OnDevice || errors.Is(self.keyErr, ErrHarnessConfigNeverRead)
+}
+
+// The facts, remote's too where remote, the key read from the vault now.
 func (self *inferSourceChecker) read(ctx context.Context, remote bool) *inferCheckFacts {
 	facts := &inferCheckFacts{}
 	if self.sources.ModelsKey != nil {
 		facts.key, facts.keyErr = self.sources.ModelsKey.ModelsKey(ctx)
 	}
-	if !remote || self.sourcesErr != nil || 0 < len(self.sources.unwired()) {
+	if !remote {
+		return facts
+	}
+	return self.withRemote(ctx, facts)
+}
+
+// facts with what the check of a remote model reads beside the key.
+func (self *inferSourceChecker) withRemote(ctx context.Context, facts *inferCheckFacts) *inferCheckFacts {
+	if self.sourcesErr != nil || 0 < len(self.sources.unwired()) {
 		return facts
 	}
 	facts.policy, facts.policyErr = self.sources.Policy.PolicyCurrent()
@@ -407,13 +464,18 @@ func inferModelGateRefusal(call *InferCall, err error) *InferError {
 	return inferRefused(call, string(ComputeModelRuleAllow), "%s", err)
 }
 
-// A local model: the person's allow alone (CO-9, D-INFER-7). A key that does not read refuses under allow, the closed
-// reading, as CACL's gate does; an unwired key source reads as the defaults, every model allowed.
+// A local model: the person's allow alone (CO-9, D-INFER-7), and Enterprise privacy on, theirs and the network's
+// (§59.5). A key that does not read refuses under allow, the closed reading, as CACL's gate does; an unwired key source
+// reads as the defaults, every model allowed.
 func (self *inferSourceChecker) localRefusal(call *InferCall, facts *inferCheckFacts) *InferError {
 	if facts.keyErr != nil {
 		return inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read: %s", facts.keyErr)
 	}
-	return inferModelGateRefusal(call, NewComputeModelGate(nil, facts.key, self.settings).Allows(call.Name, ComputeLabelLocal))
+	network := DefaultComputeNetworkModels()
+	if facts.network != nil {
+		network.Tiers = facts.network.Tiers
+	}
+	return inferModelGateRefusal(call, NewComputeModelGate(network, facts.key, self.settings).Allows(call.Name, ComputeLabelLocal))
 }
 
 // The label the policy gives entry's model and the gate operation its path runs, or why the policy does not cover it
@@ -518,9 +580,13 @@ func (self *inferSourceChecker) confirmModelAccess(ctx context.Context, call *In
 }
 
 // The static half of a remote model's checks, which turns on no call: the sources, the policy's cover, the place its
-// seller claims, the floor, the providers, tee_only and allow. Answers the label the policy gives and the gate that passed it, or the refusal, and
+// seller claims, the floor, the providers, the tiers and allow. Answers the label the policy gives and the gate that
+// passed it, or the refusal, and
 // the operation the remote-work gate judges.
 func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheckFacts, selectionBound bool) (ComputeLabel, ComputeRemoteOperation, *ComputeModelGate, *InferError) {
+	if storeDidNotAnswer(facts.keyErr) {
+		return "", "", nil, inferRefused(call, InferRefusedRuleConnection, "%s", inferNeedsConnectionMessage)
+	}
 	if self.sourcesErr != nil {
 		return "", "", nil, inferRefused(call, InferRefusedRuleSource, "remote models are refused: %s", self.sourcesErr)
 	}
@@ -558,6 +624,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, label)); refused != nil {
 		return "", "", nil, refused
 	}
+	if refused := inferModelGateRefusal(call, gate.AllowsTier(modelTierOf(facts.policy, call.Entry))); refused != nil {
+		return "", "", nil, refused
+	}
 	var key *HarnessModelsKey
 	if facts.key != nil {
 		key = facts.key.Key
@@ -578,7 +647,7 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 
 // A remote model's checks, in the file comment's order. Sets the call's policy and floor once they pass.
 func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall, facts *inferCheckFacts, selectionBound bool) error {
-	label, operation, gate, refused := self.remoteRefusal(call, facts, selectionBound)
+	_, operation, gate, refused := self.remoteRefusal(call, facts, selectionBound)
 	if refused != nil {
 		return refused
 	}
@@ -612,11 +681,9 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 	if err := self.checkMarks(ctx, call, facts.policy); err != nil {
 		return err
 	}
-	floor := gate.Assurance().EffectiveFloor()
-	if label == ComputeLabelNone {
-		if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
-			return err
-		}
+	floor := modelTierFloor(modelTierOf(facts.policy, call.Entry), call.Entry.Kind, gate.Assurance().EffectiveFloor())
+	if err := self.checkDisclosure(ctx, call, facts.policy); err != nil {
+		return err
 	}
 	if selectionBound {
 		// A disclosure ask can wait for the person. Refuse observed policy loss before reading config again.
@@ -649,16 +716,25 @@ func inferCatalogEntryKey(entry *InferCatalogEntry) string {
 }
 
 // See inferChecker: each entry the static checks refuse listed unavailable with why, the facts read once for the
-// list. Budgets, marks and disclosures turn on the call, so they leave an entry listed; the router answers them when it
+// list. A plan's and a key's rows are judged as their calls would be, and no one is asked anything. Budgets, marks and disclosures turn on the call, so they leave an entry listed; the router answers them when it
 // is called. Where no remote entry stays usable, why: the one reason every remote refusal gave, else a general one.
 func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog) *InferCatalog {
 	entries := catalog.Entries()
 	remote := slices.ContainsFunc(entries, func(entry *InferCatalogEntry) bool {
 		return entry.remote() && entry.Unavailable == ""
 	})
-	facts := self.read(ctx, remote)
+	facts := &inferCheckFacts{}
+	facts.key, facts.keyErr = self.keyOnDevice(ctx)
+	facts.network = self.networkOnDevice(ctx)
+	needsConnection := facts.needsConnection()
+	if remote && !needsConnection {
+		facts = self.withRemote(ctx, facts)
+	}
+	ctx = inferCheckReadingOnce(inferCheckWithoutAsking(ctx))
 	refusals := map[string]*InferError{}
+	tiersOff := modelTiersOff(NewComputeModelGate(facts.network, facts.key, self.settings).tiers)
 	remoteReasons := []string{}
+	remoteRefused := []string{}
 	policyChanged := false
 	planCtx := self.checkOfList(ctx)
 	for _, entry := range entries {
@@ -668,12 +744,24 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		}
 		call := &InferCall{Entry: entry, Effort: entry.DefaultEffort, Name: entry.Name(entry.DefaultEffort)}
 		var refused *InferError
-		if entry.Kind == InferCatalogKindPlan {
+		if needsConnection && entry.remote() {
+			refused = inferRefused(call, InferRefusedRuleConnection, "%s", inferNeedsConnectionMessage)
+		} else if entry.Kind == InferCatalogKindPlan {
 			if err := self.checkPlan(planCtx, call); err != nil {
 				refused = inferErrorOf(err)
 				// Keep the selector usable so the caller gets plan_limit with
 				// its deadline, or can acknowledge the current disclosure.
 				if refused.Code == InferErrorPlanLimit || refused.Code == InferErrorDisclosureRequired {
+					refused = nil
+				}
+			}
+		} else if entry.Kind == InferCatalogKindKey {
+			if err := self.checkKey(ctx, call); err != nil {
+				refused = inferErrorOf(err)
+				if named, _ := ctx.Value(inferCheckNamedKey{}).(bool); refused.Code == InferErrorDisclosureRequired ||
+					named && (refused.Code == InferErrorKeyLimit || refused.Code == InferErrorKeyRefused) {
+					// a caller who names it hears from its call why the key stopped, as an agent does that runs on it;
+					// a list says so at the row
 					refused = nil
 				}
 			}
@@ -689,8 +777,15 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if entry.remote() && !slices.Contains(remoteReasons, refused.Message) {
 			remoteReasons = append(remoteReasons, refused.Message)
 		}
+		if entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect {
+			reason := refused.Reason
+			if reason == string(ComputeModelRuleTier) && facts.network != nil && !modelTierOn(facts.network.Tiers, modelTierOf(facts.policy, entry)) {
+				reason = inferRefusedNetworkTier
+			}
+			remoteRefused = append(remoteRefused, reason)
+		}
 	}
-	remoteUnavailable := "no remote model passes the policy, the network's floor and providers, and the person's tee_only and allow"
+	remoteUnavailable := "no remote model passes the policy, the network's floor and providers, and the person's tiers and allow"
 	if len(remoteReasons) == 1 {
 		remoteUnavailable = remoteReasons[0]
 	}
@@ -700,12 +795,15 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		}
 		return ""
 	}, remoteUnavailable)
-	if len(refusals) == 0 && !policyChanged {
+	limited.remoteRefused, limited.tiersOff = remoteRefused, tiersOff
+	if len(refusals) == 0 && !needsConnection && !policyChanged {
 		return limited
 	}
 	return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
-		refused, changed := refusals[inferCatalogEntryKey(entry)], entry.policyChanged(facts.policy)
-		if refused == nil && !changed {
+		// with no connection no policy was read, so nothing says that it changed
+		refused, changed := refusals[inferCatalogEntryKey(entry)], !needsConnection && entry.policyChanged(facts.policy)
+		waits := needsConnection && entry.Unavailable == inferNeedsConnectionMessage
+		if refused == nil && !changed && !waits {
 			return entry
 		}
 		current := entry.clone()
@@ -714,6 +812,9 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		}
 		if changed {
 			current.clearHarnessStrength()
+		}
+		if waits {
+			current.NeedsConnection = true
 		}
 		return current
 	})

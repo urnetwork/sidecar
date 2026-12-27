@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur hook (§16.7, D-MCP-5): the payload reaches the daemon whole in hook mode, the hook exits 0 within its bound with
 // a stalled daemon, a PreToolUse naming paths waits for the daemon's ack, a dead daemon is failed open, and only
@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -141,6 +142,7 @@ func startTestHookDaemon(t *testing.T, directory string) *testHookDaemon {
 		StateDirectory: directory,
 		SocketPath:     hookDaemon.socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Clock:          sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
 	})

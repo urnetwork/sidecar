@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The daemon's refresh of the skills ur install wrote (cmd_install_refresh.go): its place on the gateway's refresher,
 // before the gateway's step and under the order lock each config check holds; its interval on a fake clock; its
@@ -235,6 +235,9 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 	t.Cleanup(func() {
 		urHarnessHome, urHarnessExecutable, urHarnessSkillSettings = previousHome, previousExecutable, previousSettings
 	})
+	supportOff := sidecar.DefaultSidecarSettings()
+	supportOff.Support.ServiceEnabled = false
+	urHarnessSkillSettings = func() *sidecar.SidecarSettings { return supportOff }
 	project := filepath.Join(home, "example")
 	for _, directory := range []string{filepath.Join(home, ".codex"), project} {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -262,7 +265,7 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 	// the release's Installed names support already, behind its switch
 	supportOn := sidecar.DefaultSidecarSettings()
 	supportOn.Support.ServiceEnabled = true
-	switchedOff := testUrSkillNames(sidecar.SkillSet(sidecar.DefaultSidecarSettings()))
+	switchedOff := testUrSkillNames(sidecar.SkillSet(supportOff))
 	switchedOn := testUrSkillNames(sidecar.SkillSet(supportOn))
 	if slices.Contains(switchedOff, sidecar.SupportSkillName) || !slices.Contains(switchedOn, sidecar.SupportSkillName) {
 		t.Fatalf("the switch does not decide support: off %v, on %v", switchedOff, switchedOn)
@@ -306,7 +309,7 @@ func TestRefreshFollowsSwitchInStatus(t *testing.T) {
 		t.Fatalf("Support's skill was written into the project: %v", err)
 	}
 
-	settings = sidecar.DefaultSidecarSettings()
+	settings = supportOff
 	clock.Advance(sidecar.DefaultSkillSettings().InstalledRefreshInterval)
 	skills.refresh(context.Background(), &orderLock)
 	if _, err := os.Stat(supportPath); !errors.Is(err, os.ErrNotExist) {

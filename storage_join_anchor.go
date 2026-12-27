@@ -138,12 +138,16 @@ func (self *Sidecar) movedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, er
 	}, nil
 }
 
-// The anchor of the log ref's store holds: its join's, or that join's once the store moved up. Nil for the enrollment's.
+// The anchor of the log ref's store holds: its join's, or that join's once the store moved up, or the hosted store's that
+// this device gave its own over to. Nil for the enrollment's.
 func (self *Sidecar) storageLogAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	if anchor, err := self.joinedStorageAnchor(ref); anchor != nil || err != nil {
 		return anchor, err
 	}
-	return self.movedStorageAnchor(ref)
+	if anchor, err := self.movedStorageAnchor(ref); anchor != nil || err != nil {
+		return anchor, err
+	}
+	return self.mergedStorageAnchor(ref)
 }
 
 // This device's sealed record of its join of the store of genesisSha256, nil for none.

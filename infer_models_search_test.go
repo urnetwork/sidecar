@@ -83,8 +83,7 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	install := func(version int, searchLine []byte) *ComputePolicy {
 		t.Helper()
 		document := testInferModelsSearchPolicyDocument(t, version, searchLine, summaries)
-		signer, namespace := attest.signer()
-		policy, err := attest.policyStore.Offer(document, testAttestSign(t, signer, namespace, document))
+		policy, err := attest.policyStore.Offer(document, testAttestSign(t, attest.keys.release, attest.verifier.Namespace(), document))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +96,7 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	remote.policy = attest.gate.PolicyCurrent
 	remote.fetchOnce(t.Context())
 	router.remoteCatalog = remote
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	core := &Sidecar{settings: settings}
 	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
 		{registration: &sidecarComputeRegistration{name: computeInferComponentName}, component: &sidecarInfer{router: router}},
@@ -138,8 +137,8 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	}
 	policy := install(5, line)
 	wire := read()
-	want := `[{"name":"search/parallel/fast","provider":"parallel","label":"none","usd_per_search":0.012,"disclosure":"` + parallelDisclosure + `"},` +
-		`{"name":"search/sample/fast","provider":"sample","label":"none","usd_per_search":9223372036.854775807,"disclosure":"` + sampleDisclosure + `"}]`
+	want := `[{"name":"search/parallel/fast","provider":"parallel","label":"none","tier":"not_private","usd_per_search":0.012,"disclosure":"` + parallelDisclosure + `"},` +
+		`{"name":"search/sample/fast","provider":"sample","label":"none","tier":"not_private","usd_per_search":9223372036.854775807,"disclosure":"` + sampleDisclosure + `"}]`
 	if string(wire["search"]) != want {
 		t.Errorf("search rows %s, want %s", wire["search"], want)
 	}

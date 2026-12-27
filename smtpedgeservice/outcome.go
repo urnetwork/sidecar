@@ -12,7 +12,7 @@
 //
 // The outcome travels as a NO_REPLY envelope of type SMTP_OUTCOME to the ticket's listener, which the sidecar sends
 // with Subprotocol.SendEdge and no Hello (§6.4, owner decision 624). Serve registers handleOutcome for it on each
-// platform client's dispatcher with HandleNoReply (proof_rpc.go's registerHandlers), and it hands the body to
+// platform client's dispatcher with HandleNoReply (handlers.go's registerHandlers), and it hands the body to
 // AcceptOutcome with the source connect authenticated, which must be the connection's dialer, the ticket's
 // dialer_client_id. Nothing answers it, so a refusal is its metric alone.
 //

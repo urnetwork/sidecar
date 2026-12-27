@@ -1,6 +1,6 @@
 // Exercises the full welcome and explicit local replay through pure Console fixtures.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

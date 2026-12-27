@@ -15,7 +15,7 @@
 // An unsigned binary gets errSecMissingEntitlement making or finding a key, so only the signed bundle holds one
 // (§4.17): every failure refuses, signing nothing.
 
-package main
+package cli
 
 import (
 	"context"

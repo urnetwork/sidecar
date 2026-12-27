@@ -1,7 +1,7 @@
 // ur login on a network whose keys are lost: it says what is lost and asks before anyone signs in, starts the network
 // over only once confirmed, and enrolls into that network. ur setup does not count such a network as signed in.
 
-package main
+package cli
 
 import (
 	"context"
@@ -39,10 +39,10 @@ func (self *testUrStartOverTarget) startOver(ctx context.Context, network string
 	return &sidecar.SidecarStartOverResult{OldSidecarId: self.old}, nil
 }
 
-func (self *testUrStartOverTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+func (self *testUrStartOverTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (*urEnrollReply, error) {
 	self.calls = append(self.calls, "enroll "+network)
 	credential.Erase()
-	return 1, nil
+	return &urEnrollReply{Generation: 1}, nil
 }
 
 func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
@@ -71,7 +71,7 @@ func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
 		daemon := startTestControlDaemon(t, target, nil)
 		cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
 		cli.offerPresenceKey = nil
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			target.calls = append(target.calls, "sign in")
 			return "synthetic-key", nil, nil
 		}
@@ -94,13 +94,13 @@ func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
 // A daemon target that also recovers by code.
 type testUrLostRecoverTarget struct {
 	testUrStartOverTarget
-	words string
+	recovers testUrRecoverTarget
 }
 
-func (self *testUrLostRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
-	self.words = string(words)
-	self.calls = append(self.calls, "recover "+network)
-	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryPending, Waiting: "the admission is filed and not yet landed"}, nil
+func (self *testUrLostRecoverTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrNamedRecoveryMethods(&self.recovers, func(call string, network string) {
+		self.calls = append(self.calls, call+" "+network)
+	})
 }
 
 // A person who holds only the 12 words, on a device whose keys are lost: ur login --recover starts the network over
@@ -134,15 +134,17 @@ func TestLoginRecoverStartsALostNetworkOver(t *testing.T) {
 				networks:           row.networks,
 			},
 			old: sidecarId,
+		}, recovers: testUrRecoverTarget{
+			recovery: &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryPending, Waiting: "the admission is filed and not yet landed"},
 		}}
 		daemon := startTestControlDaemon(t, target, nil)
 		cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			target.calls = append(target.calls, "sign in")
 			return "synthetic-key", nil, nil
 		}
 		code := cli.main(t.Context(), append([]string{"ur", "login", "--recover"}, row.options...))
-		if !slices.Equal(target.calls, row.want) || (code == urExitOk) != (row.want != nil) || (target.words == words) != (row.want != nil) {
+		if !slices.Equal(target.calls, row.want) || (code == urExitOk) != (row.want != nil) || slices.Equal(target.recovers.words, []string{words}) != (row.want != nil) {
 			t.Errorf("%s: exit %d after %q, want %q: %s%s", row.name, code, target.calls, row.want, tty.written.String(), cli.stderr)
 		}
 		if said := tty.written.String(); !strings.Contains(said, "start over as a new device? [y/N] ") {

@@ -1,4 +1,4 @@
-// Web search's outcomes (DESIGN-COMPUTE §21.8's Outcomes and Parallel's failure rate, §14.3, §14.5, §14.7, D-SRCH-9,
+// Web search's outcomes (DESIGN-COMPUTE §21.8's Outcomes and the engines' failure rate, §14.3, §14.5, §14.7, D-SRCH-9,
 // compute-11; SRCH-M13-09): what a device says of each search it paid for, by class alone, and what the broker makes
 // of them, never kept by network, sidecar or agent.
 //
@@ -148,7 +148,7 @@ func (self *ComputeSearchAdmission) reportOutcomes(ctx context.Context, caller *
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	total := computeSearchOutcomesTotal(outcomes)
-	if total == 0 {
+	if total == 0 && len(outcomes.GetEngines()) == 0 {
 		return nil
 	}
 	now := self.engine.clock.Now()

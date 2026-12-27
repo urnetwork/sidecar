@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -46,6 +46,8 @@ type testUrGatewayDaemon struct {
 	revoked []sidecar.Id
 	listed  []string
 	port    int
+	// Runs before a grant is made, nil for nothing.
+	making func()
 }
 
 func newTestUrGatewayDaemon() *testUrGatewayDaemon {
@@ -120,6 +122,9 @@ func (self *testUrGatewayDaemon) methods() []*sidecar.DaemonMethod {
 			defer self.stateLock.Unlock()
 			switch params.Action {
 			case sidecar.GatewayGrantsActionMake:
+				if self.making != nil {
+					self.making()
+				}
 				label := params.Agent
 				if label == "" {
 					label = params.Harness
@@ -269,6 +274,24 @@ func TestDisclosuresAskedForWrittenModels(t *testing.T) {
 	}
 	if strings.Contains(world.ttyText(), "synthetic engy summary") {
 		t.Error("a model not written was asked about")
+	}
+}
+
+// A harness on the gateway searches through MCP, which may ask either search engine: each one's disclosure is asked, the
+// default engine's first (decision 1498).
+func TestDisclosuresAskedForBothSearchEngines(t *testing.T) {
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment,
+		sidecar.HarnessDisclosureAcknowledgment, "y")
+	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
+	world.daemon.disclosures.Disclosures = append(world.daemon.disclosures.Disclosures, &sidecar.ComputeDisclosureView{
+		Id: "search:brave", Version: 1, Asks: true, Scope: sidecar.ComputeDisclosureScopePerson, Summary: "synthetic default engine summary"})
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, world.stderr.String())
+	}
+	world.daemon.stateLock.Lock()
+	defer world.daemon.stateLock.Unlock()
+	if !slices.Equal(world.daemon.acks, []string{"inference:chutes", "search:brave", "search:parallel"}) {
+		t.Errorf("the acknowledgments: %v", world.daemon.acks)
 	}
 }
 
@@ -458,6 +481,9 @@ func TestStatusNamesUntestedHarnessVersion(t *testing.T) {
 type testUrGatewaySource struct {
 	daemon *testUrGatewayDaemon
 	reads  int
+	// the person's own provider keys, and how often they were read
+	keys     []*sidecar.ProviderKeyView
+	keyReads int
 	// run once a read of the key has copied it, before the read answers: what overtakes the read
 	during func()
 }
@@ -481,7 +507,14 @@ func (self *testUrGatewaySource) InferModelsSettings(ctx context.Context) (*side
 }
 
 func (self *testUrGatewaySource) InferModels(ctx context.Context, filter *sidecar.InferModelsFilter, pull *sidecar.InferPull) (*sidecar.InferModelsListing, error) {
-	return self.daemon.listing, nil
+	// a listing of its own each time, as the daemon's: what reads it takes entries out
+	listing := *self.daemon.listing
+	return &listing, nil
+}
+
+func (self *testUrGatewaySource) ProviderKeyViews(ctx context.Context) ([]*sidecar.ProviderKeyView, error) {
+	self.keyReads += 1
+	return self.keys, nil
 }
 
 // A logger keeping its warnings.
@@ -622,6 +655,43 @@ func TestDaemonRendersModelsKeyChange(t *testing.T) {
 		t.Errorf("the pass after the install: the profile names %s", model)
 	}
 	checkHolds("the check after the install")
+}
+
+// A pass gives Codex a model of the person's own key while the switch for it is on. Once it is off the files stand as they
+// are, and the log says how to turn it on.
+func TestDaemonRendersKeyModelWhileOn(t *testing.T) {
+	const name = "anthropickey-claude-opus-5-5-high"
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment, "y")
+	world.installCodex()
+	world.daemon.listing.Entries = append(world.daemon.listing.Entries, &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindKey, Provider: "anthropickey",
+		Alias: "anthropickey-claude-opus-5-5", Name: name, Names: []string{name}, DefaultEffort: "high", Tools: true, ContextWindow: 1_000_000, MaxOutput: 32_000})
+	app := &sidecar.ProviderKeyAppView{Harness: "codex", Here: true}
+	view := testUrProviderKeyView()
+	view.Apps = []*sidecar.ProviderKeyAppView{app}
+	source := &testUrGatewaySource{daemon: world.daemon, keys: []*sidecar.ProviderKeyView{view}}
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	log := &testUrGatewayLog{Logger: sidecar.NewNoopLogger()}
+	settings := sidecar.DefaultGatewaySettings()
+	refresher := newUrGatewayRefresher(&urGatewayRefresherArgs{
+		StateDirectory: world.state,
+		Ingest:         world.cli.ingest,
+		Settings:       settings,
+		Executable:     func() (string, error) { return testUrGatewayUrPath, nil },
+		Network:        func(networkId sidecar.Id) (urGatewayModelsSource, bool) { return source, true },
+		Clock:          clock,
+		Log:            log,
+	})
+	world.mapCodex(name)
+	refresher.refreshAll(t.Context())
+	if profile := world.file(".codex/ur.config.toml"); strings.Contains(profile, name) || log.warningCount() != 1 || !strings.Contains(log.warnings[0], "ur provider-key gateway anthropickey --harness=codex on") {
+		t.Fatalf("off: %q, the profile %s", log.warnings, profile)
+	}
+	app.Allowed = true
+	clock.Advance(settings.HarnessRefreshInterval)
+	refresher.refreshAll(t.Context())
+	if profile := world.file(".codex/ur.config.toml"); !strings.Contains(profile, name) || source.keyReads != 2 {
+		t.Fatalf("on: %d reads, the profile %s", source.keyReads, profile)
+	}
 }
 
 // Installs Codex's gateway settings again in world through mcp, as ur install would with its tier on model.

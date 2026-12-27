@@ -2,7 +2,7 @@
 // hosted or at home, could not take in. Without a folder it lists it; with one it asks on /dev/tty, for text leaves the sealed store, and writes it
 // into a new folder there.
 
-package main
+package cli
 
 import (
 	"context"

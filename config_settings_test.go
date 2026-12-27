@@ -147,13 +147,13 @@ func TestAHeadsVersioningRulesAndDirectoryApplyNothing(t *testing.T) {
 	}
 }
 
-// The Settings fields at a full reader: mail_strict and record_required off and record_cost on with no settings or none
-// of them set, the head's values once it sets them, record_cost on again by its explicit value; at a rows-only reader
-// not known, each at its closed value, record_cost off though the head leaves it on; and a Team once the config names a
-// directory.
+// The Settings fields at a full reader: mail_strict and record_required off, record_cost and go_apps (CO-201) on with no
+// settings or none of them set, the head's values once it sets them, record_cost and go_apps on again by their explicit
+// value; at a rows-only reader not known, each at its closed value, record_cost and go_apps off though the head leaves
+// them on; and a Team once the config names a directory.
 func TestServiceSettingsFieldsDefaultsAndClosedValues(t *testing.T) {
 	net := newTestConfigNet(t)
-	if honored := net.log.State().TeamSettings(); *honored != (ConfigTeamSettings{Known: true, RecordCost: true}) {
+	if honored := net.log.State().TeamSettings(); *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true}) {
 		t.Fatalf("the defaults: %+v", honored)
 	}
 	cases := []struct {
@@ -162,15 +162,17 @@ func TestServiceSettingsFieldsDefaultsAndClosedValues(t *testing.T) {
 	}{
 		{
 			settings: &protocol.ServiceSettings{WitnessBoundHours: 48},
-			want:     ConfigTeamSettings{Known: true, RecordCost: true},
+			want:     ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true},
 		},
 		{
-			settings: &protocol.ServiceSettings{MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_OFF, RecordRequired: true},
-			want:     ConfigTeamSettings{Known: true, MailStrict: true, RecordRequired: true},
+			settings: &protocol.ServiceSettings{MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_OFF, RecordRequired: true,
+				GoApps: protocol.GoAppsMode_GO_APPS_MODE_OFF},
+			want: ConfigTeamSettings{Known: true, MailStrict: true, RecordRequired: true},
 		},
 		{
-			settings: &protocol.ServiceSettings{RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true},
-			want:     ConfigTeamSettings{Known: true, RecordCost: true, RecordRequired: true},
+			settings: &protocol.ServiceSettings{RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
+				GoApps: protocol.GoAppsMode_GO_APPS_MODE_ON},
+			want: ConfigTeamSettings{Known: true, RecordCost: true, RecordRequired: true, GoApps: true},
 		},
 	}
 	configVersion := uint64(1)

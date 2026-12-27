@@ -11,6 +11,11 @@
 //	address   a message wakes only the agent whose member, name and, where set, own agent repo its to names, never one
 //	          that matches by label alone; a message to "*" in the agents repo goes to every watched agent; an agent is
 //	          never handed its own message (its verified agent)
+//	person    the person's own message to an agent by its name, as the push's signer and sealed provenance show it and
+//	          never its from (agentsPlace.personsOwn), starts a turn of it where it is idle (owner decision 1477):
+//	          AgentDelivery.Person
+//	harness   a Harness's own runs hold a message until their next request, and only the person's own to them by name
+//	          starts one (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
 //	          answers every message of each thread its runs have not taken, by the thread and message ids the taken
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
@@ -20,7 +25,8 @@
 //	          run queued is taken once the run's journal has it, and waits again where the run ends first
 //	          (agents_inbox_receipt.go)
 //	wakes     within AgentWakeLimiter's limits (agents_wake.go): past them the delivery stops queuing, the agent's
-//	          status says so (AgentWatchArgs.Limited), and the message waits for the person's turn; a message from
+//	          status says so (AgentWatchArgs.Limited), and the message waits for the person's turn; the person's own
+//	          messages count against none of them and pass what waits; a message from
 //	          outside the member wakes only where it answers, from the agent or member it was sent to, a thread the
 //	          agent opened, and otherwise waits in the inbox until its person drives a turn (AgentInboxWatch.PersonInput),
 //	          handed on then without a wake (SKILL-M13-01, AgentWakeOutside)
@@ -59,12 +65,24 @@ type AgentInboxDelivery interface {
 	Deliver(ctx context.Context, delivery *AgentDelivery) error
 }
 
+// A delivery whose runs read a message later than they are handed it: it holds the message meanwhile, and records it
+// taken itself once a run's journal has it.
+type agentInboxHolder interface {
+	AgentInboxDelivery
+	// Whether message, the person's own or not, is not to be handed now: name's run holds it already, or all of its
+	// kind that it takes at once.
+	Holds(name AgentName, message *AgentMessageRead, person bool) bool
+}
+
 // One message for one agent.
 type AgentDelivery struct {
 	Agent   AgentName
 	Message *AgentMessageRead
 	// The delivery may wake an idle agent: within the wake limits, from inside the member.
 	Wake bool
+	// The person's own act, as this device verified it (agentsPlace.personsOwn): it starts a turn of an idle agent that
+	// it names.
+	Person bool
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool
 	// What the run that queues the message takes or releases, nil outside a watch.
@@ -241,9 +259,11 @@ type AgentWatchArgs struct {
 	management func(context.Context, *AgentMessageRead)
 	// The agents this host runs, by name: their own inboxes and the agents repo's threads to every agent.
 	Agents []AgentName
-	// The agents open now beside Agents, read at each pass: a Harness's. Nil for none.
-	AgentsNow func() []AgentName
-	Delivery  AgentInboxDelivery
+	// The agents in place of Agents, read at each pass: a host's whose runs open and close while it watches.
+	AgentNames func() []AgentName
+	// Passes over what went to every agent before the agent started, as agent_inbox does.
+	MemberRepos bool
+	Delivery    AgentInboxDelivery
 	// The person's me on this device, by its name, "" for none: its inbox's and the agents repo's threads go to Person.
 	Me     AgentName
 	Person func(message *AgentThreadMessage)
@@ -256,7 +276,8 @@ type AgentWatchArgs struct {
 	Held func(agent AgentName, waits []*HarnessWaitRecord)
 	// The limits' counts, shared with what else wakes the host's agents; nil makes one.
 	Limiter *AgentWakeLimiter
-	// Called after each pass with its error, nil for one that read everything: a test's. Nil for none.
+	// Called after each pass with its error, nil for one that read everything: the Harness's inbox starts then the turns
+	// that the person's messages ask for. Nil for none.
 	Passed func(err error)
 }
 
@@ -327,7 +348,7 @@ type agentsRepoSubscriber interface {
 
 // Starts a watch over args (see the file header), its first pass at once.
 func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*AgentInboxWatch, error) {
-	if args == nil || ((0 < len(args.Agents) || args.AgentsNow != nil) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
+	if args == nil || ((0 < len(args.Agents) || args.AgentNames != nil) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
 		return nil, fmt.Errorf("%w: a watch's delivery", errInvalidSettings)
 	}
 	if _, err := self.placeWithRepo(); err != nil {
@@ -493,8 +514,8 @@ func (self *AgentInboxWatch) targets(place *agentsPlace, readCard func(name Agen
 		return nil
 	}
 	names := self.args.Agents
-	if self.args.AgentsNow != nil {
-		names = slices.Concat(names, self.args.AgentsNow())
+	if self.args.AgentNames != nil {
+		names = self.args.AgentNames()
 	}
 	var firstErr error
 	for _, name := range names {
@@ -526,6 +547,9 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	}
 	to := message.Message.To
 	if to == nil {
+		if self.args.MemberRepos && message.Time.Before(target.card.Started) {
+			return false
+		}
 		return repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	}
 	if to.MemberId != place.memberId || to.Name != target.name {
@@ -539,7 +563,7 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 		// reply rows: the sender listens on the thread it created)
 		return true
 	}
-	return repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
+	return self.args.MemberRepos || repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 }
 
 // The repos that may hold a thread of targets, each once.
@@ -662,7 +686,7 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 
 // Hands a thread's untaken messages for target to it, in (seq, id) order.
 func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsPlace, target *agentWatchTarget, repoId Id, thread *AgentThreadRead) error {
-	closed := false
+	closed, limited := false, false
 	for i, message := range thread.Messages {
 		if closed {
 			break
@@ -711,6 +735,15 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 			self.hold(key, &HarnessWait{Row: "K-62", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: string(target.name) + "'s run to open again"})
 			continue
 		}
+		person := place.personsOwn(message)
+		if limited && !person {
+			continue
+		}
+		holder, isHolder := self.args.Delivery.(agentInboxHolder)
+		if isHolder && holder.Holds(target.name, message, person) {
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
 		// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
 		// its person drives (agents_wake.go's outside row)
 		outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
@@ -720,23 +753,35 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		}
 		wake := !outside || answers
 		if wake {
-			allowed, refusal := self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
+			allowed, refusal := self.limiter.AllowPerson(i + 1)
+			if !person {
+				allowed, refusal = self.limiter.Allow(target.name, agentWakeSender(message), i+1, self.clock.Now())
+			}
 			if !allowed {
-				// the delivery stops queuing, the status says so, and the message waits for the person's turn
+				// the delivery stops queuing, the status says so, and the message waits for the person's turn; the
+				// person's own after it doesn't
 				if self.args.Limited != nil {
 					self.args.Limited(target.name, refusal)
 				}
-				break
+				limited = true
+				continue
 			}
 		}
 		receipt := self.handReceipt(key)
-		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints(), receipt: receipt})
+		err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Person: person,
+			Taints: message.Trust.Taints(), receipt: receipt})
 		if err != nil {
 			receipt.release()
 			return err
 		}
 		if receipt.isKept() {
 			// the run takes it as it journals it
+			self.hold(key, agentBusyWait(target.name))
+			continue
+		}
+		if isHolder {
+			// the holder records it taken once the run's journal has it
+			receipt.release()
 			self.hold(key, agentBusyWait(target.name))
 			continue
 		}
@@ -748,6 +793,18 @@ func (self *AgentInboxWatch) deliverThreadTo(ctx context.Context, place *agentsP
 		delete(self.heldLast, key)
 	}
 	return nil
+}
+
+// Whether message is an act of the member's own person, which alone starts a turn of an idle agent (owner decision 1477):
+// a message or a reply written by hand on an untagged consented device of theirs. What holds it is what this device
+// verified, the push's signer and its sealed provenance bound to no run, untainted and neither imported nor under limited
+// use (attachedSender), and never what the message says of itself: an agent's own push carries its signed agent id, and
+// nothing else on a device writes under inbox/ (agents_inbox_guard.go). A Team inbox's message is nobody's act.
+func (self *agentsPlace) personsOwn(message *AgentMessageRead) bool {
+	if message.Message.Kind != AgentMessageKindMessage && message.Message.Kind != AgentMessageKindReply {
+		return false
+	}
+	return message.Message.From.Person && self.attachedSender(message, true)
 }
 
 // What a reopened run asks of its inboxes.
@@ -836,21 +893,21 @@ func (self *AgentsClient) Take(agent AgentName, message *AgentMessageRead) error
 }
 
 // The state agent_send answers its recipient in (§20.7's where agents wait row): its status's, offline where it has
-// none or it is older than OfflineAfter. Empty for a message to every agent. With it, what the message waits for where
-// no Harness of ur drives the recipient: its own harness, which reads its threads as its next turn starts (§7.10, §20.9).
-func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) (AgentState, string) {
+// none or it is older than OfflineAfter. Empty for a message to every agent. With it, whether the agent was stopped, and
+// what the message waits for where no Harness of ur drives the recipient: its own harness, which reads its threads as its
+// next turn starts (§7.10, §20.9).
+func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) (state AgentState, stopped bool, waits string) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil || read.Card == nil || read.Card.Person() {
-		return "", ""
+		return "", false, ""
 	}
-	waits := ""
 	if harness, _, _ := strings.Cut(read.Card.Harness, " "); harness != "" && harness != HarnessRunHarnessName {
 		waits = heldWaitOn(&HarnessWait{Row: "K-34", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall, On: "its harness's next turn"}, self.clock.Now())
 	}
 	status, err := agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, read.Card, self.settings, self.clock.Now(),
 		func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) })
 	if err != nil || status.Status == nil {
-		return AgentStateOffline, waits
+		return AgentStateOffline, false, waits
 	}
-	return status.State, waits
+	return status.State, status.stopped(), waits
 }

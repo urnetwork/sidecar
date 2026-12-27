@@ -5,7 +5,7 @@
 // answer the method prints nothing more, since status already said why it did not answer. The lines carry ids, a model's
 // name and counts only (I-13).
 
-package main
+package cli
 
 import (
 	"context"

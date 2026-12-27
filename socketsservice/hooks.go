@@ -26,6 +26,21 @@ import (
 // ValidateListen refuses the entry: the engine answers denied, or revoked when the entry held a lease.
 var ErrSocketListenRefused = errors.New("socket listen refused by its namespace")
 
+// An ErrSocketListenRefused by a limit of the network's plan, or of its first days, which the page's answer names beside
+// the entry's status.
+type SocketListenLimitError struct {
+	Refusal *sidecar.QuotaRefusal
+}
+
+// The limit's key alone, never a name (I-13).
+func (self *SocketListenLimitError) Error() string {
+	return fmt.Sprintf("%v: past %s", ErrSocketListenRefused, self.Refusal.LimitKey)
+}
+
+func (self *SocketListenLimitError) Unwrap() error {
+	return ErrSocketListenRefused
+}
+
 // ValidateListen cannot decide yet, such as a tls/ entry with no cached facts (plan-SOCK-gate-data):
 // the engine refuses the page with unavailable, so the client retries and keeps what it held.
 var ErrSocketListenUnavailable = errors.New("socket listen undecided by its namespace")
@@ -52,8 +67,8 @@ type SocketListenCheck struct {
 
 // One namespace's owner (§9.4). Safe for concurrent use.
 type SocketNamespaceHooks interface {
-	// nil allows the entry. ErrSocketListenRefused refuses it, and ErrSocketListenUnavailable or any
-	// other error refuses the page as unavailable.
+	// nil allows the entry. ErrSocketListenRefused refuses it, a *SocketListenLimitError naming the limit, and
+	// ErrSocketListenUnavailable or any other error refuses the page as unavailable.
 	ValidateListen(ctx context.Context, check *SocketListenCheck) error
 	// A name of the namespace gained its first live listener in its network.
 	FirstListen(networkId connect.Id, name string)

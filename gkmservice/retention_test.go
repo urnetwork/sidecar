@@ -416,6 +416,43 @@ func TestGkmShredGroupDeletesTheGroupAndIsSafeToRepeat(t *testing.T) {
 	shred(true)
 }
 
+// Each delete asks the check on the caller's context first, and the first one it refuses ends the shred with everything
+// after it kept: a moved repo can come back while the shred runs.
+func TestGkmShredGroupAsksTheCallersCheckAtEachDelete(t *testing.T) {
+	returned := errors.New("the repo came back")
+	for allowed := 0; ; allowed += 1 {
+		world := newGkmReconcilerWorld(t)
+		fixture := world.fixture
+		world.key1 = world.putGeneration(nil, fakeGkmPin(1))
+		world.putEpoch(0)
+		world.putEpoch(1)
+		fixture.put("meta-1", GkmRecoveryWrapKey(world.memberId, world.groupId, 1, gkmTestC8(world.key1), "00000000000000b1"), gkmTestRecoveryCiphertext(1))
+		world.putAck(testId("sc-leaf"), 1, fixture.clock.Now())
+		before := len(fixture.host.Blobs.Dump())
+		asked := 0
+		ctx := sidecar.WithEvsRemovalCheck(fixture.ctx, func(context.Context) (time.Time, error) {
+			asked += 1
+			if allowed < asked {
+				return time.Time{}, returned
+			}
+			return fixture.clock.Now().Add(time.Minute), nil
+		})
+		err := ShredGroup(ctx, fixture.host.ServiceHost(), fixture.cluster("meta-2"), world.repoId, true, fixture.settings)
+		removed := before - len(fixture.host.Blobs.Dump())
+		if err == nil {
+			// a generation, two epochs, a recovery wrap, the owner marker, the form and the acks
+			if asked != allowed || allowed < 7 || fixture.object("meta-2", GkmFormKey(world.repoId, 1)) != nil {
+				t.Fatalf("a whole shred asked %d times for %d objects", asked, removed)
+			}
+			return
+		}
+		// the acks are no object
+		if !errors.Is(err, returned) || asked != allowed+1 || allowed < removed || removed < allowed-1 {
+			t.Fatalf("%d deletes allowed: %d asked, %d objects gone: %v", allowed, asked, removed, err)
+		}
+	}
+}
+
 // An arriving repo can have a form before it acquires the marker. It cannot select another
 // repo's group by filing that form, even after valid forms and across a page boundary.
 func TestGkmShredGroupChecksEveryOwnerBeforeDeleting(t *testing.T) {

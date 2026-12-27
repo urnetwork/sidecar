@@ -212,7 +212,7 @@ func (self *testDepositOnlyLog) Decision(ctx context.Context, approvalId Id) (*S
 }
 
 // Refused: this requester's record is not its own to change.
-func (self *testDepositOnlyLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+func (self *testDepositOnlyLog) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	return nil, ErrRecordApprovalUndeliverable
 }
 
@@ -339,7 +339,7 @@ func TestPollTakesAnActivationWhileItsOwnLogHoldsNoDecision(t *testing.T) {
 // An authority whose log is held at a feature this release lacks, which an update or the network's next base ends.
 func testHeldAuthority() SidecarAuthority {
 	client := &ConfigClient{}
-	client.keptHold.Store(&ConfigForkError{UpgradeRequired: AuthFeatureAgentRepos})
+	client.startFork.Store(&ConfigForkError{UpgradeRequired: AuthFeatureAgentRepos})
 	return &ConfigAuthority{client: client}
 }
 

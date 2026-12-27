@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -44,6 +45,10 @@ type testDirectoryClientOptions struct {
 	repoDisplayName func(repoId sidecar.Id) string
 	// DirectoryClientArgs.Sign; a device's its writer's key, a reader's none
 	sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error)
+	// DirectoryClientArgs.HoldUnasked; off by default
+	holdUnasked bool
+	// DirectoryClientArgs.UnshownRepos; none by default
+	unshownRepos func(ctx context.Context) (map[sidecar.Id]bool, error)
 	// no network and no signer, so the client judges and writes no card or repo file
 	unbound bool
 }
@@ -91,6 +96,8 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 		Writer:          writer,
 		ReadOnly:        readOnly,
 		RepoDisplayName: options.repoDisplayName,
+		HoldUnasked:     options.holdUnasked,
+		UnshownRepos:    options.unshownRepos,
 		NetworkId:       networkId,
 		Sign:            sign,
 	})
@@ -638,6 +645,32 @@ func TestDirectoryMaintainReposAnnouncesPredatingRepos(t *testing.T) {
 	otherDevice.mustSync(t)
 	if writes, err := otherDevice.client.MaintainRepos(t.Context()); err != nil || len(writes) != 0 {
 		t.Errorf("another admin's device writes %d: %v", len(writes), err)
+	}
+}
+
+// A repo that a person made alone and named (DESIGN §11.11, "A new repository"; owner decision 1176), in a network that
+// becomes a team later: a Sidecar gives its client no name for it (TestSidecarAnnounceCreatedRepoOutsideATeam), so the
+// directory's item has none either.
+func TestDirectoryAnnouncesARepoMadeAloneWithoutItsName(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	memberId := sidecar.NewId()
+	writer := world.memberWriter(memberId)
+	world.publish()
+	alone := world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)
+	// the network's first directory, after it
+	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
+	world.publish()
+	device := world.device(writer)
+	device.mustSync(t)
+	if writes, err := device.client.MaintainRepos(t.Context()); err != nil || len(writes) != 1 {
+		t.Fatalf("%d writes: %v", len(writes), err)
+	}
+	device.flush(t)
+	reader := world.reader(nil)
+	reader.mustSync(t)
+	item := testRepoItemShown(t, reader, alone)
+	if item == nil || item.Display != sidecar.DirectoryItemActive || item.Announcement.GetWhat().GetTitle() != "" {
+		t.Errorf("the item: %+v", item)
 	}
 }
 

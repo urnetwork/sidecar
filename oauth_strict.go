@@ -536,8 +536,9 @@ func (self *ConnectionClient) answeredStrict(ctx context.Context, attempt *Conne
 		return nil, true, nil
 	}
 	held := self.hold(connectionHeldKey{repoId: attempt.repoId, clientId: attempt.Refresh.ClientId}, answer.accessToken, answer.expiresIn)
-	return &ConnectionAccess{RepoId: attempt.repoId, Connection: standing.Connection, Definition: attempt.definition,
-		ClientId: attempt.Refresh.ClientId, ExpiresAt: held.expiresAt, Fresh: true, generation: generation, accessToken: held.accessToken}, false, nil
+	access := newConnectionAccess(attempt.repoId, standing.Connection, attempt.definition, attempt.Refresh.ClientId, held, true)
+	access.generation = generation
+	return access, false, nil
 }
 
 // The attempt's refusal: invalid_grant rejects, a refused client suspends, anything else clears the attempt, each

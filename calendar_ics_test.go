@@ -94,6 +94,90 @@ func TestCalendarIcsConditionalGetAndCache(t *testing.T) {
 	}
 }
 
+// Calls that need a link's file at once wait for one GET, which outlasts the call that sent it: one that gives up and
+// ends its path leaves the others theirs. The window is the link's own to keep. What each is answered is its own: a
+// change to it reaches no other call.
+func TestCalendarIcsOneGetForWaitingCalls(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	_, writer := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	if _, err := writer.Add(t.Context(), testCalendarEvent(stand, "9999999999999999cccccccccccccccc@uid.calendar.example", "Dentist", 15), nil); err != nil {
+		t.Fatal(err)
+	}
+	feed, link := testCalendarIcsLink(t, stand)
+	opened := stand.open(link, feed.Url())
+	stand.dialer.held = make(chan struct{})
+	type answer struct {
+		listing *sidecar.CalendarListing
+		err     error
+	}
+	list := func(ctx context.Context, answers chan *answer) {
+		path, client := stand.client(stand.transport, opened)
+		go func() {
+			defer path.Close()
+			listing, err := client.List(ctx, testCalendarDays(stand))
+			answers <- &answer{listing: listing, err: err}
+		}()
+	}
+	firstCtx, leave := context.WithCancel(t.Context())
+	defer leave()
+	firstAnswers, answers := make(chan *answer, 1), make(chan *answer, 4)
+	list(firstCtx, firstAnswers)
+	sidecar.AwaitCalendarFeedCallsForTest(t, stand.transport, 1)
+	for range cap(answers) {
+		list(t.Context(), answers)
+	}
+	sidecar.AwaitCalendarFeedCallsForTest(t, stand.transport, 1+cap(answers))
+	leave()
+	if answer := <-firstAnswers; answer.err == nil {
+		t.Fatal("a call that gave up was answered")
+	}
+	close(stand.dialer.held)
+	for range cap(answers) {
+		answer := <-answers
+		if answer.err != nil {
+			t.Fatal(answer.err)
+		}
+		if events := answer.listing.Events; len(events) != 1 || events[0].Title != "Dentist" {
+			t.Fatalf("a call was answered %+v", events)
+		}
+		answer.listing.Events[0].Title = "changed by one call"
+	}
+	if gets := testCalendarIcsGets(stand); len(gets) != 1 {
+		t.Fatalf("%d GETs for calls at once", len(gets))
+	}
+	windows := stand.dialer.opened()
+	if last := windows[len(windows)-1]; last.args.Keep == nil || *last.args.Keep != opened.RepoId {
+		t.Errorf("the feed's window is kept for %v, not its link", last.args.Keep)
+	}
+	_, client := stand.client(stand.transport, opened)
+	event, err := client.Get(t.Context(), "9999999999999999cccccccccccccccc@uid.calendar.example")
+	if err != nil || event.Title != "Dentist" {
+		t.Errorf("the next call reads %+v, %v", event, err)
+	}
+}
+
+// A file that does not read is kept as one that does: it refuses each call for 15 minutes and is not fetched again.
+func TestCalendarIcsBrokenFileFetchedOnce(t *testing.T) {
+	stand := newTestCalendarStand(t)
+	settings := stand.transport.Settings()
+	settings.IcsComponentMaxCount = 0
+	_, writer := stand.client(stand.transport, stand.open(stand.caldavLink("personal"), testCalendarPassword))
+	if _, err := writer.Add(t.Context(), testCalendarEvent(stand, "aaaaaaaaaaaaaaaaeeeeeeeeeeeeeeee@uid.calendar.example", "Gym", 15), nil); err != nil {
+		t.Fatal(err)
+	}
+	feed, link := testCalendarIcsLink(t, stand)
+	opened := stand.open(link, feed.Url())
+	for range 3 {
+		_, client := stand.client(stand.transport, opened)
+		if _, err := client.List(t.Context(), testCalendarDays(stand)); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeTooLarge {
+			t.Fatalf("a file past the reader's bounds: %v", err)
+		}
+	}
+	if gets := testCalendarIcsGets(stand); len(gets) != 1 {
+		t.Errorf("%d GETs of a file that does not read", len(gets))
+	}
+}
+
 // An ics link only reads: every write answers read_only_link and nothing reaches the provider.
 func TestCalendarIcsReadsOnly(t *testing.T) {
 	stand := newTestCalendarStand(t)

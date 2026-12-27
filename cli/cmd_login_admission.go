@@ -7,7 +7,7 @@
 // admission of this device, it waits. The network's first device signs its own admission and never waits. A log that
 // does not answer within the bound leaves the sign-in done and points at ur status.
 
-package main
+package cli
 
 import (
 	"context"

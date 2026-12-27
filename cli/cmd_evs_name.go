@@ -9,7 +9,7 @@
 // A name decides nothing: a policy names a repo by its label or id. It goes only between ur and its daemon on this
 // device, and into the encrypted config (I-13).
 
-package main
+package cli
 
 import (
 	"cmp"

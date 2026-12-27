@@ -41,7 +41,7 @@ Stage: v1 (M6, M10)
 ### sdk-browser-island-pairing: Pairing a browser island
 Stage: Later
 - **Deferred:** Pairing for browser devices, ur.io's page Worker and the extension: a browser's Community island pairing with another island of its network for reach alone (D-SDK-40, D-TEAM-42; §7.9, §18.4, §18.5).
-- **Why:** A page Worker never listens, so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
+- **Why:** A page Worker listens for nothing but mail (owner decision 1150), so it can neither keep its island registered on `evs/store` nor answer the pairing route, and a device paired with it would reach nothing of it. It waits for browser listening (owner decision 816's answer 19).
 - **Launch instead:** A browser island pairs with none. The person reaches the network's other devices from an app or `ur daemon`, or designates a store indexer, which a browser device joins as any device does.
 - **Lost:** A browser device reaches no other island's services by pairing, and no island reaches it.
 - **Dark in code:** Nothing is built: the browser legs carry no pairing route.

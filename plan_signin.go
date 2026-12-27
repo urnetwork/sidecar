@@ -63,7 +63,7 @@ const (
 
 var (
 	// PlanSettings.SignInOn is off: no plan signs in on this build until the owner's check (QD-1772).
-	ErrPlanSigninDark = errors.New("plan sign-in is off on this build until the owner's check of the companies' sign-in pages")
+	ErrPlanSigninDark = errors.New("ChatGPT, Grok and Google plans can't be connected yet")
 	// A sign-in asked by anyone but the person on their own approval-capable device.
 	ErrPlanSigninRefused = errors.New("plans: only a person signs in to a plan, by their own act on their own approval-capable device")
 	// The plan signs in another way, or not on this device: ChatGPT's redirect on ur.io (QD-1777), a phone with no app scheme.
@@ -766,6 +766,10 @@ func (self *planSigninCore) confirmReplace(ctx context.Context, origin SidecarAc
 	if standing == nil || standing.RepoId != repoId {
 		return nil, ErrPlanAccountMismatch
 	}
+	// The standing login cannot be given back once it is ended, so from here the new one is saved though the person
+	// leaves: else they would have neither.
+	ctx, done := store.connections.saveContext(ctx)
+	defer done()
 	ender := &planEnder{store: store, http: self.signin.http, clock: self.signin.clock}
 	ended, err := ender.end(ctx, standing, self.start.me, false)
 	if err != nil {

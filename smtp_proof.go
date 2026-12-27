@@ -18,6 +18,13 @@ import (
 // toward §14.8's halt, unlike any other way a connection can end.
 var ErrSmtpRecordCut = errors.New("smtp record cut")
 
+// The edge could not check a part, for a reason of its own: the process that checks it failed or ran out of its
+// limits. It says nothing of the proof, so it is no cut, and the mail goes again on a new connection.
+var ErrSmtpPartUnchecked = errors.New("smtp part not checked")
+
+// The MX closed before the part came, so no part can matter any more.
+var ErrSmtpPartMoot = errors.New("smtp part moot: the mx closed")
+
 // The edge holds no key set of the id a preamble names, so it opens no session: SmtpPreambleResult's
 // KEYS, with no MX dialed and nothing debited (DESIGN-DETAILS 3.2.5). A prover answers it too for a job
 // naming a key set it cannot prove under.
@@ -37,7 +44,7 @@ type SmtpProofPart struct {
 	// LastRecord = FirstRecord - 1.
 	FirstRecord uint64
 	LastRecord  uint64
-	// 164 octets.
+	// Some two octets a witness bit, so megabytes (SPEC.md section 11).
 	Proof []byte
 	// Covers octet n, the end mark in DATA mode, and QUIT.
 	Last bool
@@ -45,17 +52,20 @@ type SmtpProofPart struct {
 	ServerRecordCount uint64
 	// Ciphertext of each client record the part opens, whole as framed, in sequence order.
 	Records [][]byte
-	// Part 1 only: C, the commitment to both directions' keys and IVs, 64 octets (DESIGN-DETAILS 3.2.2).
-	// A uniformly random group element whatever the keys are.
+	// Part 1 only: C, the commitment to both directions' keys and IVs, a hash of 32 octets under a blind
+	// (SPEC.md section 10.2).
 	KeyCommitment []byte
 	// The replies the server records this part covers hold (Z8).
 	ReplyCount uint32
 	// On the part that opens the header block's first record, and no other: how many client records
 	// hold the header block. 0 elsewhere.
 	HeaderRecordCount uint32
-	// On a part that opens a header or body record: the commitment to the scan state after it, 64
-	// octets, which the next such part opens. Empty elsewhere.
+	// On a part that opens a header or body record: the commitment to the scan state after it, of C's
+	// form, which the next such part opens. Empty elsewhere.
 	Carry []byte
+	// On a part an edge reads: the octets its head says Proof holds, which follow it. A prover leaves it 0, and the
+	// stream writes len(Proof).
+	ProofByteCount uint64
 }
 
 // What the proofs of one connection are checked against: the declared preamble, the values the edge
@@ -107,7 +117,13 @@ type SmtpProofSession interface {
 	ServerClosed()
 	// TLS 1.3's disclosed SHTS (E2). It is used and forgotten here.
 	DiscloseShts(shts []byte) ([][]byte, error)
-	// Checks a part. A record the part clears may be returned here.
+	// Every check VerifyPart makes that needs no proof, on a part whose Proof has yet to come: the edge asks before it
+	// reads an octet of it, so a part out of order or malformed costs it nothing. What the proof's length should be is
+	// not among them, since working it out costs what a stranger chose: a wrong ProofByteCount fails VerifyPart.
+	// ErrSmtpPartMoot once the MX closed.
+	OpenPart(part *SmtpProofPart) error
+	// Checks a part. A record the part clears may be returned here. An error that is ErrSmtpPartUnchecked, or ctx's,
+	// says nothing of the proof: it ends the connection like any other and is no cut.
 	VerifyPart(ctx context.Context, part *SmtpProofPart) ([][]byte, error)
 	// Whether the MAIL record has been returned for the MX, which is when §14.7 charges the
 	// connection a unit. The engine cannot read records, so the gate says. It never turns false.
@@ -138,6 +154,10 @@ type SmtpProofJob struct {
 	// The most commands one envelope group holds, past what fits the env shape: 0 for what fits, and
 	// SmtpSenderSettings.EnvelopeRetryGroupCount on the one retry after EnvelopeRetry (DESIGN-DETAILS 3.2.4).
 	EnvelopeGroupMaxCount int
+	// Called once, after every part of the message is taken and before the last of its records goes: from then on the
+	// MX may take the message whether or not its answer comes back, so the sender writes that down first. An error
+	// ends the send with that record unsent, and the MX without a whole message. Nil is not asked.
+	Offer func(ctx context.Context) error
 }
 
 // The message as a prover reads it: Source, else Message.
@@ -154,6 +174,9 @@ type SmtpProofResult struct {
 	Mode uint32
 	// The MX acknowledged the whole message. This remains true if SendSmtp reports a subsequent QUIT error.
 	Accepted bool
+	// The last of the message's records went, or may have, and the MX's answer to it did not come: it may have taken
+	// the message. Set beside SendSmtp's error, and never with Accepted.
+	Unconfirmed bool
 	// The reply that ended the send when it did not take the message, such as "550".
 	RefusedCode string
 	// A REQUIRETLS message stopped before MAIL because the post-TLS EHLO omitted the extension.
@@ -254,11 +277,14 @@ type SmtpProver interface {
 	// Proves at idle what a part costs this host, and holds later sends to it. It takes seconds to
 	// minutes, and fails where no keys are loaded.
 	Measure(ctx context.Context) (*SmtpProverMeasure, error)
+	// Takes what an earlier Measure of this same device found under the key set and suites ready now, in place of
+	// proving a unit again. Without either, SendSmtp refuses with ErrSmtpProverUnmeasured.
+	TakeMeasure(measure *SmtpProverMeasure)
 	// The id of the key set this host would prove under now: the newest pinned set with a ready family.
 	// Empty when no family is ready, and then the host only queues (D-SMTP-18).
 	KeySet() []byte
 	// Advances the host's check of its pinned key sets by one shape at most, and reports what is ready. A
-	// host calls it at idle, only once mail is enabled on it, since the check fetches transcripts (§2.8
-	// smtp-7), and cancels it when a send starts (DESIGN-DETAILS 3.7's SMTP-M9-09).
+	// host calls it at idle, only once mail is enabled on it, and cancels it when a send starts (DESIGN-DETAILS
+	// 3.7's SMTP-M9-09).
 	PrepareKeys(ctx context.Context) (*SmtpProverReadiness, error)
 }

@@ -1,0 +1,84 @@
+// The tests' ordinary program (program_test.go): what a compiler does with its files, and what one must not do to its host.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+var kept [][]byte
+var count uint64
+
+// a loop that calls nothing
+//
+//go:noinline
+func spin(until uint64) uint64 {
+	value := uint64(1)
+	for i := uint64(0); i != until; i++ {
+		value = value*6364136223846793005 + i
+	}
+	return value
+}
+
+func depth(n int) int {
+	if n == 0 {
+		return 0
+	}
+	return depth(n-1) + 1
+}
+
+func main() {
+	switch os.Args[1] {
+	case "report":
+		fmt.Println("arguments", os.Args, "environment", os.Environ())
+		for _, name := range os.Args[2:] {
+			content, err := os.ReadFile(name)
+			fmt.Println(name, string(content), err != nil)
+		}
+		// as a linker writes: a new file, longer, from its middle, and shorter
+		file, err := os.OpenFile("out/report", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o775)
+		if err == nil {
+			file.Write(bytes.Repeat([]byte("."), 100))
+			file.WriteAt([]byte("done"), 0)
+			err = file.Truncate(4)
+			file.Close()
+		}
+		fmt.Fprintln(os.Stderr, "wrote", err)
+	case "compute":
+		text := strings.Builder{}
+		for i := range 2000 {
+			fmt.Fprintln(&text, spin(uint64(i)), depth(i), float64(i)/3)
+		}
+		os.WriteFile("out/report", []byte(text.String()), 0o600)
+	case "fail":
+		fmt.Println("main.go:1:1: a fault")
+		os.Exit(2)
+	case "spin":
+		fmt.Println("spinning")
+		count = spin(1 << 62)
+	case "recurse":
+		fmt.Println("spinning")
+		for {
+			count += uint64(depth(1000))
+		}
+	case "sleep":
+		fmt.Println("spinning")
+		time.Sleep(time.Hour)
+	case "grow":
+		for {
+			kept = append(kept, bytes.Repeat([]byte("x"), 1<<20))
+		}
+	case "fill":
+		content := bytes.Repeat([]byte("x"), 1<<20)
+		file, _ := os.Create("out/report")
+		for {
+			if _, err := file.Write(content); err != nil {
+				fmt.Println("full")
+				return
+			}
+		}
+	}
+}

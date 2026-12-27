@@ -19,7 +19,7 @@
 //
 // Safe for concurrent use. Names and TXT are the LAN's words, kept as they came and logged nowhere (I-13).
 
-package main
+package cli
 
 import (
 	"fmt"

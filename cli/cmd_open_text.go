@@ -1,6 +1,6 @@
 // A terminal editor works in rune offsets, preserving text outside an
 // edit even when a wide character crosses a soft-wrap boundary.
-package main
+package cli
 
 import (
 	"fmt"

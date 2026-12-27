@@ -393,8 +393,8 @@ func TestExpiredUnrefreshed(t *testing.T) {
 	}
 }
 
-// §18.5: a 401 whose code is session_revoked reads as session_ended, a child's other refusal as parent_lost, and a
-// 200 error object as a refusal.
+// §18.5: a 401 whose code is session_revoked reads as session_ended, one whose code is network_deleted as that, a
+// child's other refusal as parent_lost, and a 200 error object as a refusal.
 func TestSessionRevokedIsSessionEnded(t *testing.T) {
 	cases := []struct {
 		status int
@@ -402,6 +402,8 @@ func TestSessionRevokedIsSessionEnded(t *testing.T) {
 		child  bool
 		want   SidecarStateReason
 	}{
+		{status: 401, body: `{"error":"Not authorized.","code":"network_deleted"}`, want: SidecarReasonNetworkDeleted},
+		{status: 401, body: `{"error":"Not authorized.","code":"network_deleted"}`, child: true, want: SidecarReasonNetworkDeleted},
 		{status: 401, body: `{"error":"Session revoked.","code":"session_revoked"}`, want: SidecarReasonSessionEnded},
 		{status: 401, body: `{"error":"Session revoked.","code":"session_revoked"}`, child: true, want: SidecarReasonSessionEnded},
 		{status: 401, body: `Not authorized.`, child: true, want: SidecarReasonParentLost},

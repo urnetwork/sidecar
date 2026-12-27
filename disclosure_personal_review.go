@@ -47,13 +47,19 @@ type personalDisclosureShown struct {
 // Reads the personal disclosure list for the signed member of this native Core. The review owns only the shown
 // tuples from this read and operates on the same local enrollment, marks and vault.
 func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, args *ComputePersonalDisclosureReviewArgs) (*ComputePersonalDisclosureReview, *ComputeDisclosureList, error) {
+	return self.openPersonalDisclosureReviewFrom(ctx, self.CaptureMemberTeamScope, args)
+}
+
+// OpenPersonalComputeDisclosureReview over the member scope capture reads.
+func (self *Sidecar) openPersonalDisclosureReviewFrom(ctx context.Context, capture memberTeamScopeCapture,
+	args *ComputePersonalDisclosureReviewArgs) (*ComputePersonalDisclosureReview, *ComputeDisclosureList, error) {
 	if args == nil || args.NetworkId == (Id{}) || args.Generation <= 0 || args.WithSignIn == nil {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	if err := args.WithSignIn(nil); err != nil {
 		return nil, nil, err
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, args.MemberId)
+	scope, err := capture(ctx, args.MemberId)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -63,9 +69,10 @@ func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, ar
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	// The replica keeps its admitted signing identity across child client rotation. Its active identity is the
-	// current committed enrollment used for EVS plans, including the new client ID and generation.
+	// current committed enrollment used for EVS plans, including the new client ID and generation. A daemon's owner
+	// has no replica, and the scope pins its enrollment.
 	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||
-		!connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity()) {
+		(scope.owner.replica != nil && !connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity())) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	component, err := self.computeDisclosures()
@@ -104,10 +111,10 @@ func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnes
 	}
 	vaultId, ok := authority.Vault(memberId)
 	if !ok {
-		return nil, nil, ErrHarnessConfigNoVault
+		return nil, nil, recordVaultWaiting(NewRecordAuthView(scope.state), sidecarId, ErrHarnessConfigNoVault)
 	}
-	evs := scope.owner.replica.Evs()
-	if evs == nil || evs.NetworkId() != scope.NetworkId() {
+	evs := scope.evs()
+	if evs == nil {
 		return nil, nil, ErrHarnessConfigUnavailable
 	}
 	return store, &memberHarnessConfigPlace{
@@ -165,7 +172,7 @@ func (self *ComputePersonalDisclosureReview) read(ctx context.Context, locale st
 		return nil, err
 	}
 	file := self.readMarksWithLock()
-	changed, keepIds, added := file.changed(snapshot.disclosures, versions)
+	changed, keepIds, added := file.changed(snapshot.disclosures, versions, marks.now().UnixMilli())
 	if added {
 		if err := self.writeMarksWithLock(ctx, file, keepIds, snapshot, nil); err != nil {
 			return nil, err
@@ -291,7 +298,7 @@ func (self *ComputePersonalDisclosureReview) OpenShown(ctx context.Context, show
 		keepIds = append(keepIds, disclosure.Id.String())
 	}
 	file := self.readMarksWithLock()
-	file.opened(shown.Id, shown.Version)
+	file.opened(shown.Id, shown.Version, marks.now().UnixMilli())
 	if err := self.writeMarksWithLock(ctx, file, keepIds, snapshot, &shown); err != nil {
 		return err
 	}
@@ -348,7 +355,7 @@ func (self *ComputePersonalDisclosureReview) AckShown(ctx context.Context, shown
 	if err := check(); err != nil {
 		return err
 	}
-	_, err := self.store.updateAt(ctx, place, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+	_, err := self.store.updateAt(ctx, place, nil, func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if err := check(); err != nil {
 			return nil, err
 		}

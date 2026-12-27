@@ -5,8 +5,6 @@ package sidecar
 import (
 	"context"
 	"fmt"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Installs recovery on the network's real group client and EVS transport. The code-derived config key stays in
@@ -29,9 +27,25 @@ type networkRecovery struct {
 
 // The code has anchored the config key. Its follower must finish verifying the config before recovering data repos.
 func (self *networkRecovery) RunRecovery(ctx context.Context, args *GkmRecoverArgs) ([]*GkmRecoveryRepo, error) {
+	if err := self.awaitStanding(ctx); err != nil {
+		return nil, err
+	}
+	return self.GkmGroupClient.RunRecovery(ctx, args)
+}
+
+// Opens the config key by the code on a device that was let in, and waits until its follower stands by it.
+func (self *networkRecovery) OpenConfigByRecovery(ctx context.Context, args *GkmRecoverArgs) error {
+	if err := self.GkmGroupClient.OpenConfigByRecovery(ctx, args); err != nil {
+		return err
+	}
+	return self.awaitStanding(ctx)
+}
+
+// Waits until the config follower stands, which has the config key now.
+func (self *networkRecovery) awaitStanding(ctx context.Context) error {
 	follower := self.running.ConfigFollower()
 	if follower == nil {
-		return nil, ErrConfigHeadUnavailable
+		return ErrConfigHeadUnavailable
 	}
 	// AnchorRecovery installed the generation before the identity record advanced to anchored. Wake a
 	// follower that saw the key in that interval and correctly withheld another full pass.
@@ -39,13 +53,11 @@ func (self *networkRecovery) RunRecovery(ctx context.Context, args *GkmRecoverAr
 	client := follower.client
 	follower.stateLock.Unlock()
 	if client == nil {
-		return nil, ErrConfigHeadUnavailable
+		return ErrConfigHeadUnavailable
 	}
 	client.requestFollow()
-	if _, err := follower.WaitStanding(ctx); err != nil {
-		return nil, err
-	}
-	return self.GkmGroupClient.RunRecovery(ctx, args)
+	_, err := follower.WaitStanding(ctx)
+	return err
 }
 
 // Reads the config repo id from the genesis of the group's verified state.
@@ -188,64 +200,6 @@ func (self *Sidecar) recoveryJoiningAuthority() SidecarAuthority {
 	return &codeRecoveryAuthority{ConfigAuthority: client.Authority()}
 }
 
-// Reads the joining follower's log to evaluate the admission requested by a recovery code.
-type codeRecoveryAuthority struct {
-	*ConfigAuthority
-}
-
-// Prefers the follower's unconfirmed log and falls back to its published log.
-func (self *codeRecoveryAuthority) log() *ConfigLog {
-	if log := self.client.unconfirmed.Load(); log != nil {
-		return log
-	}
-	return self.client.Log()
-}
-
-// Returns the version and chain hash at the recovery log's tip.
-func (self *codeRecoveryAuthority) Pin() *bridge.AuthPin {
-	if log := self.log(); log != nil {
-		return log.Pin()
-	}
-	return nil
-}
-
-// Copies the sidecar's admission row from the recovery log, including any revocation.
-func (self *codeRecoveryAuthority) Admission(sidecarId Id) *AclSidecar {
-	if log := self.log(); log != nil {
-		return configCloneAclSidecar(log.State().Sidecar(sidecarId))
-	}
-	return nil
-}
-
-// Reads the admission for a hash comparison from the log selected for this recovery.
-func (self *codeRecoveryAuthority) admissionForKeyHash(sidecarId Id) *AclSidecar {
-	if log := self.log(); log != nil {
-		return log.State().admissionForKeyHash(sidecarId)
-	}
-	return nil
-}
-
-// Looks up the member's active recovery binding in the selected log.
-func (self *codeRecoveryAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
-	if log := self.log(); log != nil {
-		return log.State().CurrentBinding(memberId)
-	}
-	return nil
-}
-
-// Looks up a proposal that is still open at the recovery log's time.
-func (self *codeRecoveryAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
-	log := self.log()
-	if log == nil || len(proposalId) != 32 {
-		return nil
-	}
-	proposal := log.State().proposals[[32]byte(proposalId)]
-	if proposal == nil || !proposal.open(log.State().TimeMs()) {
-		return nil
-	}
-	return proposal.row
-}
-
 // Reports how the recovery's statement stands in the selected log.
 func (self *codeRecoveryAuthority) recoveryStanding(statementId []byte) (sidecarRecoveryStanding, bool) {
 	log := self.log()
@@ -253,26 +207,4 @@ func (self *codeRecoveryAuthority) recoveryStanding(statementId []byte) (sidecar
 		return sidecarRecoveryStanding{}, false
 	}
 	return log.State().recoveryStanding(statementId), true
-}
-
-// Checks a signed statement at the current recovery log tip without appending it.
-func (self *codeRecoveryAuthority) JudgeStatement(signedBytes []byte) error {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
-	log := self.log()
-	if log == nil {
-		return ErrConfigClientClosed
-	}
-	return configJudgeStatement(log, signedBytes, self.statementTime())
-}
-
-// Snapshots genesis, the newest base and retained entries for the recovery anchor.
-func (self *codeRecoveryAuthority) RecoveryLog() (*SidecarRecoveryLog, error) {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
-	log := self.log()
-	if log == nil {
-		return nil, ErrConfigClientClosed
-	}
-	return configRecoveryLog(log)
 }

@@ -14,7 +14,7 @@
 //	program.show      {program}: the program's page (ProgramPage), with its status object and its shown run's plan
 //	program.status    {program?}: the program's status object (ProgramStatus), or with none every program's
 //	                  (ProgramStatusView), as the sdk's Programs().Subscribe reads them over a remote backend
-//	program.items     {program, step, run?, state?, search?, cursor?}: a page of one step's items of the program's run
+//	program.items     {program, step, run?, state?, search?, cursor?, cells?}: a page of one step's items of the program's run
 //	                  this device runs (ProgramItemsPage), ur program show --items
 //	program.single_attempt {program, version, single_attempt} on the specified network, confirmed by the person
 //	program.favorite  {program, favorite}: the person's act
@@ -25,9 +25,11 @@
 //	                  (ProgramRunRefusedError's text), and an enclave needs an independent confirmed person
 //
 // A person's act (favorite, stop, run, and every later task's export, import, trust, share and schedule) is refused to a
-// caller with a harness process among its ancestors unless ur confirmed it on /dev/tty (Sidecar.HarnessAncestor, the
-// closed reading where the caller cannot be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct, which
-// ur answers by asking on /dev/tty. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
+// caller with a harness process among its ancestors (Sidecar.HarnessAncestor, the closed reading where the caller cannot
+// be named), as ur support send is (§28.8, §29.6): ErrProgramPersonAct. Its confirmation doesn't help it, since the
+// dispatch takes it off the call (Daemon.ruledContext, §16.6). It helps the person while a network that the daemon hosts
+// has lost its keys and every caller reads as a harness's: ur answers the refusal by asking on /dev/tty and calls again
+// confirmed. A tagged sidecar refuses the star as ErrProgramTaggedSidecar (§29.12).
 // NewDaemonProgramMethods builds the same methods over a list of the caller's, as the sdk's tests serve its remote
 // backend from, the saved Favorites read aside.
 
@@ -50,6 +52,7 @@ const (
 	DaemonMethodProgramPick          = "program.pick"
 	DaemonMethodProgramSingleAttempt = "program.single_attempt"
 	DaemonMethodProgramStop          = "program.stop"
+	DaemonMethodProgramKeep          = "program.keep"
 	DaemonMethodProgramRun           = "program.run"
 	DaemonMethodProgramRefine        = "program.refine"
 	DaemonMethodProgramStatus        = "program.status"
@@ -73,7 +76,8 @@ type DaemonProgramStatusParams struct {
 	Program string `json:"program,omitempty"`
 }
 
-// program.items's params: the program, its step, and optionally the run, a state filter, a search and a cursor.
+// program.items's params: the program, its step, and optionally the run, a state filter, a search, a cursor and the
+// most cells to show the whole list as.
 type DaemonProgramItemsParams struct {
 	Network string `json:"network,omitempty"`
 	Program string `json:"program"`
@@ -82,6 +86,7 @@ type DaemonProgramItemsParams struct {
 	State   string `json:"state,omitempty"`
 	Search  string `json:"search,omitempty"`
 	Cursor  string `json:"cursor,omitempty"`
+	Cells   int    `json:"cells,omitempty"`
 }
 
 // program.show's and program.stop's params.
@@ -104,6 +109,19 @@ type DaemonProgramSingleAttemptParams struct {
 	Program       string `json:"program"`
 	Version       string `json:"version"`
 	SingleAttempt *bool  `json:"single_attempt"`
+}
+
+// program.keep's params: one of the texts the program's page lists to keep, and a model for each agent on a personal plan.
+type DaemonProgramKeepParams struct {
+	Network    string            `json:"network,omitempty"`
+	Program    string            `json:"program"`
+	Version    string            `json:"version"`
+	PlanModels map[string]string `json:"plan_models,omitempty"`
+}
+
+// The entry the kept text was saved as.
+type DaemonProgramKeepReply struct {
+	EntryId Id `json:"entry_id"`
 }
 
 // program.favorite's params.
@@ -205,20 +223,39 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	})
 }
 
-// Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
-// cannot be named.
+// Whether a call's process runs under a harness (Daemon.HarnessAncestor), the closed reading where the caller cannot be
+// named. A network that lost its keys cannot say which sessions were its own, so while the daemon hosts one every caller
+// reads as a harness's, the person's own app too. For a login's secret that is meant (owner decision 1102): a session of
+// that network may run still, and a program's name does not tell for certain. A method that gives the keys back needs
+// another rule, or nobody could reach it.
 func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
 	return func(ctx context.Context, call *DaemonCall) bool {
+		return call.Hello == nil || call.Hello.PeerPid <= 0 || daemon.HarnessAncestor(ctx, int(call.Hello.PeerPid))
+	}
+}
+
+// The hosted network whose lost keys are all that has programDaemonUnderHarness say yes to a call, so that a refusal can
+// tell the person of it. A network whose new device is not enrolled yet counts, its old keys being given up. Nil where a
+// network knows the call's process as a harness's, where its ancestry cannot be read, and where no keys are lost. It
+// lets nobody in.
+func programDaemonLostNetwork(daemon *Daemon) func(ctx context.Context, call *DaemonCall) *Id {
+	return func(ctx context.Context, call *DaemonCall) *Id {
 		if call.Hello == nil || call.Hello.PeerPid <= 0 {
-			return true
+			return nil
 		}
-		// a harness of any hosted network's runs counts, wherever the call acts
+		var lost *Id
 		for _, network := range daemon.Sidecars() {
-			if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-				return true
+			under, err := network.Sidecar.readHarnessAncestor(ctx, int(call.Hello.PeerPid))
+			switch {
+			case under, processUntold(err):
+				return nil
+			case lost != nil:
+			case network.Sidecar.lostKeys(err):
+				networkId := network.NetworkId
+				lost = &networkId
 			}
 		}
-		return false
+		return lost
 	}
 }
 
@@ -372,6 +409,32 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 			}
 			return list.Stop(ctx, id, true)
 		}},
+		{Name: DaemonMethodProgramKeep, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramKeepParams
+			if err := programDaemonParams(call, DaemonMethodProgramKeep, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			list, err := source.list(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			ref, err := list.Keep(ctx, id, version, params.PlanModels, true)
+			if err != nil {
+				return nil, err
+			}
+			return &DaemonProgramKeepReply{EntryId: ref.EntryId}, nil
+		}},
 		{Name: DaemonMethodProgramRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramRunParams
 			if err := programRunWire(call, &params); err != nil {
@@ -457,7 +520,7 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				return nil, err
 			}
 			args := &ProgramItemsArgs{Step: params.Step, State: AgentWorkState(params.State), Search: params.Search,
-				Cursor: params.Cursor}
+				Cursor: params.Cursor, Cells: params.Cells}
 			if params.Run != "" {
 				run, err := ParseId(params.Run)
 				if err != nil || run == (Id{}) {
@@ -499,7 +562,8 @@ func programDaemonId(text string) (Id, error) {
 	return id, nil
 }
 
-// The person's act: from a caller under no harness process, or one ur confirmed on /dev/tty (see the file header).
+// The person's act: from a caller under no harness process, or a confirmed one, which the dispatch let no harness's
+// caller be (see the file header).
 func programPersonAct(ctx context.Context, call *DaemonCall, source *programDaemonSource) error {
 	if !call.Confirmed && source.underHarness(ctx, call) {
 		return ErrProgramPersonAct

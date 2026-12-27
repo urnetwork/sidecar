@@ -214,6 +214,9 @@ type SidecarSettings struct {
 	// answer: 1 min, §7.4's window, since api takes no request whose proof reads its clock further off. Without it, the
 	// first statement after such a step is dated past the 7 days and refused. Zero leaves nothing.
 	StatementClockMargin time.Duration
+	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
+	// StatementTimeout: 3 days.
+	RoleChangeTimeout time.Duration
 	// How long a person's act on their keys waits, once it landed, for this device's own log to hold it, so the list
 	// they read next shows it: 10 s, a reading. A log that takes longer, its store out of reach say, follows on its
 	// own, and the act stands. Non-positive is the default.
@@ -221,6 +224,17 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How often a device that waits to be let in sends its join again (identity_member_invite.go): 6 h after one api
+	// took. api takes 20 a day of a person, a new invite's among them, and counts none it refuses. Non-positive is the
+	// default.
+	MemberJoinInterval time.Duration
+	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
+	// Non-positive is the default.
+	MemberJoinRetryInterval time.Duration
+	// How often a device that its network's number of connected devices holds off asks whether there is room again
+	// (sidecar_device_limit.go): 1 min.
+	DeviceLimitRoomInterval time.Duration
+
 	// How long one removal of a client a re-enrollment replaced waits for api's answer, and all of them together at a
 	// sign-out (§5.6; identity_remove_api.go): 10 s, a third of the 30 s a daemon's call has, so the sign-out has the
 	// rest. The removal is kept and goes again after it. Non-positive is the default.
@@ -233,15 +247,12 @@ type SidecarSettings struct {
 	// the default.
 	PendingBindingRetryInterval time.Duration
 	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
-	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
+	// again (§5.6's sign row; identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
 	PendingStatementRetryInterval time.Duration
 	// The most devices of one of api's answers that are looked at as waiting for their member to let them in (§5.6;
 	// identity_waiting_devices.go): 16, as many as api names. Non-positive is the default.
 	WaitingDeviceCount int
-	// How long past an invite's end the device that issued it keeps its join secret (§5.6; member_invite_join.go): 30
-	// days, as long as api names a device that waits, since a person may accept on the invite's last day. Non-positive is
-	// the default.
-	MemberInviteJoinAge time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -278,14 +289,22 @@ type SidecarAlarmSettings struct {
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
 	// revoke reads it afresh). Zero reads it at no entry, leaving those and RefreshAdmissionCap to read it.
 	AdmissionCapTimeout time.Duration `settings:"zero"`
+	// How long a list of what waits holds for the names its waiting devices gave themselves (AdmissionClaims): 2 s, a
+	// person's patience, after which the list is shown without them.
+	AdmissionNameTimeout time.Duration
+	// How long after a name that didn't come, or is empty, it is asked for again: 1 min.
+	AdmissionNameRetryTimeout time.Duration
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
-// names no key.
+// names no key, which a public name is held to before anybody is asked (Sidecar.publishPlanLongest).
 type SidecarAclWriterSettings struct {
 	// The longest a publish request may last on Community, §13.9's 7 days (owner decision 41), which the limits route
 	// names no key for. Positive.
 	CommunityPublishMaxExpiry time.Duration
+	// The longest one may last on every plan while the limits route says that the network's first days still run (§21.7):
+	// 24 hours. Positive.
+	FirstDaysPublishMaxExpiry time.Duration
 }
 
 // The alarm settings, DefaultSidecarSettings' where a host left them out.
@@ -348,6 +367,23 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// On a phone the idle time runs from the person's last touch or request (SidecarInstance.Use), so what the core reads by
+	// itself, as mail does every few minutes, doesn't prolong it. Zero lets every read prolong it, as elsewhere.
+	AutoLockIgnoresReads bool `settings:"zero"`
+	// How long work that a person started and watches keeps an unlocked keychain open without getting on: 10 min. The
+	// idle time begins then, or a copy whose other device went away would keep the keys in memory for days.
+	HoldProgressTimeout time.Duration
+	// How much a network's log of durable writes holds before its files are synced and it is cut (DESIGN-COMPUTE
+	// §53.2): 16 MiB, a reading. A larger log syncs each file less often and takes longer to replay at a start.
+	LogCheckpointByteCount int64
+	// How many times one writer appends to that log while other writers' syncs keep failing under it, past which the store
+	// is said to have failed: 8, a reading.
+	LogAppendRounds int
+	// When a document kept with its changes beside it is written whole again (state_document.go): once the changes pass
+	// both its own size and 64 KiB, or are DocumentChangeCount files.
+	DocumentChangeByteCount int64
+	// The most change files a document keeps beside it before it is written whole again: 256. A start reads every one.
+	DocumentChangeCount int
 	// How long after a key store was locked or failed before the daemon, or a request to it, reads the key store again:
 	// 5 s, soon after a person unlocks it, and seldom enough that a store that answers slowly holds up few requests.
 	StoreRetryInterval time.Duration
@@ -361,10 +397,17 @@ type SidecarLocalSettings struct {
 	// One more app-group socket for a sandboxed desktop app (§5.9), served beside the ones the daemon finds in the
 	// app-group containers ur claims on macOS (daemon_pair.go): a host's own container path. Empty: none more.
 	AppGroupSocketPath string
+	// How often a daemon looks for an app-group container made since it started (daemon_pair.go): 1 min, so an app
+	// installed while ur runs finds it soon after its first start. Zero never looks again.
+	AppGroupLookInterval time.Duration `settings:"zero"`
 	// How long an auto-spawned daemon with nothing to serve waits before it exits: 10 min, so a run
 	// of `ur` commands reuses one daemon. Zero never exits. A unit-run daemon and one that mail,
 	// sockets, bridge or an indexer keeps busy never idle out (§5.8).
 	IdleExitTimeout time.Duration `settings:"zero"`
+	// How long an enclave made in the person's own cloud, verified and waiting to be admitted, holds off a restart for an
+	// update, which would lose it (Sidecar.EndingLosesEnclave): 24 h, so an Owner or Admin has a day to answer and no
+	// older release runs on for good. Zero never holds one off. The idle exit waits for as long as it takes.
+	UnfinishedEnclaveHold time.Duration `settings:"zero"`
 	// The most one local request may hold: 4 MiB, above §16.7's 1 MiB body once JSON escapes it. A
 	// larger one closes its session.
 	RequestByteCount int64
@@ -692,6 +735,18 @@ type SidecarDirectorySettings struct {
 	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
 	// whose tool is directory_list.
 	SearchInstructions bool
+	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
+	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
+	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
+	// the person's devices, what they kept from the team on another. None has had it on.
+	AnnounceUnasked bool
+	// Whether members ask each other for access to a repository or a session through the directory (§16.11's requests).
+	// It is the one switch over asking, answering and the unattended filing of a team's first directory. True by default
+	// (owner decision 1490). While it is false no full core starts the directory, no request is bound, and a new repo is
+	// offered to no team that has none. A repo is made all the same, and that the team isn't shown it is noted
+	// (git_repository_unshown.go).
+	AccessRequests bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The
@@ -969,6 +1024,10 @@ type GkmSettings struct {
 	AckInterval time.Duration
 	// §10.6's late wraps: a recipient asks for a late delivery of one generation at most this often: 1 min.
 	LateAskInterval time.Duration
+	// How long after a failed try the wraps of a recovery code in effect are tried again: 5 s, about what gkm takes to
+	// read of a new code. Each failed try in a row waits twice as long, up to ResyncInterval, from when the resyncs
+	// alone try. Non-positive leaves every try to a wake.
+	RecoveryRetryInterval time.Duration
 	// A repo this device holds nothing of, and that gkm has no placement of or gave no answer about, is asked for again
 	// this much later, and then each time twice as long after the last, until the resyncs ask: 6 s, just past the 5 s for
 	// which gkm keeps the answer it read before the repo's creator placed it (§11.8). Non-positive leaves it to what next
@@ -1054,7 +1113,8 @@ type GkmSettings struct {
 	// fresh draft would carry, else it draws afresh, nothing of the draft standing at gen/: gkm's claim check refuses a
 	// time_ms more than its 10 minutes of skew (GkmClockSkew) off its clock (§10.6), so a draft past it never lands, and
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
-	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
+	// clock a few minutes off still lands the claim. Non-positive resumes no draft. A repo's first group, whose request holds
+	// gen/1, is signed again past it too (gkm_create.go).
 	RotateDraftMaxAge time.Duration
 	// How long a key call waits for this device's authorization log to reach the entry a key was made at, before it ends
 	// with GkmLogBehindError (gkm_pin_wait.go; §10.9's judged row): one follow's bound, 60 s, as a reader's wait for a
@@ -1095,6 +1155,10 @@ type GkmSettings struct {
 	// form and ladder carry it: 3. Past it the call waits (ErrGkmWait), its draft dropped; non-positive drafts none
 	// again.
 	ReformRedraftCount int
+	// How long the rows must go on naming no other device that held the key of a person's vault before the reason says
+	// so (ErrRecordVaultKeyNoDevice), from the first look that found none: 30 s, past the moments between a vault's
+	// making and its maker's own filing as its admin, which end by themselves. ErrRecordVaultKeyWaiting till then.
+	VaultKeyNoDeviceWait time.Duration
 }
 
 // The desktop daemon's gkm settings, the only source of their defaults.
@@ -1127,6 +1191,7 @@ func DefaultGkmSettings() *GkmSettings {
 		KeyPackageRetryInterval:      1 * time.Hour,
 		AckInterval:                  24 * time.Hour,
 		LateAskInterval:              1 * time.Minute,
+		RecoveryRetryInterval:        5 * time.Second,
 		UnplacedRetryInterval:        6 * time.Second,
 		DropKeyLifetime:              90 * 24 * time.Hour,
 		DropKeyRenewBefore:           7 * 24 * time.Hour,
@@ -1169,6 +1234,7 @@ func DefaultGkmSettings() *GkmSettings {
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
 		ReformResumeInterval:         15 * time.Minute,
 		ReformRedraftCount:           3,
+		VaultKeyNoDeviceWait:         30 * time.Second,
 	}
 }
 
@@ -1179,7 +1245,7 @@ func DefaultGkmSettings() *GkmSettings {
 func (self *GkmSettings) validate() error {
 	switch {
 	case GkmReaderKeyLifetime < self.ReaderKeyLifetime || self.ReaderKeyLifetime <= self.ReaderKeyReplaceAge:
-		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past §10.5's bound or not past its replacement", errInvalidSettings)
+		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
 	case self.KeyPackageCount < self.KeyPackageLowCount:
@@ -1272,6 +1338,17 @@ type SidecarSocketSettings struct {
 	Share *SidecarShareSettings
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
+	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
+	// page's. Zero (nil) holds the device to none, and a page's Worker is refused with it (validate).
+	Names *SidecarSocketNamesSettings `settings:"zero"`
+}
+
+// The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
+type SidecarSocketNamesSettings struct {
+	// What it listens on.
+	Listen []string
+	// What it dials.
+	Dial []string
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1335,7 +1412,7 @@ type SidecarShareSettings struct {
 
 // The desktop daemon's registrar settings, the only source of their defaults.
 func DefaultSidecarSocketSettings() *SidecarSocketSettings {
-	return &SidecarSocketSettings{
+	settings := &SidecarSocketSettings{
 		HeartbeatInterval:       15 * time.Second,
 		Jitter:                  0.2,
 		EagerReportInterval:     2 * time.Second,
@@ -1372,6 +1449,14 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		},
 		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser has the sockets for its mail and its network's store (owner decisions 1150 and 1440)
+		settings.Names = &SidecarSocketNamesSettings{
+			Listen: []string{"smtp/25/mx"},
+			Dial:   []string{"ur/smtpedge", "evs/store"},
+		}
+	}
+	return settings
 }
 
 // What the walk of numbers cannot hold: a jitter that never takes a wait to zero, a move fraction no larger than the
@@ -1388,6 +1473,9 @@ func (self *SidecarSocketSettings) validate() error {
 		return fmt.Errorf("%w: Sockets.DialBusyBackoff is past DialBusyBackoffMax", errInvalidSettings)
 	case self.Share != nil && self.Share.ExpiresMax < self.Share.ExpiresDefault:
 		return fmt.Errorf("%w: Sockets.Share.ExpiresDefault is past ExpiresMax", errInvalidSettings)
+	case sidecarSettingsLeg == sidecarLegWorker && self.Names == nil:
+		// a page never runs held to no names, whoever made its settings
+		return fmt.Errorf("%w: Sockets.Names is nil in a page's Worker", errInvalidSettings)
 	}
 	return nil
 }
@@ -1457,10 +1545,19 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
-			StoreRetryInterval:    5 * time.Second,
+			AutoLockIgnoresReads:  sidecarPhoneLeg,
+			HoldProgressTimeout:   10 * time.Minute,
+
+			LogCheckpointByteCount:  16 * 1024 * 1024,
+			LogAppendRounds:         8,
+			DocumentChangeByteCount: 64 * 1024,
+			DocumentChangeCount:     256,
+			StoreRetryInterval:      5 * time.Second,
 		},
 		LocalSettings: &SidecarLocalSettings{
+			AppGroupLookInterval:   time.Minute,
 			IdleExitTimeout:        10 * time.Minute,
+			UnfinishedEnclaveHold:  24 * time.Hour,
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,
@@ -1574,6 +1671,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RenewJitter:           5 * time.Minute,
 			PhoneLeaseRenewAge:    24 * time.Hour,
 			PhoneLeaseExpiry:      7 * 24 * time.Hour,
+			AccessRequests:        true,
 		},
 		Evs:          DefaultEvsSettings(),
 		EvsMirrors:   DefaultEvsMirrorHostSettings(),
@@ -1592,9 +1690,13 @@ func DefaultSidecarSettings() *SidecarSettings {
 			ProposalLapseRetryInterval: 10 * time.Minute,
 			EndedProposalMaxCount:      32,
 			AdmissionCapTimeout:        1 * time.Hour,
+
+			AdmissionNameTimeout:      2 * time.Second,
+			AdmissionNameRetryTimeout: 1 * time.Minute,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
+			FirstDaysPublishMaxExpiry: 24 * time.Hour,
 		},
 		Storage: DefaultSidecarStorageSettings(),
 
@@ -1632,14 +1734,17 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockRetryShift:            5 * time.Second,
 		StatementTimeout:              7 * 24 * time.Hour,
 		StatementClockMargin:          time.Minute,
+		RoleChangeTimeout:             3 * 24 * time.Hour,
 		ActFollowTimeout:              10 * time.Second,
 		PendingRemoveRetryInterval:    30 * time.Second,
+		MemberJoinInterval:            6 * time.Hour,
+		MemberJoinRetryInterval:       1 * time.Minute,
+		DeviceLimitRoomInterval:       1 * time.Minute,
 		ReplacedRemoveTimeout:         10 * time.Second,
 		PendingBindingTimeout:         10 * time.Second,
 		PendingBindingRetryInterval:   30 * time.Second,
 		PendingStatementRetryInterval: 30 * time.Second,
 		WaitingDeviceCount:            16,
-		MemberInviteJoinAge:           30 * 24 * time.Hour,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

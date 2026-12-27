@@ -252,7 +252,9 @@ func (self *ComputeDisclosureAcks) record(ctx context.Context, args *ComputeDisc
 		return err
 	}
 	testHookBarrier("disclosure.ack.write.before", args.Id)
-	_, err = store.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}, change)
+	saving := &harnessSaving{save: HarnessSaveDisclosure, accepts: harnessSaveProvider(args.Id), content: fmt.Appendf(nil, "%s@%d", args.Id, args.Version),
+		facts: self.registry.saveFacts(args.Id, args.Version)}
+	_, err = store.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: args.Origin, HarnessAncestor: args.HarnessAncestor}).of(saving), change)
 	if errors.Is(err, ErrHarnessConfigRefused) {
 		return fmt.Errorf("%w: %w", ErrDisclosureAckRefused, err)
 	}
@@ -274,7 +276,7 @@ type ComputeDisclosureShown struct {
 
 // Returns the current verified snapshot if it carries the exact version, revision and locale shown.
 func (self *ComputeDisclosureRegistry) checkShown(shown ComputeDisclosureShown) (*computeDisclosureSnapshot, error) {
-	snapshot, err := self.current()
+	snapshot, err := self.currentFor(shown.Id)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrDisclosureChanged, err)
 	}
@@ -409,6 +411,8 @@ type computeDisclosureMark struct {
 	First uint32 `json:"first"`
 	// The newest version the person opened, 0 for none.
 	Opened uint32 `json:"opened"`
+	// When the person last opened it, or this device first listed it, unix milliseconds: what joined since is new.
+	SeenMs int64 `json:"seen_ms,omitempty"`
 }
 
 // The marks file.
@@ -422,6 +426,7 @@ type computeDisclosureMarksFile struct {
 // written, as before enrollment or while locked, keeps no marks: an id then shows changed where the acknowledged
 // version is older than the current one, its one reference left.
 type computeDisclosureMarks struct {
+	clock    Clock
 	store    func() (SidecarStore, error)
 	settings *ComputeDisclosureSettings
 
@@ -500,7 +505,7 @@ func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, ac
 		}
 		return idChanged
 	}
-	idChanged, keepIds, added := file.changed(disclosures, acknowledged)
+	idChanged, keepIds, added := file.changed(disclosures, acknowledged, self.now().UnixMilli())
 	if added {
 		// a mark not written only leaves the id new again next time
 		self.writeWithLock(store, file, keepIds)
@@ -509,7 +514,7 @@ func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, ac
 }
 
 // Reports the changed marks while staging the first-seen versions of newly listed IDs.
-func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure, acknowledged map[string]uint32) (map[string]bool, []string, bool) {
+func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure, acknowledged map[string]uint32, seenMs int64) (map[string]bool, []string, bool) {
 	idChanged := map[string]bool{}
 	added := false
 	keepIds := make([]string, 0, len(disclosures))
@@ -523,7 +528,7 @@ func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure
 				// another device showed the person that version, so this one is no text new to them
 				first = acked
 			}
-			self.Marks = append(self.Marks, &computeDisclosureMark{Id: id, First: first})
+			self.Marks = append(self.Marks, &computeDisclosureMark{Id: id, First: first, SeenMs: seenMs})
 			added = true
 			idChanged[id] = first < disclosure.Version()
 			continue
@@ -532,6 +537,27 @@ func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure
 		idChanged[id] = max(mark.First, mark.Opened, acknowledged[id]) < disclosure.Version()
 	}
 	return idChanged, keepIds, added
+}
+
+// When the person last opened id's text here, or this device first listed it; zero where neither is known.
+func (self *computeDisclosureMarks) openedAt(id string) time.Time {
+	self.fileLock.Lock()
+	defer self.fileLock.Unlock()
+	file, _, err := self.readWithLock()
+	if err != nil {
+		return time.Time{}
+	}
+	for _, mark := range file.Marks {
+		if mark.Id == id && 0 < mark.SeenMs {
+			return time.UnixMilli(mark.SeenMs)
+		}
+	}
+	return time.Time{}
+}
+
+// The clock of the marks, real time where a test gave none.
+func (self *computeDisclosureMarks) now() time.Time {
+	return clockOrReal(self.clock).Now()
 }
 
 // Records that the person opened id's text at version, which ends its lines' mark until a newer version.
@@ -547,12 +573,12 @@ func (self *computeDisclosureMarks) opened(id string, version uint32, keepIds []
 
 // Writes the opened mark into the file the caller read under the marks lock.
 func (self *computeDisclosureMarks) writeOpenedWithLock(store SidecarStore, file *computeDisclosureMarksFile, id string, version uint32, keepIds []string) error {
-	file.opened(id, version)
+	file.opened(id, version, self.now().UnixMilli())
 	return self.writeWithLock(store, file, keepIds)
 }
 
 // Raises the opened version and moves the mark to the most recently touched end of the file.
-func (self *computeDisclosureMarksFile) opened(id string, version uint32) {
+func (self *computeDisclosureMarksFile) opened(id string, version uint32, seenMs int64) {
 	index := slices.IndexFunc(self.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
 	mark := &computeDisclosureMark{Id: id, First: version}
 	if 0 <= index {
@@ -560,5 +586,6 @@ func (self *computeDisclosureMarksFile) opened(id string, version uint32) {
 		self.Marks = slices.Delete(self.Marks, index, index+1)
 	}
 	mark.Opened = max(mark.Opened, version)
+	mark.SeenMs = max(mark.SeenMs, seenMs)
 	self.Marks = append(self.Marks, mark)
 }

@@ -771,3 +771,30 @@ func TestLocalClientReuploadsWhenTheHolderLosesItsReceiptKeys(t *testing.T) {
 		t.Fatalf("the hosted keyring returned %v for the local receipt", err)
 	}
 }
+
+// A device's own store takes writes from its first moment and after a turn of the clock, though its jobs delete nothing
+// until that is over (DESIGN.md 11.13.1, QD-1550).
+func TestAHeldStoreTakesPushesWhileItsJobsMayNotDelete(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	fixture.host.ClockCheck.SetUnknown()
+	refused := fixture.plan()
+	fixture.create(refused, "refused")
+	requireRefusal(t, fixture.push(refused), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+
+	host := fixture.host.ServiceHost()
+	host.RequestClockCheck = sidecartest.NewFakeClockCheck(nil)
+	held, err := NewEvsEngine(fixture.ctx, host, fixture.settings, fixture.engine.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fixture.engine = held
+	for i, label := range []string{"a", "b"} {
+		plan := fixture.plan()
+		fixture.create(plan, label)
+		fixture.requireCommitted(fixture.push(plan), uint64(i+1))
+	}
+	if held.host.ClockCheck.Sure() {
+		t.Fatal("the deleting jobs' clock is sure")
+	}
+}

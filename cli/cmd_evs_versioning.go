@@ -11,7 +11,7 @@
 // printed as it is: the command never writes older content over a newer version. Paths and globs are the person's own and go only between ur and its daemon on this
 // device.
 
-package main
+package cli
 
 import (
 	"context"

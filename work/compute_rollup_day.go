@@ -8,11 +8,17 @@
 // A run answers the cursor it reached: done, or where it stopped, which the job keeps in its run's args
 // (ComputeRollupCursor.Args, ParseComputeRollupCursor) so a failed run's retry resumes there. Each difference is logged
 // here, by its network, kind and day, never an amount; the alarm's counter is the controller's.
+//
+// After a whole pass the job deletes what stands past the charges' 90 days in compute_usdc_request, our own calls'
+// reservations on a provider's prepaid account (§14.6, QD-1793). Its rows name no network, sidecar or person. An open
+// reservation and a served one the provider's balance hasn't shown yet stay, whatever their age, and so do the accounts
+// themselves, which are kept 7 years.
 
 package work
 
 import (
 	"context"
+	"errors"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -50,4 +56,25 @@ func computeRollupDayRun(env operator.Env, ctx context.Context, settings *model.
 		err = controller.ComputeCacheAlertDay(env, ctx, controller.DefaultComputeCacheAlertSettings(), result.Cursor.Day)
 	}
 	return result.Cursor, err
+}
+
+// Deletes the provider requests settled or released longer ago than the charges' retention, a batch at a time.
+func ComputeUsdcRequestPruneTask(ctx context.Context, settings *model.ComputeLedgerSettings) error {
+	return computeUsdcRequestPruneRun(operator.GlobalEnv(), ctx, settings)
+}
+
+// The same on env.
+func computeUsdcRequestPruneRun(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings) error {
+	if settings == nil {
+		settings = model.DefaultComputeLedgerSettings()
+	}
+	if settings.ChargeRetention <= 0 || settings.RecoverBatchRowCount <= 0 {
+		return errors.New("compute_rollup_day: the provider requests' retention and batch are positive")
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	_, err = controller.ComputeUsdcRequestsPrune(env, ctx, settings, clock.Now())
+	return err
 }

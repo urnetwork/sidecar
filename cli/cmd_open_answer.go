@@ -1,6 +1,6 @@
 // What a person answers about a file (DESIGN-UI.md CN15, CN16). At the shell a question takes a line, as any command's
 // does. In the console each key keeps the one meaning it has everywhere in it, so the answer is read key by key.
-package main
+package cli
 
 import (
 	"context"

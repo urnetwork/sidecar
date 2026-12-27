@@ -27,6 +27,8 @@ type StorageEndpoint struct {
 	PeerAuthenticated bool
 	// Optional observer for typed move refusals from the active store.
 	observeStoreMove func(error)
+	// The repos of this store that are with the hosted store by now, nil for a store that none leaves.
+	repoRoute storageRepoRoute
 	// Optional observer of the repos the active store refused a push of as stopped for a move.
 	observeStoreStop func(repoId Id)
 }

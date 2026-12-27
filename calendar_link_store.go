@@ -57,7 +57,6 @@ var (
 	// A sidecar that may not keep the member's links: a tagged sidecar, another member's device, a device not
 	// consented, or, for a change, a read_only one.
 	ErrCalendarLinkRefused = errors.New("not a device of the member that keeps calendar links")
-	// A network outside format 2's gate, where link.json cannot be versionless.
 )
 
 // What the store reads and writes of the member's repos in evs: the keeper's store, and the creation and deletion of a

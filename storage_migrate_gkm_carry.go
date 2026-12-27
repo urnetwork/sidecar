@@ -38,6 +38,9 @@ func NewStorageMigrateVerifiedGkmKeys(args *StorageMigrateGkmCarryArgs) (Storage
 		args.Source.args.NetworkId != args.Destination.args.NetworkId || args.Source.args.SidecarId != args.Destination.args.SidecarId) {
 		return nil, ErrStorageMigrationIncomplete
 	}
+	if args.Destination.args.HeldKey != nil {
+		return nil, fmt.Errorf("%w: a merge's destination opens by this device's own keys", ErrStorageMigrationIncomplete)
+	}
 	if args.Source != nil {
 		from, fromNative := args.Source.args.Secrets.(*keychainSecrets)
 		to, toNative := args.Destination.args.Secrets.(*keychainSecrets)
@@ -267,6 +270,18 @@ func (self *verifiedStorageMigrateGkmKeys) MarkRotation(ctx context.Context, rep
 	return nil
 }
 
+// The cause that this device signed into the form of this migration's copy.
+func (self *verifiedStorageMigrateGkmKeys) movedFormCause(migrationId Id, repoId Id) (GkmCause, error) {
+	if _, err := self.MigrationGroupFormDigest(migrationId, repoId); err != nil {
+		return 0, err
+	}
+	form, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return 0, err
+	}
+	return form.moved.Cause, nil
+}
+
 // Returns the exact signed form selected by the independently verified key carry.
 func (self *verifiedStorageMigrateGkmKeys) MigrationGroupFormDigest(migrationId Id, repoId Id) ([sha256.Size]byte, error) {
 	form, err := self.destination.adoptedForm(repoId)
@@ -280,7 +295,8 @@ func (self *verifiedStorageMigrateGkmKeys) MigrationGroupFormDigest(migrationId 
 }
 
 // Opens both store policies and proves the source's newest group and exact ladder. The caller releases the source
-// write fence after its use of these pins and cached statements.
+// write fence after its use of these pins and cached statements. What the source serves past this client's
+// records is taken first (takeSourceGenerations).
 func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (*gkmRepoPins, *GkmMovedLadder, func(), error) {
 	if self.source == nil || migrationId == (Id{}) || self.args.FreezeSource == nil {
 		return nil, nil, nil, ErrStorageMigrationIncomplete
@@ -308,8 +324,37 @@ func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, 
 	return pins, move, release, nil
 }
 
+// Takes the source's generations of repoId into the source client's own records, each verified as at any device. A move's
+// clients keep their records apart from the device's own, so they start with none, and a merge copies sealed content, which
+// asks for no key. It writes nothing to the source, which takes no write meanwhile, and follows no group formed again.
+func (self *verifiedStorageMigrateGkmKeys) takeMovedSource(ctx context.Context, repoId Id) error {
+	state, err := storageMigrateGkmState(self.source, self.args.SourceGenesis)
+	if err != nil {
+		return err
+	}
+	manager := self.source.manager(repoId)
+	if err := manager.flowLock.LockWithin(ctx); err != nil {
+		return err
+	}
+	defer manager.flowLock.Unlock()
+	if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
+		return err
+	}
+	pins, err := self.source.repoPins(repoId)
+	if err != nil {
+		return err
+	}
+	return manager.walkLadderInFlow(ctx, state, pins.groupId, 1)
+}
+
 // Takes the generations another device of the source turned the key to since this client last read it.
 func (self *verifiedStorageMigrateGkmKeys) takeSourceGenerations(ctx context.Context, repoId Id) error {
+	if pins, err := self.source.repoPins(repoId); errors.Is(err, ErrGkmKeyMissing) || err == nil && (pins.groupId == (Id{}) || pins.generation == 0) {
+		// a client that keeps no record of the repo yet
+		if err := self.takeMovedSource(ctx, repoId); err != nil {
+			return err
+		}
+	}
 	taken := uint64(0)
 	for {
 		pins, err := self.source.repoPins(repoId)
@@ -436,10 +481,12 @@ func (self *verifiedStorageMigrateGkmKeys) seedMovedLadder(ctx context.Context, 
 	}
 	defer lockGkmRepoRecords(repoId)()
 	destination := self.destination
-	if err := destination.records.checkForgotten(repoId); err != nil {
+	// the ladder is the source's until its form is taken, and the destination's from then on
+	source, target := self.args.SourceGenesis[:], self.args.DestinationGenesis[:]
+	if err := destination.records.checkForgottenIn(repoId, source, target); err != nil {
 		return err
 	}
-	if err := self.source.records.checkForgotten(repoId); err != nil {
+	if err := self.source.records.checkForgottenIn(repoId, source); err != nil {
 		return err
 	}
 	if last, err := destination.newestHeldGeneration(repoId); err == nil {

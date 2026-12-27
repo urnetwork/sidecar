@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -461,4 +462,75 @@ func TestEnclaveEgressAutoSendsOnlyThroughItsLink(t *testing.T) {
 	if _, err := (&Sidecar{}).OpenEnclaveEgressWindow(nil); !errors.Is(err, ErrEnclaveEgressNotApplied) {
 		t.Fatalf("a destination with nowhere to answer: %v", err)
 	}
+}
+
+// An incarnation's egress as its daemon follows it (Run), in §11.8's order: the row in force, none and direct from the
+// sponsor's file, direct never past a requirement, and none at once wherever a part can't be read.
+func TestEnclaveEgressIsFollowed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const auto, exits, none = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+		enclaveId, incarnationId, exitId := NewEnclaveId(), NewId(), NewId()
+		test := newTestEnclaveEgressFollow(t, enclaveId, incarnationId, false)
+		fileOf := func(mode EnclaveEgressMode, effectKey string) *EnclaveSettingsFile {
+			return &EnclaveSettingsFile{Version: 1, EnclaveId: enclaveId, Role: "agents", Egress: string(mode), EgressOffEffectKey: effectKey,
+				Incarnations: []*EnclaveProvisionState{{Incarnation: 1, SidecarId: &incarnationId}}}
+		}
+		direct := fileOf(EnclaveEgressDirect, strings.Repeat("ab", 32))
+		test.fileErr = errors.New("not reached yet")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			test.follower.Run(ctx)
+		}()
+		synctest.Wait()
+		inForce := func(what string, want EnclaveEgressMode) {
+			t.Helper()
+			applied, ok := test.plan.Applied()
+			if installed, err := test.firewall.Installed(); !ok || applied.Mode != want || err != nil || installed.Mode != want {
+				t.Fatalf("%s: %+v %v, want %s", what, applied, ok, want)
+			}
+		}
+		inForce("the settings never read", EnclaveEgressNone)
+		turn := test.follower.settings.FollowInterval + time.Second
+		for _, step := range []struct {
+			what   string
+			change func()
+			want   EnclaveEgressMode
+		}{
+			{"no row and auto in the file", func() { test.file, test.fileErr = fileOf(EnclaveEgressAuto, ""), nil }, EnclaveEgressAuto},
+			{"its own tag's row", func() {
+				test.specs = []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: none}}
+			}, EnclaveEgressNone},
+			{"the network's row before it", func() {
+				test.specs = append(test.specs, &BridgeLedgerEgress{Subject: EnclaveTagAtom(), Mode: exits, ExitSidecarIds: []Id{exitId}})
+			}, EnclaveEgressExits},
+			{"the incarnation's row before both", func() {
+				test.specs = append(test.specs, &BridgeLedgerEgress{Subject: incarnationId, Mode: auto})
+			}, EnclaveEgressAuto},
+			{"direct, as approved", func() { test.file = direct }, EnclaveEgressDirect},
+			{"the settings unread for a moment", func() { test.fileErr = errors.New("offline") }, EnclaveEgressNone},
+			{"the settings unread for long", func() {}, EnclaveEgressNone},
+			{"read again", func() { test.fileErr = nil }, EnclaveEgressDirect},
+			{"direct with no approval's key", func() { test.file = fileOf(EnclaveEgressDirect, "") }, EnclaveEgressAuto},
+			{"a requirement on a row that isn't the first", func() {
+				test.file = direct
+				test.specs[1].RequireDefaultEgress = true
+			}, EnclaveEgressAuto},
+			{"none in the file before every row but its own", func() { test.file = fileOf(EnclaveEgressNone, "") }, EnclaveEgressNone},
+			{"auto again", func() { test.file = fileOf(EnclaveEgressAuto, "") }, EnclaveEgressAuto},
+			{"the config unread", func() { test.specsErr = errors.New("behind") }, EnclaveEgressNone},
+			{"read again", func() { test.specsErr = nil }, EnclaveEgressAuto},
+		} {
+			// the follower waits between two passes here, so nothing of it reads what changes
+			step.change()
+			time.Sleep(turn)
+			synctest.Wait()
+			inForce(step.what, step.want)
+		}
+		cancel()
+		<-done
+		inForce("the daemon's end", EnclaveEgressNone)
+	})
 }

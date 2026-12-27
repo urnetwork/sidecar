@@ -1,0 +1,57 @@
+// The public certificates that a Go app trusts (sidecar's DESIGN-COMPUTE.md §58.5). It finds none around it, so the
+// library has Mozilla's, as Go publishes them: host_roots.der is bundle.der of golang.org/x/crypto/x509roots/fallback
+// v0.0.0-20261123192653-4dc4fb521066, and the dates below are its bundle.go's. Both are renewed with each Go release.
+
+//go:build wasip1
+
+package x509
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"time"
+)
+
+//go:embed host_roots.der
+var hostRootsContent string
+
+// From when on a root's new certificates aren't trusted any more, the zero time for one without such a date.
+func hostRootEnd(sha256Hash string) time.Time {
+	switch sha256Hash {
+	case "57de0583efd2b26e0361da99da9df4648def7ee8441c3b728afa9bcde0f9b26a":
+		return time.Date(2026, time.August, 6, 7, 1, 0, 0, time.UTC)
+	case "2530cc8e98321502bad96f9b1fba1b099e2d299e0f4548bb914f363bc0d4531f":
+		return time.Date(2026, time.April, 15, 23, 59, 59, 0, time.UTC)
+	case "40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367":
+		return time.Date(2026, time.November, 16, 23, 59, 59, 0, time.UTC)
+	}
+	return time.Time{}
+}
+
+// They are read once, at the first certificate that is checked.
+func hostRoots() (*CertPool, error) {
+	certificates, err := ParseCertificates([]byte(hostRootsContent))
+	if err != nil {
+		return nil, err
+	}
+	roots := NewCertPool()
+	for _, certificate := range certificates {
+		sum := sha256.Sum256(certificate.Raw)
+		end := hostRootEnd(hex.EncodeToString(sum[:]))
+		if end.IsZero() {
+			roots.AddCert(certificate)
+			continue
+		}
+		roots.AddCertWithConstraint(certificate, func(chain []*Certificate) error {
+			for _, issued := range chain {
+				if issued.NotBefore.After(end) {
+					return errors.New("x509: certificate issued after its root stopped being trusted for new ones")
+				}
+			}
+			return nil
+		})
+	}
+	return roots, nil
+}

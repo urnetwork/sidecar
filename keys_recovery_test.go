@@ -98,6 +98,37 @@ func TestRecoveryCodeRefusesBadEntry(t *testing.T) {
 	}
 }
 
+// The first word off the list is named by its place, so a person knows which to look at again.
+func TestRecoveryCodeNamesTheWordByItsPlace(t *testing.T) {
+	_, err := ParseRecoveryCode("legal winner thank year wave sausagez worth useful legal winner thank yelow")
+	wordErr := (*RecoveryCodeWordError)(nil)
+	if !errors.As(err, &wordErr) || wordErr.Position != 6 || !errors.Is(err, ErrRecoveryCodeWords) || strings.Contains(err.Error(), "sausagez") {
+		t.Fatal(err)
+	}
+	if _, err := ParseRecoveryCode("legal winner"); !errors.Is(err, ErrRecoveryCodeWords) || errors.As(err, &wordErr) {
+		t.Fatalf("a short entry: %v", err)
+	}
+}
+
+// Typed bytes stay the caller's to clear, and read as the same text does.
+func TestRecoveryCodeReadsTypedBytes(t *testing.T) {
+	text := "Legal winner\tthank YEAR wave sausage worth useful legal winner thank yellow"
+	fromText, err := ParseRecoveryCode(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	typed := []byte(text)
+	fromBytes, err := ParseRecoveryCodeBytes(typed)
+	if err != nil || fromBytes.entropy != fromText.entropy || string(typed) != text {
+		t.Fatalf("%v, the typed bytes changed: %t", err, string(typed) != text)
+	}
+	for _, word := range recoveryWordList() {
+		if recoveryWordMaxByteCount < len(word) {
+			t.Fatalf("%q can never be entered", word)
+		}
+	}
+}
+
 // One vector of testdata/recovery/vectors.json.
 type recoveryVector struct {
 	Entropy          string `json:"entropy"`

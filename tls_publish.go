@@ -53,6 +53,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -144,7 +145,8 @@ type TlsPublishSettings struct {
 	// --proxy-protocol: the visitor's address reaches the service, as a PROXY v2 header on raw and a Forwarded
 	// header on http.
 	ProxyProtocol bool
-	// --expires: how long the grant asked for lasts. 0 takes the rule's default, or ExpiresAt.
+	// --expires: how long the grant asked for lasts. 0 takes the rule's default, or ExpiresAt. AclMaxExpiryNone asks for
+	// one with no end, which an agent's publish can't.
 	Expires time.Duration
 	// The grant's end as a time, which a tool's call names (RFC 3339), so the call made again asks the same end where
 	// a time from now would ask a later one each call. Zero takes Expires; both set is refused.
@@ -158,6 +160,14 @@ type TlsPublishSettings struct {
 	// The publish's ApprovalDecision, when the caller holds one. nil lets the gate find a grant or a recorded
 	// decision. The publish's listen spends none: it asks its own grant, which the publish's covers.
 	Decision *bridge.Signed
+
+	// a program of this app's accepts the visitors' connections, so there is no Target (tls_publish_listen.go)
+	inProcess bool
+	// A person answers this very publish: no grant that stands already covers it, and no rule or classifier answers for
+	// them. One that no requests rule takes is refused (tls_names.go).
+	asksPerson bool
+	// Told what the publish came to once its grant stands, and again once the certificate is there. Nil tells nobody.
+	progress func(result *TlsPublishResult, certified bool)
 }
 
 // What a publish came to: §13.10 step 4's lines.
@@ -170,20 +180,20 @@ type TlsPublishResult struct {
 	ServerNames []string
 	// The grant the publish runs under where its approval activated one; empty under a standing grant.
 	GrantId []byte
-	// When the grant ends. Zero for a standing name.
+	// When the grant ends. Zero for a standing name, and for a grant with no end.
 	Expires  time.Time
 	Audience string
 	AppMode  string
 	// The grant's open_routes, and its visitors-pay mode's word: off, ask or required.
 	OpenRoutes  bool
 	VisitorPays string
+	// A re-file turned visitors' paying off, and api has not ended yet what they agreed to pay (tls_publish_refile.go's
+	// step 4; QD-1868).
+	ChargesToEnd bool
 	// TlsPublishPassthrough.
 	Passthrough string
 	// A raw link: the client key and certificate's file, mode 0600. Empty otherwise.
 	ClientCertificateFile string
-	// An http link: the signed link a guest opens (tls_link.go), which admits whoever holds it until the grant ends.
-	// Only the publish that made the endpoint answers it, to its own caller: no list holds it, and it is never logged.
-	GuestLink string
 	// The target took the probe's connection.
 	Serving bool
 	// How many visitors' sessions its front served without the post-quantum key exchange, their software lacking it,
@@ -206,12 +216,16 @@ type tlsPublishBackend interface {
 	standingGrant(action *StoredCanonicalAction, now time.Time) bool
 	// AclGrantFiler.priorGrant: the grant a decision on action already activated, and whether it still stands.
 	priorGrant(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, now time.Time) ([]byte, bool)
+	// Takes a person's request back, answered or not. An error where a use of it may still open something.
+	withdraw(ctx context.Context, approvalId Id) error
 	// Sidecar.Authorize.
 	authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	// Sidecar.EnsureTlsCertificate.
 	ensureCertificate(ctx context.Context) error
 	// The daemon's API and MCP ports, which the probe refuses.
 	daemonPorts() []int
+	// The longest a name holds on the network's plan and in its first days, 0 for no bound beyond the rules'.
+	planLongest(ctx context.Context) time.Duration
 	// Records a probe's refusal.
 	recordProbeRefusal(refusal TlsProbeRefusal)
 	// Sidecar.Listen and NewTlsFront on it: the endpoint, serving.
@@ -236,9 +250,6 @@ type tlsPublishBackend interface {
 	refileCurrent(successor []byte, predecessor []byte, now time.Time) bool
 	// Where a raw link's client-certificate file goes.
 	clientCertificateDirectory() (string, error)
-	// A new guest link for an http publish under audience link, on the grant this device's engine holds for name
-	// (newTlsGuestLink). lifetime bounds a link whose grant never ends.
-	guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error)
 	now() time.Time
 }
 
@@ -261,9 +272,10 @@ type tlsPublish struct {
 	alpn []string
 	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
 	generation []byte
-	// a re-file turned its visitors' paying off and api has not ended the endpoint's charges yet (QD-1868); under the
-	// publisher's stateLock
-	chargesToEnd bool
+	// what the newest request of each re-file named (refileSaid)
+	refileRequests map[tlsRefileActionKey]tlsRefileAsked
+	// the link that opens it, a secret, empty for none (tls_publish_link.go)
+	link string
 }
 
 // Whether the publish is over though nobody ended it here: its grant ran out, was revoked or left with its rule, and
@@ -298,6 +310,9 @@ type tlsPublisher struct {
 	kept *GrantActionKeeper[tlsPublishActionKey]
 	// each re-file's action as its request was filed (tls_publish_refile.go)
 	refiles *GrantActionKeeper[tlsRefileActionKey]
+
+	// one link is made at a time, so that the last one made is the one kept; taken before stateLock
+	linkLock sync.Mutex
 
 	stateLock sync.Mutex
 	// by registration name; nil while a publish of the name is on its way
@@ -407,13 +422,20 @@ func newTlsPublishPlan(settings *TlsPublishSettings) (*tlsPublishPlan, error) {
 	}
 	plan := &tlsPublishPlan{name: name, host: host, port: port}
 
-	target := settings.Target
-	if !strings.Contains(target, ":") {
-		target = "127.0.0.1:" + target
-	}
-	plan.localAddress, err = netip.ParseAddrPort(target)
-	if err != nil || plan.localAddress.Port() == 0 {
-		return nil, fmt.Errorf("%w: a target is [<local ip>:]<local port>", ErrTlsPublishInvalid)
+	if settings.inProcess {
+		// a program of this app's accepts the connections (tls_publish_listen.go): no port of the device is involved
+		if settings.Target != "" || settings.Tcp {
+			return nil, fmt.Errorf("%w: a program that serves its own name has no target", ErrTlsPublishInvalid)
+		}
+	} else {
+		target := settings.Target
+		if !strings.Contains(target, ":") {
+			target = "127.0.0.1:" + target
+		}
+		plan.localAddress, err = netip.ParseAddrPort(target)
+		if err != nil || plan.localAddress.Port() == 0 {
+			return nil, fmt.Errorf("%w: a target is [<local ip>:]<local port>", ErrTlsPublishInvalid)
+		}
 	}
 
 	plan.audienceText = settings.Audience
@@ -499,6 +521,46 @@ func (self *tlsPublishPlan) actionKey(settings *TlsPublishSettings) tlsPublishAc
 		key.expiresAtMs = settings.ExpiresAt.UnixMilli()
 	}
 	return key
+}
+
+// What the plan's request binds beside its action.
+func (self *tlsPublishPlan) detail() *SidecarActionDetail {
+	return &SidecarActionDetail{LocalPort: uint32(self.localAddress.Port()), Alpn: slices.Clone(self.alpn)}
+}
+
+// An ask that is none, whatever the rules say.
+var errTlsPublishAsk = errors.New("tls publish: the ask is none")
+
+// The requests rule that takes the plan's publish from sidecarId at state and now, and the longest it lets a grant run.
+func tlsPublishRequestRule(state *AclState, sidecarId Id, plan *tlsPublishPlan, now time.Time) ([]byte, time.Duration, error) {
+	ask, err := ParseAclGrantAction(&protocol.CanonicalAction{Kind: uint32(SidecarActionPublish), Version: 1, Host: plan.host, Port: uint32(plan.port),
+		Audience: uint32(plan.audience), AppMode: uint32(plan.appMode), Subject: sidecarId.Bytes(), GrantDst: []string{"dns:" + plan.host, "sock:" + plan.name},
+		GrantAllow: []string{"publish", "listen"}, RuleId: make([]byte, aclAtomByteCount)})
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: %w", errTlsPublishAsk, err)
+	}
+	ask.RuleId = nil
+	rule, longest, err := longestAclRequest(state, ask, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	return slices.Clone(rule.GetRuleId()), longest, nil
+}
+
+// The end of a grant asked at now to last for length: AclGrantNoEnd's for AclMaxExpiryNone, which asks for no end.
+func tlsPublishEnd(now time.Time, length time.Duration) time.Time {
+	if length == AclMaxExpiryNone {
+		return AclGrantNoEnd(now)
+	}
+	return now.Add(length)
+}
+
+// When a publish's grant ends, as TlsPublishResult.Expires says it: zero for a grant with no end.
+func tlsPublishExpires(expiresMs int64) time.Time {
+	if AclGrantHasNoEnd(expiresMs) {
+		return time.Time{}
+	}
+	return time.UnixMilli(expiresMs).UTC()
 }
 
 // The names visitors reach host by: <host>.<label>.<root>, or <label>.<root> for @, and each alias's.
@@ -688,52 +750,47 @@ func (self *tlsPublisher) settle(name string, publish *tlsPublish) {
 	self.publishes[name] = publish
 }
 
-// §13.10's four steps. *ApprovalPendingError while the request waits for a person: the same call made again after
-// the decision carries on from there.
-func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSettings) (*TlsPublishResult, error) {
-	// step 1
+// Step 1: the plan and the names it is served by, checked at the newest verified state before anything is filed.
+func (self *tlsPublisher) plan(ctx context.Context, settings *TlsPublishSettings) (*tlsPublishPlan, []string, error) {
 	plan, err := newTlsPublishPlan(settings)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	_, sidecarId, err := self.backend.identity()
-	if err != nil {
-		return nil, err
+	if _, _, err := self.backend.identity(); err != nil {
+		return nil, nil, err
 	}
 	clientNames, err := self.backend.clientNames()
 	if err != nil {
 		// with no names to check against, the check has not passed
-		return nil, fmt.Errorf("%w: no verified config to check the host against", ErrTlsPublishUnavailable)
+		return nil, nil, fmt.Errorf("%w: no verified config to check the host against", ErrTlsPublishUnavailable)
 	}
 	if slices.Contains(clientNames, plan.host) {
-		return nil, fmt.Errorf("%w: a client's name", ErrTlsPublishHostTaken)
+		return nil, nil, fmt.Errorf("%w: a client's name", ErrTlsPublishHostTaken)
 	}
 	names, err := self.backend.names(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the network's names cannot be read", ErrTlsPublishUnavailable)
+		return nil, nil, fmt.Errorf("%w: the network's names cannot be read", ErrTlsPublishUnavailable)
 	}
 	serverNames, err := tlsPublishServerNames(plan.host, names)
 	if err != nil {
+		return nil, nil, err
+	}
+	return plan, serverNames, nil
+}
+
+// Step 2, and step 4's lines: the publish past the gate, its grant in force where its listen reads it, and what it
+// came to. The caller holds the plan's name. over is the ended publish that reserve answered for it, nil once this one
+// settled its key.
+func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serverNames []string, settings *TlsPublishSettings, over **tlsPublish) (*TlsPublishResult, error) {
+	_, sidecarId, err := self.backend.identity()
+	if err != nil {
 		return nil, err
 	}
-	over, reserved := self.reserve(plan.name)
-	if !reserved {
-		return nil, ErrTlsPublishPublished
-	}
-	var publish *tlsPublish
-	defer func() {
-		if publish == nil {
-			// the ended publish whose key this one did not come to settle, which the next call reads again
-			publish = over
-		}
-		self.settle(plan.name, publish)
-	}()
 	now := self.backend.now()
 	if !settings.ExpiresAt.IsZero() && !now.Before(settings.ExpiresAt) {
 		return nil, fmt.Errorf("%w: an end that is not ahead", ErrTlsPublishInvalid)
 	}
 
-	// step 2
 	base := &protocol.CanonicalAction{
 		Kind:        uint32(SidecarActionPublish),
 		Version:     1,
@@ -757,7 +814,22 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	case !settings.ExpiresAt.IsZero():
 		request.ExpiresMs = settings.ExpiresAt.UnixMilli()
 	case 0 < settings.Expires:
-		request.ExpiresMs = now.Add(settings.Expires).UnixMilli()
+		request.ExpiresMs = tlsPublishEnd(now, settings.Expires).UnixMilli()
+	}
+	if request.ExpiresMs != 0 {
+		// the rules may give more than the network's plan holds a name for: nobody is asked for what no server opens
+		bound, whose := self.backend.planLongest(ctx), "the network's plan, or its first days, let a public name last"
+		if longest := time.Duration(aclRequestMaxExpiryMs) * time.Millisecond; (settings.RunId != nil || settings.AgentId != nil) && (bound == 0 || longest < bound) {
+			// a person's own name may stay until they end it, and an agent's ends by itself
+			bound, whose = longest, "an agent's public name lasts"
+		}
+		if bound != 0 && now.Add(bound).UnixMilli() < request.ExpiresMs {
+			longest := fmt.Sprintf("%d days", int(bound/(24*time.Hour)))
+			if bound < 48*time.Hour {
+				longest = fmt.Sprintf("%d hours", int(bound/time.Hour))
+			}
+			return nil, fmt.Errorf("%w: %s %s at most", ErrTlsPublishInvalid, whose, longest)
+		}
 	}
 	clientCertificateFile := ""
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW && plan.audience == protocol.AclAudience_ACL_AUDIENCE_LINK {
@@ -782,19 +854,18 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			_, err := self.backend.grantAction(ctx, base, request, now)
 			return err
 		}
-		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime, over != nil, pinStands, pinTaken)
+		base.LinkSpkiSha256, err = tlsPublishClientCertificate(clientCertificateFile, serverNames[0], now, lifetime, *over != nil, pinStands, pinTaken)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if clientCertificateFile != "" || over != nil && over.result.ClientCertificateFile == "" {
+	if clientCertificateFile != "" || *over != nil && (*over).result.ClientCertificateFile == "" {
 		// its key, if any, is this publish's now or gave way, and a call made again keeps what this one files
-		over = nil
+		*over = nil
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
-	detail := &SidecarActionDetail{LocalPort: uint32(plan.localAddress.Port()), Alpn: slices.Clone(plan.alpn)}
-	key := plan.actionKey(settings)
-	stored, effect, err := self.grantAction(ctx, key, base, request, detail, settings, now)
+	detail := plan.detail()
+	stored, effect, err := self.grantAction(ctx, plan.actionKey(settings), base, request, detail, settings, now)
 	if err != nil {
 		return nil, err
 	}
@@ -804,6 +875,7 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	}
 	action.Detail = detail
 	action.Summary = settings.Summary
+	action.asksPerson = settings.asksPerson
 	action.Effect = effect
 	if err := self.backend.authorize(ctx, action, settings.Decision); err != nil {
 		// pending, with the request's id, or refused
@@ -821,10 +893,10 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			return nil, fmt.Errorf("%w: an earlier publish's grant for the name has not ended yet: ask again: %w", ErrTlsPublishUnavailable, err)
 		}
 	}
-	if over != nil {
+	if *over != nil {
 		// a raw link's that this publish, which is none, takes the name from
-		self.dropLinkKey(over.result, supersededGrantIds, now)
-		over = nil
+		self.dropLinkKey((*over).result, supersededGrantIds, now)
+		*over = nil
 	}
 	result := &TlsPublishResult{
 		Name:                  plan.name,
@@ -857,9 +929,7 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			expiresMs = grantExpiresMs
 		}
 	}
-	if expiresMs != 0 {
-		result.Expires = time.UnixMilli(expiresMs).UTC()
-	}
+	result.Expires = tlsPublishExpires(expiresMs)
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
 		result.Url = serverNames[0] + ":" + strconv.Itoa(plan.port)
 	} else if plan.port == 443 {
@@ -867,11 +937,41 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 	} else {
 		result.Url = "https://" + serverNames[0] + ":" + strconv.Itoa(plan.port)
 	}
+	return result, nil
+}
+
+// §13.10's four steps. *ApprovalPendingError while the request waits for a person: the same call made again after
+// the decision carries on from there.
+func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSettings) (*TlsPublishResult, error) {
+	plan, serverNames, err := self.plan(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	over, reserved := self.reserve(plan.name)
+	if !reserved {
+		return nil, ErrTlsPublishPublished
+	}
+	var publish *tlsPublish
+	defer func() {
+		// with none, the ended publish whose key this one did not come to settle, which the next call reads again
+		self.settle(plan.name, cmp.Or(publish, over))
+	}()
+	result, err := self.grant(ctx, plan, serverNames, settings, &over)
+	if err != nil {
+		return nil, err
+	}
+	progress := func(certified bool) {
+		if settings.progress != nil {
+			settings.progress(result, certified)
+		}
+	}
+	progress(false)
 
 	// step 3
 	if err := self.backend.ensureCertificate(ctx); err != nil {
 		return nil, err
 	}
+	progress(true)
 	probe, err := tlsProbeTarget(ctx, &tlsProbeArgs{
 		LocalAddress: plan.localAddress.String(),
 		DaemonPorts:  self.backend.daemonPorts(),
@@ -909,21 +1009,17 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		endpoint.Close()
 		return nil, err
 	}
-	guestLink := ""
-	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP && plan.audience == protocol.AclAudience_ACL_AUDIENCE_LINK {
-		// an http link admits nobody without one, so a publish that cannot sign it does not stand
-		guestLink, err = self.backend.guestLink(plan.name, plan.host, serverNames[0], plan.port, self.settings.PublishLinkCertificateLifetime, self.backend.now())
-		if err != nil {
-			endpoint.Close()
-			return nil, err
-		}
-	}
 	publish = &tlsPublish{
-		result: result, endpoint: endpoint, key: key, host: plan.host, port: plan.port, localAddress: plan.localAddress,
+		result: result, endpoint: endpoint, key: plan.actionKey(settings), host: plan.host, port: plan.port, localAddress: plan.localAddress,
 		alpn: slices.Clone(plan.alpn), generation: generation,
 	}
+	if maker, ok := endpoint.(tlsPublishLinkMaker); ok && result.opensByLink() {
+		if publish.link, err = maker.makeLink(result.Url, self.settings.PublishLinkCertificateLifetime); err != nil {
+			// it stands and lets nobody in: the person can ask for a link again (newLink)
+			publish.link = ""
+		}
+	}
 	copied := *result
-	copied.GuestLink = guestLink
 	return &copied, nil
 }
 
@@ -941,7 +1037,7 @@ func (self *tlsPublisher) grantAction(ctx context.Context, key tlsPublishActionK
 			return grantId != nil && !stands
 		})
 		return stored, self.backend.grantEffect(stored), nil
-	case !errors.Is(err, ErrAclRequestNoMatch):
+	case settings.asksPerson || !errors.Is(err, ErrAclRequestNoMatch):
 		return nil, nil, err
 	}
 	// no requests rule takes it, so no decision could activate its grant: a standing grant alone passes it, a standing
@@ -1038,6 +1134,54 @@ func (self *tlsPublisher) unpublish(ctx context.Context, host string, port int, 
 	return errors.Join(closeErr, self.backend.revokeGrant(ctx, publish.result.GrantId, origin))
 }
 
+// Whether the name is published here or on its way.
+func (self *tlsPublisher) holds(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, held := self.publishes[name]
+	return held
+}
+
+// The live publishes that lead to a port of this device, by name.
+func (self *tlsPublisher) lives() map[string]*tlsPublish {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	lives := map[string]*tlsPublish{}
+	for name, publish := range self.publishes {
+		if publish != nil && publish.localAddress.IsValid() {
+			copied, result := *publish, *publish.result
+			copied.result = &result
+			lives[name] = &copied
+		}
+	}
+	return lives
+}
+
+// The grant that a decision on these settings' request already activated and that still stands, nil for none.
+func (self *tlsPublisher) priorGrant(settings *TlsPublishSettings) []byte {
+	plan, err := newTlsPublishPlan(settings)
+	if err != nil {
+		return nil
+	}
+	now := self.backend.now()
+	kept := self.kept.Kept(plan.actionKey(settings), now)
+	if kept == nil {
+		return nil
+	}
+	grantId, stands := self.backend.priorGrant(kept, plan.detail(), settings.RunId, settings.AgentId, now)
+	if !stands {
+		return nil
+	}
+	return grantId
+}
+
+// Drops the action these settings' request was filed with, so that the same publish asks afresh.
+func (self *tlsPublisher) forget(settings *TlsPublishSettings) {
+	if plan, err := newTlsPublishPlan(settings); err == nil {
+		self.kept.Forget(plan.actionKey(settings))
+	}
+}
+
 // The live publishes, by name.
 func (self *tlsPublisher) list() []*TlsPublishResult {
 	self.stateLock.Lock()
@@ -1089,6 +1233,11 @@ type TlsPublishArgs struct {
 	ClientCertificateDirectory string
 	// Records a probe's refusal. nil records none.
 	RecordProbeRefusal func(refusal TlsProbeRefusal)
+	// Gets certificates for hosts on the network's proved domains. nil gives no name an own address.
+	Own TlsOwnCertificates
+	// What Own does by itself, its orders and renewals: run while the names are held, until ctx ends. nil where the host
+	// runs it.
+	RunOwn func(ctx context.Context)
 	// The network's verified config, which a publish's GrantActivate is waited on in before its listen
 	// (AclGrantFiler.awaitGrant): a ConfigClient, whose follower installs each state in Grants' engine before WaitFor
 	// answers. nil reads the Sidecar's standing config follower's client.
@@ -1176,17 +1325,46 @@ func (self *sidecarTlsPublishBackend) grantEffect(action *StoredCanonicalAction)
 	return self.args.Grants.landedEffect(action, self.config, settings.PublishGrantLandTimeout)
 }
 
+// See tlsPublishBackend.
+func (self *sidecarTlsPublishBackend) planLongest(ctx context.Context) time.Duration {
+	return self.sidecar.publishPlanLongest(ctx)
+}
+
+// The longest a public name of this network holds, as the sockets service holds its registration
+// (TlsNamespaceHooks.publishLifetimeCap): a day in the network's first days, whatever its plan, a week on Community, and
+// 0, no bound, above it. A plan that can't be read counts as Community.
+func (self *Sidecar) publishPlanLongest(ctx context.Context) time.Duration {
+	var limits *QuotaLimits
+	if self.sidecarApi != nil {
+		limits, _ = self.sidecarApi.Limits(ctx)
+	}
+	return self.aclWriterSettings().publishPlanLongest(limits, self.clock.Now())
+}
+
+// See Sidecar.publishPlanLongest: limits is nil for a plan that can't be read.
+func (self *SidecarAclWriterSettings) publishPlanLongest(limits *QuotaLimits, now time.Time) time.Duration {
+	defaults := DefaultSidecarSettings().AclWriter
+	switch {
+	case limits != nil && limits.FirstDaysEndTime != nil && now.Before(*limits.FirstDaysEndTime):
+		return cmp.Or(max(self.FirstDaysPublishMaxExpiry, 0), defaults.FirstDaysPublishMaxExpiry)
+	case limits == nil || limits.Tier == "free":
+		return cmp.Or(max(self.CommunityPublishMaxExpiry, 0), defaults.CommunityPublishMaxExpiry)
+	}
+	return 0
+}
+
 // See tlsPublishBackend: AclEngine.ActiveGrant on the grant filer's engine, for this sidecar. False with no filer or
 // before enrollment.
 func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalAction, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil {
 		return false
 	}
+	engine := self.args.Grants.aclEngine()
 	_, sidecarId, err := self.identity()
-	if err != nil {
+	if engine == nil || err != nil {
 		return false
 	}
-	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+	return engine.ActiveGrant(action, sidecarId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. None with no filer, no state or before enrollment.
@@ -1231,22 +1409,22 @@ func (self *sidecarTlsPublishBackend) linkKeyGrants(name string, spkiSha256 []by
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.
 func (self *sidecarTlsPublishBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return 0, 0, fmt.Errorf("%w: no grant filer", ErrTlsPublishUnavailable)
 	}
 	_, sidecarId, err := self.identity()
 	if err != nil {
 		return 0, 0, err
 	}
-	return tlsRefilePredecessorAt(self.args.Grants.engine.State(), sidecarId, name, grantId, now)
+	return tlsRefilePredecessorAt(self.args.Grants.aclState(), sidecarId, name, grantId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. False with no filer or no state.
 func (self *sidecarTlsPublishBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return false
 	}
-	return tlsRefileCurrentAt(self.args.Grants.engine.State(), successor, predecessor, now)
+	return tlsRefileCurrentAt(self.args.Grants.aclState(), successor, predecessor, now)
 }
 
 // See tlsPublishBackend: AclGrantFiler.priorGrant. None with no filer.
@@ -1274,6 +1452,26 @@ func (self *sidecarTlsPublishBackend) config() TlsPublishConfig {
 // See tlsPublishBackend: §5.4's gate.
 func (self *sidecarTlsPublishBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.sidecar.Authorize(ctx, action, decision)
+}
+
+// See tlsPublishBackend. A use that is under way isn't taken back by it, so what stands after it is read.
+func (self *sidecarTlsPublishBackend) withdraw(ctx context.Context, approvalId Id) error {
+	gate, err := self.sidecar.ApprovalGate()
+	if err != nil {
+		return err
+	}
+	if err := gate.Inbox().Withdraw(Id{}, Id{}, approvalId, false); err != nil {
+		return err
+	}
+	status, err := gate.Inbox().Status(approvalId)
+	if err != nil {
+		return err
+	}
+	switch status.State {
+	case ApprovalStatusPending, ApprovalStatusApproved, ApprovalStatusUncertain:
+		return fmt.Errorf("%w: an earlier answer is being carried out", ErrTlsPublishUnavailable)
+	}
+	return nil
 }
 
 // See tlsPublishBackend: the certificate manager's order, followed until it issues.
@@ -1316,15 +1514,6 @@ func (self *sidecarTlsPublishBackend) frontPolicy(sidecarId Id) TlsFrontPolicy {
 	})
 }
 
-// See tlsPublishBackend, signed by this sidecar's identity key.
-func (self *sidecarTlsPublishBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
-	_, sidecarId, err := self.identity()
-	if err != nil {
-		return "", err
-	}
-	return newTlsGuestLink(self.frontPolicy(sidecarId), sidecarId, name, host, serverName, port, lifetime, now, self.sidecar.Sign)
-}
-
 // See tlsPublishBackend: Sidecar.Listen, then §13.7's front on the listener, which presents an issued certificate
 // alone and judges visitors by this device's own evaluation of its config.
 func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error) {
@@ -1357,6 +1546,7 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 	front, err := NewTlsFront(component.ctx, &TlsFrontArgs{
 		VisitorTokenDirectory: directory,
 		visitorConfig:         visitorConfig,
+		ownLinks:              true,
 		Target:                target,
 		Listener:              listener,
 		NetworkId:             networkId,

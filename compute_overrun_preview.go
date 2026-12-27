@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The device previews the direct policy edit against its own verified policy,
 // named routes and current catalog. Neither the broker nor the caller supplies
@@ -213,7 +213,7 @@ func (self *Sidecar) readProviderPreviews(ctx context.Context, view *ComputeOver
 			continue
 		}
 		for _, name := range entry.Names() {
-			if gate.Allows(name, entry.Label) == nil {
+			if gate.Allows(name, entry.Label) == nil && gate.AllowsTier(modelTierOf(facts.policy, entry)) == nil {
 				hardware = append(hardware, entry.Provider)
 				break
 			}

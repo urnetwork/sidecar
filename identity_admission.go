@@ -135,11 +135,11 @@ func (self *Sidecar) SafetyNumber() (string, error) {
 	if identity == nil {
 		return "", ErrSidecarNoIdentity
 	}
-	anchor, err := self.LogAnchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return "", err
 	}
-	return SafetyNumber(anchor.GenesisSha256, bridge.SigningKeyHash(identity.IdentityPublicKey))
+	return SafetyNumber(genesisSha256, bridge.SigningKeyHash(identity.IdentityPublicKey))
 }
 
 // What a pre-approved key's self-admission is made from: the bundle, the Delegation's row as the verified log holds
@@ -154,6 +154,9 @@ type sidecarDelegationAdmitArgs struct {
 	at *bridge.AuthPin
 	// --ephemeral: the admission's mark, beside the same not_after
 	ephemeral bool
+	// the end of an ephemeral admission that ends before its Delegation does, a Go app's (config_go_app.go), and 0 for any
+	// other
+	admitNotAfterMs int64
 	// the statement's own not_after, at most 7 days after signing (§7.9)
 	statementNotAfterMs int64
 	random              io.Reader
@@ -221,11 +224,14 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		IdentityPublicKey: bytes.Clone(args.identity.IdentityPublicKey),
 		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         args.ephemeral,
-		// no earlier than the Delegation's own and never past it
+		// the Delegation's own, but for a Go app's that ends sooner
 		NotAfter: delegationNotAfter,
 	}
 	for _, tagId := range bundle.TagIds {
 		admit.TagIds = append(admit.TagIds, bytes.Clone(tagId))
+	}
+	if args.ephemeral && args.admitNotAfterMs != 0 {
+		admit.NotAfter = min(delegationNotAfter, args.admitNotAfterMs)
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(admit)
 	if err != nil {

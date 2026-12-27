@@ -6,6 +6,7 @@
 //
 //	always 0   a git-mode ref, a creates-only ref (a record-class stream, a deposit or the erasure ref), a config or
 //	           mailcfg repo, and any write of a build that writes format 1 (WritesFormat2)
+//	listeners  the listeners repo's files are versionless whatever a caller or a rule says (DESIGN-COMPUTE §26.6)
 //	explicit   the caller's "on" (0) or "off" (1), as §18.5 spells it: ur evs versioning, MCP's and the SDK's argument
 //	newest     else the path's newest version's: a path keeps its setting, and an edit of the rules moves no
 //	           existing path (owner decision 167)

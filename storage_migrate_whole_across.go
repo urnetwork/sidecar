@@ -337,7 +337,7 @@ func (self *Sidecar) leaveHeldStore(ctx context.Context) {
 		return
 	}
 	moved, err := service.ConfigSequencer().MovedTo(ctx, service.networkId)
-	if err != nil || moved == nil || moved.Holder == (Id{}) {
+	if err != nil || moved == nil || moved.HolderId == (Id{}) {
 		return
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreLeft = true }); err != nil {
@@ -348,7 +348,7 @@ func (self *Sidecar) leaveHeldStore(ctx context.Context) {
 	tracker.stateLock.Lock()
 	selection := tracker.selection
 	tracker.stateLock.Unlock()
-	holderId := moved.Holder
+	holderId := moved.HolderId
 	if _, err := self.followStoreMoved(&selection, StorageMoveClaim{HolderId: &holderId}); err != nil {
 		self.log.Infof("[storage]the store this device gave is not followed yet: %s", err)
 		return

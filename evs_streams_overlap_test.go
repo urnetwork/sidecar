@@ -18,8 +18,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -197,7 +201,10 @@ func TestEvsReadStreamsBelowThePinItAskedAtIsARegression(t *testing.T) {
 }
 
 // A cards read evs answered before another cards read of the same client read the cards ref to a newer head stands
-// as read, with no alarm, giving the file its version wrote, and the pin stays where the other read raised it.
+// as read, with no alarm, giving the file its version wrote, and the pin stays where the other read raised it. A notice
+// of the newer version comes between the two, as evs sends one: with none between them the second is the same request
+// as the first, still on its way, and rightly takes its answer (DESIGN-THIRD-PASS §53.4), so there would be no other
+// read to raise the pin.
 func TestDirectoryEvsCardsReadAnsweredBeforeAnotherReadRaisedThePinStands(t *testing.T) {
 	directory := newDirectoryEvsWorld(t, 1)
 	writer := directory.writers[0]
@@ -221,6 +228,15 @@ func TestDirectoryEvsCardsReadAnsweredBeforeAnotherReadRaisedThePinStands(t *tes
 	}()
 	<-hold.held
 	directory.put(t, writer, notices[2], 0, "three")
+	refId, err := reader.client.Repo(directory.directoryId).RefIdOf(t.Context(), sidecar.DirectoryCardsRefName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta, err := proto.Marshal(&protocol.EvsHeadChanged{RefId: refId.Bytes(), Version: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.client.ReceiveHint(directory.directoryId, 3, delta)
 	beside := directory.binding(t, reader.client, nil)
 	if changes, err := beside.ReadCards(t.Context(), directory.directoryId, 1); err != nil || changes.ThroughVersion != 3 {
 		t.Fatalf("the read beside it: %+v %v", changes, err)
@@ -237,12 +253,64 @@ func TestDirectoryEvsCardsReadAnsweredBeforeAnotherReadRaisedThePinStands(t *tes
 	if alarms := reader.alarms(); len(alarms) != 0 {
 		t.Errorf("alarms %v", alarms)
 	}
-	refId, err := reader.client.Repo(directory.directoryId).RefIdOf(t.Context(), sidecar.DirectoryCardsRefName())
-	if err != nil {
-		t.Fatal(err)
-	}
 	if pinned := reader.pinVersion(t, directory.directoryId, refId); pinned != 3 {
 		t.Errorf("the pin %d", pinned)
+	}
+}
+
+// A cards read that starts once another read of the client raised the pin does not take the answer of the same request
+// made before that, which shows a head below the pin it is judged against: it reads its own, with no alarm. Joined, it
+// alarmed a fork evs never served.
+func TestDirectoryEvsCardsReadAfterThePinRoseJoinsNoEarlierRead(t *testing.T) {
+	directory := newDirectoryEvsWorld(t, 1)
+	writer := directory.writers[0]
+	reader := newEvsWatchedReader(t, directory.world, directory.directoryId, sidecartest.RecordStreamsScope{Read: true, Write: true})
+	cards := directory.binding(t, reader.client, nil)
+	notices := directoryEvsNoticePaths(t, 3)
+	directory.put(t, writer, notices[0], 0, "one")
+	if changes, err := cards.ReadCards(t.Context(), directory.directoryId, 0); err != nil || changes.ThroughVersion != 1 {
+		t.Fatalf("the first read: %+v %v", changes, err)
+	}
+	directory.put(t, writer, notices[1], 0, "two")
+	hold := holdEvsWorldServe(t, directory.world, evsWorldIsRead)
+	read := func() chan error {
+		answers := make(chan error, 1)
+		go func() {
+			changes, err := cards.ReadCards(context.Background(), directory.directoryId, 1)
+			if err == nil && changes.ThroughVersion < 2 {
+				err = errors.New("nothing read")
+			}
+			answers <- err
+		}()
+		return answers
+	}
+	earlier := read()
+	<-hold.held
+	directory.put(t, writer, notices[2], 0, "three")
+	// from version 0, so another request than the held one
+	beside := directory.binding(t, reader.client, nil)
+	if changes, err := beside.ReadCards(t.Context(), directory.directoryId, 0); err != nil || changes.ThroughVersion != 3 {
+		t.Fatalf("the read that raises the pin: %+v %v", changes, err)
+	}
+	later := read()
+	var err error
+	select {
+	case err = <-later:
+	case <-time.After(sidecar.ScaledForTest(5 * time.Second)):
+		// a bound on the hang a joined read is in, never what this proves by
+		t.Error("the later read waits for the earlier one's answer")
+		hold.let()
+		err = <-later
+	}
+	if err != nil {
+		t.Errorf("the later read: %v", err)
+	}
+	hold.let()
+	if err := <-earlier; err != nil {
+		t.Errorf("the held read: %v", err)
+	}
+	if alarms := reader.alarms(); len(alarms) != 0 {
+		t.Errorf("alarms %v", alarms)
 	}
 }
 

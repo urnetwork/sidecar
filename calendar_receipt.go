@@ -126,7 +126,8 @@ func CalendarReceiptsOf(state *ApprovalLedgerState, actionId []byte, eventCount 
 			continue
 		}
 		if eventCount <= int(receipt.Index) {
-			return nil, fmt.Errorf("%w: a calendar receipt's event %d of %d", errApprovalLedgerRow, receipt.Index, eventCount)
+			return nil, fmt.Errorf("%w: a calendar receipt's event %d of %d", errApprovalLedgerRow,
+				calendarEventNumber(receipt.Index), eventCount)
 		}
 		receipts[receipt.Index] = receipt
 	}

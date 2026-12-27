@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // A console draws its run again after a redaction made anywhere on this device (DESIGN-COMPUTE §37.11; SCRUB-12).
-package main
+package cli
 
 import (
 	"bytes"

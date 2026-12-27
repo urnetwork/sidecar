@@ -205,7 +205,8 @@ func (self *ApprovalApprover) supportFileCards(ctx context.Context, request *Sto
 			continue
 		}
 		if card.Type != ApprovalFileText {
-			render.Compute.Flags = append(render.Compute.Flags, fmt.Sprintf("file %d is an image: what it carries beside its picture, such as a comment, is sent too and is not shown", i+1))
+			render.Compute.Flags = approvalNotesWith(render.Compute.Flags, approvalNoteSaying(ApprovalNoteSupportImage,
+				fmt.Sprintf("file %d is an image: what it carries beside its picture, such as a comment, is sent too and is not shown", i+1)))
 			continue
 		}
 		if self.fileText && len(data) <= settings.TextMaxByteCount {
@@ -215,11 +216,11 @@ func (self *ApprovalApprover) supportFileCards(ctx context.Context, request *Sto
 			})
 		}
 	}
-	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason string) bool {
-		return reason == approvalComputeSupportFilesWithheld
+	render.Compute.Withheld = slices.DeleteFunc(render.Compute.Withheld, func(reason *ApprovalNote) bool {
+		return reason.Id == ApprovalNoteSupportFiles
 	})
 	if cards.Withheld != "" {
-		render.Compute.Withheld = append(render.Compute.Withheld, cards.Withheld)
+		render.Compute.Withheld = approvalNotesWith(render.Compute.Withheld, approvalNoteSaying(ApprovalNoteSupportFiles, cards.Withheld))
 	}
 	render.Unshown = 0 < len(render.Compute.Withheld)
 	return cards

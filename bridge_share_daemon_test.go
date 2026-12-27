@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,42 @@ type testDaemonBridgeShareBackend struct {
 	preview     *BridgeSharePreview
 	previewed   []Id
 	activations []*BridgeSharePreview
+	// the digests an accept sent back, the lifetimes an activation and a use asked, and the shares used, ended and listed
+	shown     [][]byte
+	lifetimes []time.Duration
+	used      []Id
+	ended     []Id
+	looked    [][]byte
+	lists     int
+}
+
+func (self *testDaemonBridgeShareBackend) LookInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareLook, error) {
+	self.looked = append(self.looked, bytes.Clone(code))
+	return &BridgeShareLook{
+		SharingNetworkId: testConfigId("daemon sharing network"), SharingNetworkName: "acme", ExpireTime: time.UnixMilli(1000),
+		Targets: []*bridge.BridgeShareTarget{{Index: 0, HostSidecarId: testConfigId("daemon share host").Bytes(), Prefix: testBridgePrefix(192, 168, 7, 9, 32),
+			Protocol: bridgeProtocolTcp, Ports: []*bridge.BridgePortRange{{First: 443, Last: 443}, {First: 8000, Last: 8080}}}},
+		Digest: bytes.Repeat([]byte{0x3d}, sha256.Size),
+	}, nil
+}
+
+func (self *testDaemonBridgeShareBackend) UseShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id, lifetime time.Duration) (*BridgeFiling, error) {
+	self.used, self.lifetimes = append(self.used, shareId), append(self.lifetimes, lifetime)
+	return &BridgeFiling{GrantId: []byte{8, 8}}, nil
+}
+
+func (self *testDaemonBridgeShareBackend) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
+	self.ended = append(self.ended, shareId)
+	return &BridgeShareEnded{ShareId: shareId, Given: true, GrantCount: 1, AliasCount: 1}, self.err
+}
+
+func (self *testDaemonBridgeShareBackend) ListShares(ctx context.Context) (*BridgeShareList, error) {
+	self.lists += 1
+	return &BridgeShareList{Shares: []*BridgeShareStanding{{ShareId: testConfigId("daemon share"), Given: true, State: BridgeShareStateOn}}}, nil
+}
+
+func (self *testDaemonBridgeShareBackend) ShareCandidates(ctx context.Context) ([]*BridgeShareCandidate, error) {
+	return []*BridgeShareCandidate{{Host: testConfigId("daemon share host"), HostName: "printer room", Prefix: netip.MustParsePrefix("192.168.7.0/24"), Subnet: true}}, nil
 }
 
 func (self *testDaemonBridgeShareBackend) PreviewShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeSharePreview, error) {
@@ -36,7 +73,7 @@ func (self *testDaemonBridgeShareBackend) PreviewShare(ctx context.Context, orig
 }
 
 func (self *testDaemonBridgeShareBackend) ActivateShare(ctx context.Context, origin *BridgeFileOrigin, preview *BridgeSharePreview, lifetime time.Duration) (*BridgeFiling, error) {
-	self.activations = append(self.activations, preview)
+	self.activations, self.lifetimes = append(self.activations, preview), append(self.lifetimes, lifetime)
 	return &BridgeFiling{GrantId: []byte{7, 7, 7, 7}}, nil
 }
 
@@ -50,8 +87,28 @@ func (self *testDaemonBridgeFilerShares) Invite(ctx context.Context, origin *Bri
 	return self.filer.Invite(ctx, origin, request)
 }
 
-func (self *testDaemonBridgeFilerShares) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareAccepted, error) {
-	return self.filer.AcceptInvite(ctx, origin, code)
+func (self *testDaemonBridgeFilerShares) LookInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareLook, error) {
+	return self.filer.LookInvite(ctx, origin, code)
+}
+
+func (self *testDaemonBridgeFilerShares) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte, shown []byte) (*BridgeShareAccepted, error) {
+	return self.filer.AcceptInvite(ctx, origin, code, shown)
+}
+
+func (self *testDaemonBridgeFilerShares) UseShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id, lifetime time.Duration) (*BridgeFiling, error) {
+	return self.filer.UseShare(ctx, origin, shareId, lifetime)
+}
+
+func (self *testDaemonBridgeFilerShares) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
+	return self.filer.EndShare(ctx, origin, shareId)
+}
+
+func (self *testDaemonBridgeFilerShares) ListShares(ctx context.Context) (*BridgeShareList, error) {
+	return self.filer.ListShares(ctx)
+}
+
+func (self *testDaemonBridgeFilerShares) ShareCandidates(ctx context.Context) ([]*BridgeShareCandidate, error) {
+	return self.filer.ShareCandidates(ctx)
 }
 
 func (self *testDaemonBridgeFilerShares) PreviewShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeSharePreview, error) {
@@ -62,16 +119,6 @@ func (self *testDaemonBridgeFilerShares) ActivateShare(ctx context.Context, orig
 	return self.filer.ActivateShare(ctx, origin, preview, lifetime)
 }
 
-// One address released, or the test's error.
-func (self *testDaemonBridgeShareBackend) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
-	return &BridgeShareEnded{ReleasedAliasCount: 1}, self.err
-}
-
-// The filer's own end of a share.
-func (self *testDaemonBridgeFilerShares) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
-	return self.filer.EndShare(ctx, origin, shareId)
-}
-
 func (self *testDaemonBridgeShareBackend) Invite(ctx context.Context, origin *BridgeFileOrigin, request *BridgeShareInviteRequest) (*BridgeShareInvite, error) {
 	self.invites = append(self.invites, request)
 	if self.err != nil {
@@ -80,8 +127,8 @@ func (self *testDaemonBridgeShareBackend) Invite(ctx context.Context, origin *Br
 	return &BridgeShareInvite{ShareId: testConfigId("daemon share"), Code: bytes.Repeat([]byte{0xa5}, bridgeShareCodeByteCount), UseCount: 1}, nil
 }
 
-func (self *testDaemonBridgeShareBackend) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareAccepted, error) {
-	self.codes = append(self.codes, bytes.Clone(code))
+func (self *testDaemonBridgeShareBackend) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte, shown []byte) (*BridgeShareAccepted, error) {
+	self.codes, self.shown = append(self.codes, bytes.Clone(code)), append(self.shown, bytes.Clone(shown))
 	if self.err != nil {
 		return nil, self.err
 	}
@@ -113,10 +160,12 @@ func TestDaemonBridgeShareMethodsTakeAConfirmedCall(t *testing.T) {
 	networkId := NewId()
 	confirmed := &BridgeFileOrigin{Act: SidecarActConfirmed}
 	for _, method := range bridges.ShareMethods() {
-		if !method.Confirm || !method.Network {
+		// the list alone changes nothing, and its row keeps it from an agent's shell
+		if !method.Network || method.Confirm == (method.Name == DaemonMethodBridgeShares) {
 			t.Errorf("%s runs without a confirmation or a network", method.Name)
 		}
 	}
+	digest := hex.EncodeToString(bytes.Repeat([]byte{0x3d}, sha256.Size))
 	params := &DaemonBridgeInviteParams{Targets: []*DaemonBridgeShareTargetParams{
 		{Host: "peer", Prefix: "192.168.7.9/24"},
 		{Host: "peer", Prefix: "100.80.3.7/32", Protocol: "tcp", FirstPort: 443},
@@ -126,7 +175,7 @@ func TestDaemonBridgeShareMethodsTakeAConfirmedCall(t *testing.T) {
 		if _, err := bridges.Invite(ctx, networkId, nil, origin, params); !errors.Is(err, ErrBridgeFileRefused) {
 			t.Errorf("an invite from %+v: %v", origin, err)
 		}
-		if _, err := bridges.AcceptInvite(ctx, networkId, nil, origin, &DaemonBridgeAcceptInviteParams{Code: FormatBridgeShareCode(make([]byte, 32))}); !errors.Is(err, ErrBridgeFileRefused) {
+		if _, err := bridges.AcceptInvite(ctx, networkId, nil, origin, &DaemonBridgeAcceptInviteParams{Code: FormatBridgeShareCode(make([]byte, 32)), Digest: digest}); !errors.Is(err, ErrBridgeFileRefused) {
 			t.Errorf("an accept from %+v: %v", origin, err)
 		}
 	}
@@ -167,32 +216,41 @@ func TestDaemonBridgeShareMethodsTakeAConfirmedCall(t *testing.T) {
 	sharePublicKey := bytes.Repeat([]byte{0x5c}, bridge.SigningPublicKeySize)
 	backend.accepted = &BridgeShareAccepted{ShareId: shareId, SharingNetworkId: sharing, Status: BridgeShareAcceptStatusActive,
 		Aliases: []*bridge.BridgeShareAlias{{Index: 0, AliasHostBits: 0x8001, Length: 32}}, SharePublicKey: sharePublicKey}
-	accepted, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: " " + reply.Code + "\n"})
+	accepted, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: " " + reply.Code + "\n", Digest: digest})
 	if err != nil || accepted.Status != "active" || *accepted.ShareId != shareId || len(accepted.Aliases) != 1 || accepted.Aliases[0].HostBits != 0x8001 ||
 		accepted.ShareKeyFingerprint != FormatBridgeShareKeyFingerprint(sharePublicKey) {
 		t.Fatalf("the accept's answer: %+v, %v", accepted, err)
 	}
-	if !bytes.Equal(backend.codes[0], code) {
-		t.Fatal("the filer was handed another code")
+	if !bytes.Equal(backend.codes[0], code) || hex.EncodeToString(backend.shown[0]) != digest {
+		t.Fatal("the filer was handed another code or another digest")
+	}
+	// an accept that sends back no digest a look answers never reaches the filer
+	for _, malformed := range []string{"", "not hex", hex.EncodeToString([]byte{1, 2, 3})} {
+		if _, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code, Digest: malformed}); !errors.Is(err, ErrDaemonBridgeParams) {
+			t.Errorf("an accept sending back %q: %v", malformed, err)
+		}
+	}
+	if len(backend.codes) != 1 {
+		t.Fatal("an accept of nothing shown reached the filer")
 	}
 	// a code out of form is refused before the filer, and the refusal does not quote it
 	typed := "not-a-code-but-a-secret-all-the-same"
-	if _, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: typed}); !errors.Is(err, ErrDaemonBridgeParams) || strings.Contains(err.Error(), typed) {
+	if _, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: typed, Digest: digest}); !errors.Is(err, ErrDaemonBridgeParams) || strings.Contains(err.Error(), typed) {
 		t.Errorf("a code out of form: %v", err)
 	}
 	// a refusal for room is an answer with its figures
 	backend.err = &BridgeShareRefusal{Reason: ErrBridgeShareNoSpace, Shortfall: &bridge.BridgeShareShortfall{Index: 2, Length: 20, FreeAddressCount: 900, LargestFreeLength: 23}}
-	refusal, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code})
+	refusal, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code, Digest: digest})
 	if err != nil || refusal.Status != "refused_no_space" || refusal.RefusedIndex != 2 || refusal.RefusedLength != 20 || refusal.FreeAddressCount != 900 || refusal.LargestFreeLength != 23 {
 		t.Fatalf("a refusal's answer: %+v, %v", refusal, err)
 	}
 	backend.err = &BridgeShareRefusal{Reason: ErrBridgeShareTooLarge, Shortfall: &bridge.BridgeShareShortfall{Index: 1, Length: 16}}
-	if refusal, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code}); err != nil || refusal.Status != "refused_too_large" {
+	if refusal, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code, Digest: digest}); err != nil || refusal.Status != "refused_too_large" {
 		t.Fatalf("a too-large refusal's answer: %+v, %v", refusal, err)
 	}
 	// any other error is the caller's
 	backend.err = ErrBridgeFileRefused
-	if _, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code}); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := bridges.AcceptInvite(ctx, networkId, nil, confirmed, &DaemonBridgeAcceptInviteParams{Code: reply.Code, Digest: digest}); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("a refused accept: %v", err)
 	}
 
@@ -274,6 +332,106 @@ func TestDaemonBridgeActivateIsAPersonsConfirmedCallAlone(t *testing.T) {
 	backend.preview = &BridgeSharePreview{ShareId: testConfigId("another share")}
 	if _, err := bridges.PreviewShare(ctx, networkId, nil, confirmed, &DaemonBridgeActivateParams{ShareId: shareId}); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("another share's preview: %v", err)
+	}
+}
+
+// Looking at an invite, using a share and ending one are a person's confirmed calls as the accept is, and the list
+// answers a person alone: an agent's shell, MCP, a hook and an unconfirmed call reach the filer with none of them. An
+// activation runs for a lifetime a person was offered, 7 days where none is named.
+func TestDaemonBridgeShareActsAreAPersonsAlone(t *testing.T) {
+	bridges, backend := newTestDaemonBridgeShares(t)
+	daemon := newDispatchTestDaemon(t)
+	for _, method := range bridges.ShareMethods() {
+		if err := daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shareId := testConfigId("daemon share")
+	code := FormatBridgeShareCode(bytes.Repeat([]byte{0xa5}, bridgeShareCodeByteCount))
+	digest := hex.EncodeToString(bytes.Repeat([]byte{0x3d}, sha256.Size))
+	for method, params := range map[string]string{
+		DaemonMethodBridgeLookInvite:   fmt.Sprintf(`{"code":%q}`, code),
+		DaemonMethodBridgeAcceptInvite: fmt.Sprintf(`{"code":%q,"digest":%q}`, code, digest),
+		DaemonMethodBridgeUseShare:     fmt.Sprintf(`{"share_id":%q}`, shareId),
+		DaemonMethodBridgeEndShare:     fmt.Sprintf(`{"share_id":%q}`, shareId),
+	} {
+		for _, attempt := range []struct {
+			mode      string
+			confirmed bool
+		}{{mode: DaemonModeMcp, confirmed: true}, {mode: DaemonModeMcp, confirmed: false}, {mode: DaemonModeHook, confirmed: true}, {mode: DaemonModeControl, confirmed: false}} {
+			line := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"ur_confirmed":%t,"params":%s}`, method, attempt.confirmed, params)
+			if response := dispatchTest(daemon, attempt.mode, line); response.Error == nil || response.Error.Code != DaemonRpcConfirmationRequired {
+				t.Errorf("%s from %s, confirmed %t: %+v", method, attempt.mode, attempt.confirmed, response.Error)
+			}
+		}
+	}
+	for _, name := range []string{
+		DaemonMethodBridgeLookInvite, DaemonMethodBridgeAcceptInvite, DaemonMethodBridgeActivate, DaemonMethodBridgeUseShare, DaemonMethodBridgeEndShare, DaemonMethodBridgeShares,
+	} {
+		if daemonMethodRules[name]&methodPersonOnly == 0 {
+			t.Errorf("%s answers a call from inside an agent", name)
+		}
+	}
+	for _, mode := range []string{DaemonModeMcp, DaemonModeHook} {
+		if response := dispatchTest(daemon, mode, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":{}}`, DaemonMethodBridgeShares)); response.Error == nil {
+			t.Errorf("%s was answered the shares", mode)
+		}
+	}
+	ctx := context.Background()
+	networkId := NewId()
+	for _, origin := range []*BridgeFileOrigin{nil, {Act: SidecarActMcp}, {Act: SidecarActHook}, {Act: SidecarActUnconfirmed}} {
+		if _, err := bridges.LookInvite(ctx, networkId, nil, origin, &DaemonBridgeLookInviteParams{Code: code}); !errors.Is(err, ErrBridgeFileRefused) {
+			t.Errorf("a look from %+v: %v", origin, err)
+		}
+		if _, err := bridges.UseShare(ctx, networkId, nil, origin, &DaemonBridgeNetworkShareParams{ShareId: shareId}); !errors.Is(err, ErrBridgeFileRefused) {
+			t.Errorf("a use from %+v: %v", origin, err)
+		}
+		if _, err := bridges.EndShare(ctx, networkId, nil, origin, &DaemonBridgeNetworkShareParams{ShareId: shareId}); !errors.Is(err, ErrBridgeFileRefused) {
+			t.Errorf("an end from %+v: %v", origin, err)
+		}
+	}
+	if len(backend.looked)+len(backend.used)+len(backend.ended)+len(backend.codes)+backend.lists != 0 {
+		t.Fatal("a call that is no person's reached the filer")
+	}
+
+	confirmed := &BridgeFileOrigin{Act: SidecarActConfirmed}
+	offer, err := bridges.LookInvite(ctx, networkId, nil, confirmed, &DaemonBridgeLookInviteParams{Code: code})
+	if err != nil || offer.SharingNetworkName != "acme" || offer.Digest != digest || offer.Refused != "" || len(offer.Targets) != 1 ||
+		offer.Targets[0].Protocol != "tcp" || !slices.Equal(offer.Targets[0].Ports, []string{"443", "8000-8080"}) || offer.Targets[0].Host != testConfigId("daemon share host") {
+		t.Fatalf("the offer: %+v, %v", offer, err)
+	}
+	if reply, err := bridges.UseShare(ctx, networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: shareId}); err != nil || reply.GrantId == "" || backend.lifetimes[0] != BridgeShareUseLifetime {
+		t.Fatalf("a use: %+v, %v", reply, err)
+	}
+	if ended, err := bridges.EndShare(ctx, networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: shareId}); err != nil || ended.ShareId != shareId {
+		t.Fatalf("an end: %+v, %v", ended, err)
+	}
+	listed, err := bridges.ListShares(ctx, networkId, nil, &DaemonBridgeSharesParams{Candidates: true})
+	if err != nil || len(listed.List.Shares) != 1 || len(listed.Candidates) != 1 {
+		t.Fatalf("the list: %+v, %v", listed, err)
+	}
+
+	backend.lifetimes = nil
+	backend.preview = &BridgeSharePreview{ShareId: shareId, Status: BridgeShareAcceptStatusActive}
+	shown, err := bridges.PreviewShare(ctx, networkId, nil, confirmed, &DaemonBridgeActivateParams{ShareId: shareId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seconds := range []int64{-1, 1, 3601, 31 * 86400} {
+		if _, err := bridges.ActivateShare(ctx, networkId, nil, confirmed, &DaemonBridgeActivateParams{ShareId: shareId, PreviewDigest: shown.PreviewDigest, LifetimeSeconds: seconds}); !errors.Is(err, ErrBridgeFileRefused) {
+			t.Errorf("an activation for %d seconds: %v", seconds, err)
+		}
+	}
+	if len(backend.activations) != 0 {
+		t.Fatal("a lifetime nobody is offered reached the filer")
+	}
+	for _, seconds := range []int64{0, 3600, 86400, 7 * 86400, 30 * 86400} {
+		if _, err := bridges.ActivateShare(ctx, networkId, nil, confirmed, &DaemonBridgeActivateParams{ShareId: shareId, PreviewDigest: shown.PreviewDigest, LifetimeSeconds: seconds}); err != nil {
+			t.Errorf("an activation for %d seconds: %v", seconds, err)
+		}
+	}
+	if !slices.Equal(backend.lifetimes, []time.Duration{7 * 24 * time.Hour, time.Hour, 24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour}) {
+		t.Fatalf("the lifetimes: %v", backend.lifetimes)
 	}
 }
 
@@ -455,22 +613,21 @@ func TestDaemonBridgeEndShareEndsEitherSide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	filing, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 0)
-	if err != nil {
+	if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 0); err != nil {
 		t.Fatal(err)
 	}
 	sharing.install()
 	gave := daemonOf(sharing)
 	for _, origin := range []*BridgeFileOrigin{nil, {Act: SidecarActMcp}, {Act: SidecarActHook}, {Act: SidecarActUnconfirmed}} {
-		if _, err := gave.EndShare(ctx, sharing.net.networkId, nil, origin, &DaemonBridgeEndShareParams{ShareId: invite.ShareId}); !errors.Is(err, ErrBridgeFileRefused) {
+		if _, err := gave.EndShare(ctx, sharing.net.networkId, nil, origin, &DaemonBridgeNetworkShareParams{ShareId: invite.ShareId}); !errors.Is(err, ErrBridgeFileRefused) {
 			t.Errorf("an end from %+v: %v", origin, err)
 		}
 	}
 	if sharing.api.postCount() != 1 {
 		t.Fatal("an unconfirmed end filed a statement")
 	}
-	ended, err := gave.EndShare(ctx, sharing.net.networkId, nil, confirmed, &DaemonBridgeEndShareParams{ShareId: invite.ShareId})
-	if err != nil || ended.GrantId != hex.EncodeToString(filing.GrantId) || ended.ReleasedAliasCount != 0 {
+	ended, err := gave.EndShare(ctx, sharing.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: invite.ShareId})
+	if err != nil || !ended.Given || ended.GrantCount != 1 || ended.AliasCount != 0 {
 		t.Fatalf("the sharing network's end: %+v, %v", ended, err)
 	}
 	if got := sharing.api.postedTypes(t); len(got) != 2 || got[1] != bridge.SignedType_SIGNED_GRANT_REVOKE {
@@ -479,18 +636,18 @@ func TestDaemonBridgeEndShareEndsEitherSide(t *testing.T) {
 
 	accepting := newTestBridgeShareWorld(t, true)
 	code, _, shareId := accepting.invited(testBridgeShareTargets(32, 28))
-	if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), code); err != nil {
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); err != nil {
 		t.Fatal(err)
 	}
 	took := daemonOf(accepting)
-	ended, err = took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeEndShareParams{ShareId: shareId})
-	if err != nil || ended.GrantId != "" || ended.ReleasedAliasCount != 2 || len(accepting.aliases(shareId)) != 0 {
+	ended, err = took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: shareId})
+	if err != nil || ended.Given || ended.GrantCount != 0 || ended.AliasCount != 2 || len(accepting.aliases(shareId)) != 0 {
 		t.Fatalf("the accepting network's end: %+v, %v", ended, err)
 	}
-	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeEndShareParams{ShareId: testConfigId("no such share")}); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{ShareId: testConfigId("no such share")}); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("an end of no share: %v", err)
 	}
-	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeEndShareParams{}); !errors.Is(err, ErrDaemonBridgeParams) {
+	if _, err := took.EndShare(ctx, accepting.net.networkId, nil, confirmed, &DaemonBridgeNetworkShareParams{}); !errors.Is(err, ErrDaemonBridgeParams) {
 		t.Errorf("an end that names no share: %v", err)
 	}
 }

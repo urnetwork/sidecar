@@ -15,6 +15,8 @@ import (
 
 // Retains the network tree or finishes syncing a move the previous attempt already made.
 func (self *osStoreBackend) retainStartOverNetwork(livePath string, retainedPath string) error {
+	// the clones that read their history from here would look for it where it no longer is
+	_ = returnLentGitStores(filepath.Join(self.directory, filepath.FromSlash(livePath)))
 	osStoreDirectoryNamespace.stateLock.Lock()
 	defer osStoreDirectoryNamespace.stateLock.Unlock()
 	root, err := os.OpenRoot(self.directory)
@@ -68,6 +70,57 @@ func (self *osStoreBackend) retainStartOverNetwork(livePath string, retainedPath
 		return err
 	}
 	return self.SyncDirectory(livePath)
+}
+
+// Puts the retained tree in the live one's place, or finishes syncing a move the previous attempt already made. The
+// live directory goes only while the retained one is there to follow it.
+func (self *osStoreBackend) returnStartOverNetwork(retainedPath string, livePath string) error {
+	osStoreDirectoryNamespace.stateLock.Lock()
+	defer osStoreDirectoryNamespace.stateLock.Unlock()
+	root, err := os.OpenRoot(self.directory)
+	if err != nil {
+		return storeFault(err)
+	}
+	defer root.Close()
+	retained := true
+	for _, directory := range []string{startOverTreeName, path.Dir(retainedPath), retainedPath} {
+		if retained, err = startOverDirectory(root, directory); err != nil {
+			return err
+		}
+		if !retained {
+			break
+		}
+	}
+	if retained {
+		liveParent := path.Dir(livePath)
+		exists, err := startOverDirectory(root, liveParent)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			if err := root.Mkdir(filepath.FromSlash(liveParent), osBackendDirectoryMode); err != nil {
+				return storeFault(err)
+			}
+			if err := self.SyncDirectory(liveParent); err != nil {
+				return err
+			}
+		}
+		if _, err := startOverDirectory(root, livePath); err != nil {
+			return err
+		}
+		_ = returnLentGitStores(filepath.Join(self.directory, filepath.FromSlash(livePath)))
+		if err := root.RemoveAll(filepath.FromSlash(livePath)); err != nil {
+			return storeFault(err)
+		}
+		if err := root.Rename(filepath.FromSlash(retainedPath), filepath.FromSlash(livePath)); err != nil {
+			return storeFault(err)
+		}
+		osStoreDirectoryNamespace.generation++
+	}
+	if err := self.SyncDirectory(livePath); err != nil {
+		return err
+	}
+	return self.SyncDirectory(retainedPath)
 }
 
 // Removes an already committed retention directory and syncs its parent, including on retry.

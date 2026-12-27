@@ -737,7 +737,7 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Server, row.TemplateRequired) {
+		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9, row.Version10, row.Server, row.TemplateRequired) {
 			if fields.ByNumber(number) == nil {
 				t.Errorf("kind %d names field %d, which CanonicalAction lacks", row.Kind, number)
 			}
@@ -778,12 +778,23 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 			(0 < len(row.Version7) && row.Kind != SidecarActionPublish) {
 			t.Errorf("kind %d has version-7 fields %v and versions %v", row.Kind, row.Version7, row.Versions)
 		}
+		// version 9 is a mail category's alone, which takes it only with its fields
+		if (0 < len(row.Version9)) != slices.Contains(row.Versions, canonicalActionVersionCategory) ||
+			(0 < len(row.Version9) && row.Kind != SidecarActionAliasCreate) {
+			t.Errorf("kind %d has version-9 fields %v and versions %v", row.Kind, row.Version9, row.Versions)
+		}
 		if slices.Contains(row.Versions, canonicalActionVersionHarnessGrant) != (row.Kind == SidecarActionAccessRequest) {
 			t.Errorf("kind %d has incorrect Harness grant versions %v", row.Kind, row.Versions)
 		}
+		// version 10 is the same kind's for one agent, which it takes only with its fields
+		if (0 < len(row.Version10)) != slices.Contains(row.Versions, canonicalActionVersionAgentRequest) ||
+			(0 < len(row.Version10) && row.Kind != SidecarActionAccessRequest) {
+			t.Errorf("kind %d has version-10 fields %v and versions %v", row.Kind, row.Version10, row.Versions)
+		}
 		for _, number := range slices.Concat(row.Server, row.TemplateRequired) {
 			if !row.allows(number, row.Versions[0]) && !slices.Contains(row.Version2, number) && !slices.Contains(row.Version6, number) &&
-				!slices.Contains(row.Version7, number) && !row.allows(number, canonicalActionVersionHarnessGrant) {
+				!slices.Contains(row.Version7, number) && !row.allows(number, canonicalActionVersionHarnessGrant) &&
+				!slices.Contains(row.Version10, number) {
 				t.Errorf("kind %d lets a server see, or has a template fill, field %d, which it never fills", row.Kind, number)
 			}
 		}

@@ -9,7 +9,8 @@
 // new device and for revoking another of its own devices (owner decision 112, §5.6).
 //
 // A statement that needs more than one signer is an AuthorityProposal by the first counted signer, then an
-// AuthorityCosign from each further one, each under its own header. Signatures count at the completing entry's
+// AuthorityCosign from each further one, each under its own header. What makes or removes an Owner, or concerns billing,
+// also needs an Owner's among them, however many there are (config_owner.go). Signatures count at the completing entry's
 // state, and the proposed statement takes effect at the entry holding the k-th, its causal identity. A recovery key's
 // key counts as its member under Recovery's window (config_recovery.go), a Delegation never counts, and presence is
 // TEAM-M2-06's.
@@ -107,7 +108,8 @@ func (self *ConfigState) authorityAt(signers []ConfigSigner, targets ConfigTarge
 
 // The member one signer counts as, false when it counts for none: a standing member device that passes config_signer's
 // row half (configRowSigner: not read_only, no bit 3), or a recovery key under its member's binding in effect
-// (config_recovery.go), of an Owner or Admin, or of the target device's own AdminSet member; never the target device or
+// (config_recovery.go), of an Owner or Admin, or of the target device's own member where they are in the AdminSet or hold
+// a right by an own role (memberProtected); never the target device or
 // a target member. A Delegation never counts, and neither does an agents' enclave (DESIGN-COMPUTE §16.6).
 func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTargets, timeMs int64) (Id, bool) {
 	var memberId Id
@@ -116,13 +118,13 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 		if targets.HasSidecar && signer.SidecarId == targets.SidecarId {
 			return Id{}, false
 		}
-		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowSigner(row) {
+		row, signs := self.signingSidecar(signer.SidecarId, timeMs)
+		if !signs || !configRowSigner(row) {
 			return Id{}, false
 		}
 		memberId, _ = configRowMember(row)
 	case ConfigSignerRecovery:
-		if !self.recoveryKeyCurrent(signer) {
+		if !self.recoveryKeySigns(signer) {
 			return Id{}, false
 		}
 		memberId = signer.MemberId
@@ -136,10 +138,27 @@ func (self *ConfigState) countedMember(signer ConfigSigner, targets ConfigTarget
 	switch {
 	case role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN:
 		return memberId, true
-	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && configRoleInAdminSet(role):
+	case targets.HasSidecarMember && memberId == targets.SidecarMemberId && self.memberProtected(memberId):
 		return memberId, true
 	}
 	return Id{}, false
+}
+
+// The row of a sidecar whose signature counts at timeMs: one that stands (standingSidecar) and, from the team_roles
+// feature on, isn't suspended, nor its person. Before it older readers count a suspended one, and whoever keeps the log
+// takes nothing that it signs (checkSignerSuspended). A device's own removal asks neither.
+func (self *ConfigState) signingSidecar(sidecarId Id, timeMs int64) (*bridge.SidecarRow, bool) {
+	row, standing := self.standingSidecar(sidecarId, timeMs)
+	if !standing || self.recordedFeatureOn(AuthFeatureTeamRoles) && self.suspendedSidecar(sidecarId, row) {
+		return nil, false
+	}
+	return row, true
+}
+
+// Whether an active Suspend names the sidecar or its member, read from the rows, which a replay holds too.
+func (self *ConfigState) suspendedSidecar(sidecarId Id, row *bridge.SidecarRow) bool {
+	itself, person := configRowSuspended(sidecarId, row, func(subjectId Id) bool { return aclRowsSuspends(self.aclRows, subjectId) })
+	return itself || person
 }
 
 // A statement's targets, by its type's rule, or for an acl statement by ACL's rules.
@@ -302,7 +321,7 @@ func (self *ConfigState) checkEnclaveProposal(statement *configStatement, propos
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && memberId == enclave.MemberId && acl.ConfigSigner(signerId, enclave.MemberId)
+		return signerId != admission.sidecarId && memberId == enclave.MemberId && acl.logSigner(signerId, enclave.MemberId)
 	}); !ok {
 		return fmt.Errorf("%w: an enclave's admission is proposed by a config_signer device of the member it names", ErrConfigAuthority)
 	}
@@ -310,7 +329,8 @@ func (self *ConfigState) checkEnclaveProposal(statement *configStatement, propos
 }
 
 // An AuthorityProposal at state: a device proposer counts for the proposed statement, and at k = 1 the proposal
-// completes at its own entry, where the proposed statement's rule must hold. A recovery key's proposal takes the kind
+// completes at its own entry, where the proposed statement's rule must hold. One that doesn't count proposes its own
+// person's recovery code alone, which never completes there (checkCodeAsk). A recovery key's proposal takes the kind
 // §7.9's Recovery table gives it and never completes at its own entry: Recovery's window holds it, or for a
 // recovery-scoped admission one admission signer's cosign completes it. An agents' enclave's admission takes the
 // enclave kind whoever proposes it, never a k of n, and opens only by checkEnclaveProposal's rule.
@@ -330,6 +350,9 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 	}
 	targets, _ := configStatementTargets(state, proposed)
 	proposer := statement.signers[0]
+	if err := configCheckRoleRightsSigner(proposed, proposer); err != nil {
+		return err
+	}
 	statement.proposalKind = bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY
 	if proposer.Kind == ConfigSignerRecovery {
 		kind, err := state.recoveryProposalKind(proposer, proposed)
@@ -344,9 +367,14 @@ func configCheckProposal(state *ConfigState, statement *configStatement) error {
 		return nil
 	}
 	if len(state.countedAt(statement.signers, targets, statement.timeMs)) != 1 {
-		return fmt.Errorf("%w: the proposer is no counted signer for %s", ErrConfigAuthority, proposed.signedType)
+		// their own recovery code alone, which waits for all k (config_recovery_ask.go)
+		if err := state.checkCodeAsk(proposed); err != nil {
+			return err
+		}
+		statement.proposed = proposed
+		return nil
 	}
-	if state.authorityAt(proposed.signers, targets, statement.timeMs) {
+	if state.completesAt(proposed, targets) {
 		if err := configCheckStatement(state, proposed); err != nil {
 			return err
 		}
@@ -385,6 +413,7 @@ func configApplyProposal(next *configStateBuilder, statement *configStatement) e
 		row.WindowEntry, row.WindowTimeMs = statement.n, statement.timeMs
 	}
 	next.putProposal(&configProposal{id: statement.id, row: row, statement: statement.proposed})
+	configBeginOwnerRecovery(next, statement.id)
 	return nil
 }
 
@@ -403,13 +432,16 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		return fmt.Errorf("%w: no open proposal with this id", ErrConfigRule)
 	}
 	cosigner := statement.signers[0]
+	if state.recordedFeatureOn(AuthFeatureTeamRoles) && state.cosignsOwnerRecovery(proposal, cosigner) {
+		return fmt.Errorf("%w: a recovery key's cosign of an Owner's recovery", ErrConfigAuthority)
+	}
 	targets, _ := configStatementTargets(state, proposal.statement)
 	proposed := *proposal.statement
 	proposed.signers = append(slices.Clone(proposal.statement.signers), cosigner)
 	proposed.n, proposed.timeMs = statement.n, statement.timeMs
 	admissionSigner := func() bool {
 		_, ok := state.anyMemberDevice([]ConfigSigner{cosigner}, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-			return !(targets.HasSidecar && signerId == targets.SidecarId) && configRoleAdmits(role)
+			return !(targets.HasSidecar && signerId == targets.SidecarId) && state.Rights(memberId).Has(MemberRightDevices)
 		})
 		return ok
 	}
@@ -446,14 +478,22 @@ func configCheckCosign(state *ConfigState, statement *configStatement) error {
 		// verifier opens holds
 		return fmt.Errorf("%w: a cosign of a proposal of kind %d", ErrConfigRule, proposal.row.GetKind())
 	}
+	if err := configCheckRoleRightsSigner(proposal.statement, cosigner); err != nil {
+		return err
+	}
 	member, counted := state.countedMember(cosigner, targets, statement.timeMs)
 	if !counted {
 		return fmt.Errorf("%w: the cosigner is no counted signer for %s", ErrConfigAuthority, proposal.statement.signedType)
 	}
 	if slices.Contains(state.countedAt(proposal.statement.signers, targets, statement.timeMs), member) {
-		return fmt.Errorf("%w: the cosigner's member already counts", ErrConfigAuthority)
+		// their count once, but an Owner whose other device signed without being theirs yet still signs as Owner
+		before := *proposal.statement
+		before.timeMs = statement.timeMs
+		if !state.recordedFeatureOn(AuthFeatureTeamRoles) || !state.lacksOwner(&before) || state.lacksOwner(&proposed) {
+			return fmt.Errorf("%w: the cosigner's member already counts", ErrConfigAuthority)
+		}
 	}
-	if !proposal.windowed() && cosigner.Kind != ConfigSignerRecovery && state.authorityAt(proposed.signers, targets, statement.timeMs) {
+	if !proposal.windowed() && cosigner.Kind != ConfigSignerRecovery && state.completesAt(&proposed, targets) {
 		if err := configCheckStatement(state, &proposed); err != nil {
 			return err
 		}
@@ -505,8 +545,8 @@ func (self *ConfigState) anyMemberDevice(signers []ConfigSigner, timeMs int64, a
 		if signer.Kind != ConfigSignerSidecar {
 			continue
 		}
-		row, standing := self.standingSidecar(signer.SidecarId, timeMs)
-		if !standing || !configRowSigner(row) {
+		row, signs := self.signingSidecar(signer.SidecarId, timeMs)
+		if !signs || !configRowSigner(row) {
 			continue
 		}
 		memberId, _ := configRowMember(row)

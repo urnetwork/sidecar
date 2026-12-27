@@ -10,7 +10,7 @@
 // or any error is never folded into Absent, since Absent is the one answer that creates anything (D-CORE-15). No call
 // panics across the host boundary (D-SDK-15): a panic in a platform call answers Failed.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -25,18 +25,12 @@ import (
 
 // What `ur daemon` opens its key store with.
 type osKeyStoreArgs struct {
-	// <state>/keystore: the DPAPI blobs on Windows and the key file on a headless Linux.
+	// <state>/keystore: the DPAPI blobs on Windows, and on Linux the key file and the note of the store in use.
 	Directory string
 	// The data protection keychain's access group, <team>.network.ur.cli (§5.9), which a signed ur bundle's
 	// entitlements name. Empty: none, as in a development build, where the keychain refuses the item anyway.
 	AccessGroup string
-	// A headless Linux keeps U in a 0600 key file when no Secret Service answers. False: the pass only (§5.9).
-	KeyFileFallback bool
-	// The instance's state, which on Linux says whether a store wraps U already, so the daemon keeps to that one
-	// (keychain_choice.go). Nil for a caller with items of its own.
-	Backend sidecar.SidecarStoreBackend
-	// The most connecting to Linux's Secret Service, and each read, write or delete there, may take: urSettings'
-	// KeyStoreOperationTimeout.
+	// The most a call on Linux's Secret Service may take, connecting included: urSettings' KeyStoreOperationTimeout.
 	OperationTimeout time.Duration
 	// Nil: no logging. Never stdout.
 	Log sidecar.Logger
@@ -62,10 +56,15 @@ func osKeyStoreItemFile(name string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Whether name is an agent's wallet key (cmd_signup_wallet.go) and not the instance's unlock key.
+func isUrAgentWalletItem(name string) bool {
+	return strings.HasPrefix(name, urAgentWalletItemPrefix)
+}
+
 // What a person reads of the item in a key store's own window. An agent's wallet key, the only way into its network, is
 // not to be deleted for the instance's unlock key.
 func osKeyStoreItemLabel(name string) string {
-	if strings.HasPrefix(name, urAgentWalletItemPrefix) {
+	if isUrAgentWalletItem(name) {
 		return "ur agent wallet key"
 	}
 	return "ur unlock key"
@@ -237,8 +236,10 @@ func (self *dpapiStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStatus 
 // The Secret Service's calls (§5.9's Linux desktop row), each telling a locked collection or item apart from an
 // error and from absence. An error is any failure to ask: no session bus, no Secret Service, a refused call.
 type secretServiceCalls interface {
-	// The item's secret. found false with locked false and no error is absence.
+	// The item's secret. found false with locked false and no error is absence, once the collection is known to be open.
 	get(name string) (value []byte, found bool, locked bool, err error)
+	// Whether the default collection, which put writes to, is closed. A closed one may not say what it holds.
+	closed() (bool, error)
 	// Creates or replaces the item in the default collection.
 	put(name string, value []byte) (locked bool, err error)
 	// Deletes the item, if there is one.
@@ -264,10 +265,17 @@ func (self *secretServiceStore) GetSecret(name string) ([]byte, sidecar.SidecarK
 			return answer{status: sidecar.SidecarKeyStoreFailed}
 		case locked:
 			return answer{status: sidecar.SidecarKeyStoreLocked}
-		case !found:
-			return answer{status: sidecar.SidecarKeyStoreAbsent}
+		case found:
+			return answer{value: value, status: sidecar.SidecarKeyStorePresent}
 		}
-		return answer{value: value, status: sidecar.SidecarKeyStorePresent}
+		closed, err := self.calls.closed()
+		switch {
+		case err != nil:
+			return answer{status: sidecar.SidecarKeyStoreFailed}
+		case closed:
+			return answer{status: sidecar.SidecarKeyStoreLocked}
+		}
+		return answer{status: sidecar.SidecarKeyStoreAbsent}
 	})
 	return result.value, result.status
 }

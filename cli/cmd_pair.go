@@ -15,7 +15,7 @@
 // sent without the person's yes on a terminal: a pairing admits a device on a comparison only the person can make.
 // This file's names say island pairing: `Pair` and `pair` alone are the app and daemon pairing's (CORE-M8-02).
 
-package main
+package cli
 
 import (
 	"context"
@@ -43,13 +43,13 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urIslandPairMethods)
 }
 
-// The root's island pairing methods over target's daemon.
+// The root's island pairing methods over target's daemon, and an app's setup of a paired receiver as the mail store.
 func urIslandPairMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	devices, ok := target.(urDevicesTarget)
 	if !ok || devices.devicesDaemon() == nil {
 		return nil
 	}
-	return sidecar.DaemonStoragePairMethods(devices.devicesDaemon())
+	return append(sidecar.DaemonStoragePairMethods(devices.devicesDaemon()), devices.devicesDaemon().MailStoreMethods()...)
 }
 
 // A device name that names nothing listed, or more than one.
@@ -208,10 +208,13 @@ func urIslandPairDevice(pairings *sidecar.IslandPairings, text string) (sidecar.
 // storage.pair, confirmed, a refusal as its error.
 func urIslandPairCall(ctx context.Context, cli *urCli, params *sidecar.DaemonStoragePairParams) (*sidecar.DaemonStoragePairReply, error) {
 	reply := &sidecar.DaemonStoragePairReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStoragePair, params, true, reply); err != nil {
+	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodStoragePair, params, reply); err != nil {
 		return nil, err
 	}
 	if reply.Refusal != nil {
+		if reason, ok := strings.CutPrefix(reply.Refusal.Code, sidecar.DaemonRecoveryUnlockPrefix); ok {
+			return nil, &urExitError{code: urExitFailed, err: &urDeviceUnlockError{reason: sidecar.PersonUnlockReason(reason)}}
+		}
 		return nil, urStorageRefusalError(reply.Refusal)
 	}
 	if reply.Pairings == nil {
@@ -325,7 +328,7 @@ func runUrIslandUnpair(ctx context.Context, cli *urCli, network string, device s
 		return nil
 	}
 	reply := &sidecar.DaemonStoragePairReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageUnpair, &sidecar.DaemonStorageUnpairParams{Network: network, Peer: peerId}, true, reply); err != nil {
+	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodStorageUnpair, &sidecar.DaemonStorageUnpairParams{Network: network, Peer: peerId}, reply); err != nil {
 		return err
 	}
 	if reply.Refusal != nil {

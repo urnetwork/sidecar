@@ -53,6 +53,8 @@ func testStoreBudgetRaise(t *testing.T, subject *Sidecar, agentId Id, answer *pr
 	action := testBudgetRaiseStored(t, agentId, approvalComputeBudgetPeriodDay, answer.GetAmount())
 	actionId, payload := action.ActionId(approvalId), action.PayloadSha256()
 	effectKey := ApprovalEffectKey(approvalId, actionId)
+	// the broker's answer names the approval it raised on
+	answer.ApprovalId = approvalId.Bytes()
 	reference, err := proto.Marshal(answer)
 	if err != nil {
 		t.Fatal(err)
@@ -284,10 +286,19 @@ func newTestRaiseWorld(t *testing.T) *testRaiseWorld {
 	return &testRaiseWorld{testApprovalWorld: approvals, client: client, broker: broker}
 }
 
+// Asks for args, a person's own ask marked as theirs, as the daemon and the apps mark it.
+func (self *testRaiseWorld) raise(args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
+	ctx := self.t.Context()
+	if args.RunId == nil && args.RunAgentId == nil {
+		ctx = WithPersonStart(ctx, SidecarActionComputeBudgetRaise)
+	}
+	return self.client.RaiseBudget(ctx, args)
+}
+
 // Asks for args, which must wait for a person, and answers the approval it waits on.
 func (self *testRaiseWorld) pending(args *ComputeBudgetRaiseArgs) Id {
 	self.t.Helper()
-	result, err := self.client.RaiseBudget(self.t.Context(), args)
+	result, err := self.raise(args)
 	if err != nil || result.Outcome != ComputeBudgetRaisePending || result.ApprovalId == nil {
 		self.t.Fatalf("not pending: %+v, %v", result, err)
 	}
@@ -314,7 +325,7 @@ func (self *testRaiseWorld) decide(approvalId Id, approve bool) {
 // Asks for args, which must be done, the broker having taken raises in all.
 func (self *testRaiseWorld) done(args *ComputeBudgetRaiseArgs, raises int) {
 	self.t.Helper()
-	result, err := self.client.RaiseBudget(self.t.Context(), args)
+	result, err := self.raise(args)
 	if err != nil || result.Outcome != ComputeBudgetRaiseDone || len(self.broker.keyAnswers) != raises {
 		self.t.Fatalf("not done after %d raises, of which the broker took %d: %+v, %v", raises, len(self.broker.keyAnswers), result, err)
 	}
@@ -323,8 +334,16 @@ func (self *testRaiseWorld) done(args *ComputeBudgetRaiseArgs, raises int) {
 // Asks for args, which must be refused with want.
 func (self *testRaiseWorld) refused(args *ComputeBudgetRaiseArgs, want error) {
 	self.t.Helper()
-	if result, err := self.client.RaiseBudget(self.t.Context(), args); result != nil || !errors.Is(err, want) {
+	if result, err := self.raise(args); result != nil || !errors.Is(err, want) {
 		self.t.Fatalf("%+v, %v, want %v", result, err, want)
+	}
+}
+
+// Asks for args, whose approved use nothing answered: nobody knows whether it raised the budget.
+func (self *testRaiseWorld) uncertain(args *ComputeBudgetRaiseArgs) {
+	self.t.Helper()
+	if result, err := self.raise(args); err != nil || result.Outcome != ComputeBudgetRaiseUncertain {
+		self.t.Fatalf("%+v, %v, want uncertain", result, err)
 	}
 }
 
@@ -378,9 +397,18 @@ func TestBudgetRaiseAskedAfterADenial(t *testing.T) {
 	named := *args
 	named.ApprovalId = &first
 	world.refused(&named, ErrApprovalDenied)
-	if again := world.pending(args); again == first {
+	again := world.pending(args)
+	if again == first {
 		t.Fatal("a new ask waits on the denied approval")
 	}
+	// approved, it raises that day's budget; the next day's is a new one, though the denied request is not over yet
+	world.decide(again, true)
+	world.done(args, 1)
+	world.tomorrow()
+	if next := world.pending(args); next == first || next == again {
+		t.Fatalf("the next day's raise waits on %s", next)
+	}
+	raises := len(world.broker.keyAnswers)
 
 	asked := testDayRaise()
 	asked.RunId, asked.RunAgentId = &world.runId, &world.agentId
@@ -392,7 +420,7 @@ func TestBudgetRaiseAskedAfterADenial(t *testing.T) {
 	other := testDayRaise()
 	other.ApprovalId = &first
 	world.refused(other, ErrComputeBudgetRaiseInvalid)
-	if count := world.log.filedCount(); count != filed || len(world.broker.keyAnswers) != 0 {
+	if count := world.log.filedCount(); count != filed || len(world.broker.keyAnswers) != raises {
 		t.Fatalf("%d requests filed after %d, %d raises", count, filed, len(world.broker.keyAnswers))
 	}
 }
@@ -424,7 +452,7 @@ func TestBudgetRaiseWhoseAnswerWasLost(t *testing.T) {
 		first := world.pending(args)
 		world.decide(first, true)
 		world.broker.lost = errors.New("connection lost")
-		world.refused(args, ErrComputeBudgetRaiseNotDone)
+		world.uncertain(args)
 		world.broker.lost = nil
 		if !nextDay {
 			world.done(args, 1)
@@ -459,7 +487,7 @@ func TestBudgetRaiseAskedAfterItsApprovalRanOut(t *testing.T) {
 		world.decide(first, true)
 		if c.refusal != nil || c.lost != nil {
 			world.broker.refusal, world.broker.lost = c.refusal, c.lost
-			world.refused(args, ErrComputeBudgetRaiseNotDone)
+			world.uncertain(args)
 			world.broker.refusal, world.broker.lost = nil, nil
 		}
 		world.clock.advance(c.after)

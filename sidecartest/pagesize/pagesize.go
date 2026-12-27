@@ -1,5 +1,5 @@
-// The size rule of ur.io's page Worker (DESIGN §18.10; owner decision 794, QD-1723): the record a measurement leaves, what
-// makes one a baseline, the gate it sets and the verdict on a build. check/'s size rules and spike and the end-to-end
+// The size rule of ur.io's page Worker (DESIGN §18.10; owner decisions 794 and 1492, QD-1723): the record a measurement leaves,
+// what makes one a baseline, and the verdict on a build at the owner's limit. check/'s size rules and spike and the end-to-end
 // test hold the page to this one reading. It builds and measures nothing, and imports nothing of ur's.
 package pagesize
 
@@ -8,22 +8,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // The rule's own numbers, which check's settings hold.
 type Rule struct {
-	// The largest stripped build that passes: the baseline's stripped size plus the margin.
+	// The largest stripped and packed build that passes, which only the owner raises (decision 1492).
 	MaxByteCount int64
-	// The margin over the baseline, in percent of it.
-	MarginPercent int64
 	// How many times a measurement starts each build in Node.
 	StartRunCount int
 }
 
 // A measurement's record, check/testdata/page_leg_spike.json's form (HARN-M13-01; §18.10's size spike): what was built,
-// how it measured, and the gate the measurement sets.
+// and how it measured.
 type Record struct {
 	Version int `json:"version"`
 	// the day it was measured and the toolchain that built it
@@ -46,9 +45,6 @@ type Record struct {
 	Turn *Turn `json:"turn"`
 	// which client the page leg takes, and why
 	Choice string `json:"choice"`
-	// the gate: the full build's stripped size plus the margin, rounded up
-	GateMarginPercent int64 `json:"gate_margin_percent"`
-	GateByteCount     int64 `json:"gate_byte_count"`
 }
 
 // One build a measurement made.
@@ -91,7 +87,8 @@ func (self *Record) Build(name string) *Build {
 	return nil
 }
 
-// The gate a stripped size and a margin set: the size plus margin percent of it, rounded up.
+// The gate a stripped size and a margin set, as a program that ur.io loads beside the main has one: the size plus margin
+// percent of it, rounded up.
 func GateByteCount(strippedByteCount int64, marginPercent int64) int64 {
 	return (strippedByteCount*(100+marginPercent) + 99) / 100
 }
@@ -109,7 +106,7 @@ func ReadRecord(path string) (*Record, error) {
 	return record, nil
 }
 
-// Why the record sets no gate; nothing where it sets one. A baseline is one whole measurement: the full build's bytes,
+// Why the record is no baseline; nothing where it is one. A baseline is one whole measurement: the full build's bytes,
 // beside what was read of that same build and why it was measured. A size alone is none, however it was come by: an
 // estimate or a rounded figure has no unstripped build, no starts and no memory of its own.
 func (self *Record) BaselineFindings(rule *Rule) []string {
@@ -122,7 +119,6 @@ func (self *Record) BaselineFindings(rule *Rule) []string {
 	want(strings.TrimSpace(self.Reason) != "", "the record gives no reason for its measurement: say what changed since the one before it (§18.10)")
 	_, dateErr := time.Parse(time.DateOnly, self.Date)
 	want(dateErr == nil && self.Go != "" && self.Node != "", "the record does not say when, and with which Go and Node, it was measured (§18.10)")
-	want(self.GateMarginPercent == rule.MarginPercent, "the record's margin is %d%%, and §18.10 sets %d%%", self.GateMarginPercent, rule.MarginPercent)
 	full := self.Build("full")
 	if full == nil || full.StrippedByteCount <= 0 {
 		return append(findings, "the record has no measured stripped size of the full build: run make page-leg-spike (§18.10)")
@@ -131,17 +127,19 @@ func (self *Record) BaselineFindings(rule *Rule) []string {
 		0 < full.GvisorPackageCount && self.Turn != nil && self.Turn.Measured && 0 < self.Turn.LinearMemoryByteCount,
 		"the record's %d B stripped is no measurement: the full build's unstripped size, its %d starts, its memory and its turn's are not all beside it; run make page-leg-spike (§18.10)",
 		full.StrippedByteCount, rule.StartRunCount)
-	gate := GateByteCount(full.StrippedByteCount, rule.MarginPercent)
-	want(self.GateByteCount == gate, "the record's gate is %d B, and its %d B stripped plus %d%%, rounded up, is %d B (§18.10)",
-		self.GateByteCount, full.StrippedByteCount, rule.MarginPercent, gate)
 	return findings
 }
 
-// §18.10's gate: past it fails, so exactly the gate passes.
-func (self *Rule) SizeFindings(strippedByteCount int64) []string {
-	if self.MaxByteCount < strippedByteCount {
-		return []string{fmt.Sprintf("the sidecar_page js leg's main is %d B stripped, over its %d B gate, the size spike's measured stripped size plus %d%% (§18.10; owner decision 794)",
-			strippedByteCount, self.MaxByteCount, self.MarginPercent)}
+// A size as a person reads it, to the byte: 200 MB, or 200.000001 MB.
+func megabytes(byteCount int64) string {
+	return strconv.FormatFloat(float64(byteCount)/1e6, 'f', -1, 64) + " MB"
+}
+
+// §18.10's limit: past it fails, so exactly the limit passes.
+func (self *Rule) SizeFindings(packedByteCount int64) []string {
+	if self.MaxByteCount < packedByteCount {
+		return []string{fmt.Sprintf("the sidecar_page js leg's main is %s stripped and packed, over its limit of %s, which only the owner raises (§18.10; owner decision 1492)",
+			megabytes(packedByteCount), megabytes(self.MaxByteCount))}
 	}
 	return nil
 }

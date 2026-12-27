@@ -46,6 +46,15 @@ type gkmFlowDevice struct {
 	// whether a restart hands the client the log's tip as a joining device's follower does before it stands,
 	// unconfirmed, the world's repo its config repo (QD-817), rather than as a verified state
 	unconfirmed bool
+	// the fork its log stopped at, nil while it follows
+	authFork error
+	// A_0 of the log it enrolled in, nil where none is recorded, and the error reading it answers
+	enrolledLog    []byte
+	enrolledLogErr error
+	// its own identity key, the signer's where nil
+	identityPublicKey []byte
+	// what it verified of the logs it followed before, nil for nothing
+	sourceAuth func(genesisSha256 []byte) sidecar.GkmAuthView
 	// checks of gkm's copy of the ReaderKey its client asked for
 	readerKeyCheckCount int
 	// what its client asks its log with for a key made at a later entry, from its next restart: nil waits for none
@@ -149,6 +158,10 @@ func (self *gkmFlowDevice) publishReaderKey() {
 func (self *gkmFlowDevice) restart() {
 	self.world.t.Helper()
 	world := self.world
+	identityPublicKey := self.identityPublicKey
+	if identityPublicKey == nil {
+		identityPublicKey = self.signer.PublicKey()
+	}
 	args := &sidecar.GkmGroupClientArgs{
 		SidecarId: self.id,
 		Api:       self.api,
@@ -181,12 +194,22 @@ func (self *gkmFlowDevice) restart() {
 			}
 			return self.sealAllowed(groupId)
 		},
-		ReportFork: func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
-		AwaitPin:   self.awaitPin,
-		HoldsState: func() bool { return !self.stateless },
-		Jitter:     func(max time.Duration) time.Duration { return min(world.jitter, max) },
-		Settings:   world.settings,
-		Clock:      world.clock,
+		ReportFork:  func(fork sidecar.HeadFork) { self.forks = append(self.forks, fork) },
+		AuthFork:    func() error { return self.authFork },
+		AwaitPin:    self.awaitPin,
+		HoldsState:  func() bool { return !self.stateless },
+		EnrolledLog: func() ([]byte, error) { return self.enrolledLog, self.enrolledLogErr },
+		SourceAuth: func(genesisSha256 []byte) sidecar.GkmAuthView {
+			if self.sourceAuth == nil {
+				return nil
+			}
+			return self.sourceAuth(genesisSha256)
+		},
+		Jitter:   func(max time.Duration) time.Duration { return min(world.jitter, max) },
+		Settings: world.settings,
+		Clock:    world.clock,
+
+		IdentityPublicKey: identityPublicKey,
 	}
 	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
 		args.Mls = self.mls

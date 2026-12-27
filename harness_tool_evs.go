@@ -633,7 +633,7 @@ func harnessEvsList(ctx context.Context, tool *harnessDesignTool, call *HarnessC
 		return nil, err
 	}
 	if harnessPrivateRepo(network.RepoKind(repoId)) {
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}
@@ -691,7 +691,7 @@ func harnessEvsHistoryCall(ctx context.Context, tool *harnessDesignTool, call *H
 		return nil, err
 	}
 	if harnessPrivateRepo(network.RepoKind(repoId)) {
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}
@@ -895,7 +895,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		return nil, err
 	}
 	if harnessPrivateRepo(network.RepoKind(ref.RepoId)) {
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}

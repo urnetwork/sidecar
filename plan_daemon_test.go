@@ -50,6 +50,24 @@ func TestPlanListNeverOpensAnAccount(t *testing.T) {
 	}
 }
 
+// Plans that can't be read while their vault or its store is out of reach are refused nothing, and no text beside that is
+// told.
+func TestPlanControlErrorSaysThatTheVaultIsOutOfReach(t *testing.T) {
+	private := errors.New("a provider text containing a credential")
+	for _, waiting := range []error{ErrRecordVaultNotReady, ErrRecordVaultKeyWaiting, ErrStorageStoreUnreachable, ErrEvsHolderOffline} {
+		if err := PlanControlError(fmt.Errorf("%w: %w", waiting, private)); err != waiting {
+			t.Errorf("%v is told as %v", waiting, err)
+		}
+	}
+	// it may have been done, which no try again is offered for
+	if told := PlanControlError(fmt.Errorf("%w: %w", ErrEvsHolderOffline, context.DeadlineExceeded)); told != context.DeadlineExceeded {
+		t.Errorf("a call that ran out of time is told as %v", told)
+	}
+	if told := PlanControlError(fmt.Errorf("%w: %w", ErrEvsHolderOffline, errAnswerLost)); told != ErrPlanSigninRefused {
+		t.Errorf("a lost answer is told as %v", told)
+	}
+}
+
 // A person whose plan the company does not let in, or whose sign-in got no answer, is not told that only a person signs
 // in. The words cross the control socket as text and come back as the same error, and no other text does.
 func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {

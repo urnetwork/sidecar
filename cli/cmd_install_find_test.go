@@ -1,5 +1,5 @@
 // Where `ur install` looks on each system, over fixture homes laid out as that system's.
-package main
+package cli
 
 import (
 	"path/filepath"

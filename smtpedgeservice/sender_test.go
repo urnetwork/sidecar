@@ -1,6 +1,6 @@
 // The sidecar's own SmtpSender (SMTP-M9-07, SMTP-M9-08) through the real engine (SMTP-M9-13), S6's T2 leg on the
 // engine (SMTP-M9-31): the driver's dialer opens each stream as the ur/smtpedge listener hands one over, its parts
-// land on the engine's SMTP_PROOF and SMTP_HANDSHAKE handlers, and its SmtpOutcome on AcceptOutcome. The engine's gate,
+// and SHTS on it, and its SmtpOutcome lands on AcceptOutcome. The engine's gate,
 // quota, issued values and send log run as in production, on the fakes, and a session that holds every record past
 // the handshake's until a part covers it shows no record reaches the MX before its part. TL4 passes here by the
 // message's own allowance, the only way an unauthenticated ScriptedMx can be sent to, so the outcome carries EX4's
@@ -29,10 +29,6 @@ import (
 type testEngineStream struct {
 	net.Conn
 	w *edgeWorld
-}
-
-func (self *testEngineStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return &testProofChannel{w: self.w, sendId: bytes.Clone(sendId)}
 }
 
 func (self *testEngineStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {

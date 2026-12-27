@@ -227,7 +227,7 @@ func enclaveHandle(req *ComputeRequest) {
 	}
 	if !broker.permit(req, row, nil) {
 		if route == ComputeRouteEnclaveGet && req.IdempotencyKey() == "" && broker.tellsMember(req, row) {
-			req.Reply(broker.memberView(row))
+			req.Reply(broker.memberView(req.Ctx, row))
 			return
 		}
 		req.RefuseCode(ComputeRefusalScope)
@@ -239,7 +239,7 @@ func enclaveHandle(req *ComputeRequest) {
 			req.RefuseCode(ComputeRefusalNotFound)
 			return
 		}
-		req.Reply(broker.view(row))
+		req.Reply(broker.view(req.Ctx, row))
 	case ComputeRouteEnclaveEvidenceGet:
 		broker.evidence(req, row)
 	case ComputeRouteEnclaveStop, ComputeRouteEnclaveDelete:
@@ -288,15 +288,45 @@ func (self *EnclaveBroker) tellsMember(req *ComputeRequest, row *EnclaveRecord) 
 }
 
 // The view of tellsMember. Its shape and price are for those who manage it.
-func (self *EnclaveBroker) memberView(row *EnclaveRecord) *protocol.EnclaveView {
-	view := self.view(row)
+func (self *EnclaveBroker) memberView(ctx context.Context, row *EnclaveRecord) *protocol.EnclaveView {
+	view := self.view(ctx, row)
 	view.Shape, view.PricePerHour = "", 0
 	return view
 }
 
-// The management view excludes the VM id, cause, effect and credentials.
-func (self *EnclaveBroker) view(row *EnclaveRecord) *protocol.EnclaveView {
-	return &protocol.EnclaveView{EnclaveId: row.Ref.EnclaveId.Bytes(), Incarnation: row.Ref.Incarnation, State: row.State, StateMs: row.StateTime.UnixMilli(), Shape: row.ShapeId, Provider: string(row.Provider), PricePerHour: uint64(row.PricePerHourNanoUsd), Role: row.Role, BootstrapSha256: bytes.Clone(row.BootstrapSha256[:]), Unreachable: self.rooms.Unreachable(row), CreatedMs: row.CreatedTime.UnixMilli()}
+// A stopped row whose balance ended it, and which may start again once the network holds credit.
+type enclaveBalanceDirectory interface {
+	balanceRestart(context.Context, EnclaveIncarnation) (bool, error)
+}
+
+// Why an incarnation ended that nobody in the network asked to end, as a code for its card: the provider lost its
+// machine, an operator's hold paused the network's compute, or the balance ran out. While a hold stands it is the answer
+// for every stopped computer, since none starts before it ends, and never which class it is for (§17.3). A cause this
+// can't read is left out, and a device then starts nothing on its own.
+func (self *EnclaveBroker) failure(ctx context.Context, row *EnclaveRecord) string {
+	switch {
+	case row.State == enclaveFailed && row.StateCause == EnclaveCauseProviderLost:
+		return sidecar.EnclaveFailureLost
+	case row.State == enclaveStopping || row.State == enclaveStopped:
+		if holds, ok := self.records.(enclaveHoldDirectory); ok && row.Role != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			if held, err := holds.holdStands(ctx, row.Ref.NetworkId); err != nil {
+				return ""
+			} else if held {
+				return sidecar.EnclaveFailureHold
+			}
+		}
+		if records, ok := self.records.(enclaveBalanceDirectory); ok {
+			if restart, err := records.balanceRestart(ctx, row.Ref); err == nil && restart {
+				return sidecar.EnclaveFailureBalance
+			}
+		}
+	}
+	return ""
+}
+
+// The management view excludes the VM id, effect and credentials, and of a cause gives only failure's codes.
+func (self *EnclaveBroker) view(ctx context.Context, row *EnclaveRecord) *protocol.EnclaveView {
+	return &protocol.EnclaveView{Failure: self.failure(ctx, row), EnclaveId: row.Ref.EnclaveId.Bytes(), Incarnation: row.Ref.Incarnation, State: row.State, StateMs: row.StateTime.UnixMilli(), Shape: row.ShapeId, Provider: string(row.Provider), PricePerHour: uint64(row.PricePerHourNanoUsd), Role: row.Role, BootstrapSha256: bytes.Clone(row.BootstrapSha256[:]), Unreachable: self.rooms.Unreachable(row), CreatedMs: row.CreatedTime.UnixMilli()}
 }
 
 // Recheck the read for each current row. A previous incarnation never
@@ -315,7 +345,7 @@ func (self *EnclaveBroker) list(req *ComputeRequest) {
 			return
 		}
 		if row != nil && row.RemovedTime.IsZero() && row.Ref.EnclaveId == id && self.permit(req, row, nil) {
-			list.Enclaves = append(list.Enclaves, self.view(row))
+			list.Enclaves = append(list.Enclaves, self.view(req.Ctx, row))
 		}
 	}
 	req.Reply(list)
@@ -348,5 +378,5 @@ func (self *EnclaveBroker) end(req *ComputeRequest, row *EnclaveRecord) {
 		return
 	}
 	self.relay.close(row.Ref)
-	req.Reply(self.view(updated))
+	req.Reply(self.view(req.Ctx, updated))
 }

@@ -11,8 +11,11 @@
 //
 // The deciding methods are Confirm methods, so only a confirmed control call reaches them. The authenticator asks the
 // person itself, for biometry, a passcode or a touch: a refusal or a failure signs nothing.
+//
+// An app's page reads the same methods, so a reply says by an id, and never by an error's text, why no key can be made,
+// what still waits for the network's log and why a change was refused.
 
-package main
+package cli
 
 import (
 	"context"
@@ -24,6 +27,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The control methods ur keys calls for presence keys.
@@ -42,10 +46,14 @@ func init() {
 type urKeysPresenceTarget interface {
 	// The member's live presence keys, and whether this host has an authenticator.
 	presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error)
-	// A confirmed call's new key.
-	addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error)
-	// A confirmed call's removal.
-	removeKey(ctx context.Context, network string, keyId []byte) error
+	// Why no key can be made on this host's authenticator now, an id of presence_refusal.go, "" where one can.
+	presenceReason() string
+	// The key_ids whose registration, and those whose removal, this device signed and the log does not have yet.
+	pendingPresenceKeyIds(network string) (registered [][]byte, revoked [][]byte, err error)
+	// The new key of call, which the person confirmed.
+	addPresenceKey(ctx context.Context, network string, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error)
+	// The removal of call, which the person confirmed.
+	removeKey(ctx context.Context, network string, call *sidecar.DaemonCall, keyId []byte) error
 }
 
 func (self *urDaemonNetwork) presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error) {
@@ -58,7 +66,70 @@ func (self *urDaemonNetwork) presenceKeys(network string) ([]*sidecar.SidecarPre
 	return keys, provider != nil, err
 }
 
-func (self *urDaemonNetwork) addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error) {
+// An authenticator that can say beforehand why no key can be made on it.
+type urPresenceReasoner interface {
+	// See urKeysPresenceTarget.
+	presenceReason() string
+}
+
+func (self *urDaemonNetwork) presenceReason() string {
+	if reasoner, ok := self.daemon.PresenceProvider().(urPresenceReasoner); ok {
+		return reasoner.presenceReason()
+	}
+	return ""
+}
+
+func (self *urDaemonNetwork) pendingPresenceKeyIds(network string) ([][]byte, [][]byte, error) {
+	running, err := self.namedSidecar(network)
+	if err != nil {
+		return nil, nil, err
+	}
+	return running.PendingPresenceKeyIds()
+}
+
+// An authenticator whose prompts are the person's time in call: outside the daemon's bound for its own work, each for
+// urPresencePromptTimeout, and over once the caller is gone.
+type urPresenceOfCall struct {
+	sidecar.PresenceProvider
+	call *sidecar.DaemonCall
+}
+
+func (self *urPresenceOfCall) wait(ctx context.Context) (context.Context, func()) {
+	callCtx, end := self.call.PersonWait(ctx)
+	promptCtx, cancel := context.WithTimeout(callCtx, urPresencePromptTimeout)
+	return promptCtx, func() {
+		cancel()
+		end()
+	}
+}
+
+// See PresenceProvider.
+func (self *urPresenceOfCall) Register(ctx context.Context) (*sidecar.PresenceKeyHandle, error) {
+	promptCtx, end := self.wait(ctx)
+	defer end()
+	return self.PresenceProvider.Register(promptCtx)
+}
+
+// See PresenceProvider.
+func (self *urPresenceOfCall) Assert(ctx context.Context, keyId []byte, message []byte) (*bridge.WebAuthnEvidence, error) {
+	promptCtx, end := self.wait(ctx)
+	defer end()
+	return self.PresenceProvider.Assert(promptCtx, keyId, message)
+}
+
+// check with its prompt outside the daemon's bound too. Nil for none.
+func urPresenceCheckOfCall(ctx context.Context, call *sidecar.DaemonCall, check sidecar.SidecarPresenceCheck) sidecar.SidecarPresenceCheck {
+	if check == nil {
+		return nil
+	}
+	return func(countersignedBytes []byte) (*bridge.WebAuthnEvidence, error) {
+		_, end := call.PersonWait(ctx)
+		defer end()
+		return check(countersignedBytes)
+	}
+}
+
+func (self *urDaemonNetwork) addPresenceKey(ctx context.Context, network string, call *sidecar.DaemonCall) (*sidecar.SidecarPresenceKey, error) {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
@@ -67,15 +138,17 @@ func (self *urDaemonNetwork) addPresenceKey(ctx context.Context, network string)
 	if provider == nil {
 		return nil, sidecar.ErrPresenceUnavailable
 	}
-	return running.RegisterPresenceKey(ctx, provider, sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RegisterPresenceKey(ctx, &urPresenceOfCall{PresenceProvider: provider, call: call}, sidecar.SidecarActConfirmed,
+		urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
-func (self *urDaemonNetwork) removeKey(ctx context.Context, network string, keyId []byte) error {
+func (self *urDaemonNetwork) removeKey(ctx context.Context, network string, call *sidecar.DaemonCall, keyId []byte) error {
 	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
-	return running.RevokePresenceKey(ctx, keyId, self.daemon.PresenceProvider(), sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RevokePresenceKey(ctx, keyId, self.daemon.PresenceProvider(), sidecar.SidecarActConfirmed,
+		urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
 // One key as keys.list answers it: ids, positions and times, never a public key.
@@ -95,6 +168,11 @@ type urPresenceKeysReply struct {
 	SshKeys []*urSshKeyItem `json:"ssh_keys,omitempty"`
 	// whether this host has an authenticator a new key can be made on
 	Authenticator bool `json:"authenticator,omitempty"`
+	// why none can be made on it now, an id of presence_refusal.go
+	Reason string `json:"reason,omitempty"`
+	// the key_ids this device registered, and removed, and the network's log does not have yet
+	Adding   []string `json:"adding,omitempty"`
+	Removing []string `json:"removing,omitempty"`
 }
 
 // keys.remove's params.
@@ -102,6 +180,54 @@ type urKeysRemoveParams struct {
 	// The daemon's network, where it hosts several. Empty for the only one hosted.
 	Network string `json:"network,omitempty"`
 	KeyId   string `json:"key_id"`
+}
+
+// How a change of the keys ended, keys.remove's reply.
+type urPresenceKeyChange struct {
+	// why the person's check did not pass or the authenticator refused, an id of presence_refusal.go: nothing changed
+	Refused string `json:"refused,omitempty"`
+	// signed and kept, and not yet in the network's log
+	Pending bool `json:"pending,omitempty"`
+}
+
+// keys.add_presence's reply, the key but for a refusal.
+type urPresenceKeyAdded struct {
+	*urPresenceKeyItem
+	*urPresenceKeyChange
+}
+
+// The change that err is, or err where it is none: a change that waits was signed, whatever else err says.
+func urPresenceKeyChangeOf(err error) (*urPresenceKeyChange, error) {
+	var refusal *urPresenceRefusal
+	switch {
+	case err == nil:
+		return &urPresenceKeyChange{}, nil
+	case errors.Is(err, sidecar.ErrSidecarActPending):
+		return &urPresenceKeyChange{Pending: true}, nil
+	case errors.As(err, &refusal):
+		return &urPresenceKeyChange{Refused: refusal.id}, nil
+	case errors.Is(err, sidecar.ErrPresenceUnavailable):
+		return &urPresenceKeyChange{Refused: urPresenceUnsupportedId}, nil
+	case errors.Is(err, sidecar.ErrPresenceNoKey):
+		return &urPresenceKeyChange{Refused: urPresenceLostId}, nil
+	}
+	return nil, err
+}
+
+// A refusal as a terminal says it.
+func (self *urPresenceKeyChange) err() error {
+	if self.Refused == "" {
+		return nil
+	}
+	return fmt.Errorf("the authenticator signed nothing (%s), so nothing changed", self.Refused)
+}
+
+func urKeyIdsHex(keyIds [][]byte) []string {
+	encoded := []string{}
+	for _, keyId := range keyIds {
+		encoded = append(encoded, hex.EncodeToString(keyId))
+	}
+	return encoded
 }
 
 // A key as keys.list answers it.
@@ -134,7 +260,14 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				reply := &urPresenceKeysReply{Keys: []*urPresenceKeyItem{}, Authenticator: authenticator}
+				adding, removing, err := keys.pendingPresenceKeyIds(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				reply := &urPresenceKeysReply{
+					Keys: []*urPresenceKeyItem{}, Authenticator: authenticator, Reason: keys.presenceReason(),
+					Adding: urKeyIdsHex(adding), Removing: urKeyIdsHex(removing),
+				}
 				for _, key := range presenceKeys {
 					reply.Keys = append(reply.Keys, urPresenceKeyItemOf(key))
 				}
@@ -158,11 +291,16 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				key, err := keys.addPresenceKey(ctx, params.Network)
+				key, err := keys.addPresenceKey(ctx, params.Network, call)
+				change, err := urPresenceKeyChangeOf(err)
 				if err != nil {
 					return nil, err
 				}
-				return urPresenceKeyItemOf(key), nil
+				added := &urPresenceKeyAdded{urPresenceKeyChange: change}
+				if key != nil {
+					added.urPresenceKeyItem = urPresenceKeyItemOf(key)
+				}
+				return added, nil
 			},
 		},
 		{
@@ -177,10 +315,15 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil || len(keyId) == 0 {
 					return nil, errors.New("a removal takes a key id in hex")
 				}
-				return nil, keys.removeKey(ctx, params.Network, keyId)
+				return urPresenceKeyChangeOf(keys.removeKey(ctx, params.Network, call, keyId))
 			},
 		},
 	}
+}
+
+// How long the daemon's presence prompt may stand.
+func urPresenceCheckTimeout() time.Duration {
+	return sidecar.DefaultSidecarSettings().Ingest.PresencePromptTimeout
 }
 
 // ur keys add-presence: after the person's yes on /dev/tty, a new key on this host's authenticator.
@@ -199,8 +342,18 @@ func runUrKeysAddPresence(ctx context.Context, cli *urCli, options docopt.Opts) 
 // The confirmed call that registers a key in network, and its line.
 func urAddPresenceKey(ctx context.Context, cli *urCli, network string) error {
 	key := &urPresenceKeyItem{}
-	if err := cli.callDaemon(ctx, urMethodKeysAddPresence, &urNetworkParams{Network: network}, true, key); err != nil {
+	change := &urPresenceKeyChange{}
+	// the authenticator makes the key and signs with it, and a key that is here already may have to approve it
+	timeout := 2*urPresencePromptTimeout + urPresenceCheckTimeout() + cli.settings.CallTimeout
+	if err := cli.callDaemonWithin(ctx, timeout, urMethodKeysAddPresence, &urNetworkParams{Network: network}, true, &urPresenceKeyAdded{key, change}); err != nil {
 		return err
+	}
+	if err := change.err(); err != nil {
+		return err
+	}
+	if change.Pending {
+		cli.printf("presence key %s made, %s; the network has not taken its registration yet\n", key.KeyId, key.Alg)
+		return nil
 	}
 	cli.printf("presence key %s registered, %s\n", key.KeyId, key.Alg)
 	return nil
@@ -220,8 +373,16 @@ func runUrKeysRemove(ctx context.Context, cli *urCli, options docopt.Opts) error
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodKeysRemove, &urKeysRemoveParams{Network: urOptionString(options, "--network"), KeyId: keyIdText}, true, nil); err != nil {
+	change := &urPresenceKeyChange{}
+	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysRemove, &urKeysRemoveParams{Network: urOptionString(options, "--network"), KeyId: keyIdText}, true, change); err != nil {
 		return err
+	}
+	if err := change.err(); err != nil {
+		return err
+	}
+	if change.Pending {
+		cli.printf("key %s: the network has not taken its removal yet\n", keyIdText)
+		return nil
 	}
 	cli.printf("key %s removed\n", keyIdText)
 	return nil
@@ -244,16 +405,22 @@ func runUrKeysList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("%s  %s  registered by %s at %d, until %s%s\n", key.KeyId, key.Alg, key.RegisteringSidecarId, key.Position,
 			time.UnixMilli(key.NotAfterMillis).UTC().Format(time.RFC3339), held)
 	}
+	for _, keyId := range reply.Adding {
+		cli.printf("%s  waits for the network to take its registration\n", keyId)
+	}
+	for _, keyId := range reply.Removing {
+		cli.printf("%s  waits for the network to take its removal\n", keyId)
+	}
 	printUrSshKeys(cli, reply.SshKeys)
 	return nil
 }
 
-// ur login's offer (§16.6's first run row): where this host has an authenticator and holds no key of the member, the
+// ur login's offer (§16.6's first run row): where a key can be made on this host and it holds none of the member, the
 // person is asked on /dev/tty to register one, so a single-device member need not rest on harness evidence. With no
 // terminal, or no authenticator, nothing is offered.
 func urOfferPresenceKey(ctx context.Context, cli *urCli, network string) error {
 	reply := &urPresenceKeysReply{}
-	if err := cli.callDaemon(ctx, urMethodKeysList, &urNetworkParams{Network: network}, false, reply); err != nil || !reply.Authenticator {
+	if err := cli.callDaemon(ctx, urMethodKeysList, &urNetworkParams{Network: network}, false, reply); err != nil || !reply.Authenticator || reply.Reason != "" || 0 < len(reply.Adding) {
 		return nil
 	}
 	for _, key := range reply.Keys {

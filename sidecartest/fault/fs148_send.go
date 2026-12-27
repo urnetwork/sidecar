@@ -23,7 +23,8 @@
 //	                                            proves (the queued wait for a prover host is not built, QD-1683)
 //
 // Each takes the Net its world stands on: T2's (fs148_send_test.go), or server's sidecart3's, whose tier judges and
-// appends the mail network's authorization log on server's sequencer. They call the world directly, as FS-148's mail
+// appends the mail network's authorization log on server's sequencer, and on whose Redis the router and the world's
+// services run, under a label of the run's own; the mail repos stay on D's disk on either. They call the world directly, as FS-148's mail
 // case does (QD-995's way): no fault.Builder is registered for the send case, so a gate's registry reads it missing.
 // The world's readings and gaps are its file header's (sidecartest/mailworld/paired_send.go). Not here: a proved send's
 // retry after a deferral (the prover's retry wait, mail_remote_prover_test.go's unit), a restart of the proving
@@ -63,7 +64,13 @@ const (
 // receiverProves.
 func newFs148SendWorld(t testing.TB, net *sidecartest.Net, receiverProves bool) (*mailworld.MailPairedSendWorld, string, string) {
 	t.Helper()
-	world := mailworld.NewMailPairedSendWorld(t, net, &mailworld.MailPairedSendWorldSettings{ReceiverProves: receiverProves})
+	settings := &mailworld.MailPairedSendWorldSettings{ReceiverProves: receiverProves}
+	if net.Postgres() != nil {
+		// server's stores, T3's: a label no other run's {mxr_<label>} meets on the one private Redis
+		id := strings.ReplaceAll(sidecar.NewId().String(), "-", "")
+		settings.Label, settings.Redis = "mi"+id[len(id)-12:], net.Host().Redis
+	}
+	world := mailworld.NewMailPairedSendWorld(t, net, settings)
 	addresses := []string{}
 	for _, localPart := range []string{"bo", "cy"} {
 		alias, err := world.Receiver.Mail.CreateAlias(world.Context(), &sidecar.MailAliasCreateArgs{LocalPart: localPart})

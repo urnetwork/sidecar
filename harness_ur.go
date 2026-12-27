@@ -82,6 +82,9 @@ func (self *harnessAgent) urTool(ctx context.Context, command harnessUrCommand) 
 	if len(self.spec.Tools) > 0 && (!slices.Contains(self.spec.Tools, harnessToolUr) || !slices.Contains(self.spec.Tools, command.tool)) {
 		return nil, nil, false
 	}
+	if self.harness.tools.frontEnd(command.tool, self.profile, self.spec.Tools) != command.tool {
+		return nil, nil, false
+	}
 	var tool HarnessTool
 	var spec *HarnessToolSpec
 	var ok bool

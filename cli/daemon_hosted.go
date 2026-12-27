@@ -4,7 +4,7 @@
 // holds the instance's lock, since the next daemon continues the same record. The Sidecars themselves, the bridges and
 // the local engine end under it too: a ur that finds no daemon starts the next one at once, on the same state.
 
-package main
+package cli
 
 import "context"
 

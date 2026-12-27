@@ -11,6 +11,7 @@ import (
 )
 
 func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
+	leftOutMemberId := NewId()
 	for _, document := range []*configClientDocument{
 		{Version: configClientDocumentVersion},
 		{Version: configClientDocumentVersion, SignedGenesis: []byte{}, Entries: [][]byte{}},
@@ -22,8 +23,10 @@ func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
 			Entries:       [][]byte{[]byte("entry"), nil, {}},
 			Rows:          [][]byte{[]byte("rows"), nil},
 			AuthFeatures:  7,
-			HoldAt:        9,
-			HoldLacks:     16,
+			LeftOut:       []*ConfigLeftOutRecord{{Record: ConfigHeadServiceSettingsPath, ConfigVersion: 3, LeftOutVersion: 4, SignerId: NewId(), MemberId: &leftOutMemberId}, {}},
+			RefusedBase:   &configRefusedBase{N: 5, Chain: bytes.Repeat([]byte{0xbc}, 32), SignerId: &leftOutMemberId, Reason: []byte("base: rows")},
+			Held: &configHeldRecord{N: 6, Chain: bytes.Repeat([]byte{0xcd}, 32), Features: 2, Word: true, Reason: []byte("a word"), Through: 9, ThroughChain: bytes.Repeat([]byte{0xde}, 32),
+				Removals: []*configHeldRemoval{{MemberId: &leftOutMemberId, N: 7, TimeMs: 8}, {SidecarId: &leftOutMemberId, N: 9, Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, Parked: true}}},
 			VerifiedHeads: []*configClientHeadRecord{
 				{
 					ConfigHeadSha256:            bytes.Repeat([]byte{0x34}, 32),
@@ -35,6 +38,8 @@ func TestConfigClientStoreWritesTheExistingDocumentFields(t *testing.T) {
 					VersioningRulesRecordSha256: bytes.Repeat([]byte{0x78}, 32),
 					RecordsKnown:                true,
 					BridgeBlockRecordSha256:     bytes.Repeat([]byte{0x9a}, 32),
+					PolicySha256:                bytes.Repeat([]byte{0xab}, 32),
+					BridgeAdminSha256:           bytes.Repeat([]byte{0xac}, 32),
 					Recovery: []*configClientRecoveryRecord{
 						{MemberId: NewId(), At: 2, Type: bridge.SignedType(7), Body: []byte("recovery binding")},
 						{MemberId: NewId(), Body: []byte{}},

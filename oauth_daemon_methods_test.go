@@ -97,6 +97,39 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 	}
 }
 
+// connections.statuses answers what the app's own core reads and refuses with its error once the member's consent is
+// gone; connections.services.shown refuses the same way where the device holds no verified policy to read a text from.
+func TestDaemonConnectionsStatusesAnswerAsTheCoreReads(t *testing.T) {
+	read := newTestConnectionStatusRead(t)
+	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
+	statuses, err := read.core.ConnectionStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(statuses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw := callTestConnections(t, client, DaemonMethodConnectionsStatuses, &DaemonConnectionsParams{}, false); string(raw) != string(want) {
+		t.Fatalf("connections.statuses answered %s, want %s", raw, want)
+	}
+	refused := func(method string, params any, want error) {
+		t.Helper()
+		var rpcErr *DaemonRpcError
+		raw := json.RawMessage{}
+		if err := client.Call(t.Context(), method, params, false, &raw); !errors.As(err, &rpcErr) || !strings.Contains(rpcErr.Message, want.Error()) {
+			t.Fatalf("%s answered %s, %v, want %v", method, raw, err, want)
+		}
+	}
+	_, shownErr := read.core.ConnectionServicesWithDisclosures(t.Context(), "en")
+	if shownErr == nil {
+		t.Fatal("the fixture's core showed services with no policy")
+	}
+	refused(DaemonMethodConnectionsServicesShown, &DaemonConnectionServicesShownParams{Locale: "en"}, shownErr)
+	read.withdraw()
+	refused(DaemonMethodConnectionsStatuses, &DaemonConnectionsParams{}, ErrConnectionRefused)
+}
+
 // The acts are a person's: an unconfirmed control call of connect, disconnect, replace or the route is refused before its
 // handler runs; confirmed on a Sidecar with no connected services' components, each refuses unavailable and changes
 // nothing; and a Sidecar that is not enrolled answers not_enrolled to a list.
@@ -104,7 +137,7 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
 	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress, DaemonMethodConnectionsLeave,
-		DaemonMethodConnectionsAnswer, DaemonMethodConnectionsReplace, DaemonMethodConnectionsReplaceDismiss} {
+		DaemonMethodConnectionsAnswer, DaemonMethodConnectionsReplaceDismiss} {
 		var rpcErr *DaemonRpcError
 		err := client.Call(t.Context(), method, map[string]any{}, false, nil)
 		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcConfirmationRequired {
@@ -136,10 +169,10 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	raw = callTestConnections(t, client, DaemonMethodConnectionsReplaceLs, &DaemonConnectionsParams{}, false)
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
-	for _, method := range []string{DaemonMethodConnectionsReplace, DaemonMethodConnectionsReplaceDismiss} {
-		raw = callTestConnections(t, client, method, &DaemonConnectionLabelParams{Label: "personal"}, true)
-		requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
-	}
+	raw = callTestConnections(t, client, DaemonMethodConnectionsConnect, &DaemonConnectionConnectParams{Purpose: ConnectPurposeReplace, Label: "personal"}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsReplaceDismiss, &DaemonConnectionReplaceDismissParams{RepoId: view.RepoId}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	if after, err := read.core.ConnectionViewByLabel(t.Context(), "personal"); err != nil || after.Egress != view.Egress {
 		t.Fatalf("a refused route change changed the connection: %v, %v", after, err)
 	}
@@ -174,6 +207,8 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		{err: ErrConnectionLabelTaken, code: DaemonConnectionCodeLabelTaken},
 		{err: ErrConnectionService, code: DaemonConnectionCodeNoService},
 		{err: ErrConnectDeclined, code: DaemonConnectionCodeDeclined},
+		{err: ConnectRefusalText("access_denied", 0, nil, "", false), code: DaemonConnectionCodeDeclined},
+		{err: connectionReplaceEnded(ErrConnectDeclined), code: DaemonConnectionCodeDeclined},
 		{err: ErrConnectFlowExpired, code: DaemonConnectionCodeExpired},
 		{err: ErrConnectRedirect, code: DaemonConnectionCodeRedirect},
 		{err: fmt.Errorf("%w: another nonce", ErrConnectIdToken), code: DaemonConnectionCodeRedirect},
@@ -200,6 +235,37 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 	}
 	if reply := NewDaemonConnectionRefusalReply(errors.New("a fault that is no refusal")); reply != nil {
 		t.Fatalf("a fault answered a refusal: %+v", reply)
+	}
+	// whatever stopped a sign-in after the old ones ended, their end is told
+	for cause, code := range map[error]string{ErrConnectDeclined: DaemonConnectionCodeDeclined, errors.New("a fault"): DaemonConnectionCodeUnavailable} {
+		if reply := NewDaemonConnectionRefusalReply(connectionReplaceEnded(cause)); reply == nil || !reply.OldEnded || reply.Refusal.Code != code {
+			t.Fatalf("%v after the old sign-ins ended: %+v", cause, reply)
+		}
+	}
+	if reply := NewDaemonConnectionRefusalReply(ErrConnectionNotRevoked); reply == nil || reply.OldEnded {
+		t.Fatalf("an old sign-in that was not ended: %+v", reply)
+	}
+}
+
+// Who asked, as the connection methods take it: only a person's app or terminal that says its person confirmed. A session
+// that acts as an agent, one of a hosted machine's container, a hook and MCP are nobody's word, whatever they say.
+func TestDaemonConnectionOriginIsAPersonsAlone(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		hello     *DaemonHello
+		confirmed bool
+		want      SidecarActOrigin
+	}{
+		{name: "a person", hello: &DaemonHello{Mode: DaemonModeControl}, confirmed: true, want: SidecarActConfirmed},
+		{name: "a person who confirmed nothing", hello: &DaemonHello{Mode: DaemonModeControl}, want: SidecarActUnconfirmed},
+		{name: "an agent", hello: &DaemonHello{Mode: DaemonModeControl, Agent: "coder"}, confirmed: true, want: SidecarActUnconfirmed},
+		{name: "a container", hello: &DaemonHello{Mode: DaemonModeControl, fromContainer: true}, confirmed: true, want: SidecarActUnconfirmed},
+		{name: "a hook", hello: &DaemonHello{Mode: DaemonModeHook}, confirmed: true, want: SidecarActHook},
+		{name: "mcp", hello: &DaemonHello{Mode: DaemonModeMcp}, confirmed: true, want: SidecarActMcp},
+	} {
+		if got := daemonConnectionOrigin(&DaemonCall{Hello: c.hello, Confirmed: c.confirmed}); got != c.want {
+			t.Errorf("%s is %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -239,7 +305,8 @@ func TestDaemonConnectionReadsWaitOutAChange(t *testing.T) {
 		{core: read.core, method: DaemonMethodConnectionsDisconnectPlan, params: &DaemonConnectionLabelParams{Label: "personal"}, refusal: DaemonConnectionCodeUnavailable},
 		{core: read.core, method: DaemonMethodConnectionsConnect, params: &DaemonConnectionConnectParams{Purpose: ConnectPurposeUseHere, Label: "personal"}, err: began},
 		{core: catalogue.core, method: DaemonMethodConnectionsServices, params: &DaemonConnectionsParams{}},
-		{core: catalogue.core, method: DaemonMethodConnectionsDisclosures, params: &DaemonConnectionDisclosuresParams{}},
+		{core: read.core, method: DaemonMethodConnectionsStatuses, params: &DaemonConnectionsParams{}},
+		{core: catalogue.core, method: DaemonMethodConnectionsServicesShown, params: &DaemonConnectionServicesShownParams{}},
 	} {
 		params, err := json.Marshal(row.params)
 		if err != nil {

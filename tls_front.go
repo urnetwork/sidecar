@@ -200,6 +200,9 @@ type TlsFrontSettings struct {
 	// names an older rule allowed, within the session format's 255. An ID token naming a longer one signs no one in.
 	NetworkNameMaxByteCount int
 
+	// How often a request or raw connection that goes on is held to the rules again, so the longest a visitor stays on
+	// an open one after they lost their way in: 10 s, a reading, as the target's probe.
+	AudienceRecheckInterval time.Duration
 	// How long a visitor's acceptance of the Community notice is kept: 30 days, a reading.
 	NoticeLifetime time.Duration
 	// How long before a custom certificate's not_after its listener stops listing the name as certified, and
@@ -223,6 +226,7 @@ func DefaultTlsFrontSettings() *TlsFrontSettings {
 		TargetProbeInterval:        10 * time.Second,
 		TargetProbeAwayInterval:    2 * time.Second,
 		TargetProbeMinInterval:     1 * time.Second,
+		AudienceRecheckInterval:    10 * time.Second,
 		RequestHeaderTimeout:       30 * time.Second,
 		IdleTimeout:                5 * time.Minute,
 		MaxHeaderByteCount:         64 * 1024,
@@ -272,7 +276,7 @@ func (self *TlsFrontSettings) validate() error {
 		self.DeviceLoginLifetime, self.LinkCookieLifetime, self.NoticeLifetime, self.LimitsCacheTimeout,
 		self.LimitsRequestTimeout, self.CertifiedMargin, self.VisitorTokenLifetime, self.VisitorTokenReuse,
 		self.ChargeBindTimeout, self.ChargeBindRetryInterval, self.ChargeBindRetryMaxInterval, self.ChargeSignInMinInterval,
-		self.ChargeRenewMinInterval,
+		self.ChargeRenewMinInterval, self.AudienceRecheckInterval,
 	}
 	for _, positiveTime := range positiveTimes {
 		if positiveTime <= 0 {
@@ -528,6 +532,9 @@ type TlsFrontArgs struct {
 	VisitorTokenInProcess bool
 	// Supplies verified grant changes for immediate retirement without waiting for the next request.
 	visitorConfig *ConfigClient
+	// The endpoint makes its own links, one at a time (tls_publish_link.go), so no link token that this sidecar signed
+	// counts.
+	ownLinks bool
 	// The edge-login issuer, SidecarSettings.AuthUrl: absolute, no trailing slash. Empty refuses every sign-in, under
 	// members, members-device, accounts and invited alike.
 	IssuerUrl string
@@ -566,6 +573,7 @@ type TlsFront struct {
 	networkId   Id
 	sidecarId   Id
 	policy      TlsFrontPolicy
+	ownLinks    bool
 	certificate func(serverName string) (*tls.Certificate, error)
 	dialTarget  func(ctx context.Context) (net.Conn, error)
 	alpnChanged func()
@@ -601,6 +609,8 @@ type TlsFront struct {
 	// what the front last told the listener, true as the listener begins
 	serving   bool
 	liveConns map[*TlsFrontConn]bool
+	// under ownLinks, the link that counts, nil for none
+	link *tlsFrontLink
 	// the claim each custom name's pending TLS-ALPN-01 challenge is answered under (SetCustomAlpnChallenge)
 	acmeNameClaimSeqs map[string]uint64
 }
@@ -682,6 +692,7 @@ func NewTlsFront(ctx context.Context, args *TlsFrontArgs) (*TlsFront, error) {
 		networkId:   args.NetworkId,
 		sidecarId:   args.SidecarId,
 		policy:      args.Policy,
+		ownLinks:    args.ownLinks,
 		certificate: args.Certificate,
 		dialTarget:  dialTarget,
 		alpnChanged: alpnChanged,
@@ -1073,6 +1084,27 @@ func (self *TlsFront) untrack(conn *TlsFrontConn) {
 	delete(self.liveConns, conn)
 }
 
+// The endpoint's own link, nil for none. It is never changed.
+func (self *TlsFront) currentLink() *tlsFrontLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.link
+}
+
+// Makes link the one that counts, nil for none, and ends every connection there is, a WebSocket with it:
+// whoever is on one came before this link. What comes after is held to it.
+func (self *TlsFront) setLink(link *tlsFrontLink) {
+	conns := func() []*TlsFrontConn {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.link = link
+		return slices.Collect(maps.Keys(self.liveConns))
+	}()
+	for _, conn := range conns {
+		conn.reset(protocol.StreamResetCode_RST_REVOKED)
+	}
+}
+
 // A dial of the target failed, so the probe runs now rather than at its interval.
 func (self *TlsFront) targetRefused() {
 	select {
@@ -1286,6 +1318,42 @@ func (self *TlsFrontConn) reset(code protocol.StreamResetCode) {
 	self.stream.SocketConn.reset(code)
 	self.stream.end()
 	self.closeTransport()
+}
+
+// Asks passes every AudienceRecheckInterval until the stop it answers is called or the connection ends, and resets
+// the stream with RST_REVOKED once it answers no, as setLink does: the visitor's other requests on it come anew, each
+// checked as it comes.
+func (self *TlsFrontConn) recheck(passes func() bool) (stop func()) {
+	stateLock := sync.Mutex{}
+	stopped := false
+	stopTimer := func() bool { return false }
+	var arm func()
+	arm = func() {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		if stopped {
+			return
+		}
+		stopTimer = self.front.clock.AfterFunc(self.front.settings.AudienceRecheckInterval, func() {
+			select {
+			case <-self.done():
+				return
+			default:
+			}
+			if !passes() {
+				self.reset(protocol.StreamResetCode_RST_REVOKED)
+				return
+			}
+			arm()
+		})
+	}
+	arm()
+	return func() {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		stopped = true
+		stopTimer()
+	}
 }
 
 // Sends close_notify and closes the stream.

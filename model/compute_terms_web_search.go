@@ -9,9 +9,10 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The stock asset is empty. A release carrying counsel's approved clause puts
-// a positive decimal revision and LF before the exact approved UTF-8 text.
-// There is no runtime source or setter for this publication.
+// The text that the owner approved (decisions 1556 and 1564), after a positive
+// decimal revision and LF. Another word in it takes the next revision, since a
+// network accepts one revision of one text. There is no runtime source or
+// setter for this publication, and an empty file publishes none.
 //
 //go:embed compute_terms_web_search.release
 var computeTermsWebSearchPublication string

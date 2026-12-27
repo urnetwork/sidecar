@@ -60,6 +60,8 @@ func inferModelCallRoute(kind InferCatalogKind) (string, error) {
 		return RecordModelCallRouteDirect, nil
 	case InferCatalogKindPlan:
 		return RecordModelCallRoutePlan, nil
+	case InferCatalogKindKey:
+		return RecordModelCallRouteKey, nil
 	}
 	return "", fmt.Errorf("%w: a %s entry is no model's", ErrInferModelCallInvalid, kind)
 }
@@ -91,14 +93,14 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		RequestId: args.RequestId,
 		Route:     route,
 	}
-	if route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan {
+	if route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey {
 		choice := call.Egress
 		if args.Usage != nil && args.Usage.modelExit != "" {
 			choice = args.Usage.modelExit
 		}
 		if choice == "" {
 			choice = ModelEgressAuto
-			if route == RecordModelCallRoutePlan {
+			if route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey {
 				choice = ModelEgressDevice
 			}
 		}
@@ -119,10 +121,11 @@ func InferModelCall(args *InferModelCallArgs) (*protocol.ModelCallBody, error) {
 		body.CacheReadTokens = usage.CachedTokens
 		body.CacheWriteTokens = usage.CacheWriteTokens
 		if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan {
+			// a key's is what the call cost at the provider, about, and 0 where nobody has said a price
 			body.ReportedMicroUsd = inferMicroUsd(usage.ChargeNanoUsd)
 		}
 	}
-	if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan {
+	if route != RecordModelCallRouteLocal && route != RecordModelCallRoutePlan && route != RecordModelCallRouteKey {
 		body.CatalogVersion = args.CatalogVersion
 		if body.CatalogVersion == 0 && args.Usage != nil {
 			body.CatalogVersion = args.Usage.catalogVersion

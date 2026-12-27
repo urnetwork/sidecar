@@ -35,14 +35,25 @@ type inferTeeScope struct {
 	model           string
 	name            string
 	providerModelId string
-	label           ComputeLabel
-	floor           ComputeLabel
-	binding         AttestScheme
-	envelope        string
-	evidence        ComputePolicyTeeEndpoint
-	instanceList    ComputePolicyTeeEndpoint
-	invoke          ComputePolicyTeeEndpoint
-	invokeHeaders   []string
+	// the name the policy says the instances serve the model under, empty where it is providerModelId
+	servedModel   string
+	label         ComputeLabel
+	floor         ComputeLabel
+	binding       AttestScheme
+	envelope      string
+	evidence      ComputePolicyTeeEndpoint
+	instanceList  ComputePolicyTeeEndpoint
+	invoke        ComputePolicyTeeEndpoint
+	invokeHeaders []string
+}
+
+// The most an instance of entry's model may prove: A2 where the policy pins a custody registry for its provider. The call's
+// floor then holds each instance to that proof (allowsVerifiedPlacement).
+func inferTeeReaches(policy *ComputePolicy, entry *InferCatalogEntry) ComputeLabel {
+	if label, _, uncovered := inferPolicyCovers(policy, entry); uncovered == "" {
+		return label
+	}
+	return entry.Label
 }
 
 // Resolves a router selection before any evidence or broker access.
@@ -57,7 +68,7 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call has no matching signed TEE selection"))
 	}
 	if call.Name != entry.Name(call.Effort) || !slices.Contains(entry.Efforts, call.Effort) ||
-		!entry.Label.Tee() || !entry.Label.Meets(call.Floor) {
+		!entry.Label.Tee() || !inferTeeReaches(policy, entry).Meets(call.Floor) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, newInferError(InferErrorTeeUnverified, "the call changes its TEE model or assurance floor"))
 	}
 	provider := policy.Provider(entry.Provider)
@@ -85,6 +96,7 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		model:           entry.Model,
 		name:            call.Name,
 		providerModelId: modelId,
+		servedModel:     provider.Model(entry.Model).ServedModel,
 		label:           entry.Label,
 		floor:           call.Floor,
 		binding:         AttestScheme(transport.BindingScheme),
@@ -94,6 +106,12 @@ func inferTeeScopeOf(call *InferCall, settings *AttestSettings) (*inferTeeScope,
 		invoke:          transport.Invoke,
 		invokeHeaders:   slices.Clone(transport.InvokeHeaders),
 	}, nil
+}
+
+// Whether an opened answer that names model is one of the model the policy pins: its provider id, or the name the policy
+// says its instances serve it under.
+func (self *inferTeeScope) serves(model string) bool {
+	return model != "" && (model == self.providerModelId || model == self.servedModel)
 }
 
 // Requires the exact signed policy that admitted the call to remain current: another in its place refuses the selection,
@@ -265,6 +283,8 @@ type inferTeeVerifiedInvocation struct {
 	publicKey   []byte
 	attestation *protocol.AttestationResult
 	expires     time.Time
+	// The broker took the request sealed to this instance, and did not refuse it.
+	taken bool
 	// the selection this instance came from, whose coverage every send holds again
 	selection *inferTeeSelection
 	// the selection's other verified instances in a random order, each with its own key, nonce and expiry: where the
@@ -476,7 +496,8 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 			publicKey: candidate.instance.E2ePublicKey, attestation: candidate.pass.ResultCopy(), expires: candidate.expires,
 			selection: selection, loadHint: candidate.instance.LoadHint,
 		}
-		if proof := candidate.pass.custody; proof.valid(candidate.pass, scope.policy, state.verifier.clock.Now()) {
+		if proof := candidate.pass.custody; proof != nil {
+			// one that no longer holds is refused at the send, never taken for an anonymous holder's
 			invocations[i].custody = proof
 			invocations[i].holder = proof.name
 		}

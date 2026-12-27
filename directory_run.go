@@ -90,6 +90,8 @@ const (
 var (
 	// The run's claims setting is off: no claim or handoff is filed, and nothing is announced (§16.11's claims row).
 	ErrDirectoryRunsClaimsOff = errors.New("directory claims are off for this run's project")
+	// Runs are not announced to a team yet, so no value but off is taken: nothing was kept.
+	ErrDirectoryRunsHeld = errors.New("directory runs are not announced yet")
 	// No run of this sidecar's is open under that id: a session no run binds, or a run that ended or was withdrawn.
 	ErrDirectoryRunUnknown = errors.New("directory run not open")
 	// The harness config, where SetRuns keeps a member's value (QD-577), did not take it, and the error says why.
@@ -187,6 +189,9 @@ type DirectoryRunsArgs struct {
 	Redactor *Redactor
 	// Where each run's item is kept: the directory's store; nil keeps nothing, so a restart starts afresh.
 	Store SidecarStore
+	// Every run stays off, whatever its session's claims value, and one announced before is renewed no more
+	// (DirectoryClientArgs.HoldUnasked).
+	Held bool
 	// Where SetRuns keeps a member's value; nil refuses to keep one, with ErrDirectoryRunsConfigUnavailable.
 	Config DirectoryRunsConfig
 	// Whether this sidecar's card leaves an announcement out, an erasure having taken it: the card writer's journal
@@ -259,6 +264,8 @@ type directoryRun struct {
 	Narrowed bool `json:"narrowed,omitempty"`
 	// Exact terminal item still owed to the directory after interruption.
 	PendingTerminal *protocol.Announcement `json:"pending_terminal,omitempty"`
+	// Its person shows it to the team (directory_run_shown.go), so Held doesn't hold it, and no hook changes what it says.
+	Shown bool `json:"shown,omitempty"`
 	// The last item, exactly, when an outage kept it from the directory (the file's header's offline row).
 	Owed *protocol.Announcement `json:"owed,omitempty"`
 	// Kept in memory only: when it last moved, and whether an entry waits for its start delay.
@@ -288,6 +295,7 @@ type DirectoryRuns struct {
 	store             SidecarStore
 	config            DirectoryRunsConfig
 	moderated         func(announcementId Id) (bool, error)
+	held              bool
 	clock             Clock
 	settings          *DirectoryRunsSettings
 	directorySettings *SidecarDirectorySettings
@@ -356,6 +364,7 @@ func NewDirectoryRuns(args *DirectoryRunsArgs) (*DirectoryRuns, error) {
 		redactor:          redactor,
 		store:             args.Store,
 		config:            args.Config,
+		held:              args.Held,
 		moderated:         args.Moderated,
 		clock:             clockOrReal(args.Clock),
 		settings:          settings,
@@ -396,6 +405,7 @@ func (self *DirectoryClient) Runs() *DirectoryRuns {
 		Store:    store,
 		// what this sidecar's card leaves out, an erasure having taken it (directory_cards_erasure.go)
 		Moderated:         self.cardItemModerated,
+		Held:              self.holdUnasked,
 		Config:            runsConfig,
 		Clock:             self.clock,
 		DirectorySettings: self.settings,
@@ -466,6 +476,10 @@ func (self *DirectoryRuns) load() error {
 	for _, run := range runs {
 		if DirectoryAnnouncementState(run.State) == DirectoryAnnouncementStateWithdrawn && !run.Narrowed {
 			run.Withdrawn = true
+		}
+		if self.held && !run.Shown && run.PendingTerminal == nil {
+			// announced before they were held: it is renewed no more, and lapses
+			continue
 		}
 		if _, held := self.runIdRuns[run.RunId]; !held {
 			self.runIdRuns[run.RunId] = run
@@ -564,6 +578,10 @@ func (self *DirectoryRuns) started(start *DirectoryRunStart, waited bool) error 
 	if err := self.load(); err != nil {
 		return err
 	}
+	if run, ok := self.runOf(start.RunId); ok && run.Shown && run.open() {
+		// the team sees what its person chose to show, and nothing more of the run
+		return nil
+	}
 	announcementId, err := self.newId()
 	if err != nil {
 		return err
@@ -615,6 +633,9 @@ func (self *DirectoryRuns) started(start *DirectoryRunStart, waited bool) error 
 		}
 		before := *run
 		run.Claims = start.Claims.effective()
+		if self.held {
+			run.Claims = DirectoryRunClaimsOff
+		}
 		run.ProjectKey = start.ProjectKey
 		run.AgentId = start.AgentId
 		run.AgentLabel = start.AgentLabel
@@ -1007,6 +1028,9 @@ func (self *DirectoryClient) SetRuns(ctx context.Context, projectKey string, cla
 	runs := self.Runs()
 	if runs == nil {
 		return ErrDirectoryNoWriter
+	}
+	if runs.held && claims.effective() != DirectoryRunClaimsOff {
+		return ErrDirectoryRunsHeld
 	}
 	if runs.config == nil {
 		return ErrDirectoryRunsConfigUnavailable
@@ -1418,7 +1442,7 @@ func (self *DirectoryRuns) scheduleRenew() {
 			return false
 		}
 		for _, run := range self.runIdRuns {
-			if run.open() && !run.Moderated {
+			if run.open() && !run.Moderated && !run.Shown {
 				return true
 			}
 		}
@@ -1474,8 +1498,8 @@ func (self *DirectoryRuns) renew() {
 		defer self.stateLock.Unlock()
 		runIds := []Id{}
 		for runId, run := range self.runIdRuns {
-			// a run whose item an erasure took renews nothing
-			if run.open() && !run.Moderated && nowMillis-run.movedMillis <= self.settings.MovedWindow.Milliseconds() {
+			// a run whose item an erasure took renews nothing, and one that is shown renews with Show
+			if run.open() && !run.Moderated && !run.Shown && nowMillis-run.movedMillis <= self.settings.MovedWindow.Milliseconds() {
 				runIds = append(runIds, runId)
 			}
 		}

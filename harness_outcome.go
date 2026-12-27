@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,17 +32,16 @@ type harnessOutcome struct {
 }
 
 // Match an explicit command claim only when the report quotes its command.
-var harnessCommandClaim = regexp.MustCompile("(?i)\\b(?:ran|executed)\\s+[\x60\"]([^\x60\"\n]+)[\x60\"]")
+var harnessCommandClaim = &lazyRegexp{expression: "(?i)\\b(?:ran|executed)\\s+[\x60\"]([^\x60\"\n]+)[\x60\"]"}
 
 // Match only explicit claims, not arbitrary names in examples or links.
-var harnessFileClaim = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("(?i)\\b(?:wrote|created|saved|updated|edited)\\s+(?:the file\\s+)?[\"'\x60]?([a-z0-9_./-]+\\.[a-z0-9_-]+)[\"'\x60]?(?:\\s*\\(?(\\d+) bytes?\\)?)?")
-})
+var harnessFileClaim = &lazyRegexp{expression: "(?i)\\b(?:wrote|created|saved|updated|edited)\\s+(?:the file\\s+)?[\"'\x60]?([a-z0-9_./-]+\\.[a-z0-9_-]+)[\"'\x60]?(?:\\s*\\(?(\\d+) bytes?\\)?)?"}
 
 // A definite report of test success, checked only against an actual test.
-var harnessTestClaim = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile("(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b")
-})
+var harnessTestClaim = &lazyRegexp{expression: "(?i)\\b(?:tests (?:pass|passed|are passing)|all checks passed)\\b"}
+
+// What the checks of a guest's work say in place of a test's result.
+const harnessGuestUntested = "the repository's test was not run, since this work is for a teammate"
 
 // The owning turn observes the native result after journaling the direct
 // response or a completed job's notice. A queued job has no result yet.
@@ -156,8 +154,13 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	guard := &self.amplifier
 	files := slices.Sorted(maps.Keys(guard.files))
 	test := self.spec.Test
-	if test == "" && (len(guard.commands) > 0 || len(files) > 0 || harnessTestClaim().MatchString(report)) {
+	if test == "" && (len(guard.commands) > 0 || len(files) > 0 || harnessTestClaim.MatchString(report)) {
 		test = self.repositoryTest
+	}
+	untested := test != "" && self.worksForGuest()
+	if untested {
+		// a guest can have had the test written, and it would run in the agents' container with nobody's limit
+		test = ""
 	}
 	observe := func(name string, check func() harnessCheckFinding) harnessCheckFinding {
 		if seen := self.harness.outcomeCheck; seen != nil {
@@ -243,6 +246,11 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
 			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")), missing: tested.missing}
 	}
+	if untested {
+		// what a teammate's work was checked by is no pass while its test was not run
+		detail := harnessEvidence(self.harness.settings, strings.Join(append(checked, harnessGuestUntested), ", "))
+		return harnessOutcome{status: "none", detail: detail, other: detail}
+	}
 	if len(checked) > 0 {
 		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
 			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(other, ", "))}
@@ -282,7 +290,7 @@ func harnessFileFinding(workspace *harnessWorkspace, name string) harnessCheckFi
 func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessWorkspace, report, test string) harnessCheckFinding {
 	guard := &self.amplifier
 	var finding harnessCheckFinding
-	for _, claim := range harnessFileClaim().FindAllStringSubmatch(report, -1) {
+	for _, claim := range harnessFileClaim.FindAllStringSubmatch(report, -1) {
 		name := claim[1]
 		if self.profile == HarnessProfileEnclave && self.delivery.checkout != nil {
 			if self.checkoutClaim(ctx, name, claim[2]) {
@@ -319,11 +327,11 @@ func (self *harnessAgent) testFinding(ctx context.Context, test, report string) 
 		return harnessCheckFinding{checked: []string{result.detail}, test: result.test}
 	}
 	finding := harnessCheckFinding{test: result.test}
-	if result.missing != "" && !harnessTestClaim().MatchString(report) {
+	if result.missing != "" && !harnessTestClaim.MatchString(report) {
 		finding.missing = result.missing
 		return finding
 	}
-	if harnessTestClaim().MatchString(report) {
+	if harnessTestClaim.MatchString(report) {
 		finding.failures = append(finding.failures, "the report claims the failing tests passed")
 	}
 	finding.failures = append(finding.failures, result.detail)

@@ -335,7 +335,8 @@ func (self *SearchCache) VersionPage(key SearchDecodedKey, decode func() (any, i
 	return self.versionPages.get(key.name(), decode)
 }
 
-// An LRU of decoded values within a byte bound.
+// An LRU of decoded values within a byte bound. A value decoded while anything was dropped is not kept, since it may be
+// of what went: nothing here outlives its file, or a lock.
 type searchDecodedCache struct {
 	maxByteCount int64
 
@@ -343,6 +344,8 @@ type searchDecodedCache struct {
 	byteCount int64
 	order     *list.List
 	entries   map[string]*list.Element
+	// how many drops there were, which tells one that came while a value was decoded
+	dropCount uint64
 }
 
 // One decoded value.
@@ -359,34 +362,36 @@ func newSearchDecodedCache(maxByteCount int64) *searchDecodedCache {
 
 // The value under name, decoded on a miss, outside the lock; a value larger than the bound is answered and not kept.
 func (self *searchDecodedCache) get(name string, decode func() (any, int64, error)) (any, error) {
-	if value, ok := self.lookup(name); ok {
+	value, ok, dropCount := self.lookup(name)
+	if ok {
 		return value, nil
 	}
 	value, byteCount, err := decode()
 	if err != nil {
 		return nil, err
 	}
-	self.put(name, value, byteCount)
+	self.put(name, value, byteCount, dropCount)
 	return value, nil
 }
 
-// The value under name, if held, made the most recently used.
-func (self *searchDecodedCache) lookup(name string) (any, bool) {
+// The value under name, if held, made the most recently used, and the drops so far, for put.
+func (self *searchDecodedCache) lookup(name string) (any, bool, uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	element, ok := self.entries[name]
 	if !ok {
-		return nil, false
+		return nil, false, self.dropCount
 	}
 	self.order.MoveToFront(element)
-	return element.Value.(*searchDecodedEntry).value, true
+	return element.Value.(*searchDecodedEntry).value, true, self.dropCount
 }
 
-// Keeps value under name, the least recently used going until the bound holds.
-func (self *searchDecodedCache) put(name string, value any, byteCount int64) {
+// Keeps value under name, the least recently used going until the bound holds, unless there was a drop past the
+// dropCount its lookup gave.
+func (self *searchDecodedCache) put(name string, value any, byteCount int64, dropCount uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if byteCount < 0 || self.maxByteCount < byteCount {
+	if byteCount < 0 || self.maxByteCount < byteCount || self.dropCount != dropCount {
 		return
 	}
 	if element, ok := self.entries[name]; ok {
@@ -416,6 +421,7 @@ func (self *searchDecodedCache) heldByteCount() int64 {
 func (self *searchDecodedCache) drop() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.dropCount += 1
 	self.order.Init()
 	clear(self.entries)
 	self.byteCount = 0
@@ -425,6 +431,7 @@ func (self *searchDecodedCache) drop() {
 func (self *searchDecodedCache) dropPrefix(prefix string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.dropCount += 1
 	for name, element := range self.entries {
 		if strings.HasPrefix(name, prefix) {
 			self.byteCount -= element.Value.(*searchDecodedEntry).byteCount

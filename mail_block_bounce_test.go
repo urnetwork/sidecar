@@ -160,7 +160,11 @@ func testMailBlockIngestor(t *testing.T, world *mailClientTestWorld) *MailIngest
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding)
+	mailboxId, err := world.client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding, mailboxId)
 	return world.ingest.ingestor(func(args *MailIngestArgs) {
 		args.blockDelivery, args.blockBounce, args.Waits = own.blockDelivery, own.blockBounce, own.Waits
 	})

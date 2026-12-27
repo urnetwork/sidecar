@@ -218,6 +218,13 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		http.NotFound(writer, request)
 		return
 	}
+	if err := mount.sync.ready(request.Context()); err != nil {
+		if mounts.client.log.V(1).Enabled() {
+			mounts.client.log.Infof("[evs]the git store of repo %s is not ready: %v", mount.RepoId, err)
+		}
+		http.Error(writer, "ur: the repo cannot be read from evs now", http.StatusServiceUnavailable)
+		return
+	}
 	if strings.HasSuffix(request.URL.Path, "/info/refs") {
 		// the first request of every clone, fetch and push; http carries git no word beside its answer, and shows its user
 		// the text of a refusal
@@ -265,7 +272,7 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 // Runs program as a CGI script with env, input as its body, and writes its answer: the status and headers it prints
 // before the blank line, then the rest as the body.
 func evsServeCgi(ctx context.Context, writer http.ResponseWriter, input io.Reader, program string, args []string, env []string, dir string) error {
-	command := exec.CommandContext(ctx, program, args...)
+	command := CommandWithoutWindow(exec.CommandContext(ctx, program, args...))
 	command.Env = env
 	command.Dir = dir
 	command.Stdin = input

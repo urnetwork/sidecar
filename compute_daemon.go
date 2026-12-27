@@ -22,6 +22,7 @@
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
+//	compute.budgets          this device's budgets and one agent's, with what is left of them here (budget_raises.go)
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
 // Provider decisions, redemption, subscriptions, requests, reserve changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
@@ -78,13 +79,6 @@ type DaemonComputeParams struct {
 type DaemonComputeOverrunParams struct {
 	Network string `json:"network,omitempty"`
 	ComputeProviderDecision
-}
-
-// Arguments for compute.budgets.
-type DaemonComputeBudgetsParams struct {
-	Network string `json:"network,omitempty"`
-	// The one agent to answer for beside the device's own; nil for every agent the device knows.
-	AgentId *Id `json:"agent_id,omitempty"`
 }
 
 // Arguments for compute.invoice.
@@ -153,6 +147,13 @@ type DaemonComputeStatementParams struct {
 	Answer json.RawMessage `json:"answer,omitempty"`
 }
 
+// compute.budgets's params. Its reply is the device's []*ComputeBudgetRow.
+type DaemonComputeBudgetsParams struct {
+	Network string `json:"network,omitempty"`
+	// An agent's id or its label on this device, for its budgets beside the device's own; empty for every agent's.
+	Agent string `json:"agent,omitempty"`
+}
+
 // compute.spend's params.
 type DaemonComputeSpendParams struct {
 	Network string `json:"network,omitempty"`
@@ -179,6 +180,8 @@ type DaemonComputeBudgetRaiseParams struct {
 type DaemonComputeRefusal struct {
 	Code         string `json:"code"`
 	RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
+	// For a purchase past a limit, the most that can be bought now.
+	MaxNanoUsd int64 `json:"max_nano_usd,omitempty"`
 }
 
 // The reply of a call api refused with a code.
@@ -255,7 +258,7 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 	answer := func(result any, err error) (any, error) {
 		var apiErr *SidecarApiError
 		if errors.As(err, &apiErr) && apiErr.Code != "" {
-			return &DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: apiErr.Code, RetryAfterMs: apiErr.RetryAfterMs}}, nil
+			return &DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: apiErr.Code, RetryAfterMs: apiErr.RetryAfterMs, MaxNanoUsd: apiErr.MaxNanoUsd}}, nil
 		}
 		if err != nil {
 			return nil, err
@@ -587,7 +590,14 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if call.Sidecar == nil {
 					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
 				}
-				return answer(call.Sidecar.ComputeBudgets(params.AgentId))
+				if params.Agent == "" {
+					return answer(call.Sidecar.ComputeBudgets(nil))
+				}
+				agentId, err := call.Sidecar.computeBudgetAgent(params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return answer(call.Sidecar.ComputeBudgets(&agentId))
 			},
 		},
 		{
@@ -600,7 +610,7 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, err
 				}
 				result, err := client.RaiseBudget(ctx, &params.ComputeBudgetRaiseArgs)
-				if err == nil && params.GrantId != nil {
+				if err == nil && params.GrantId != nil && result.Outcome != ComputeBudgetRaiseUncertain {
 					// the raise stands whatever becomes of the grant's own note of it
 					store, storeErr := call.Sidecar.GatewayGrants()
 					if storeErr == nil {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -190,7 +191,7 @@ func newGkmUpkeepFixture(t *testing.T, role GkmUpkeepRole) *gkmUpkeepFixture {
 		Secrets:   fixture.secrets,
 		CreateKeyPackage: func(lastResort bool) (*MlsKeyPackage, error) {
 			fixture.created += 1
-			return &MlsKeyPackage{Encoded: []byte{byte(fixture.created)}, LastResort: lastResort}, nil
+			return &MlsKeyPackage{Encoded: binary.AppendUvarint(nil, uint64(fixture.created)), LastResort: lastResort}, nil
 		},
 		Role:      func() GkmUpkeepRole { return fixture.role },
 		AckGroups: func() []*GkmAckGroup { return fixture.ackGroups },

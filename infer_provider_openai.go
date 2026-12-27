@@ -77,7 +77,7 @@ const (
 var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 
 // An image part's media type, as a data URL may carry it without breaking its form.
-var inferOpenAiMediaTypePattern = regexp.MustCompile(`^[a-z]+/[a-z0-9.+-]+$`)
+var inferOpenAiMediaTypePattern = &lazyRegexp{expression: `^[a-z]+/[a-z0-9.+-]+$`}
 
 // A routing key's form, InferCacheSaltRoutingKey's hex.
 var inferOpenAiRoutingKeyPattern = sync.OnceValue(func() *regexp.Regexp {
@@ -211,6 +211,9 @@ type inferOpenAiJsonSchema struct {
 // What the stream carries beyond its deltas: the usage block, asked for though engy sends it unasked.
 type inferOpenAiStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
+	// The usage so far on every chunk, which Chutes' serving engines take (vLLM's and SGLang's own option): the running
+	// token count a stream without sequence numbers is checked by. False sends none.
+	ContinuousUsageStats bool `json:"continuous_usage_stats,omitempty"`
 }
 
 // engy's routing object (§4.4: "calls carry provider.zdr").

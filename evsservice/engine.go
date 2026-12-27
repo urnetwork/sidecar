@@ -323,12 +323,13 @@ func (self *EvsEngine) routes() []*EvsRoute {
 	routes = append(routes, self.objectsListRoutes()...)
 	routes = append(routes, self.moveRoutes()...)
 	routes = append(routes, self.storeObjectRoutes()...)
+	routes = append(routes, self.activeReposRoutes()...)
 	return append(routes, self.deps.testRoutes...)
 }
 
 // Every route the router took at the start, in its order, each a copy with no Serve, so a caller reads the table
-// and can reach a handler only through Handler and its guard: what server/evshost holds to connect's
-// api/bringyour.yml.
+// and can reach a handler only through Handler and its guard: what server/evshost holds to
+// api/sidecar.yml.
 func (self *EvsEngine) Routes() []*EvsRoute {
 	routes := make([]*EvsRoute, 0, len(self.servedRoutes))
 	for _, route := range self.servedRoutes {
@@ -884,7 +885,9 @@ func (self *EvsRequest) RefuseRepo(refusal *EvsRepoRefusal) {
 		self.Unavailable(nil)
 		return
 	}
-	self.Refuse(&protocol.EvsRefusalReply{Code: refusal.Code, MovedTo: refusal.MovedTo, Arriving: refusal.Arriving})
+	self.Refuse(&protocol.EvsRefusalReply{
+		Code: refusal.Code, MovedTo: refusal.MovedTo, Arriving: refusal.Arriving, RetryAfterMs: uint32(refusal.RetryAfter.Milliseconds()),
+	})
 }
 
 // Notes ref ids for evs-7's line.

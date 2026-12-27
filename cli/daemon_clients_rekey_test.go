@@ -1,7 +1,7 @@
 // ur evs rekey over the daemon's own composition: the jobs run on the network's EvsClient, keep their place in its
 // store, and stop with the network's clients.
 
-package main
+package cli
 
 import (
 	"context"

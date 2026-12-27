@@ -4,7 +4,7 @@
 // cover IPv4 whole and IPv6's IPv6, and a zone only names a resolver file or rule when it is a DNS name. tun_darwin_test.go,
 // tun_windows_test.go and tun_linux_test.go hold each platform's own.
 
-package main
+package cli
 
 import (
 	"context"

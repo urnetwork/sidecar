@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +98,60 @@ func TestAbsentWithRecordedIdCreatesNothing(t *testing.T) {
 	requireSameBackend(t, before, backend)
 	if keyStore.writeCount != writeCount {
 		t.Error("the key store was written")
+	}
+}
+
+// A store that can't say whether it ever held the key loses nobody's (owner decision 1133): with an identity recorded
+// that is Locked, for an unlock by the pass too, and nothing is written, there or in the state directory. The key it was
+// opens the instance once the store has it.
+func TestAStoreThatIsUnsureLosesNothing(t *testing.T) {
+	instance, backend, keyStore := enrolledInstance(t)
+	if err := instance.ChangePass(nil, testPass); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	before := backendSnapshot(t, backend)
+	items := keyStore.snapshot()
+
+	reopened := newInstanceOn(t, backend, keyStore)
+	keyStore.answer(SidecarKeyStoreUnsure)
+	requireError(t, reopened.Unlock(nil), ErrSidecarStoreLocked)
+	requireState(t, reopened, SidecarInstanceLocked)
+	requireSameBackend(t, before, backend)
+	if !reopened.PassOpens() {
+		t.Error("the pass that is set is not offered")
+	}
+	if err := reopened.Unlock(testPass); err != nil {
+		t.Fatalf("by the pass: %v", err)
+	}
+	if reopened.PassOpens() {
+		t.Error("a pass is offered for an open instance")
+	}
+	reopened.Lock()
+	if reopened.PassOpens() {
+		t.Error("a pass is offered before the key store was tried")
+	}
+	keyStore.recover()
+	if !reflect.DeepEqual(items, keyStore.snapshot()) {
+		t.Error("the key store was written")
+	}
+	if err := reopened.Unlock(nil); err != nil {
+		t.Errorf("once the store has the key: %v", err)
+	}
+}
+
+// With nothing recorded a store that is unsure is a first run's.
+func TestAFirstRunCreatesInAStoreThatIsUnsure(t *testing.T) {
+	keyStore := newFakeKeyStore()
+	unsure := SidecarKeyStoreUnsure
+	keyStore.readStatus = &unsure
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), keyStore)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+	if keyStore.writeCount != 1 {
+		t.Errorf("%d items written", keyStore.writeCount)
 	}
 }
 
@@ -565,73 +621,60 @@ func TestALostUnlockWrapIsLost(t *testing.T) {
 	requireSameBackend(t, before, backend)
 }
 
-// The person's confirmation is the one way past a loss, and only past a loss.
-func TestConfirmNewDeviceStartsOver(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
+// An item that outlives its state directory, as an iPhone's keychain does the app, cannot be taken for the new one's.
+func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
+	instance, _, keyStore := enrolledInstance(t)
 	instance.Close()
-	keyStore.lose()
-	reopened := newInstanceOn(t, backend, keyStore)
-	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
+	stale := keyStore.snapshot()
+	fresh := newInstanceOn(t, NewSidecarMemoryBackend(), keyStore)
+	if err := fresh.Unlock(nil); err != nil {
+		t.Fatalf("the old item stood in the way: %v", err)
 	}
-	requireState(t, reopened, SidecarInstanceLocked)
-	if len(reopened.Networks()) != 0 {
-		t.Errorf("networks %+v", reopened.Networks())
-	}
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatal(err)
-	}
-	requireState(t, reopened, SidecarInstanceOpen)
-	if _, err := reopened.createKeychain(testNetworkId); err != nil {
+	requireState(t, fresh, SidecarInstanceOpen)
+	if _, err := fresh.createKeychain(testNetworkId); err != nil {
 		t.Errorf("the network's next enrollment: %v", err)
 	}
+	for name, value := range stale {
+		if !bytes.Equal(keyStore.snapshot()[name], value) {
+			t.Errorf("the old item %s changed", name)
+		}
+	}
 }
 
-func TestConfirmNewDeviceRefusesEverythingButALoss(t *testing.T) {
-	for _, status := range []SidecarKeyStoreStatus{SidecarKeyStoreLocked, SidecarKeyStoreFailed} {
+// A store that is locked or that fails says nothing of a network's loss, and nothing moves or goes. One that lost the
+// instance's own key is keys_lost_test.go's.
+func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		close func(keyStore *fakeKeyStore)
+		want  error
+	}{
+		{name: "locked", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreLocked) }, want: ErrSidecarStoreLocked},
+		{name: "failed", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreFailed) }, want: ErrSidecarStoreFailed},
+	} {
 		instance, backend, keyStore := enrolledInstance(t)
 		instance.Close()
+		// what the network's own loss would be
+		if err := backend.Remove(keychainWrapPath(testNetworkId)); err != nil {
+			t.Fatal(err)
+		}
 		before := backendSnapshot(t, backend)
-		keyStore.answer(status)
+		c.close(keyStore)
 		reopened := newInstanceOn(t, backend, keyStore)
-		reopened.Unlock(nil)
-		if err := reopened.ConfirmNewDevice(); err == nil {
-			t.Errorf("status %d: confirmed", status)
+		if err := reopened.Unlock(nil); !errors.Is(err, c.want) {
+			t.Fatalf("%s, the unlock: %v", c.name, err)
+		}
+		if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", c.name, err)
 		}
 		requireSameBackend(t, before, backend)
-	}
-
-	instance, backend, _ := enrolledInstance(t)
-	before := backendSnapshot(t, backend)
-	if err := instance.ConfirmNewDevice(); err == nil {
-		t.Error("confirmed on an open instance")
-	}
-	requireSameBackend(t, before, backend)
-}
-
-// An item left behind by the old instance id cannot be taken for the new one's.
-func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
-	instance, backend, keyStore := enrolledInstance(t)
-	instance.Close()
-	if err := backend.Remove(unlockWrapPath); err != nil {
-		t.Fatal(err)
-	}
-	reopened := newInstanceOn(t, backend, keyStore)
-	requireError(t, reopened.Unlock(nil), ErrSidecarKeystoreLost)
-	if err := reopened.ConfirmNewDevice(); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Unlock(nil); err != nil {
-		t.Fatalf("the old item stood in the way: %v", err)
 	}
 }
 
 func TestConfirmNewNetworkDeviceRefusesAHealthyNetwork(t *testing.T) {
 	instance, backend, _ := enrolledInstance(t)
 	before := backendSnapshot(t, backend)
-	if err := instance.ConfirmNewNetworkDevice(testNetworkId); err == nil {
+	if err := instance.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err == nil {
 		t.Error("confirmed a healthy network")
 	}
 	requireSameBackend(t, before, backend)
@@ -816,11 +859,20 @@ func TestPassAttemptsAreLimitedAndPersisted(t *testing.T) {
 	requireError(t, second.Unlock(wrong), ErrSidecarPassLimited)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
 	requireState(t, second, SidecarInstanceLocked)
+	requireWait := func(want time.Duration) {
+		t.Helper()
+		if wait := second.PassAttemptWait(); wait != want {
+			t.Errorf("the next attempt in %s, want %s", wait, want)
+		}
+	}
+	requireWait(10*time.Minute - 5*time.Second)
 
 	// the window slides past the first attempt, and no further
 	clock.advance(10*time.Minute - 6*time.Second)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
+	requireWait(1 * time.Second)
 	clock.advance(1 * time.Second)
+	requireWait(0)
 	if err := second.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
@@ -868,6 +920,9 @@ func TestABackwardClockFreesNoAttempt(t *testing.T) {
 	}
 	clock.advance(-24 * time.Hour)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
+	if wait := reopened.PassAttemptWait(); wait != 10*time.Minute {
+		t.Errorf("the next attempt in %s", wait)
+	}
 	clock.advance(10*time.Minute - 1*time.Second)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
 	clock.advance(1 * time.Second)
@@ -1239,6 +1294,26 @@ func TestStateDocumentRefusesWhatIsNotOne(t *testing.T) {
 	} {
 		if _, err := decodeStateDocument([]byte(c.encoded)); !errors.Is(err, ErrSidecarStoreFailed) {
 			t.Errorf("%s: err %v", c.name, err)
+		}
+	}
+	erasing := func(networkId Id, more string) error {
+		entry := `{"network_id": "` + networkId.String() + `"` + more + `}`
+		_, err := decodeStateDocument([]byte(strings.Replace(string(good), `"version": 1`, `"version": 1, "erasing_networks": [`+entry+`]`, 1)))
+		return err
+	}
+	device := `, "sidecar_id": "` + id.String() + `"`
+	for name, more := range map[string]string{"of a device": device, "of an enrollment that was cut off": ""} {
+		if err := erasing(NewId(), more); err != nil {
+			t.Errorf("a network being erased, %s, beside the recorded one: %v", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"a recorded network being erased": erasing(id, device),
+		"an erase of no network":          erasing(Id{}, device),
+		"an erase with a word too many":   erasing(NewId(), device+`, "surprise": 1`),
+	} {
+		if !errors.Is(err, ErrSidecarStoreFailed) {
+			t.Errorf("%s: err %v", name, err)
 		}
 	}
 	twice := strings.Replace(string(good), `"networks": [`, `"networks": [{"network_id": "`+id.String()+`", "client_id": "`+id.String()+`", "sidecar_id": "`+id.String()+`", "connect_instance_id": "`+id.String()+`"},`, 1)
@@ -1619,6 +1694,22 @@ func TestStateDirectoryPerPlatform(t *testing.T) {
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
 	if err != nil || !strings.Contains(directory, ".local/state/ur/work") {
 		t.Errorf("linux with a relative XDG: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "network.ur.Test"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || filepath.ToSlash(directory) != "/synthetic/home/.var/app/network.ur.Test/.local/state/ur/work" {
+		t.Errorf("a Flatpak without XDG: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "../../other"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || filepath.ToSlash(directory) != "/synthetic/home/.local/state/ur/work" {
+		t.Errorf("a Flatpak's name that is a path: %q, %v", directory, err)
+	}
+	environment[flatpakIdEnvironmentName] = "network.ur.Test"
+	environment["XDG_STATE_HOME"] = "/synthetic/state"
+	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
+	if err != nil || !strings.HasPrefix(directory, "/synthetic/state") {
+		t.Errorf("a Flatpak with XDG: %q, %v", directory, err)
 	}
 	directory, err = sidecarStateDirectoryFor("work", "windows", getEnvironment, getHome)
 	if err != nil || !strings.HasPrefix(directory, `C:\synthetic`) || !strings.Contains(directory, "URnetwork") {

@@ -77,8 +77,9 @@ func (self *ConnectionClient) refreshPlain(ctx context.Context, store *Connectio
 		}
 	}
 	held := self.hold(connectionHeldKey{repoId: entry.RepoId, clientId: tokenEntry.ClientId}, answer.accessToken, answer.expiresIn)
-	return &ConnectionAccess{RepoId: entry.RepoId, Connection: entry.Connection, Definition: definition, ClientId: tokenEntry.ClientId,
-		ExpiresAt: held.expiresAt, Fresh: true, generation: generation, accessToken: held.accessToken}, false, nil
+	access := newConnectionAccess(entry.RepoId, entry.Connection, definition, tokenEntry.ClientId, held, true)
+	access.generation = generation
+	return access, false, nil
 }
 
 // The definition's client of clientId, nil for none.

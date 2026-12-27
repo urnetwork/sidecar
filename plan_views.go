@@ -222,21 +222,27 @@ type DaemonPlanParams struct {
 	Confirmation   string `json:"confirmation,omitempty"`
 	Replace        bool   `json:"replace,omitempty"`
 	Network        string `json:"network,omitempty"`
-	Id             string `json:"id,omitempty"`
-	Locale         string `json:"locale,omitempty"`
-	NoticeAccepted bool   `json:"notice_accepted,omitempty"`
-	Wait           bool   `json:"wait,omitempty"`
+	// The member the app is signed in as: a device of another's is refused before anything is read or asked.
+	// A terminal names none.
+	ExpectedMemberId *Id    `json:"expected_member_id,omitempty"`
+	Id               string `json:"id,omitempty"`
+	Locale           string `json:"locale,omitempty"`
+	NoticeAccepted   bool   `json:"notice_accepted,omitempty"`
+	Wait             bool   `json:"wait,omitempty"`
 }
 
 // The constant errors a plan's control method may answer.
 func planControlErrors() []error {
-	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
+	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrConnectReplaced, ErrSidecarOtherMember, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
 		ErrPlanLoginStands, ErrPlanSigninSpent, ErrPlanSigninRedirect, ErrPlanDiscovery, ErrPlanLoginChanged, ErrPlanVaultUnanswered}
 }
 
+// Why the vault that keeps the plans can't be used for now, each a fixed text of our own.
+var planVaultWaits = []error{ErrRecordVaultNotReady, ErrRecordVaultOtherDevice, ErrRecordVaultKeyWaiting, ErrRecordVaultKeyNoDevice}
+
 // The constant error whose words another device's daemon sent, nil for any other text.
 func PlanControlErrorOf(message string) error {
-	for _, safe := range planControlErrors() {
+	for _, safe := range slices.Concat(planControlErrors(), planVaultWaits, storageOutOfReach) {
 		if message == safe.Error() {
 			return safe
 		}
@@ -253,6 +259,15 @@ func PlanControlError(err error) error {
 	for _, safe := range planControlErrors() {
 		if errors.Is(err, safe) {
 			return safe
+		}
+	}
+	waits := !actOutcomeUnknown(err) && !actRefused(err)
+	if waits {
+		// the vault that keeps the plans can't be used now: it refuses nothing, and it passes
+		for _, waiting := range planVaultWaits {
+			if errors.Is(err, waiting) {
+				return waiting
+			}
 		}
 	}
 	var refusal *PlanRefusal
@@ -277,6 +292,13 @@ func PlanControlError(err error) error {
 	}
 	if planVaultFailed(err) {
 		return ErrPlanVaultUnanswered
+	}
+	if waits {
+		for _, away := range storageOutOfReach {
+			if errors.Is(err, away) {
+				return away
+			}
+		}
 	}
 	return ErrPlanSigninRefused
 }

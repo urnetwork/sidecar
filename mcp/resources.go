@@ -15,6 +15,10 @@
 //	updated    a change goes out as resources/updated carrying the URI alone, never what changed: each family maps
 //	           §6's topics and §11's token-prefix subscriptions to it through Notify, which queues and coalesces, so a
 //	           source's callback never waits on a session
+//	networks   the daemon watches each network it hosts for as long as that network's parts run (WatchNetwork): its
+//	           approvals, its config and its record. Their URIs name no network, so a change of one network goes to the
+//	           sessions that act in it alone: no agent hears of an approval, or of a change, of a network it does not
+//	           act in
 //
 // progress notifications for long calls are left to the tools that run long (search's phase 2, MCP-M10-02).
 //
@@ -23,6 +27,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,14 +86,20 @@ type McpResources struct {
 	installed bool
 	// Set only by the built-in guarded EVS registration.
 	evsRead bool
-	// URIs changed and not yet sent, and the wake of the sender
-	pending map[string]bool
+	// changes not yet sent, and the wake of the sender
+	pending map[mcpResourceChange]bool
 	wake    chan struct{}
+}
+
+// One changed resource: its URI, and the network whose change it is, none for a URI that is one network's by itself.
+type mcpResourceChange struct {
+	networkId sidecar.Id
+	uri       string
 }
 
 // An empty map on server, whose notifications its sender sends until ctx ends.
 func NewMcpResources(ctx context.Context, server *McpServer) *McpResources {
-	self := &McpResources{server: server, ctx: ctx, pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	self := &McpResources{server: server, ctx: ctx, pending: map[mcpResourceChange]bool{}, wake: make(chan struct{}, 1)}
 	go self.run(ctx)
 	return self
 }
@@ -380,8 +391,17 @@ func (self *McpResources) Updated(ctx context.Context, uri string) error {
 
 // Queues uri's change for the sender, coalescing repeats, and never waits: what a source's callback calls.
 func (self *McpResources) Notify(uri string) {
+	self.notifyChange(mcpResourceChange{uri: uri})
+}
+
+// Notify of a change in one network, which only the sessions that act in that network are told of.
+func (self *McpResources) notifyNetwork(networkId sidecar.Id, uri string) {
+	self.notifyChange(mcpResourceChange{networkId: networkId, uri: uri})
+}
+
+func (self *McpResources) notifyChange(change mcpResourceChange) {
 	self.stateLock.Lock()
-	self.pending[uri] = true
+	self.pending[change] = true
 	self.stateLock.Unlock()
 	select {
 	case self.wake <- struct{}{}:
@@ -389,7 +409,7 @@ func (self *McpResources) Notify(uri string) {
 	}
 }
 
-// The sender: each queued uri's notification, until ctx ends.
+// The sender: each queued change's notification, until ctx ends.
 func (self *McpResources) run(ctx context.Context) {
 	for {
 		select {
@@ -397,19 +417,25 @@ func (self *McpResources) run(ctx context.Context) {
 			return
 		case <-self.wake:
 		}
-		uris := func() []string {
+		changes := func() []mcpResourceChange {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			uris := []string{}
-			for uri := range self.pending {
-				uris = append(uris, uri)
+			changes := []mcpResourceChange{}
+			for change := range self.pending {
+				changes = append(changes, change)
 			}
 			clear(self.pending)
-			slices.Sort(uris)
-			return uris
+			slices.SortFunc(changes, func(a, b mcpResourceChange) int {
+				return cmp.Or(strings.Compare(a.uri, b.uri), a.networkId.Cmp(b.networkId))
+			})
+			return changes
 		}()
-		for _, uri := range uris {
-			if err := self.Updated(ctx, uri); err != nil {
+		for _, change := range changes {
+			update := func() error { return self.Updated(ctx, change.uri) }
+			if change.networkId != (sidecar.Id{}) {
+				update = func() error { return self.server.resourceUpdatedIn(ctx, change.networkId, change.uri) }
+			}
+			if err := update(); err != nil {
 				self.server.log.Warningf("[mcp]a resource's update was not sent: %s", err)
 			}
 		}
@@ -479,7 +505,7 @@ var (
 	errMcpApprovalUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no approval state for the network yet: run ur status in your own terminal", true)
 )
 
-// Approval channels by name, as records label them: device, presence or harness.
+// Approval channels by name, as records label them: device, presence, unlock or harness among them.
 func mcpChannelName(channel protocol.ApprovalChannel) string {
 	return strings.TrimPrefix(strings.ToLower(channel.String()), "approval_channel_")
 }
@@ -538,8 +564,21 @@ func addCoreMcpResources(resources *McpResources) {
 			return out, nil
 		},
 		Subscribe: func(ctx context.Context, session *McpSession, uri string, variables map[string]string) error {
-			if _, err := sidecar.ParseId(variables["id"]); err != nil {
+			approvalId, err := sidecar.ParseId(variables["id"])
+			if err != nil {
 				return errMcpApprovalUnknown
+			}
+			// only what the session may read: an approval its own network's sidecar asked for
+			_, network, err := resources.server.sessionNetwork(session, "")
+			if err != nil {
+				return err
+			}
+			approvals, ok := network.(mcpApprovalNetwork)
+			if !ok {
+				return errMcpApprovalUnavailable
+			}
+			if _, err := approvals.ApprovalStatus(ctx, approvalId); err != nil {
+				return mcpApprovalError(err)
 			}
 			return nil
 		},
@@ -554,17 +593,45 @@ func addCoreMcpResources(resources *McpResources) {
 	})
 }
 
-// Watches an approval gate's inbox: each change of an approval goes out as its resource's update.
-func (self *McpResources) WatchApprovals(inbox *sidecar.ApprovalInbox) func() {
+// What one hosted network's resources change by. A nil source is not watched.
+type McpNetworkSources struct {
+	Approvals *sidecar.ApprovalInbox
+	Config    *sidecar.ConfigClient
+	Record    *sidecar.RecordProjection
+}
+
+// Watches a hosted network's sources until the answer is called, which the daemon does as the network's parts end. The
+// grants go out once at the start: the config may have moved while nothing watched it.
+func (self *McpResources) WatchNetwork(networkId sidecar.Id, sources *McpNetworkSources) func() {
+	stops := []func(){}
+	if sources.Approvals != nil {
+		stops = append(stops, self.WatchApprovals(networkId, sources.Approvals))
+	}
+	if sources.Config != nil {
+		stops = append(stops, self.WatchConfig(networkId, sources.Config))
+		self.notifyNetwork(networkId, McpAclGrantsUri)
+	}
+	if sources.Record != nil {
+		stops = append(stops, self.WatchRecord(networkId, sources.Record))
+	}
+	return func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}
+}
+
+// Watches a network's approval gate's inbox: each change of an approval goes out as its resource's update.
+func (self *McpResources) WatchApprovals(networkId sidecar.Id, inbox *sidecar.ApprovalInbox) func() {
 	return inbox.AddUpdateCallback(func(approvalId sidecar.Id) {
-		self.Notify(McpApprovalUri(approvalId))
+		self.notifyNetwork(networkId, McpApprovalUri(approvalId))
 	})
 }
 
 // Watches a network's config: each entry it applies goes out as ur://acl/grants' update, since a grant, a member or a
 // key may have changed.
-func (self *McpResources) WatchConfig(config *sidecar.ConfigClient) func() {
+func (self *McpResources) WatchConfig(networkId sidecar.Id, config *sidecar.ConfigClient) func() {
 	return config.AddEntryCallback(func(entry *sidecar.SidecarAuthorityEntry) {
-		self.Notify(McpAclGrantsUri)
+		self.notifyNetwork(networkId, McpAclGrantsUri)
 	})
 }

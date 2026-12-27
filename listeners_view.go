@@ -26,6 +26,10 @@
 //	          beside what its file lists or would list (Own), never its file; another device's own-view and hidden
 //	          entries come only by the live ask (TakeLive, LSTN-M13-12), whose answer also stands for a list's
 //	          freshness: a list older than OfflineAge with no live answer as young reads offline
+//	seen      a list is written when it changes, so its age says nothing of whether its device is there: the device's
+//	          own answer does. While a view is open, List asks each device whose list and last answer are past half of
+//	          OfflineAge live, in the background (listeners_ask.go's seen row); ListSeen does it for a caller with no
+//	          view, and waits SeenAskWait at most
 //	badges    each entry's (listeners_badge.go), over the host's rules as this viewer compiles them for the host with its
 //	          own subject's rows alone (BridgeCompileLocal.Sources), never a whole state a host, and the implicit
 //	          listeners rule held to the network's acknowledgment as the host's own compile holds it
@@ -355,6 +359,8 @@ type ListenersViewer struct {
 	// Whether a background refresh runs for the generation it started in.
 	askingOwn    bool
 	askingOwnGen uint64
+	// when each device was last asked whether it is there (takeUnseen)
+	seenAskedAt map[Id]time.Time
 	// on a Community island, the peers RefreshOwn also asks (SetIslandPeers); nil asks none
 	islandPeers func(ctx context.Context) ([]Id, error)
 
@@ -382,18 +388,19 @@ func NewListenersViewer(args *ListenersViewerArgs) (*ListenersViewer, error) {
 	}
 	asksCtx, cancelAsks := context.WithCancel(context.Background())
 	return &ListenersViewer{
-		args:       args,
-		settings:   settings,
-		clock:      clock,
-		log:        loggerOrDefault(args.Log),
-		views:      map[uint64]func(){},
-		listing:    make(chan struct{}, 1),
-		taken:      map[Id]*listenersTaken{},
-		live:       map[Id]*listenersLive{},
-		pending:    map[Id]*listenersAskTarget{},
-		alarmed:    map[listenersAlarmKey]uint64{},
-		asksCtx:    asksCtx,
-		cancelAsks: cancelAsks,
+		args:        args,
+		settings:    settings,
+		clock:       clock,
+		log:         loggerOrDefault(args.Log),
+		views:       map[uint64]func(){},
+		listing:     make(chan struct{}, 1),
+		taken:       map[Id]*listenersTaken{},
+		live:        map[Id]*listenersLive{},
+		pending:     map[Id]*listenersAskTarget{},
+		alarmed:     map[listenersAlarmKey]uint64{},
+		seenAskedAt: map[Id]time.Time{},
+		asksCtx:     asksCtx,
+		cancelAsks:  cancelAsks,
 	}, nil
 }
 
@@ -760,15 +767,25 @@ func (self *ListenersViewer) storedVersionWithLock(hostId Id) uint64 {
 // The network's lists now (the file's comment): the config, every file, the takes, the join, the groups and the badges.
 // One at a time.
 func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
+	view, config, err := self.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	self.askUnseenInBackground(view, config)
+	return view, nil
+}
+
+// List's work, with the config it was read under.
+func (self *ListenersViewer) list(ctx context.Context) (*ListenersView, *ListenersViewConfig, error) {
 	viewerId, ok := self.args.ViewerId()
 	if !ok {
-		return nil, ErrSidecarNoIdentity
+		return nil, nil, ErrSidecarNoIdentity
 	}
 	// behind the listings before it, no longer than the caller waits
 	select {
 	case self.listing <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	defer func() { <-self.listing }()
 	if err := self.lease(); err != nil && !errors.Is(err, ErrListenersRepoNoState) {
@@ -778,7 +795,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	defer cancel()
 	config, err := self.args.Network.Config(ctx, viewerId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	devices := map[Id]*ListenersViewDevice{}
 	for _, device := range config.Devices {
@@ -786,7 +803,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 	}
 	repoStands, err := self.readFilesWhileListing(ctx, devices)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var own *ListenersOwnList
@@ -881,7 +898,7 @@ func (self *ListenersViewer) List(ctx context.Context) (*ListenersView, error) {
 		}
 	}
 	listenersSortDevices(view.Devices)
-	return view, nil
+	return view, config, nil
 }
 
 // The routes the viewer's held answers give D-ACL-28 dials (the file's island row): each other island's device whose
@@ -1445,6 +1462,10 @@ func ListenersViewConfigOf(source *ListenersViewSource, viewerId Id) (*Listeners
 		if !standing {
 			continue
 		}
+		if sidecarId != viewerId && acl.IsGoAppSidecar(sidecarId) {
+			// a running Go app is a line under the device it runs on, and no device of the person's
+			continue
+		}
 		device := &ListenersViewDevice{
 			SidecarId:  sidecarId,
 			ClientName: labels[sidecarId],
@@ -1526,10 +1547,10 @@ func listenersCompileHost(view BridgeConfigView, hostId Id, viewerId Id, network
 // runs none, or answers none.
 func listenersSidecarZone(sidecar *Sidecar) string {
 	component := sidecar.bridgeComponent()
-	if component == nil || component.args.NameZones == nil {
+	if component == nil {
 		return ""
 	}
-	zones := component.args.NameZones()
+	zones := component.heldNameZones().Zones
 	if len(zones) == 0 {
 		return ""
 	}

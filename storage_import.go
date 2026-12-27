@@ -14,26 +14,31 @@
 //	          manifest's signature under the identity key that log admits for its signer, who is neither revoked nor
 //	          parked there. Any failure is ErrStorageExportInvalid, and nothing has been written
 //	folder    the folder that holds the export, the newest of the network's where it holds several, or the export's own
-//	          directory, which is what an export names as it ends and the way to an older one (storageImportFolder)
+//	          directory, which is what an export names as it ends and the way to an older one (openStorageImportFolder)
 //	read-only OpenStorageExportReadOnly opens and lists and calls nothing else of its folder: no lock file, nothing
 //	          written, so an import never changes the export it reads
 //	offer     a checked export is a migration source. A whole move into a new holder, which continues its log, is
 //	          StorageImportOffer.RestoreInto: every object at its key, create-once and held to its SHA-256, into a
 //	          store that holds nothing else, so a rerun after a kill writes what it lacks. The repos of a store
 //	          restored so move into one with a log of its own by the migration engine (storage_restore_merge.go)
+//	picked    what the person picks may be the folder around the export, the export's own directory or the parts a browser
+//	          saves it as (storage_import_folder.go)
+//	progress  a check and a restore say how many of the export's bytes they are through (StorageImportProgress)
 //	erasures  an export keeps the keys an erasure after it destroyed, so every device sends again each ERASE it holds
 //	          that the export predates (storage_import_residual.go)
 //
 // Only a person's confirmed act imports (storage.import is a Confirm method; never hook or mcp mode).
 //
-// Where the export comes back: storage_restore.go, on a device that keeps an island of its own, and
-// storage_restore_merge.go, on one that uses the network's store.
+// Where the export comes back: storage_restore.go, on a device that keeps an island of its own,
+// storage_restore_merge.go, on one that uses the network's store, and storage_recover_alone_run.go, on one that takes the
+// network's store alone.
 //
 // An index entry's state, which decides what a path reads as while its head lists path-epoch sources, comes back with
 // the entry. An object's other metadata is the holder's and no part of an export, so a restored slot has no origin: no
 // statement takes such a slot over and evacuation never deletes it, the closed direction (evsservice's slot_origin.go).
 //
-// Incomplete: the restore itself shows no bar, since it runs before any move of the engine's is recorded.
+// The restore itself raises no migration's bar, since it runs before any move of the engine's is recorded: it shows its
+// own progress.
 
 package sidecar
 
@@ -47,6 +52,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +75,10 @@ type StorageExportReader struct {
 	// their head's path-epoch sources call for. Set before the reader is handed out.
 	isChecked     bool
 	unstatedCount int
+	// The export's log at its tip, once checked. Read-only.
+	state *ConfigState
+	// what the list says its objects hold, once checked
+	byteCount int64
 
 	cursorLock sync.Mutex
 	// the list, open where the last page ended, for the page after it
@@ -130,60 +140,9 @@ func readStorageExportManifest(folder StorageFolder, name string, settings *Stor
 	return ParseStorageExportManifest(signedBytes)
 }
 
-// An export's own directory read as the folder that holds it and nothing else. Read only.
-type storageExportItself struct {
-	folder    StorageFolder
-	directory string
-}
-
-var _ StorageFolder = (*storageExportItself)(nil)
-
-// The folder an import reads for the one a person named: that one, or, where it is itself an export's directory, by the
-// manifest at its top and whatever it is called now, one that holds this export alone.
-func storageImportFolder(folder StorageFolder, settings *StorageExportSettings) StorageFolder {
-	_, manifest, err := readStorageExportManifest(folder, StorageExportManifestName, storageExportSettingsOrDefault(settings))
-	if err != nil {
-		return folder
-	}
-	networkId, networkErr := IdFromBytes(manifest.GetNetworkId())
-	exportId, exportErr := IdFromBytes(manifest.GetExportId())
-	if networkErr != nil || exportErr != nil {
-		return folder
-	}
-	return &storageExportItself{folder: folder, directory: StorageExportDirectoryName(networkId, exportId)}
-}
-
-// Refused.
-func (self *storageExportItself) CreateFile(name string) (StorageFolderWriter, error) {
-	return nil, ErrStorageExportReadOnly
-}
-
-// The export's file at name: see StorageFolder.
-func (self *storageExportItself) OpenFile(name string) (io.ReadCloser, int64, error) {
-	inside, ok := strings.CutPrefix(name, self.directory+"/")
-	if !ok {
-		return nil, 0, fs.ErrNotExist
-	}
-	return self.folder.OpenFile(inside)
-}
-
-// The export's files under prefix: see StorageFolder.
-func (self *storageExportItself) ListFiles(prefix string, visit func(name string, byteCount int64) error) error {
-	inside := ""
-	if prefix != "" && prefix != self.directory {
-		var ok bool
-		if inside, ok = strings.CutPrefix(prefix, self.directory+"/"); !ok {
-			return nil
-		}
-	}
-	return self.folder.ListFiles(inside, func(name string, byteCount int64) error {
-		return visit(self.directory+"/"+name, byteCount)
-	})
-}
-
-// Whether the folder an import was given is the export's own directory (storageImportFolder).
+// Whether the folder an import was given is the export's own directory (openStorageImportFolder).
 func (self *StorageExportReader) IsItsFolder() bool {
-	_, itself := self.folder.(*storageExportItself)
+	_, itself := self.folder.(*storageImportItself)
 	return itself
 }
 
@@ -210,6 +169,11 @@ func (self *StorageExportReader) NetworkId() Id {
 // When the export's snapshot was taken, by its manifest.
 func (self *StorageExportReader) Time() time.Time {
 	return time.UnixMilli(self.manifest.GetTimeMs()).UTC()
+}
+
+// What the export's objects hold together, 0 before the whole check.
+func (self *StorageExportReader) ByteCount() int64 {
+	return self.byteCount
 }
 
 // Closes what the reader holds open of the export.
@@ -260,7 +224,8 @@ func (self *StorageExportReader) Objects(ctx context.Context, visit func(object 
 }
 
 // The objects the list names under keyPrefix after the key after: see StorageExportObjects. Each page reads on where
-// the page before it ended, so paging through the list reads it once.
+// the page before it ended, so paging through the list reads it once. The page that reaches the list's end holds the
+// whole list to the manifest, as Objects does.
 func (self *StorageExportReader) List(ctx context.Context, keyPrefix string, after string, limit int) (objects []*StorageObject, next string, more bool, err error) {
 	if limit <= 0 {
 		return nil, "", false, fmt.Errorf("a list limit of %d", limit)
@@ -292,6 +257,11 @@ func (self *StorageExportReader) List(ctx context.Context, keyPrefix string, aft
 		if object == nil {
 			object, err = cursor.list.Next()
 			if err == io.EOF {
+				// a list changed since the whole check: what a restore wrote by it is never marked restored
+				if err := cursor.list.Check(self.manifest); err != nil {
+					cursor.file.Close()
+					return nil, "", false, err
+				}
 				break
 			}
 			if err != nil {
@@ -400,6 +370,7 @@ func (self *storageExportBody) Read(p []byte) (int, error) {
 	self.remaining -= int64(count)
 	switch {
 	case 0 < count:
+		workProgressed(self.ctx)()
 		// an error after some bytes comes back at the next read
 		return count, nil
 	case err == io.EOF || err == nil:
@@ -425,6 +396,14 @@ type StorageExportCheck struct {
 	// recovered holds before it has read any log; nil for none. With neither, the export's own log is the only one
 	// there is.
 	AnchorGenesisSha256 []byte
+	// Called as the check goes, from its goroutine; nil for none.
+	Progress func(progress StorageImportProgress)
+}
+
+// How far a check, or a restore, is through an export's objects.
+type StorageImportProgress struct {
+	DoneByteCount  int64
+	TotalByteCount int64
 }
 
 // Checks the export in directory of folder whole, writing nothing: see the file header. The reader it answers is the
@@ -453,6 +432,18 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	if check.AnchorGenesisSha256 != nil && !bytes.Equal(check.AnchorGenesisSha256, manifest.GetGenesisSha256()) {
 		return fmt.Errorf("%w: the export's log starts at another Genesis than this device anchors on", ErrStorageExportInvalid)
 	}
+	// the list first, which says how much there is to read
+	total := int64(0)
+	if err := self.Objects(ctx, func(object *StorageObject) error {
+		if math.MaxInt64-total < object.ByteCount {
+			return fmt.Errorf("%w: a list of more bytes than a disk holds", ErrStorageExportInvalid)
+		}
+		total += object.ByteCount
+		return nil
+	}); err != nil {
+		return err
+	}
+	progress := StorageImportProgress{TotalByteCount: total}
 	// every object, read whole
 	repos := newStorageExportRepos(self.settings)
 	genesisKey := ConfigEntryKey(self.networkId, 0)
@@ -472,6 +463,10 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 		}
 		if object.Key == genesisKey {
 			genesisSha256 = object.Sha256
+		}
+		progress.DoneByteCount += object.ByteCount
+		if check.Progress != nil {
+			check.Progress(progress)
 		}
 		return repos.note(ctx, self, object)
 	})
@@ -514,7 +509,7 @@ func (self *StorageExportReader) verify(ctx context.Context, check *StorageExpor
 	if err := VerifyStorageExportManifest(self.signed, state.IdentityKey(signerId)); err != nil {
 		return err
 	}
-	self.isChecked, self.unstatedCount = true, repos.unstatedCount
+	self.isChecked, self.unstatedCount, self.state, self.byteCount = true, repos.unstatedCount, state, total
 	return nil
 }
 
@@ -601,6 +596,8 @@ type StorageImportOffer struct {
 	AnotherLog bool
 	// What every device does once the export is restored.
 	Residual *StorageImportResidual
+	// Called as RestoreInto goes, from its goroutine; nil for none.
+	Progress func(progress StorageImportProgress)
 }
 
 // One listing read an object at a time.
@@ -697,6 +694,7 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 		return 0, err
 	}
 	written := int64(0)
+	progress := StorageImportProgress{TotalByteCount: reader.byteCount}
 	exported = newStorageObjectPager(ctx, exportPage)
 	for {
 		object, err := exported.next()
@@ -710,8 +708,13 @@ func (self *StorageImportOffer) RestoreInto(ctx context.Context, destination *St
 		if err != nil {
 			return written, err
 		}
+		workProgressed(ctx)()
 		if wrote {
 			written += 1
+		}
+		progress.DoneByteCount += object.ByteCount
+		if self.Progress != nil {
+			self.Progress(progress)
 		}
 	}
 }
@@ -771,32 +774,30 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
 	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
 	check, err := self.storageImportCheck()
 	if err != nil {
 		return nil, err
 	}
-	var settings *StorageExportSettings
-	if storage := self.storageComponent(); storage != nil {
-		if service := storage.Service(); service != nil {
-			settings = service.ExportSettings()
-		}
-	}
 	if folder != nil {
-		folder = storageImportFolder(folder, settings)
+		if folder, err = openStorageImportFolder(ctx, folder, nil); err != nil {
+			return nil, err
+		}
 	}
 	// A device that keeps a store of its own, or uses the network's, takes another log's export too, held to its own
 	// Genesis alone here and to the words' genesis_sig before it is used; one whose store has no log yet knows no other.
 	// Every other device takes its own log's.
 	another := self.storageJoinHoldsIsland() || self.storageImportsIntoUse()
-	if another && (check.Genesis != nil || check.AnchorGenesisSha256 != nil) {
-		if another, err = storageImportOfAnotherLog(folder, check, settings); err != nil {
+	if another && folder != nil && (check.Genesis != nil || check.AnchorGenesisSha256 != nil) {
+		if another, err = storageImportOfAnotherLog(folder, check); err != nil {
 			return nil, err
 		}
 	}
 	if another {
 		check = &StorageExportCheck{NetworkId: check.NetworkId}
 	}
-	offer, err := ImportStorageCheck(ctx, folder, check, settings)
+	offer, err := ImportStorageCheck(ctx, folder, check, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -806,12 +807,12 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 
 // Whether the manifest of the export the import takes names another Genesis than check's, before anything of the export
 // is believed.
-func storageImportOfAnotherLog(folder StorageFolder, check *StorageExportCheck, settings *StorageExportSettings) (bool, error) {
-	directory, err := FindStorageExport(folder, check.NetworkId, settings)
+func storageImportOfAnotherLog(folder StorageFolder, check *StorageExportCheck) (bool, error) {
+	directory, err := findStorageImport(folder, check.NetworkId, nil)
 	if err != nil {
 		return false, err
 	}
-	reader, err := OpenStorageExportReadOnly(folder, directory, settings)
+	reader, err := OpenStorageExportReadOnly(folder, directory, nil)
 	if err != nil {
 		return false, err
 	}
@@ -821,6 +822,30 @@ func storageImportOfAnotherLog(folder StorageFolder, check *StorageExportCheck, 
 		return !bytes.Equal(check.AnchorGenesisSha256, genesisSha256), nil
 	}
 	return !bytes.Equal(check.GenesisSha256, genesisSha256), nil
+}
+
+// StorageImport by what keeps this device's stores, for the store it takes alone (storage_recover_alone_run.go), telling
+// progress how far it is; nil for nobody.
+func (self *Sidecar) checkStorageExport(ctx context.Context, folder StorageFolder, origin SidecarActOrigin, progress func(progress StorageImportProgress)) (StorageAloneOffer, error) {
+	if err := storageMigrateConfirmed(origin); err != nil {
+		return nil, err
+	}
+	storage := self.storageComponent()
+	if storage == nil {
+		return nil, ErrStorageStoreUnreachable
+	}
+	keeper := storage.keeper()
+	if keeper == nil {
+		return nil, errStorageNoEngines
+	}
+	ctx, release := self.holdOpen(ctx)
+	defer release()
+	check, err := self.storageImportCheck()
+	if err != nil {
+		return nil, err
+	}
+	check.Progress = progress
+	return keeper.CheckExport(ctx, folder, check)
 }
 
 // What this device holds an export of its network to: the log it follows now, which for a device that joined a store is
@@ -844,13 +869,20 @@ func (self *Sidecar) storageImportCheck() (*StorageExportCheck, error) {
 	return check, nil
 }
 
-// Finds the export of check's network in folder and checks it whole: the offer, or ErrStorageExportInvalid with nothing
-// written.
+// Finds the export of check's network in what the person picked and checks it whole: the offer, or ErrStorageExportInvalid
+// with nothing written.
 func ImportStorageCheck(ctx context.Context, folder StorageFolder, check *StorageExportCheck, settings *StorageExportSettings) (*StorageImportOffer, error) {
 	if check == nil || check.NetworkId == (Id{}) {
 		return nil, errors.New("storage import: a network to check against is required")
 	}
-	directory, err := FindStorageExport(folder, check.NetworkId, settings)
+	if folder == nil {
+		return nil, errors.New("storage import: a folder is required")
+	}
+	folder, err := openStorageImportFolder(ctx, folder, settings)
+	if err != nil {
+		return nil, err
+	}
+	directory, err := findStorageImport(folder, check.NetworkId, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -859,4 +891,13 @@ func ImportStorageCheck(ctx context.Context, folder StorageFolder, check *Storag
 		return nil, err
 	}
 	return &StorageImportOffer{Reader: reader, Residual: NewStorageImportResidual(reader.Manifest())}, nil
+}
+
+// FindStorageExport in what openStorageImportFolder opened: where none is found and a part of it was not read, that is why.
+func findStorageImport(folder StorageFolder, networkId Id, settings *StorageExportSettings) (string, error) {
+	directory, err := FindStorageExport(folder, networkId, settings)
+	if parts, ok := folder.(*storageImportParts); err != nil && ok && parts.unread != nil {
+		return "", parts.unread
+	}
+	return directory, err
 }

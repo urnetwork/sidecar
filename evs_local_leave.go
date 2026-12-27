@@ -582,9 +582,9 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 			continue
 		}
 		names := []string{EvsGitRefOfName(record.RefName), evsGitQueuePin(record.QueueId)}
-		if record.Kept != nil {
+		if record.Aside != nil {
 			// what an import took, at the ref that keeps it (evs_local_imported.go)
-			names = []string{evsLocalKeptRef(record.Kept.MigrationId, record.Git.RefId)}
+			names = []string{evsLocalKeptRef(record.Aside.MigrationId, record.Git.RefId)}
 		}
 		ref, err := find(record, names...)
 		if err != nil {
@@ -617,7 +617,7 @@ func (self *EvsMounts) bundleGit(ctx context.Context, path string, records []*ev
 		// what broke may have come with a later push
 		open, own := []int{}, map[int]*evsBundledRef{}
 		for i, record := range records {
-			if ofRecord[i] != ref || record.Kept != nil {
+			if ofRecord[i] != ref || record.Aside != nil {
 				continue
 			}
 			pin, err := find(record, evsGitQueuePin(record.QueueId))

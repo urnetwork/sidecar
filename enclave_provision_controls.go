@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 
@@ -32,6 +33,19 @@ func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target Encl
 		return provider, ctx.Err()
 	}
 	return "", ErrEnclaveSettingsConflict
+}
+
+// Refuses a person's bare start of the network's mail indexer: the server gives its key only behind an approval, or to its
+// keeper after a loss (§11.10), so it starts again through a review and its approval (EnclaveLaunchSpec.StartId).
+func (self *EnclaveProvisioner) startNeedsApproval(ctx context.Context, target EnclaveLifecycleTarget) error {
+	read, err := self.store.Read(ctx, target.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if read.File == nil || read.File.Role == "indexer" {
+		return ErrSidecarGateDenied
+	}
+	return nil
 }
 
 // Keep a private copy of the installed controls. An absent own-cloud
@@ -97,6 +111,9 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 			}
 			return prior.RequestStart(ctx, target)
 		}
+		if err := self.startNeedsApproval(ctx, target); err != nil {
+			return EnclaveLifecycleTarget{}, err
+		}
 		return self.restart(ctx, target, EnclaveStartPerson)
 	}
 	if prior.RecordStop != nil {
@@ -131,6 +148,15 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 		}
 		return nil
 	}
+	if host, ok := enclaveProvisionSourceAs[enclavePredecessorHost](self.EnclaveProvisionSource); ok {
+		lifecycle.settleStopped = func(ctx context.Context, target EnclaveLifecycleTarget) {
+			// The room is stopped whatever becomes of this. A revocation that can't be signed now is signed by the next
+			// start or a keeper's pass, and until then the incarnation can do nothing: its machine is gone.
+			if err := host.settlePredecessor(ctx, target); err != nil {
+				self.device.log.Infof("[enclave]the stopped incarnation keeps its admission for now: %s\n", err)
+			}
+		}
+	}
 	if prior.Revoke != nil {
 		lifecycle.Revoke = func(ctx context.Context, target EnclaveLifecycleTarget, key []byte) error {
 			provider, err := self.controlProvider(ctx, target)
@@ -157,18 +183,39 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 			}
 			return prior.Destroy(ctx, target, key)
 		}
-		if _, err = self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true); err == nil {
-			return nil
-		}
-		// A launch cut off before its settings were saved left a later room at
-		// the broker, which deletes an enclave by its newest. Never one that
-		// has not ended.
-		view, viewErr := self.client.Get(ctx, target.EnclaveId)
-		if viewErr != nil || view.Incarnation <= target.Incarnation || view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED &&
-			view.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
-			return err
-		}
-		_, err = self.client.endRoom(ctx, target.EnclaveId, view.Incarnation, true)
+		return self.deleteRoom(ctx, target)
+	}
+}
+
+// Deletes the enclave at the broker, which does so by its newest room. That one is not target's where a launch was cut
+// off: a later room was made whose number was never saved, or the start that was saved before the broker was asked never
+// reached it, and the room before it still stands. Neither is deleted while it has not ended.
+func (self *EnclaveProvisioner) deleteRoom(ctx context.Context, target EnclaveLifecycleTarget) error {
+	_, err := self.client.endRoom(ctx, target.EnclaveId, target.Incarnation, true)
+	if err == nil {
+		return nil
+	}
+	view, viewErr := self.client.Get(ctx, target.EnclaveId)
+	if viewErr != nil || view.Incarnation == target.Incarnation || view.State != protocol.EnclaveState_ENCLAVE_STATE_STOPPED &&
+		view.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED {
 		return err
 	}
+	if view.Incarnation < target.Incarnation {
+		read, err := self.store.Read(ctx, target.EnclaveId)
+		if err != nil {
+			return err
+		}
+		if !enclaveUnfinished(read.File) {
+			return ErrEnclaveSettingsConflict
+		}
+		earlier := read.File.Incarnation(view.Incarnation)
+		if earlier == nil {
+			return ErrEnclaveSettingsConflict
+		}
+		if hash := EnclaveBootstrapSha256(earlier.Bootstrap); !bytes.Equal(view.BootstrapSha256, hash[:]) {
+			return ErrEnclaveSettingsConflict
+		}
+	}
+	_, err = self.client.endRoom(ctx, target.EnclaveId, view.Incarnation, true)
+	return err
 }

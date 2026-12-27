@@ -12,6 +12,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -52,6 +53,9 @@ type EnclaveRecord struct {
 	LastSeenTime time.Time
 	CatalogOut   bool
 	RemovedTime  time.Time
+	// The chip of the host the policy named at the start, which a keeper's next start is held to (§11.7). Empty where
+	// none was named.
+	ChipId string
 
 	stateSequence int64
 	tryCount      int
@@ -92,7 +96,7 @@ func NewEnclaveStore(env operator.Env) *EnclaveStore {
 const enclaveRecordColumns = `enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 	provider_vm_id, vm_gone, role, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
 	effect_key, state, state_cause, state_time, create_time, last_seen_time, catalog_out, removed_time,
-	state_sequence, try_count`
+	state_sequence, try_count, chip_id`
 
 // Reads one row, with nil for an absent row. A malformed row gives no authority to act.
 func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, args ...any) (*EnclaveRecord, error) {
@@ -107,7 +111,7 @@ func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, 
 	record := &EnclaveRecord{}
 	var incarnation int64
 	var provider, role, state, cause int16
-	var vmId *string
+	var vmId, chipId *string
 	var egress string
 	var bootstrapSha256, effectKey []byte
 	var approvalId *sidecar.Id
@@ -116,9 +120,12 @@ func enclaveRecordQuery(ctx context.Context, db operator.DbQuerier, sql string, 
 	err = rows.Scan(&record.Ref.EnclaveId, &incarnation, &record.Ref.NetworkId, &record.SponsorSidecarId,
 		&record.ShapeId, &provider, &vmId, &record.VmGone, &role, &egress, &record.PricePerHourNanoUsd,
 		&bootstrapSha256, &approvalId, &approvalUse, &effectKey, &state, &cause, &record.StateTime,
-		&record.CreatedTime, &seenTime, &record.CatalogOut, &removedTime, &record.stateSequence, &record.tryCount)
+		&record.CreatedTime, &seenTime, &record.CatalogOut, &removedTime, &record.stateSequence, &record.tryCount, &chipId)
 	if err != nil {
 		return nil, err
+	}
+	if chipId != nil {
+		record.ChipId = *chipId
 	}
 	providerId, known := ComputeProviderIdOf(ComputeProviderCode(provider))
 	if !known || providerId != ComputeProviderIdCathedral || incarnation <= 0 || len(bootstrapSha256) != sha256.Size {
@@ -334,6 +341,10 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 				return ErrEnclaveNotFound
 			}
 			if err := enclaveCheckStart(requested, latest, limits.tryMaxCount); err != nil {
+				if errors.Is(err, ErrEnclaveLimit) && limits.keeperRestart && requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+					// the approval's tries are used up, which ends the keeper's part as its own limit does
+					return ErrEnclaveKeeperLimit
+				}
 				return err
 			}
 			// The device checked placement and standing authority before dispatch.
@@ -342,9 +353,22 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 				if err := self.checkKeeperCause(ctx, tx, latest); err != nil {
 					return err
 				}
+				if requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+					if err := enclaveCheckIndexerKeeper(ctx, tx, ref, requested.CreatedTime, limits); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			if err := enclaveCheckOneIndexer(ctx, tx, ref); err != nil {
+				return err
 			}
 		}
 		if err := enclaveCheckLimits(ctx, tx, requested, limits); err != nil {
+			return err
+		}
+		if err := enclaveCheckDevices(ctx, tx, requested, limits); err != nil {
 			return err
 		}
 		provider, _ := ComputeProviderCodeOf(requested.Provider)
@@ -359,25 +383,39 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		if charge := requested.charge; charge != nil {
 			chargeMemberId, catalogVersion, priceRead, chargeCost = &charge.MemberId, &charge.CatalogVersion, &charge.PriceRead, &charge.CostPerHourNanoUsd
 		}
+		var chipId *string
+		if requested.ChipId != "" {
+			chipId = &requested.ChipId
+		}
 		inserted, err := tx.Exec(ctx, `
 			INSERT INTO compute_enclave (enclave_id, incarnation, network_id, sponsor_sidecar_id, shape, provider,
 				role, label, egress_mode, price_per_hour_nano_usd, bootstrap_sha256, approval_id, approval_use,
 				effect_key, state, state_time, create_time, try_count, month_off,
-				charge_member_id, charge_catalog_version, charge_price_read, charge_cost_per_hour_nano_usd)
+				charge_member_id, charge_catalog_version, charge_price_read, charge_cost_per_hour_nano_usd, keeper_start, chip_id)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, $17, coalesce($18::boolean, (
 				SELECT month_off FROM compute_enclave WHERE enclave_id = $1 AND network_id = $3 ORDER BY incarnation DESC LIMIT 1
-			), false), $19, $20, $21, $22)
+			), false), $19, $20, $21, $22, $23, $24)
 			ON CONFLICT DO NOTHING
 		`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, requested.SponsorSidecarId, requested.ShapeId,
 			int16(provider), int16(requested.Role), string(sidecar.ComputeLabelNone), string(requested.Egress),
 			requested.PricePerHourNanoUsd, requested.BootstrapSha256[:], approvalId, approvalUse, effectKey,
 			int16(enclaveRequested), requested.CreatedTime, requested.tryCount, limits.monthOff,
-			chargeMemberId, catalogVersion, priceRead, chargeCost)
+			chargeMemberId, catalogVersion, priceRead, chargeCost, limits.keeperRestart, chipId)
 		if err != nil {
 			return err
 		}
 		if inserted.RowsAffected != 1 {
 			return ErrEnclaveConflict
+		}
+		if limits.keeperRestart && requested.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			// with the row, so a start that nobody could be told of isn't made
+			err := controller.ComputeIndexerRestartedInTx(self.env, ctx, tx, &controller.ComputeIndexerRestart{
+				NetworkId: ref.NetworkId, EnclaveId: ref.EnclaveId, Incarnation: int64(ref.Incarnation),
+				SidecarId: requested.SponsorSidecarId, Time: requested.CreatedTime,
+			})
+			if err != nil {
+				return err
+			}
 		}
 		if err := enclaveInsertEvent(ctx, tx, requested); err != nil {
 			return err

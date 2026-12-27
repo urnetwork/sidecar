@@ -10,8 +10,7 @@ import (
 
 // UI-75 through UI-80. The release cut exports the device package labels
 // and contexts here beside the frontier data. The initial snapshot matches
-// the products page's 2026-12-16 release data. A source build has no
-// downloadable packages. The release test checks a populated manifest.
+// the models infer_manifest.json pins, which the release test checks.
 //
 //go:embed compute_price_list_local.json
 var computeLocalPriceData []byte

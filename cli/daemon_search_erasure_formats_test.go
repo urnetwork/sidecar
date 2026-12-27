@@ -1,6 +1,6 @@
 //go:build sidecar_e2e
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -43,27 +43,13 @@ func runDaemonSignedVaultSearch(t *testing.T, checkPrivacy bool) {
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
 	writerId := writer.Identity().SidecarId
-	member := world.networks[0].Owner().MemberId
 
-	keys, err := urDaemonGkmClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vault, err := engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
-		Sidecar: writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &member,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	vault := world.awaitVault(engines, writer, reader)
 	pin := writer.ConfigFollower().Client().Pin()
 	if _, err := reader.ConfigFollower().Client().WaitFor(world.ctx, pin.GetVersion()); err != nil {
 		t.Fatal(err)
 	}
 	readerRepo := testDaemonGkmRepoReader(t, world, writer, reader, vault).Repo(vault)
-	writerEvs, err := urDaemonEvsClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
 	record, err := writer.Record()
 	if err != nil {
 		t.Fatal(err)

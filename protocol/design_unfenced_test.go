@@ -74,6 +74,8 @@ message HeadCheckResult {
 // plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers, and what its newest
 // rotation covered, which outlives the overlap so that no later head rotates again for the same departure.
 message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; uint64 covered_n = 4; int64 covered_ms = 5; }
+// Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
+enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -148,12 +150,24 @@ message AuthKeyBundle {
 // DESIGN-COMPUTE.md §11.4's claim of tag:enclave-<id> by its first admission, which the design names without bytes, as
 // question enc-m14-01-enclave-tag-atoms' answer (QD-1531) keeps it in rows, numbered in the order written (ENC-M14-03).
 message TagClaimRow { bytes tag_id = 1; bytes member_id = 2; bool admins = 3; bytes sidecar_id = 4; uint64 at = 5; }
+// §7.5's rights of a Team's own role (owner decisions 1286, 1290, 1315), the statement and its row, whose fields the
+// design lists without numbers.
+message RoleRights {
+  StatementHeader header = 1; bytes role_id = 2; uint32 rights = 3; repeated bytes member_ids = 4; uint64 replaces_at = 5;
+}
+message RoleRightsRow {
+  bytes role_id = 1; uint32 rights = 2; repeated bytes member_ids = 3; uint64 at = 4; repeated bytes signers = 5;
+}
 // §5.5's identity binding, as plan-CORE-binding-wire #1 numbers it.
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
   bytes client_public_key = 5; bytes identity_public_key = 6; int64 issued_at_ms = 7;
+  bool browser = 8; // owner decision 1436
 }
 message SignedSidecarIdentityBinding { bytes body = 1; bytes client_signature = 2; bytes identity_signature = 3; }
+// A renewal of a share's signer with nobody at the device, which ProjectionHeader's fence tells in a comment (§17.9;
+// decisions 1434, 1438).
+message ConfigShareRenewal { bytes share_id = 1; bytes replaced_file_sha256 = 2; }
 
 // sidecar/protocol/bridge/bridge.proto
 // Forwarding's setup messages between an app's VPN component and its sidecar role, DESIGN-DETAILS 4.2.2's proto
@@ -268,6 +282,9 @@ message GkmEpochsReply { repeated GkmEpochEntry epochs = 1; }
 // .../ladder, which a re-form's ladder needs; and POST /gkm/reader-keys, for a rotator's batches.
 message GkmGenerationsReply { repeated Signed generations = 1; }
 message GkmFormsReply { repeated Signed forms = 1; }
+// §10.14's GET /gkm/repos/<id>/holder: who else has a repo's keys, before a lost device's copy of it is given up.
+enum GkmHolder { GKM_HOLDER_UNSPECIFIED = 0; GKM_HOLDER_NONE = 1; GKM_HOLDER_FOUND = 2; }
+message GkmHolderReply { GkmHolder holder = 1; bytes sidecar_id = 2; }
 message GkmLadderRequest { repeated Signed generations = 1; }
 message GkmReaderKeysRequest { repeated bytes sidecar_ids = 1; }
 message GkmReaderKeysReply { repeated Signed reader_keys = 1; }
@@ -361,6 +378,8 @@ enum EvsRepoState {
 enum EvsStoreMode {
   EVS_STORE_MODE_UNSPECIFIED = 0; EVS_STORE_HOSTED = 1; EVS_STORE_NETWORK = 2; EVS_STORE_ISLAND = 3;
 }
+// 11.12's Migration: how far a moved repo's frees have come.
+enum EvsMovedFrees { EVS_MOVED_FREES_UNSPECIFIED = 0; EVS_MOVED_FREES_BEGUN = 1; EVS_MOVED_FREES_DONE = 2; }
 enum EvsRefusalCode {
   EVS_REFUSAL_CODE_UNSPECIFIED = 0; EVS_REFUSAL_SCOPE = 1; EVS_REFUSAL_TIME_STALE = 2; EVS_REFUSAL_REPO_KEYING = 3;
   EVS_REFUSAL_REPO_DELETED = 4; EVS_REFUSAL_QUOTA_PAYMENT = 5; EVS_REFUSAL_QUOTA_LIMIT = 6;
@@ -407,7 +426,7 @@ message EvsRepoObject {
   bytes migration_id = 11; EvsStoreMode moved_to = 12;
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
-  bytes migration_source_cut = 19;
+  bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20;
 }
 message EvsRepoPlacement { string cluster_id = 1; bytes creator_sidecar_id = 2; }
 // 11.13's index row, by EVSB-M2-10's plan line: pidx/ entries and the containers they name.
@@ -510,6 +529,9 @@ message EvsSubscriptionRequest {
 }
 message EvsSubscription { bytes ref_id = 1; uint64 path_epoch = 2; EvsTokenPath prefix = 3; int64 expires_ms = 4; }
 message EvsSubscriptionsReply { repeated EvsSubscription subscriptions = 1; }
+// Which of a network's repos a store holds, while its storage moves (11.12's Migration).
+message EvsActiveReposRequest { repeated bytes repo_ids = 1; }
+message EvsActiveReposReply { repeated bytes repo_ids = 1; }
 message EvsPushReply { uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; }
 message EvsRefusalReply {
   bytes push_id = 1; EvsRefusalCode code = 2; bool recorded = 3; uint32 retry_after_ms = 4;
@@ -571,7 +593,7 @@ enum EvsDropPhase {
 }
 enum EvsDropRefusal {
   EVS_DROP_REFUSAL_UNSPECIFIED = 0; EVS_DROP_REFUSAL_LOCKED = 1; EVS_DROP_REFUSAL_MISMATCH = 2;
-  EVS_DROP_REFUSAL_VERIFY = 3;
+  EVS_DROP_REFUSAL_VERIFY = 3; EVS_DROP_REFUSAL_UNPROVEN = 4;
 }
 enum EvsDropPreviewState {
   EVS_DROP_PREVIEW_STATE_UNSPECIFIED = 0; EVS_DROP_PREVIEW_QUEUED = 1; EVS_DROP_PREVIEW_RUNNING = 2;
@@ -748,6 +770,7 @@ enum EnclaveOfflineInput {
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
   bool harness_serving = 5; bool cards_taken_over = 6; EnclaveOfflineInput offline_input = 7;
+  reserved 8; bool mail_receiving = 9;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -911,16 +934,16 @@ message InferInvokeUsage {
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to
 // an authorize, the device's daily outcomes, the search signer's API, which the broker alone calls, and the catalog's
-// search section, numbered in the order written (SRCH-M13-01). §21.5's four fenced messages are its own fence's.
+// search section, numbered in the order written (SRCH-M13-01). §21.5's five fenced messages are its own fence's.
 message ComputeSearchAuthorizeResponse { bytes sealed_authorization = 1; }
 message ComputeSearchOutcomesRequest { SearchOutcomes outcomes = 1; }
 enum SearchSignRefusal {
   SEARCH_SIGN_REFUSAL_UNSPECIFIED = 0; SEARCH_SIGN_REFUSAL_PAYEE_REFUSED = 1; SEARCH_SIGN_REFUSAL_NONCE_REUSED = 2;
   SEARCH_SIGN_REFUSAL_RATE_LIMITED = 3; SEARCH_SIGN_REFUSAL_UNSETTLED_CAP = 4; SEARCH_SIGN_REFUSAL_DAY_CAP = 5;
   SEARCH_SIGN_REFUSAL_CEILING = 6; SEARCH_SIGN_REFUSAL_LISTS_STALE = 7; SEARCH_SIGN_REFUSAL_STOPPED = 8;
-  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9;
+  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9; SEARCH_SIGN_REFUSAL_ENGINE_CLOSED = 10;
 }
-message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; }
+message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; string engine = 5; }
 message SearchSignResponse { bytes sealed_authorization = 1; SearchSignRefusal refusal = 2; bytes payee = 3; }
 enum SearchSignerReportKind {
   SEARCH_SIGNER_REPORT_KIND_UNSPECIFIED = 0; SEARCH_SIGNER_REPORT_KIND_SETTLED = 1; SEARCH_SIGNER_REPORT_KIND_LAPSED = 2;
@@ -997,6 +1020,8 @@ message MailBurner {
 enum MailBurnerState {
   MAIL_BURNER_STATE_UNSPECIFIED = 0; MAIL_BURNER_LIVE = 1; MAIL_BURNER_PAUSED = 2; MAIL_BURNER_BURNED = 3;
 }
+// §15.9's word that burned labels take no mail, signed by the device and posted to /mail/burned.
+message MailBurned { bytes network_id = 1; bytes sidecar_id = 2; repeated string labels = 3; bool taken_back = 4; }
 // §15.7's i/ list and attachments; auth_results as MAIL-FORMAT.md reads it; §15.5's labels and D-MAIL-8's signature;
 // §15.7's tls_basis list and rules; and the i/ row's container, which MAIL-FORMAT.md states.
 message IndexEntry {
@@ -1006,6 +1031,8 @@ message IndexEntry {
   uint32 spam_score = 14; string one_time_code = 15;
   // carried from another store by a merge, its labels the source's (11.12's mail row; QD-1552)
   bool merged = 16;
+  // the files a message names, and whom a sent copy went to, which finding a file by an email about it reads
+  repeated string file_names = 17; repeated fixed64 sent_to = 18;
 }
 message MailAttachment { string name = 1; string type = 2; uint64 size = 3; }
 message MailAuthResults {
@@ -1037,12 +1064,12 @@ message MailFlagSegment { repeated MailFlagOp ops = 1; }
 message MailGroupRef { bytes repo_id = 1; bytes message_id = 2; }
 // §15.8's list, its state, whose burned is §15.9's, its totp list, by RFC 6238's hashes, and its used_at list; its
 // passkey is §15.8's Categories' one passkey per site (owner decisions 911, 917; sdk-ui-mail-passkeys), which joins
-// mail.proto with its code, numbered in the order written.
+// mail.proto with its code, numbered in the order written. trashed is §15.9's "Done with this login" (UI-157).
 message VaultEntry {
   bytes entry_id = 1; string address = 2; string title = 3; string username = 4; string password = 5;
   repeated string password_history = 6; VaultTotp totp = 7; repeated string urls = 8; string notes = 9;
   repeated VaultUsedAt used_at = 10; uint64 created = 11; uint64 updated = 12; VaultEntryState state = 13;
-  VaultPasskey passkey = 14;
+  VaultPasskey passkey = 14; uint64 trashed = 15;
 }
 message VaultPasskey {
   bytes credential_id = 1; string rp_id = 2; bytes user_handle = 3; string user_name = 4; bytes private_key = 5;
@@ -1073,16 +1100,20 @@ enum MailSendMode { MAIL_SEND_MODE_UNSPECIFIED = 0; MAIL_SEND_BDAT = 1; MAIL_SEN
 enum MailOutcomeKind {
   MAIL_OUTCOME_KIND_UNSPECIFIED = 0; MAIL_OUTCOME_SENT = 1; MAIL_OUTCOME_QUEUED = 2; MAIL_OUTCOME_DEFERRED = 3;
   MAIL_OUTCOME_TOO_LARGE = 4; MAIL_OUTCOME_REFUSED = 5; MAIL_OUTCOME_TLS_REFUSED = 6; MAIL_OUTCOME_FAILED = 7;
+  MAIL_OUTCOME_CANCELLED = 8; MAIL_OUTCOME_UNCONFIRMED = 9;
 }
 message MailOutcome {
   string domain = 1; MailSendMode mode = 2; uint64 byte_count = 3; uint64 cap_byte_count = 4;
   MailOutcomeKind outcome = 5; uint32 reply_code = 6; uint32 retry_after_ms = 7; uint64 update_time_ms = 8;
-  uint32 tls_level = 9;
+  uint32 tls_level = 9; string limit_key = 10; uint64 limit = 11; uint64 used = 12; bool upgrade = 13;
 }
 // The record's send_id is QD-1122's (question mail-m9-06-send-result-owner): the send its o/ entry's Message-ID names.
 message MailOutcomeRecord { repeated MailOutcome outcomes = 1; bytes send_id = 2; repeated MailRecipientProgress recipient_progress = 3; }
 // Optional private progress for partially answered recipient domains, bound to the signed outbox envelope.
-message MailRecipientProgress { string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4; }
+message MailRecipientProgress {
+  string domain = 1; bytes envelope_sha256 = 2; repeated uint32 delivered = 3; repeated uint32 refused = 4;
+  bytes offer_send_id = 5; bool offer_answered = 6; bytes sidecar_id = 7;
+}
 // §15.7's p/ row, with DESIGN-DETAILS 3.7's fields for SMTP-M9-09 in the order it writes them.
 message MailProverRecord {
   uint64 smtp_data_proof_bytes = 1; uint64 data_bytes_per_s = 2; uint64 measure_time_ms = 3;
@@ -1172,7 +1203,12 @@ message ProgramShareBody {
   string description = 10;
   int64 created_millis = 11;
   int64 revoked_millis = 12;
+  uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
+
+// sidecar/protocol/acl.proto
+// How far a grant to use one agent of a teammate goes (decision 1490)
+enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1217,10 +1253,25 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
+	// a Team's own roles (§7.5, §7.9)
+	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
+	// an Owner's recovery by their code alone, and how long a report keeps it from that
+	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
+	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
+	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
+	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 14, typeName: "GoAppsMode"}, question: "CO-201"},
+	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
+	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
+	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
+	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
+	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 12, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	// sharing with another network: the block its targets were chosen in, and who asked for it
+	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
+	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 19, typeName: "bytes"}, question: "§17.9; decision 1434"},
 	// what a template's last run came to, which its runner writes with the run's end
 	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
-	// who the person let see a share's graph and file, copied from its approval
-	{message: "ProgramShareBody", field: testFenceField{name: "audience", number: 13, typeName: "uint32"}, question: "prog-m13-16-kind60-share-audience (QD-1876)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)
 	{message: "SupportFields", field: testFenceField{name: "rating", number: 10, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},
 	{message: "SupportFields", field: testFenceField{name: "worked", number: 11, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},

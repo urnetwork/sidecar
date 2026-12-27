@@ -211,8 +211,11 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 	if err != nil {
 		return nil, true, err
 	}
-	if record != nil && record.Phase != SidecarRecoveryPending && record.byOtherCode(keys) {
-		return nil, true, ErrSidecarRecoveryOtherCode
+	if record != nil && record.Phase != SidecarRecoveryPending {
+		// a wrong code counts as a try
+		if err := self.holdRecoveryCode(records, record, keys, nil); err != nil {
+			return nil, true, err
+		}
 	}
 	store := &storageJoinRecoveryStore{sidecar: self, entry: storageRestoredEntry(identity.SidecarId, restored)}
 	if err := store.CatchUp(ctx); err != nil {

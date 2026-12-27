@@ -1,7 +1,7 @@
 // A command whose halves are the daemon's and the api's acts on one network or on none (cmd_admin_same_network.go): over
 // a fake issuer and api that sign the person in to whichever network a test says, by the loopback and the device grant.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -140,7 +140,23 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 
 	members := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}}
 	membersPath := startTestControlDaemon(t, members, nil).socketPath
-	membersDid := func() int { return len(members.signs) + len(members.issues) }
+	membersDid := func() int { return len(members.signs) }
+
+	inviter := newTestUrInviter()
+	inviter.NetworkId = testUrAdminNetworkId
+	inviting := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: inviter}}
+	invitePath := startTestUrMembersDaemon(t, &testUrDaemonTarget{}, inviting).socketPath
+	inviteDid := func() int {
+		inviting.stateLock.Lock()
+		defer inviting.stateLock.Unlock()
+		kept := 0
+		for _, call := range inviting.calls {
+			if call.method == sidecar.DaemonMethodMembersInviteKeep {
+				kept += 1
+			}
+		}
+		return kept
+	}
 
 	acl := &testUrAclTarget{needMembers: []string{email}, plan: &sidecar.AclSavePlan{
 		Tests: &sidecar.AclPolicyTestReport{}, Preview: &sidecar.AclSavePreview{}, Digest: [32]byte{91},
@@ -148,40 +164,18 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 	aclPath := startTestControlDaemon(t, acl, nil).socketPath
 	aclDid := func() int { return len(acl.saved) }
 
-	var rolesLock sync.Mutex
-	rolesSaved := 0
-	rolesPath := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
-		methods := append(urAdminNetworkMethods(acl), &sidecar.DaemonMethod{
-			Name: urMethodAdminRolesPlan,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &sidecar.TeamRoleRequest{}
-				if err := decodeUrParams(call, params); err != nil {
-					return nil, err
-				}
-				if len(params.Members) == 0 {
-					return &sidecar.TeamRolePlanAnswer{NeedMembers: []string{email}}, nil
-				}
-				return &sidecar.TeamRolePlanAnswer{Digest: strings.Repeat("ab", 32), Role: testUrAdminRole(), Rules: &sidecar.AclSavePreviewAnswer{}}, nil
-			},
-		}, &sidecar.DaemonMethod{
-			Name: urMethodAdminRolesSave, Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				rolesLock.Lock()
-				defer rolesLock.Unlock()
-				rolesSaved += 1
-				return &sidecar.TeamRoleSaveAnswer{EntryVersion: 41}, nil
-			},
-		})
-		for _, method := range methods {
-			if err := daemon.RegisterMethod(method); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}).socketPath
+	const roleEmail = "kim@team.example"
+	world, roles := newTestUrRoleWorld(t)
+	roles.plan = &sidecar.SidecarRolePlan{MemberId: world.kim, Needed: 1, Digest: "d1", Roles: []*sidecar.TeamAccessRoleChange{{MemberId: world.kim, Before: "member", After: "auditor"}}}
+	rolesPath, err := world.cli.socketPath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolesDirectory := `{"members":[{"member_id":"` + world.kim.String() + `","email":"` + roleEmail + `","role":"member"}]}`
 	rolesDid := func() int {
-		rolesLock.Lock()
-		defer rolesLock.Unlock()
-		return rolesSaved
+		world.stand.stateLock.Lock()
+		defer world.stand.stateLock.Unlock()
+		return len(roles.changed)
 	}
 
 	enclave := &testUrEnclaveLaunch{needsKey: true}
@@ -197,7 +191,7 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	invited := `{"invite_id":"i-1","invite_bearer":"synthetic-bearer","expire_time":"2026-12-31T09:00:00Z"}`
+	invited := `{"invite_id":"i-1","invite_bearer":"` + newTestUrInviteBearer(t) + `","expire_time":"2026-12-31T09:00:00Z"}`
 	fake := installTestUrSignIn(t)
 	for _, one := range []struct {
 		args       []string
@@ -207,14 +201,13 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		command    string
 		did        func() int
 	}{
-		{[]string{"admin", "members", "invite", email, "--network=alpha"}, membersPath, testUrAdminNetworkId, invited, "POST /network/member-invite", membersDid},
-		{[]string{"admin", "members", "invite", email, "--device"}, membersPath, testUrAdminNetworkId, invited, "POST /network/member-invite", membersDid},
+		{[]string{"admin", "members", "invite", email, "--network=alpha"}, invitePath, testUrAdminNetworkId, invited, "POST /network/member-invite", inviteDid},
+		{[]string{"admin", "members", "invite", email, "--device"}, invitePath, testUrAdminNetworkId, invited, "POST /network/member-invite", inviteDid},
 		{[]string{"admin", "members", "remove", memberId.String(), "--network=alpha", "--device"}, membersPath, testUrAdminNetworkId, `{}`, "POST /network/member-remove", membersDid},
 		{[]string{"admin", "members", "remove", memberId.String()}, membersPath, testUrAdminNetworkId, `{}`, "POST /network/member-remove", membersDid},
 		{[]string{"acl", "push", policy, "--network=alpha"}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
 		{[]string{"acl", "push", policy}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
-		{[]string{"admin", "roles", "add", "contractors", "--range=/24", "--person=" + email, "--reach=tag:build#tcp:22"}, rolesPath,
-			testUrAdminNetworkId, directory, "GET /network/members", rolesDid},
+		{[]string{"admin", "members", "role", roleEmail, "auditor"}, rolesPath, world.networkId, rolesDirectory, "GET /network/members", rolesDid},
 		{[]string{"enclave", "create", "mail", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"}, enclavePath,
 			enclave.networkId, `{"auth_key":"a synthetic key"}`, keyCommand.Method + " " + keyCommand.Path, enclaveDid},
 	} {
@@ -318,7 +311,7 @@ func TestALoginIntoANetworkTakesNoOthersSignIn(t *testing.T) {
 	}
 }
 
-// A members target of a daemon that hosts no network yet, which would make a link all the same.
+// A members target of a daemon that hosts no network yet.
 type testUrNoNetworkMembersTarget struct {
 	testUrAdminMembersTarget
 }
@@ -327,31 +320,26 @@ func (self *testUrNoNetworkMembersTarget) adminNetwork(hello *sidecar.DaemonHell
 	return (&urDaemonNetwork{noSidecar: "nothing is enrolled"}).adminNetwork(hello, network)
 }
 
-// Where no daemon has a network, an invite is the api's alone, as before: the bearer is printed with why there is no link,
-// and no daemon is asked for one, whatever it hosts by then. An invite that names a network is refused before the api is
-// asked, and so is every removal, which needs the daemon's half.
-func TestAnInviteWithNoNetworkHereAsksNoDaemonForItsLink(t *testing.T) {
-	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
-		return `{"invite_id":"i-1","invite_bearer":"synthetic-bearer","expire_time":"2026-12-31T09:00:00Z"}`
-	})
+// Where no daemon has a network, an invite, whose link the daemon's device vouches for, and a removal, which needs the
+// daemon's half, are refused before the api is asked, whether they name a network or none.
+func TestAnActWithNoNetworkHereAsksTheApiForNothing(t *testing.T) {
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
 	target := &testUrNoNetworkMembersTarget{}
 	target.plan = &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}
-	cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+	members := &testUrMembers{replies: map[string]any{sidecar.DaemonMethodMembersInviter: errors.New("no sidecar runs: nothing is enrolled")}}
+	cli, stdout, stderr := newTestUrCli(startTestUrMembersDaemon(t, target, members).socketPath)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 	invite := []string{"ur", "admin", "members", "invite", "new.person@example.com"}
-	if code := cli.main(t.Context(), invite); code != urExitOk || len(*runs) != 1 || (*runs)[0].network != nil || len(target.issues) != 0 ||
-		!strings.Contains(stdout.String(), "for the person alone: synthetic-bearer\n") || !strings.Contains(stdout.String(), "nothing is enrolled") {
-		t.Errorf("an invite with no network here: exit %d, %d runs, %d links: %s%s", code, len(*runs), len(target.issues), stdout, stderr)
-	}
 	for _, args := range [][]string{
+		invite,
 		append(slices.Clone(invite), "--network=alpha"),
 		{"ur", "admin", "members", "remove", sidecar.NewId().String()},
 		{"ur", "admin", "members", "remove", sidecar.NewId().String(), "--lose-inboxes"},
 	} {
 		stderr.Reset()
-		if code := cli.main(t.Context(), args); code == urExitOk || len(*runs) != 1 || len(target.issues) != 0 || len(target.signs) != 0 ||
+		if code := cli.main(t.Context(), args); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || strings.Contains(stdout.String(), "ur-invite-") ||
 			!strings.Contains(stderr.String(), "nothing is enrolled") {
-			t.Errorf("%s: exit %d, %d runs, %d links, signs %v: %s", strings.Join(args, " "), code, len(*runs), len(target.issues), target.signs, stderr)
+			t.Errorf("%s: exit %d, %d runs, signs %v: %s%s", strings.Join(args, " "), code, len(*runs), target.signs, stdout, stderr)
 		}
 	}
 }

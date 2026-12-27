@@ -15,9 +15,6 @@
 // refused there, and Act reaches the Sidecar as an MCP tool or a hook handler would, with their origins. The presence
 // prompt is the daemon's own (Daemon.PresencePrompt) over a FixturePresenceProvider, an authenticator of fixture keys
 // whose next assertion a schedule refuses.
-//
-// What the world stands in: ConfigAuthority answers no SidecarProposalAuthority yet (TEAM's adapter), so a host's
-// authority adds §7.9's several row for a SidecarRevoke from the same state's RevokeSignatures, and nothing else.
 
 package sidecartest
 
@@ -29,10 +26,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
-
-	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/connect"
 
@@ -126,24 +122,6 @@ func (self *FixturePresenceProvider) Remove(keyId []byte) error {
 		}
 	}
 	return nil
-}
-
-// A host's authority: its follower's, with §7.9's several row for a SidecarRevoke, which ConfigAuthority does not
-// answer yet.
-type fs98Authority struct {
-	*sidecar.ConfigAuthority
-}
-
-func (self fs98Authority) ProposalRequired(statement *sidecar.SidecarStatement) bool {
-	if statement == nil || statement.Type != bridge.SignedType_SIGNED_SIDECAR_REVOKE {
-		return false
-	}
-	revoke := &bridge.SidecarRevoke{}
-	if proto.Unmarshal(statement.Body, revoke) != nil {
-		return false
-	}
-	targetId, err := sidecar.IdFromBytes(revoke.GetSidecarId())
-	return err == nil && 1 < self.RevokeSignatures(targetId)
 }
 
 // The config repo's keys as a host's recovery reads them, which KEYS installs from the device's GkmClient: here one
@@ -380,11 +358,12 @@ func (self *Fs98World) AddHost(name string, memberId sidecar.Id, admitter *Admis
 		follower:   follower,
 		done:       make(chan struct{}),
 	}
-	host.restoreAuthority = testSidecar.Sidecar().InstallAuthority(fs98Authority{ConfigAuthority: follower.Authority()})
+	host.restoreAuthority = testSidecar.Sidecar().InstallAuthority(follower.Authority())
 	daemon.SetPresenceProvider(host.Presence)
-	// what ur daemon serves (cli's urDevicesMethods): the devices methods, and the two-call methods of a remote-mode
-	// app's decisions and presence key (fs98_app.go)
-	for _, method := range append(sidecar.DaemonDevicesMethods(daemon), sidecar.DaemonApprovalsMethods(daemon)...) {
+	// what ur daemon serves (cli's urDevicesMethods and urTeamAccessMethods): the devices methods, the two-call methods of
+	// a remote-mode app's decisions and presence key (fs98_app.go), and a Team's roles and their rights
+	for _, method := range slices.Concat(sidecar.DaemonDevicesMethods(daemon), sidecar.DaemonApprovalsMethods(daemon),
+		sidecar.DaemonTeamAccessMethods(daemon.Sidecars), sidecar.DaemonTeamRoleMethods(daemon), sidecar.DaemonTeamRightsMethods(daemon)) {
 		if err := daemon.RegisterMethod(method); err != nil {
 			self.t.Fatal(err)
 		}

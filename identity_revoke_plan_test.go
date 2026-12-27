@@ -162,6 +162,9 @@ func TestPreviewDeviceRevokeRefusals(t *testing.T) {
 			t.Errorf("%s: %s", name, code)
 		}
 	}
+	if _, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, "", time.Time{}, 0); !errors.Is(err, ErrSidecarRevokeReason) {
+		t.Errorf("no reason: %v", err)
+	}
 	if _, err := world.sidecar.PreviewDeviceRevoke(ctx, world.otherId, "removed", time.Time{}, 0); !errors.Is(err, ErrSidecarRevokeReason) {
 		t.Errorf("a reason that is no member's: %v", err)
 	}

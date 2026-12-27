@@ -3,7 +3,7 @@
 // migrate's wizard where one waits; and --purge names each store this device holds with its size, offers ur storage
 // export, and deletes nothing until the person confirms the loss, a no or an unreadable store keeping everything.
 
-package main
+package cli
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -138,7 +139,7 @@ func TestUrUninstallDaemonRefusedWhileAStoreDesignationStands(t *testing.T) {
 // the purge itself, deletes nothing, signs nothing out and leaves the unit; a store whose state cannot be read stops
 // the purge before any question; a yes to both signs out, removes the unit and deletes the state.
 func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
-	networkId := sidecar.NewId()
+	hosted := newTestUrHosted(t)
 	holderId := sidecar.NewId()
 	island := &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
 		Mode: "island", Holder: "desk", HolderId: &holderId, HolderThis: true, StoreBytes: 3 << 20,
@@ -146,6 +147,10 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		status *sidecar.DaemonStorageReply
+		// what a sign-out reads of the storage, "" for none
+		signOut sidecar.SidecarLogoutStorageState
+		// storage of another network that an earlier sign-out left
+		kept   bool
 		lines  []string
 		purged bool
 		failed bool
@@ -157,16 +162,28 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		{name: "a yes to both", status: island, lines: []string{"y", "y"}, purged: true, warned: true},
 		{name: "another device holds it", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
 			lines: []string{"y"}, purged: true},
+		{name: "others use it", status: island, signOut: sidecar.SidecarLogoutStorageShared, failed: true},
+		{name: "who uses it can't be read", status: island, signOut: sidecar.SidecarLogoutStorageUnknown, failed: true},
+		{name: "storage an earlier sign-out left", status: island, kept: true, failed: true},
+		{name: "an older store left here", status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}},
+			signOut: sidecar.SidecarLogoutStorageOwn, lines: []string{"n"}},
 	} {
+		networkId := sidecar.NewId()
 		runner := &testUnitRunner{}
 		target := &testStoreUrDaemonTarget{
 			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
 			networks:                  []urNetworkStatus{{NetworkId: networkId, State: "running"}},
 		}
+		if c.kept {
+			target.kept = []sidecar.SidecarKeptStorage{{NetworkId: sidecar.NewId(), KeptAtMs: 1}}
+		}
+		if c.signOut != "" {
+			target.storage = &sidecar.SidecarLogoutStorage{State: c.signOut, StoreByteCount: 1 << 20}
+		}
 		migrations := &testUrMigrations{status: c.status}
 		daemon := startTestStoreUrDaemon(t, target, migrations)
 		// logout is network-scoped: the daemon hosts the network the purge signs out of (CORE-M3-05)
-		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+		if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 			t.Fatal(err)
 		}
 		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
@@ -199,7 +216,14 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 				t.Errorf("%s: stdout %q", c.name, stdout.String())
 			}
 		}
-		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), "never deleted unseen")) {
+		refusal := "never deleted unseen"
+		switch c.signOut {
+		case sidecar.SidecarLogoutStorageShared:
+			refusal = "others use the storage on this device"
+		case sidecar.SidecarLogoutStorageUnknown:
+			refusal = "can't read who else uses"
+		}
+		if c.failed && (tty.written.Len() != 0 || !strings.Contains(stderr.String(), refusal)) {
 			t.Errorf("%s: asked %q, %q", c.name, tty.written.String(), stderr.String())
 		}
 		warned := strings.Contains(stdout.String(), "this device holds its island, 3 MiB, with no other copy") &&
@@ -208,6 +232,94 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		if warned != c.warned {
 			t.Errorf("%s: warned %v: stdout %q, tty %q", c.name, warned, stdout.String(), tty.written.String())
 		}
+	}
+}
+
+// A daemon target that refuses its end.
+type testStayingUrDaemonTarget struct {
+	*testStoreUrDaemonTarget
+}
+
+func (self testStayingUrDaemonTarget) endsForGood() error {
+	return errors.New("synthetic: it stays")
+}
+
+// --purge ends a daemon that no unit runs before it deletes the state under it, and keeps the state of one that doesn't
+// end.
+func TestUrUninstallDaemonPurgeEndsADaemonWithoutAUnit(t *testing.T) {
+	for _, ends := range []bool{true, false} {
+		runner := &testUnitRunner{}
+		target := urDaemonTarget(&testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}})
+		if !ends {
+			target = testStayingUrDaemonTarget{testStoreUrDaemonTarget: target.(*testStoreUrDaemonTarget)}
+		}
+		state := filepath.Join(shortTestDirectory(t), "state")
+		if err := os.MkdirAll(state, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		daemon := startTestUrDaemon(t, state, func(daemon *sidecar.Daemon) {
+			if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cli, _, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y")
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		if !ends {
+			cli.settings.DaemonEndTimeout = 300 * time.Millisecond
+		}
+		stderr := &strings.Builder{}
+		cli.stderr = stderr
+		code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		_, unitErr := os.Stat(unitPath)
+		_, stateErr := os.Stat(state)
+		if !errors.Is(unitErr, os.ErrNotExist) {
+			t.Errorf("ends %t: the unit %v", ends, unitErr)
+		}
+		if ends {
+			if code != urExitOk || !errors.Is(stateErr, os.ErrNotExist) {
+				t.Errorf("exit %d, %q, state %v", code, stderr.String(), stateErr)
+			}
+			<-daemon.done
+			continue
+		}
+		if code != urExitFailed || stateErr != nil || !strings.Contains(stderr.String(), "its state stays in "+state) {
+			t.Errorf("a daemon that doesn't end: exit %d, %q, state %v", code, stderr.String(), stateErr)
+		}
+	}
+}
+
+// --purge while the URnetwork app runs the daemon in its own process stops before any question, with the state, the unit
+// and the sign-ins as they are: the app would go on over a state that is gone.
+func TestUrUninstallDaemonPurgeRefusedWhileTheAppRunsTheDaemon(t *testing.T) {
+	asked := []string{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, name := range []string{urMethodStatus, urMethodIndexerDesignations, urMethodLogout} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				asked = append(asked, name)
+				return &urStatusReply{InApp: true}, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	runner := &testUnitRunner{}
+	cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y", "y")
+	state := t.TempDir()
+	kept := filepath.Join(state, "daemon.lock")
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	stderr := &strings.Builder{}
+	cli.stderr = stderr
+	code := cli.main(t.Context(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+	_, unitErr := os.Stat(unitPath)
+	_, stateErr := os.Stat(kept)
+	if code != urExitFailed || !strings.Contains(stderr.String(), errUrPurgeInApp.Error()) || tty.written.Len() != 0 || unitErr != nil || stateErr != nil {
+		t.Errorf("exit %d, %q, asked %q, unit %v, state %v", code, stderr.String(), tty.written.String(), unitErr, stateErr)
+	}
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(name string) bool { return name != urMethodStatus }) {
+		t.Errorf("the daemon was asked %v", asked)
 	}
 }
 

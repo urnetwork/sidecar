@@ -5,10 +5,11 @@
 // and refuses the push that would file it, so every list and read of the client's own mailbox looks at the standing
 // deposits too:
 //
-//	list   List, ListAddress and ListSelected page the view's messages and the waiting ones as one list, newest first,
-//	       a cursor resuming after either. A waiting message is where ingest will file it: in Trash, labelled Blocked,
-//	       where its sender is blocked (D-BW-6), else in Spam where its score puts it, else in the Inbox; each says it
-//	       waits (MailViewEntry.Waiting, MailInboxMessage.Waiting)
+//	list   List and ListAddress page the view's messages and the waiting ones as one list, newest first, a cursor
+//	       resuming after either; ListSelected, the apps', names them beside its first page (MailInboxPage.Waiting).
+//	       What was read is kept a minute (mail_grace_waiting.go). A waiting message is where ingest will file it: in
+//	       Trash, labelled Blocked, where its sender is blocked (D-BW-6), else in Spam where its score puts it, else in
+//	       the Inbox; each says it waits (MailViewEntry.Waiting, MailInboxMessage.Waiting)
 //	read   Read and ReadMessage answer a message the view does not hold from its deposit, as ingest would file it
 //
 // A flag, a move or a deletion of one is a write the store refuses until the network pays or the mail repos move, when
@@ -19,8 +20,6 @@ package sidecar
 import (
 	"cmp"
 	"context"
-	"errors"
-	"io"
 	"slices"
 )
 
@@ -34,19 +33,19 @@ type mailListPages struct {
 // read, the pages hold what was, and the log says why.
 func (self *MailClient) listPages(ctx context.Context, view *MailView) *mailListPages {
 	pages := &mailListPages{view: view}
-	ingestor := self.waitingIngestor()
-	if ingestor == nil || !self.mailWaits() {
-		return pages
-	}
-	list, err := ingestor.Waiting(ctx)
-	if err != nil && !errors.Is(err, ErrMailNotIngester) {
-		self.log.Warningf("[mail]not all waiting mail was read: %v", err)
-	}
-	pages.waiting = MailWaitingViewEntries(list)
-	for _, entry := range pages.waiting {
+	pages.waiting, _ = self.waitingViewEntries(ctx)
+	return pages
+}
+
+// The waiting mail as a list's entries, newest first and by the mailbox's own spam rule, and whether more waits than was
+// read: none outside a grace that holds the mail repos.
+func (self *MailClient) waitingViewEntries(ctx context.Context) ([]*MailViewEntry, bool) {
+	list := self.waitingList(ctx)
+	entries := MailWaitingViewEntries(list)
+	for _, entry := range entries {
 		entry.Spam = self.settings.Store.SpamScoreThreshold <= entry.Entry.GetSpamScore()
 	}
-	return pages
+	return entries, list != nil && list.More
 }
 
 // The list's order: negative where a comes before b, the newest first.
@@ -95,26 +94,32 @@ func (self *mailListPages) List(ctx context.Context, args *MailListArgs) (*MailL
 	return result, nil
 }
 
-// The message args names where it waits: ErrMailViewEntryAbsent where it does not.
-func (self *MailClient) readWaitingMessage(ctx context.Context, binding *MailBinding, args *MailReadArgs) (*MailReadResult, error) {
+// The message args names where it waits, read getting it and what its m/ file would hold, good until read returns:
+// ErrMailViewEntryAbsent where it does not.
+func (self *MailClient) readWaiting(ctx context.Context, args *MailReadArgs, read func(waiting *MailWaiting, content BlobSource) error) error {
 	ingestor := self.waitingIngestor()
 	if ingestor == nil || !self.mailWaits() {
-		return nil, ErrMailViewEntryAbsent
+		return ErrMailViewEntryAbsent
 	}
-	var result *MailReadResult
-	waits, err := ingestor.readWaiting(ctx, args.Month, args.Id, func(waiting *MailWaiting, content BlobSource) (err error) {
-		entry := &MailViewEntry{
+	waits, err := ingestor.readWaiting(ctx, args.Month, args.Id, read)
+	if err != nil {
+		return err
+	}
+	if !waits {
+		return ErrMailViewEntryAbsent
+	}
+	return nil
+}
+
+// The entry of the message args names where it waits: ErrMailViewEntryAbsent where it does not.
+func (self *MailClient) waitingEntry(ctx context.Context, args *MailReadArgs) (*MailViewEntry, error) {
+	var entry *MailViewEntry
+	err := self.readWaiting(ctx, args, func(waiting *MailWaiting, _ BlobSource) error {
+		entry = &MailViewEntry{
 			RepoId: waiting.RepoId, Entry: waiting.Entry, Flags: waiting.Flags, Waiting: true,
 			Spam: self.settings.Store.SpamScoreThreshold <= waiting.Entry.GetSpamScore(),
 		}
-		result, err = self.readResult(binding, entry, args, func() io.ReadCloser { return NewBlobReader(content) })
-		return
+		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if !waits {
-		return nil, ErrMailViewEntryAbsent
-	}
-	return result, nil
+	return entry, err
 }

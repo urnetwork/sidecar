@@ -361,6 +361,28 @@ func TestHaltLiftKeepsWhatStillHolds(t *testing.T) {
 	if lifted, err := w.ladder.Lift(w.ctx, w.networkId, halt.HaltId); err != nil || lifted {
 		t.Fatalf("lifted %v, %v", lifted, err)
 	}
+	// a complaint that came during the halt set none of its own, and holds this one once the first is cancelled
+	w.clock.Advance(time.Hour)
+	expectNoHalt(t, w.complain("n1.root.example", smtpedgeservice.SmtpComplaintTypeAbuse, smtpedgeservice.SmtpConfidenceHigh))
+	w.complainAbout("n1.root.example", smtpedgeservice.SmtpComplaintTypeNotSpam, smtpedgeservice.SmtpConfidenceHigh, "<m1@n1.root.example>")
+	if lifted, err := w.ladder.Lift(w.ctx, w.networkId, halt.HaltId); err != nil || lifted {
+		t.Fatalf("lifted under a later complaint: %v, %v", lifted, err)
+	}
+	w.complainAbout("n1.root.example", smtpedgeservice.SmtpComplaintTypeNotSpam, smtpedgeservice.SmtpConfidenceHigh, "<m2@n1.root.example>")
+	if lifted, err := w.ladder.Lift(w.ctx, w.networkId, halt.HaltId); err != nil || !lifted {
+		t.Fatalf("lifted %v, %v, with every complaint cancelled", lifted, err)
+	}
+	// a rate counts one window's complaints, never those of two together
+	rate := newHaltWorld(t, "pro", 10)
+	rate.complain("n1.root.example", smtpedgeservice.SmtpComplaintTypeAbuse, smtpedgeservice.SmtpConfidenceHigh)
+	rate.clock.Advance(20 * time.Hour)
+	rateHalt := expectHalt(t, rate.complain("n1.root.example", smtpedgeservice.SmtpComplaintTypeAbuse, smtpedgeservice.SmtpConfidenceHigh), "", smtpedgeservice.SmtpHaltTriggerProRate)
+	rate.clock.Advance(20 * time.Hour)
+	rate.complain("n1.root.example", smtpedgeservice.SmtpComplaintTypeAbuse, smtpedgeservice.SmtpConfidenceHigh)
+	rate.complainAbout("n1.root.example", smtpedgeservice.SmtpComplaintTypeNotSpam, smtpedgeservice.SmtpConfidenceHigh, "<m2@n1.root.example>")
+	if lifted, err := rate.ladder.Lift(rate.ctx, rate.networkId, rateHalt.HaltId); err != nil || !lifted {
+		t.Fatalf("lifted %v, %v, with one complaint in each window", lifted, err)
+	}
 	cuts := newHaltWorld(t, "team", 100)
 	cuts.addSend(1, "cut")
 	cuts.addSend(1, "cut")

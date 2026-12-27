@@ -60,10 +60,32 @@ type WebSearchSettings struct {
 	ContentType    string
 	AcceptEncoding string
 	UserAgent      string
+	// What a User-Agent says after the product and version: whose it is, so an engine always knows who asks.
+	UserAgentComment string
+
+	// How long an engine has for its offer where another could take over: 10 s. The last one has AnswerTimeout.
+	OfferTimeout time.Duration
+	// How long an engine rests on this device (websearch_engine.go): an hour after it refused the device, 10 minutes
+	// after it named another payee than the signed line, and 5 minutes last in line after 2 failures in a row to reach it,
+	// a rate limit, or terms or a payment refused.
+	EngineRefusedRest time.Duration
+	EngineOfferRest   time.Duration
+	EngineOutageRest  time.Duration
+	EngineOutageCount int
+
+	// Brave's documented limits of its one query, 600 characters and 75 words, and what a search asks of it: 20 results
+	// considered, passages of at most 10 pages, 8192 tokens in all, past what the model reads of them.
+	BraveQueryMaxCharacterCount int
+	BraveQueryMaxWordCount      int
+	BraveResultMaxCount         int
+	BraveUrlMaxCount            int
+	BraveTokenMaxCount          int
 
 	// A device's pace (§21.9): at most 25 searches a minute, each two requests, against the gateway's 60 an address.
 	DevicePaceCount  int
 	DevicePaceWindow time.Duration
+	// How a search waits at the device's pace (DESIGN-THIRD-PASS §53.6). Nil takes DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 	// A 429's Retry-After waited and retried through the same exit, never another (§21.9): at most twice a request,
 	// each wait at most 60 s; past either the outcome is refused.
 	RateLimitedRetryCount int
@@ -99,6 +121,12 @@ type WebSearchSettings struct {
 	// The device's check of kind-6 charges (§21.8's Check, SRCH-M13-12): hourly, over the last 72 hours.
 	ChargeCheckInterval time.Duration
 	ChargeCheckReach    time.Duration
+	// A charge is judged once the device that searched has written to the record this long after it, 10 minutes, when the
+	// search's own entry is there too: a search waits a minute twice at most, and a session's entries ride a while. A
+	// device silent for longer, 48 hours, is judged without, so no charge to a device that is off goes unseen; within
+	// ChargeCheckReach, with a day left to check in.
+	ChargeCheckRecordWait time.Duration
+	ChargeCheckSilentWait time.Duration
 	// What one check reads at most (SRCH-M13-12): 64 pages of charges, past 72 hours of an agent's 30 a minute at api's
 	// page; 256 pages of the record's tool entries; and 128 Harness runs' sessions opened for their stubs. Past any of
 	// them the rest goes unread, and a charge whose minute the record could not be read for is left undisputed.
@@ -119,6 +147,10 @@ type WebSearchSettings struct {
 	PolicyLineMaxByteCount int
 	PolicyHostMaxByteCount int
 	NetworkMaxByteCount    int
+	// At most 8 engines, each name at most 32 bytes, and 8 payees an engine.
+	EngineMaxByteCount   int
+	PolicyEngineMaxCount int
+	PolicyPayeeMaxCount  int
 }
 
 // The component's defaults, the only place one is set.
@@ -143,9 +175,23 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		ContentType:           "application/json",
 		AcceptEncoding:        "identity",
 		UserAgent:             "ur",
+		UserAgentComment:      "(URnetwork; https://ur.io)",
+
+		OfferTimeout:      10 * time.Second,
+		EngineRefusedRest: time.Hour,
+		EngineOfferRest:   10 * time.Minute,
+		EngineOutageRest:  5 * time.Minute,
+		EngineOutageCount: 2,
+
+		BraveQueryMaxCharacterCount: 600,
+		BraveQueryMaxWordCount:      75,
+		BraveResultMaxCount:         20,
+		BraveUrlMaxCount:            10,
+		BraveTokenMaxCount:          8192,
 
 		DevicePaceCount:       25,
 		DevicePaceWindow:      time.Minute,
+		DeviceLimit:           DefaultDeviceLimitSettings(),
 		RateLimitedRetryCount: 2,
 		RateLimitedWaitMax:    60 * time.Second,
 
@@ -169,6 +215,8 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 
 		ChargeCheckInterval:           time.Hour,
 		ChargeCheckReach:              72 * time.Hour,
+		ChargeCheckRecordWait:         10 * time.Minute,
+		ChargeCheckSilentWait:         48 * time.Hour,
 		ChargeCheckChargePageMaxCount: 64,
 		ChargeCheckRecordPageMaxCount: 256,
 		ChargeCheckRunMaxCount:        128,
@@ -181,5 +229,8 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		PolicyLineMaxByteCount: 8 * 1024,
 		PolicyHostMaxByteCount: 253,
 		NetworkMaxByteCount:    41,
+		EngineMaxByteCount:     32,
+		PolicyEngineMaxCount:   8,
+		PolicyPayeeMaxCount:    8,
 	}
 }

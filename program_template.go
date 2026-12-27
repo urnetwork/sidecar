@@ -95,8 +95,10 @@ type ProgramTemplateEval struct {
 
 // The device resolves a repository and model before it creates the program. No host credential is retained.
 type ProgramTemplateSelection struct {
-	DraftChange   bool     `json:"draft_change,omitempty"`
-	DraftModel    string   `json:"draft_model,omitempty"`
+	DraftChange bool   `json:"draft_change,omitempty"`
+	DraftModel  string `json:"draft_model,omitempty"`
+	// The library the eval suite writes a first skill for, "" where it measures the repository's own (§54.6).
+	Library       string   `json:"library,omitempty"`
 	ScheduleId    Id       `json:"schedule_id"`
 	Original      string   `json:"original"`
 	Repository    string   `json:"repository"`
@@ -195,6 +197,9 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
+			return nil, ErrProgramInvalid
+		}
+		if !templateLibraryChoiceFits(template.Id, choice.Library, choice.DraftModel) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.CodeOwner != "" && (template.Id != "ci-gate" || !templateCodeOwnerName().MatchString(choice.CodeOwner)) {
@@ -322,7 +327,7 @@ func (self *Program) templateApproval() *ProgramTemplateApproval {
 	choice := template.Selection
 	release, _ := agentxSha256(template.Sha256)
 	preview, _ := agentxSha256(choice.PreviewSha256)
-	approval := &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update}
+	approval := &ProgramTemplateApproval{Id: template.Id, Version: template.Version, Sha256: release, PreviewSha256: preview, Repository: choice.Repository, Prefix: template.Prefix, Files: slices.Clone(choice.Files), Update: choice.Update, Library: choice.Library}
 	if choice.DraftChange {
 		approval.DraftChange = true
 		approval.Update = false

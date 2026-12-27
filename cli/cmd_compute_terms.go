@@ -17,7 +17,7 @@
 // A refusal prints its code and its fix. The clause's text reaches the terminal line by line through
 // HarnessSanitizeLine, so no byte of it acts on the terminal.
 
-package main
+package cli
 
 import (
 	"context"
@@ -32,7 +32,7 @@ import (
 )
 
 // What compute.terms.accept answers a caller under a harness.
-var errUrComputeTermsUnderHarness = errors.New("the web search clause is accepted by a person, never under a harness process (§21.9)")
+var errUrComputeTermsUnderHarness = errors.New("only a person accepts the terms of web search, not a program that an agent started")
 
 func init() {
 	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms"}, usage: "  ur compute terms [--json] [--device] [--network=<net>]", run: runUrComputeTerms})
@@ -74,7 +74,7 @@ func urComputeTermsGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.Daem
 func urComputeTermsRefusalFix(code string) string {
 	switch code {
 	case sidecar.ComputeRefusalRoleRequired:
-		return "an Owner or an Admin accepts the web search clause for the network (§21.9)"
+		return "an Owner or an Admin accepts the terms of web search for the network"
 	case sidecar.ComputeRefusalTermsChanged:
 		return "the clause changed since it was shown: run ur compute terms accept again to read the new text"
 	case sidecar.ComputeRefusalTermsUnpublished:
@@ -136,10 +136,12 @@ func printUrComputeTerms(cli *urCli, terms *sidecar.ComputeTerms) {
 	switch clause := terms.WebSearchClause; {
 	case clause == nil:
 		cli.printf("web search  no clause published yet, so no search runs\n")
+	case terms.SearchCurrent && terms.SearchOpen:
+		cli.printf("web search  clause version %d accepted, and searches are open\n", clause.Version)
 	case terms.SearchCurrent:
-		cli.printf("web search  clause version %d accepted\n", clause.Version)
+		cli.printf("web search  clause version %d accepted; searches aren't open now\n", clause.Version)
 	case terms.SearchAccepted:
-		cli.printf("web search  an earlier clause accepted; version %d is published: ur compute terms accept reads it\n", clause.Version)
+		cli.printf("web search  an earlier clause accepted; version %d is published, and no search runs before it is accepted: ur compute terms accept reads it\n", clause.Version)
 	default:
 		cli.printf("web search  clause version %d not accepted, so no search runs: ur compute terms accept reads it\n", clause.Version)
 	}
@@ -165,27 +167,44 @@ func runUrComputeTerms(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// The web search clause's whole text and the person's answer on /dev/tty, then the Confirm method for the version
-// shown: see the file header.
+// Accepts the web search clause: see the file header.
 func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	terms, signInNetworkId, err := urComputeTermsOf(ctx, cli, options)
+	terms, now, err := acceptUrComputeTermsOnTty(ctx, cli, options)
 	if err != nil {
 		return err
 	}
-	clause := terms.WebSearchClause
-	if clause == nil {
-		return fmt.Errorf("nothing to accept: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalTermsUnpublished))
-	}
-	if terms.SearchCurrent {
-		cli.printf("the web search clause's version %d stands accepted for this network\n", clause.Version)
+	if !now {
+		cli.printf("the web search clause's version %d stands accepted for this network\n", terms.WebSearchClause.Version)
 		return nil
 	}
+	if acceptance := terms.AcceptedClause(sidecar.ComputeTermsClauseWebSearch); acceptance != nil {
+		cli.printf("accepted    web_search version %d, by member %s, %s\n", acceptance.Version, acceptance.MemberId,
+			acceptance.AcceptTime.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// The web search clause's whole text and the person's answer on /dev/tty, then the Confirm method for the version
+// shown: the network's terms as they then stand, and whether this accepted them, false where the clause published now stood
+// accepted already. Prints nothing on stdout.
+func acceptUrComputeTermsOnTty(ctx context.Context, cli *urCli, options docopt.Opts) (*sidecar.ComputeTerms, bool, error) {
+	terms, signInNetworkId, err := urComputeTermsOf(ctx, cli, options)
+	if err != nil {
+		return nil, false, err
+	}
+	clause := terms.WebSearchClause
+	if clause == nil {
+		return nil, false, fmt.Errorf("nothing to accept: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalTermsUnpublished))
+	}
+	if terms.SearchCurrent {
+		return terms, false, nil
+	}
 	if !terms.MayAccept {
-		return fmt.Errorf("not accepted: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
+		return nil, false, fmt.Errorf("not accepted: %s", urComputeTermsRefusalFix(sidecar.ComputeRefusalRoleRequired))
 	}
 	tty, err := cli.openTty()
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
+		return nil, false, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
 	fmt.Fprintf(tty, "The compute terms' web search clause, version %d:\n\n", clause.Version)
@@ -195,10 +214,10 @@ func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opt
 	fmt.Fprintf(tty, "\nAccept this clause for the network, so its searches run under it? [y/N] ")
 	answer, err := tty.readLine()
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
-		return errors.New("not accepted: nothing was recorded")
+		return nil, false, errors.New("not accepted: nothing was recorded")
 	}
 	accepted := &sidecar.ComputeTerms{}
 	if signInNetworkId == nil {
@@ -208,13 +227,9 @@ func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opt
 		accepted, err = urComputeAcceptTermsSignedIn(ctx, cli, options, *signInNetworkId, clause.Version)
 	}
 	if err != nil {
-		return urComputeTermsError(err)
+		return nil, false, urComputeTermsError(err)
 	}
-	if acceptance := accepted.AcceptedClause(sidecar.ComputeTermsClauseWebSearch); acceptance != nil {
-		cli.printf("accepted    web_search version %d, by member %s, %s\n", acceptance.Version, acceptance.MemberId,
-			acceptance.AcceptTime.UTC().Format(time.RFC3339))
-	}
-	return nil
+	return accepted, true, nil
 }
 
 // The web search clause accepted at version for networkId with the person's own sign-in, and the terms after it.

@@ -109,24 +109,29 @@ func (self *harnessRemoteControlView) answerQuestion(ctx context.Context, args *
 
 // Answers on the live link a question this view watches.
 func (self *HarnessManagement) answerQuestion(ctx context.Context, args *HarnessRemoteQuestion) error {
-	self.host.lock.Lock()
-	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
-	if err != nil || !harnessSponsorPerson(link.codec.link) || self.watch == nil || self.watch.Level == "status" ||
-		len(self.watch.Agents) != 0 && !slices.Contains(self.watch.Agents, args.Agent.String()) {
-		return ErrHarnessRpcRefused
+	isWatched := func() bool {
+		self.host.lock.Lock()
+		defer self.host.lock.Unlock()
+		return self.watch != nil && self.watch.Level != "status" &&
+			(len(self.watch.Agents) == 0 || slices.Contains(self.watch.Agents, args.Agent.String()))
 	}
-	cmd := NewHarnessRpcCommand(link.codec.newId(), HarnessRpcAnswerQuestion)
-	if cmd.SetField("agent", args.Agent.String()) != nil || cmd.SetField("run", args.Run.String()) != nil ||
-		cmd.SetField("response", args.Response) != nil {
-		return ErrHarnessRpcRefused
-	}
-	reply, err := link.call(ctx, cmd, HarnessRpcAnswerQuestion)
-	if err != nil {
-		return err
-	}
-	if reply == nil || !reply.Success {
-		return ErrHarnessQuestionNotPending
-	}
-	return nil
+	turn := &harnessLinkTurn{agent: args.Agent, limit: self.answerTimeout()}
+	return self.askInTurn(ctx, turn, self.answerTimeout(), func(ctx context.Context, link *HarnessRemoteSession) error {
+		if !harnessSponsorPerson(link.codec.link) || !isWatched() {
+			return ErrHarnessRpcRefused
+		}
+		cmd := NewHarnessRpcCommand(link.codec.newId(), HarnessRpcAnswerQuestion)
+		if cmd.SetField("agent", args.Agent.String()) != nil || cmd.SetField("run", args.Run.String()) != nil ||
+			cmd.SetField("response", args.Response) != nil {
+			return ErrHarnessRpcRefused
+		}
+		reply, err := link.call(ctx, cmd, HarnessRpcAnswerQuestion)
+		if err != nil {
+			return err
+		}
+		if reply == nil || !reply.Success {
+			return ErrHarnessQuestionNotPending
+		}
+		return nil
+	})
 }

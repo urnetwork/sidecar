@@ -2,7 +2,7 @@
 // plan into a temporary home, its gateway inputs prepared in memory, then a fake claude on PATH, a /bin/sh script that
 // writes down its arguments and environment, started by ur claude. Every path, model and key is synthetic.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -116,12 +116,13 @@ func TestUrClaudePassesSettings(t *testing.T) {
 	}
 }
 
-// The launch's environment drops exactly the listed names, whatever their values, and keeps every other entry.
+// The launch's environment drops exactly the listed names, whatever their values, and keeps every other entry; what
+// Claude Code starts carries ur's mark.
 func TestUrClaudeEnvironmentDropsOnlyTheOverlays(t *testing.T) {
 	base := []string{"HOME=/home/synthetic", "ANTHROPIC_AUTH_TOKEN=synthetic", "ANTHROPIC_BASE_URL=", "ANTHROPIC_BASE_URL_EXTRA=kept",
 		"CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=0", "PATH=/usr/bin"}
 	got := urClaudeEnvironment(base)
-	if want := []string{"HOME=/home/synthetic", "ANTHROPIC_BASE_URL_EXTRA=kept", "PATH=/usr/bin"}; !slices.Equal(got, want) {
+	if want := []string{"HOME=/home/synthetic", "ANTHROPIC_BASE_URL_EXTRA=kept", "PATH=/usr/bin", "UR_AGENT=1"}; !slices.Equal(got, want) {
 		t.Errorf("environment %q, want %q", got, want)
 	}
 }

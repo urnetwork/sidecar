@@ -17,6 +17,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding"
@@ -196,6 +197,36 @@ func (self *EvsRepo) pathEpochStatusOf(ctx context.Context, refId Id) (*EvsPathE
 		status.State = EvsPathEpochStateWaitingMapper
 	}
 	return status, nil
+}
+
+// `ur status`'s path epoch lines (DESIGN-DETAILS 9.2.8): one for each ref this client has verified a head of and whose
+// State is not none, in the order of their ids. It reads no head, so a ref this device has not read since its start has
+// no line. A ref that can't be judged now is named with the reason.
+func (self *EvsClient) PathEpochStatusLines(ctx context.Context) []string {
+	keys := func() []evsRefKey {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		keys := make([]evsRefKey, 0, len(self.refEpochs))
+		for key := range self.refEpochs {
+			keys = append(keys, key)
+		}
+		return keys
+	}()
+	slices.SortFunc(keys, func(a evsRefKey, b evsRefKey) int {
+		return cmp.Or(a.repoId.Cmp(b.repoId), a.refId.Cmp(b.refId))
+	})
+	lines := []string{}
+	for _, key := range keys {
+		repoLabel, refLabel := "repo "+key.repoId.String(), "ref "+key.refId.String()
+		status, err := self.Repo(key.repoId).pathEpochStatusOf(ctx, key.refId)
+		switch {
+		case err != nil:
+			lines = append(lines, fmt.Sprintf("%s %s: path epoch not known now: %s", repoLabel, refLabel, err))
+		case status.State != EvsPathEpochStateNone:
+			lines = append(lines, status.StatusLine(repoLabel, refLabel))
+		}
+	}
+	return lines
 }
 
 // The line ur status prints for a ref whose State is not none (DESIGN-DETAILS 9.2.8):

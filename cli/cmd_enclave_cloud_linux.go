@@ -2,7 +2,7 @@
 
 // The measured own-cloud command has no broker dependencies. Its two
 // public records go to the same image-selected serial terminal only.
-package main
+package cli
 
 import (
 	"context"

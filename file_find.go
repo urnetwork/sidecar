@@ -50,6 +50,14 @@ type FileFindSettings struct {
 	FolderRefreshDelay time.Duration
 	// Interval between full background rescans, also used if a watch failed.
 	FolderRescanInterval time.Duration
+	// Longest look into the mail for one search.
+	MailTimeout time.Duration
+	// Files of one name past which an email that uses the name is about none of them.
+	MailFileCount int
+	// How long the names read for a person's typing answer further letters.
+	TypedNamesTimeout time.Duration
+	// Farthest a recorded write may be from a file's change and still be the one that made it.
+	ChangeWindow time.Duration
 	// Names a file had before that a find still knows, the newest first. Zero forgets a name once it changes.
 	FormerNameCount int
 	// Changed names a find lays out on their own before it lays out the whole folder again.
@@ -71,7 +79,7 @@ type FileFindSettings struct {
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 4 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, MailTimeout: 5 * time.Second, MailFileCount: 3, TypedNamesTimeout: 30 * time.Second, ChangeWindow: 2 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 4 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
 }
 
 // A find without words or a pattern, or with an option it does not know.
@@ -87,6 +95,8 @@ type FileFindArgs struct {
 	Everywhere bool   `json:"everywhere,omitempty"`
 	Sort       string `json:"sort,omitempty"`
 	Untrusted  string `json:"untrusted,omitempty"`
+	// Set by the caller alone, never by a request (file_find_mail.go).
+	Mail FileFindMail `json:"-"`
 	// Search more: also fetch the names this device put away. A device's own choice, never an agent's argument.
 	More bool `json:"-"`
 	// The folder a person searches from, whose own names come first within a
@@ -100,14 +110,23 @@ type FileFindMatch struct {
 	Kind           string `json:"kind"`
 	Why            string `json:"why,omitempty"`
 	ChangedSeconds int64  `json:"changed_seconds,omitempty"`
-	// A hidden or an ignored file, which follows every other match.
+	// The email it was found by, nil where it matched another way.
+	Mail *FileFindMailMatch `json:"mail,omitempty"`
+	// A hidden or an ignored file, which follows every other match but a stranger's email.
 	Folded bool `json:"folded,omitempty"`
+	// What the person's own cards show of it, and the authority it opens under.
+	candidate *fileCandidate
+	scope     fileScope
 }
 
 // Counts cover the whole query, not just the returned prefix.
 type FileFindResult struct {
-	Files     []*FileFindMatch `json:"files"`
-	Remaining int              `json:"remaining,omitempty"`
+	Files []*FileFindMatch `json:"files"`
+	// Files that only deleted mail found, and how many there are in all. Neither is in Files or Remaining.
+	Deleted      []*FileFindMatch `json:"deleted,omitempty"`
+	DeletedCount int              `json:"deleted_count,omitempty"`
+
+	Remaining int `json:"remaining,omitempty"`
 	// Of all the matches, those that are hidden and those that an ignore file names.
 	Hidden   int      `json:"hidden,omitempty"`
 	Ignored  int      `json:"ignored,omitempty"`
@@ -206,6 +225,19 @@ type fileRank struct {
 	why     string
 	renamed string
 	folder  *fileIgnoredFolder
+	// the email it was found by alone, nil for a file that matched another way
+	mail *fileMailMatch
+	// the held name, and the authority it opens under
+	row   *fileCandidate
+	scope fileScope
+}
+
+// Under a name and a session, and a stranger's under everything.
+func (self *fileRank) mailRank() int {
+	if self.mail == nil {
+		return 0
+	}
+	return self.mail.rank
 }
 
 // Glob output uses the depth-first order of Pi's directory walk.
@@ -499,6 +531,8 @@ type fileCandidate struct {
 	folded fileNameText
 	digest []byte
 	info   fs.FileInfo
+	// The repo it was read from, nil for a file on a disk.
+	repo *FileFindRepo
 }
 
 // A time phrase narrows history, never a ref's name listing.
@@ -541,6 +575,8 @@ type fileFindAccess struct {
 	untrusted bool
 	// The person's own search. Only then does private history order what it did not find.
 	person bool
+	// The names of these sets that the caller's mail is about (matchFileMail), which adds a reason and never a file.
+	mail fileMailFound
 }
 
 // The last time a session or its person opened, read or wrote a file.
@@ -565,6 +601,7 @@ type fileFinder struct {
 	former      map[fileIdentity][]string
 	formerFrom  map[fileIdentity]bool
 	uses        map[fileIdentity]*fileUse
+	mail        fileMailFound
 	// One bit for each print of a file a turn linked.
 	tags [1024]uint64
 }
@@ -577,6 +614,11 @@ type fileFindPart struct {
 	hidden   int
 	ignored  int
 	folders  map[*fileIgnoredFolder]*fileRank
+	// what only deleted mail found, apart from the ranks and their count
+	deleted      []*fileRank
+	deletedCount int
+	// a name was withheld for what the person's mail says of it
+	private bool
 }
 
 // A stretch of one layout's rows for one worker.
@@ -789,7 +831,8 @@ func (self *fileFinder) take(ctx context.Context, turns []*fileTurn, start, end 
 
 // The order of two matches. A file found by its name and by history comes first. Then come the tier, the folder or
 // repo the search is made from, the score, the last use, the shorter path, the last change and the strongest link.
-// Nothing counts how often a file was used.
+// Nothing counts how often a file was used. A file that only an email found is under all of these, the better email
+// first, and one that only a stranger's email found is under every other match, whatever the order asked for.
 func (self *fileFinder) order(a, b *fileRank) int {
 	if self.patternOnly {
 		if self.args.Sort == "time" && a.changed != b.changed {
@@ -797,11 +840,22 @@ func (self *fileFinder) order(a, b *fileRank) int {
 		}
 		return filePathOrder(a.prefix+a.name, b.prefix+b.name)
 	}
+	if order := cmp.Compare(max(fileMailKnown, a.mailRank()), max(fileMailKnown, b.mailRank())); order != 0 {
+		return order
+	}
 	if a.fold != b.fold {
 		return cmp.Compare(a.fold, b.fold)
 	}
 	if self.args.Sort == "time" && a.changed != b.changed {
 		return cmp.Compare(b.changed, a.changed)
+	}
+	if order := cmp.Compare(a.mailRank(), b.mailRank()); order != 0 {
+		return order
+	}
+	if a.mail != nil {
+		if order := a.mail.compare(b.mail); order != 0 {
+			return order
+		}
 	}
 	first := func(a bool) int {
 		if a {
@@ -859,7 +913,7 @@ func (self *fileFinder) keep(ranks []*fileRank, rank *fileRank) []*fileRank {
 
 // The match as the list shows it.
 func (self *fileFinder) listed(rank *fileRank) *FileFindMatch {
-	match := &FileFindMatch{Path: rank.prefix + rank.name, Kind: rank.kind, ChangedSeconds: rank.changed, Folded: rank.fold == fileFoldHidden}
+	match := &FileFindMatch{Path: rank.prefix + rank.name, Kind: rank.kind, ChangedSeconds: rank.changed, Folded: rank.fold == fileFoldHidden, candidate: rank.row, scope: rank.scope}
 	switch {
 	case self.patternOnly:
 	case rank.folder != nil:
@@ -868,6 +922,8 @@ func (self *fileFinder) listed(rank *fileRank) *FileFindMatch {
 		match.Why = "renamed from " + rank.renamed
 	case rank.history:
 		match.Why = rank.why
+	case rank.mail != nil:
+		match.Why, match.Mail = rank.mail.why, rank.mail.match
 	default:
 		match.Why = "name: " + path.Base(rank.name)
 		if rank.opened != 0 {
@@ -971,6 +1027,7 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 		folder = pass.layout.folders[place]
 	}
 	var found fileEvidence
+	var mail *fileMailMatch
 	if self.patternOnly {
 		if folder != nil && folder.row.file.Path != file.Path {
 			return
@@ -978,10 +1035,15 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 	} else {
 		found = self.evidence(pass, at, name, folded)
 		if found.tier == 0 && found.history == nil {
-			if self.withheld[fileIdentity{scope: set.scope, id: file.FileId}] && (set.deny == nil || !set.deny(set.prefix+name)) {
-				part.withheld++
+			mail = self.mail[row]
+			if mail == nil || mail.withheld {
+				if (mail != nil || self.withheld[fileIdentity{scope: set.scope, id: file.FileId}]) && (set.deny == nil || !set.deny(set.prefix+name)) {
+					part.withheld++
+					// how many there are is something the mail says, too
+					part.private = part.private || mail != nil
+				}
+				return
 			}
-			return
 		}
 	}
 	if set.deny != nil && set.deny(set.prefix+name) {
@@ -989,10 +1051,12 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 	}
 	if (file.Tainted || file.Outside) && self.args.Untrusted != "include" {
 		part.withheld++
+		part.private = part.private || mail != nil
 		return
 	}
 	rank := fileRank{prefix: set.prefix, name: name, kind: file.Kind, changed: file.ChangedSeconds, last: file.ChangedSeconds,
-		own: set.own, nameTier: found.tier, tier: found.tier, score: found.score, private: found.private, renamed: found.renamed}
+		own: set.own, nameTier: found.tier, tier: found.tier, score: found.score, private: found.private || mail != nil, renamed: found.renamed,
+		mail: mail, row: row, scope: set.scope}
 	if found.use != nil {
 		rank.used, rank.opened = found.use.seconds, found.use.opened
 		rank.last = max(rank.last, found.use.seconds)
@@ -1000,19 +1064,27 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 	if history := found.history; history != nil {
 		rank.history, rank.link, rank.tier, rank.why = true, history.link, max(rank.tier, history.tier), history.why
 	}
-	if !self.patternOnly && folder != nil && found.history == nil {
+	if !self.patternOnly && folder != nil && found.history == nil && mail == nil {
 		shown, ok := set.relative(folder.row.file.Path)
 		if !ok {
 			return
 		}
 		// Any match in the folder stands for the folder, once. Its own name is what is indexed.
 		rank.fold, rank.folder = fileFoldFolder, folder
-		rank.name, rank.kind, rank.changed = shown, "folder", folder.row.file.ChangedSeconds
+		rank.name, rank.kind, rank.changed, rank.row = shown, "folder", folder.row.file.ChangedSeconds, folder.row
 		part.folder(self, &rank)
 		return
 	}
-	if !self.patternOnly && (file.Hidden || file.Ignored) {
+	hidden := !self.patternOnly && (file.Hidden || file.Ignored)
+	if hidden {
 		rank.fold = fileFoldHidden
+	}
+	if rank.mailRank() == fileMailDeleted {
+		part.deletedCount++
+		part.deleted = self.keep(part.deleted, &rank)
+		return
+	}
+	if hidden {
 		if file.Hidden {
 			part.hidden++
 		} else {
@@ -1101,8 +1173,13 @@ func (self *fileFinder) run(ctx context.Context, sets []*fileNameSet) (*fileFind
 		all.withheld += part.withheld
 		all.hidden += part.hidden
 		all.ignored += part.ignored
+		all.deletedCount += part.deletedCount
+		all.private = all.private || part.private
 		for _, rank := range part.ranks {
 			all.ranks = self.keep(all.ranks, rank)
+		}
+		for _, rank := range part.deleted {
+			all.deleted = self.keep(all.deleted, rank)
 		}
 		for _, rank := range part.folders {
 			all.folder(self, rank)
@@ -1146,11 +1223,15 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 	if err := finder.take(ctx, access.turns, start, end); err != nil {
 		return nil, err
 	}
+	finder.mail = access.mail
+	for row := range finder.mail {
+		finder.mark(row.file.FileId)
+	}
 	found, err := finder.run(ctx, sets)
 	if err != nil {
 		return nil, err
 	}
-	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
+	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld, DeletedCount: found.deletedCount, Private: found.private}
 	for index, rank := range found.ranks {
 		switch index {
 		case 0:
@@ -1161,6 +1242,10 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		out.linked = out.linked || rank.history
 		out.Files = append(out.Files, finder.listed(rank))
 		out.Private = out.Private || rank.private
+	}
+	for _, rank := range found.deleted {
+		out.Deleted = append(out.Deleted, finder.listed(rank))
+		out.Private = true
 	}
 	out.Remaining = found.count - len(out.Files)
 	return out, nil

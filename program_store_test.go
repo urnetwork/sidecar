@@ -29,7 +29,14 @@ func testOpenProgramStore(t *testing.T, record *sidecar.SidecarRecord) *sidecar.
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.ConfirmProgramSavesForTest(t, store)
 	return store
+}
+
+// Writes a version as the views that save one do, each naming what it saves. A browser refuses a version whose save
+// nobody names (TestProgramSaveUndeclaredIsRefusedInABrowser).
+func testProgramPut(ctx context.Context, store *sidecar.ProgramStore, args *sidecar.ProgramPutArgs) (*sidecar.RecordEntryRef, error) {
+	return store.Put(ctx, args.DeclaredForTest())
 }
 
 func testVaultProgram() *sidecar.Program {
@@ -45,7 +52,7 @@ func testVaultProgram() *sidecar.Program {
 func testPutVaultProgram(t *testing.T, store *sidecar.ProgramStore, program *sidecar.Program, replaces *sidecar.Id,
 	source sidecar.RecordSource) *sidecar.RecordEntryRef {
 	t.Helper()
-	ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: program, Replaces: replaces, Source: source, Confirmed: source == sidecar.RecordSourceApprover,
 	})
 	if err != nil || ref.Spooled || ref.EntryId == (sidecar.Id{}) {
@@ -80,7 +87,7 @@ func testProgramUnavailable(t *testing.T, store *sidecar.ProgramStore, program *
 		t.Errorf("List returned an unresolved lineage: %+v, %v", versions, err)
 	}
 	for _, source := range []sidecar.RecordSource{sidecar.RecordSourceObserved, sidecar.RecordSourceApprover} {
-		if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+		if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 			Program: program, Source: source, Confirmed: source == sidecar.RecordSourceApprover,
 		}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 			t.Errorf("%s started a new root for an occupied program: %+v, %v", source, ref, err)
@@ -260,8 +267,13 @@ func TestProgramStoreDefinitionSnapshotRequiresEveryWriterLink(t *testing.T) {
 		}
 		other.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{first}, nil)
 		snapshot, err := store.DefinitionSnapshot(t.Context())
-		for _, id := range []sidecar.Id{first.EntryId, second.EntryId} {
-			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != sidecar.RecordEntryLive {
+		// the reader itself marks a late predecessor its successor does not name
+		states := map[sidecar.Id]sidecar.RecordEntryState{first.EntryId: sidecar.RecordEntryLive, second.EntryId: sidecar.RecordEntryLive}
+		if !joins {
+			states[first.EntryId] = sidecar.RecordEntryForked
+		}
+		for id, state := range states {
+			if entry, ok := record.Reader().Entry(world.vaultId, id); !ok || entry.State != state {
 				t.Fatalf("the reader must hold both signed entries before the linkage verdict: %s", id)
 			}
 		}
@@ -333,7 +345,7 @@ func TestProgramStoreSourceApproverForPersonsActs(t *testing.T) {
 	store := testOpenProgramStore(t, record)
 	program := testVaultProgram()
 	program.Name = ""
-	first, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	first, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: program, Source: sidecar.RecordSourceObserved, FirstPrompt: "A first prompt\nExtra context",
 	})
 	if err != nil {
@@ -349,7 +361,7 @@ func TestProgramStoreSourceApproverForPersonsActs(t *testing.T) {
 	favorite := *observed.Program
 	favorite.Favorite = true
 	for _, source := range []sidecar.RecordSource{sidecar.RecordSourceObserved, sidecar.RecordSourceApprover} {
-		if _, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+		if _, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 			Program: &favorite, Replaces: &first.EntryId, Source: source,
 		}); !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
 			t.Errorf("person's act without confirmation on %s: %v", source, err)
@@ -392,13 +404,13 @@ func TestProgramStoreChecksQueuedPredecessors(t *testing.T) {
 		{Program: &duplicate, Source: sidecar.RecordSourceApprover, Confirmed: true},
 		{Program: testVaultProgram(), Replaces: &initial.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true},
 	} {
-		if _, err := otherView.Put(t.Context(), put); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+		if _, err := testProgramPut(t.Context(), otherView, put); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 			t.Errorf("conflicting queued version: %v", err)
 		}
 	}
 	changedKind := *program
 	changedKind.Kind = sidecar.ProgramKindImported
-	if _, err := otherView.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if _, err := testProgramPut(t.Context(), otherView, &sidecar.ProgramPutArgs{
 		Program: &changedKind, Replaces: &initial.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("predecessor of a different kind: %v", err)
@@ -410,7 +422,7 @@ func TestProgramStoreChecksQueuedPredecessors(t *testing.T) {
 	if approved.Seq != after.Seq+1 {
 		t.Fatal("the approved edit did not extend the pending writer chain")
 	}
-	if _, err := writer.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if _, err := testProgramPut(t.Context(), writer, &sidecar.ProgramPutArgs{
 		Program: &duplicate, Source: sidecar.RecordSourceObserved,
 	}); !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("observation after a queued confirmed edit: %v", err)
@@ -432,7 +444,7 @@ func TestProgramStoreWaitsForDirectJournalBeforeAcceptingRoot(t *testing.T) {
 	store := testOpenProgramStore(t, record)
 	program := testVaultProgram()
 	device.setLocked(true)
-	if _, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if _, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: program, Source: sidecar.RecordSourceObserved,
 	}); !errors.Is(err, sidecar.ErrProgramJournalUnavailable) {
 		t.Errorf("program root without a direct journal: %v", err)
@@ -529,7 +541,7 @@ func TestProgramStoreRechecksSignedJournalAfterErasure(t *testing.T) {
 	device.tap.setDown(false)
 	reopened := device.open()
 	view := testOpenProgramStore(t, reopened)
-	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), view, &sidecar.ProgramPutArgs{
 		Program: program, Replaces: &queued.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("a signed journal entry supplied unresolved ancestry: %+v, %v", ref, err)
@@ -559,12 +571,12 @@ func TestProgramStoreRefusesAnOfflineRootAfterReopen(t *testing.T) {
 	repeated.Trusted = false
 	put := &sidecar.ProgramPutArgs{Program: &repeated, Source: sidecar.RecordSourceObserved}
 	device.tap.setDown(true)
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) ||
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) ||
 		!errors.Is(err, errTestRecordEvsDown) {
 		t.Errorf("reopened offline root: %+v, %v", ref, err)
 	}
 	device.tap.setDown(false)
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("reopened online duplicate: %+v, %v", ref, err)
 	}
 	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != first.EntryId || !version.Program.Trusted {
@@ -599,7 +611,7 @@ func TestProgramStoreRefusesARootWhileHistoryAwaitsAnAuthPin(t *testing.T) {
 		t.Errorf("catalog while a push awaits its authorization pin: %+v, %v", snapshot, err)
 	}
 	put := &sidecar.ProgramPutArgs{Program: program, Source: sidecar.RecordSourceObserved}
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("root while its predecessor push is unjudged: %+v, %v", ref, err)
 	}
 	readerRecord.Bind(nil, world.auth.Tip)
@@ -607,7 +619,7 @@ func TestProgramStoreRefusesARootWhileHistoryAwaitsAnAuthPin(t *testing.T) {
 		len(snapshot.Versions) != 1 || snapshot.Versions[0].EntryId != first.EntryId {
 		t.Errorf("catalog after authorization catches up: %+v, %v", snapshot, err)
 	}
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("root after authorization catches up: %+v, %v", ref, err)
 	}
 }
@@ -631,13 +643,13 @@ func TestProgramStoreRejectsAJournalCopyOfAVerifiedFork(t *testing.T) {
 	put := &sidecar.ProgramPutArgs{
 		Program: program, Replaces: &first.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("accepted a successor to a pending entry at the verified sequence: %+v, %v", ref, err)
 	}
 
 	// The reader first verifies the fork during Put, after Put has captured its local pending copy.
 	device.pushHand([]uint64{2}, entries, nil)
-	if ref, err := store.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(t.Context(), store, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("accepted a successor to a forked pending entry: %+v, %v", ref, err)
 	}
 	if entry, ok := record.Reader().Entry(world.vaultId, first.EntryId); !ok || entry.State != sidecar.RecordEntryForked {
@@ -674,7 +686,7 @@ func TestProgramStoreRejectsPendingVersionsBeyondAVerifiedFork(t *testing.T) {
 		t.Fatal("the competing note did not fork the writer chain")
 	}
 	device.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{verified}, nil)
-	if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: program, Replaces: &pending.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Fatalf("accepted a successor beyond the verified fork: %+v, %v", ref, err)
@@ -685,7 +697,7 @@ func TestProgramStoreRejectsPendingVersionsBeyondAVerifiedFork(t *testing.T) {
 	if _, ok := record.Reader().Entry(world.vaultId, pending.EntryId); ok {
 		t.Fatal("the pending program must remain absent at its own sequence")
 	}
-	if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: program, Source: sidecar.RecordSourceObserved,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("started a competing root while a signed definition still occupied the ID: %+v, %v", ref, err)
@@ -720,14 +732,14 @@ func TestProgramStoreRefusesAllNewDefinitionsOnAForkedWriterChain(t *testing.T) 
 	if versions, err := store.List(t.Context()); err != nil || len(versions) != 1 || versions[0].EntryId != committed.EntryId {
 		t.Errorf("the local fork interfered with the verified list: %+v, %v", versions, err)
 	}
-	if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: testVaultProgram(), Source: sidecar.RecordSourceObserved,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("started a fresh program on the forked writer chain: %+v, %v", ref, err)
 	}
 	edited := *program
 	edited.Favorite = true
-	if ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: &edited, Replaces: &committed.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("edited a verified program on the forked writer chain: %+v, %v", ref, err)
@@ -775,7 +787,7 @@ func TestProgramStoreRechecksAuditedHeadBeforeSigning(t *testing.T) {
 	device.tap.RecordStreams = interleave
 	edit := *program
 	edit.Favorite = true
-	ref, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	ref, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: &edit, Replaces: &first.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	})
 	if err != nil {
@@ -963,7 +975,7 @@ func TestProgramStoreKeepsOnlyProvableVersionsAfterErasure(t *testing.T) {
 	if version, err := view.Get(t.Context(), program.Id); err != nil || version.EntryId != first.EntryId || !version.Program.Trusted {
 		t.Fatalf("the earlier proved definition did not survive the erased edit: %+v, %v", version, err)
 	}
-	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), view, &sidecar.ProgramPutArgs{
 		Program: &favorite, Replaces: &last.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("edit used an unresolved predecessor: %+v, %v", ref, err)
@@ -1120,7 +1132,7 @@ func TestProgramStoreKeepsImportedVersionAfterUnrelatedPromptErasure(t *testing.
 	if versions, err := view.List(t.Context()); err != nil || len(versions) != 1 || versions[0].EntryId != first.EntryId {
 		t.Errorf("List did not keep the verified import after erasure: %+v, %v", versions, err)
 	}
-	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), view, &sidecar.ProgramPutArgs{
 		Program: imported, Replaces: &wrong.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("the incompatible link supplied a predecessor after erasure: %+v, %v", ref, err)
@@ -1292,7 +1304,7 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 			t.Fatal("the source of the writer chain gap must be absent on cold read")
 		}
 	}
-	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), view, &sidecar.ProgramPutArgs{
 		Program: testVaultProgram(), Source: sidecar.RecordSourceObserved,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("used the pin as authority to start a new program: %+v, %v", ref, err)
@@ -1329,12 +1341,12 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 	if saved, err := view.Get(t.Context(), program.Id); err != nil || saved.EntryId != predecessor.EntryId {
 		t.Fatalf("the unrelated note changed the verified program: %+v, %v", saved, err)
 	}
-	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
+	if entry, ok := reopened.Reader().Entry(world.vaultId, fork.EntryId); !ok || entry.State != sidecar.RecordEntryForked {
 		t.Fatal("the fixture must expose the incompatible link alongside the pinned entry")
 	}
 	edit := *program
 	edit.Favorite = true
-	if ref, err := view.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if ref, err := testProgramPut(t.Context(), view, &sidecar.ProgramPutArgs{
 		Program: &edit, Replaces: &predecessor.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Errorf("the pin authorized a write past a visible incompatible link: %+v, %v", ref, err)
@@ -1342,6 +1354,69 @@ func TestProgramStoreContinuesAVerifiedDefinitionPastUnrelatedBase(t *testing.T)
 	head, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Head(world.vaultId)
 	if err != nil || head.Seq != predecessor.Seq || head.Leaf != predecessor.Leaf {
 		t.Errorf("the refused write changed the journal head: %+v, %v", head, err)
+	}
+}
+
+// Another entry signed for a seq below the writer's head holds every write on that chain, whether it is read before or
+// after the entry it stands beside and before or after the one that extends it. The program stays readable.
+func TestProgramStoreRefusesAWriteAfterAForkReadInAnyOrder(t *testing.T) {
+	const one, two, three, other = "one", "two", "three", "another two"
+	for _, order := range [][]string{
+		{one, three, two},
+		{one, two, other, three},
+		{one, two, three, other},
+		{one, three, other, two},
+		{one, three, two, other},
+		{one, three, other},
+	} {
+		world := newTestRecordWorld(t)
+		device := world.device(true)
+		record := device.open()
+		store := testOpenProgramStore(t, record)
+		first := testRecordAppend(t, record, testRecordNote(nil, "The start of the writer chain."))
+		testRecordAppend(t, record, testRecordNote(nil, "The link before the program."))
+		program := testVaultProgram()
+		ref := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+		pending, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Pending(world.vaultId)
+		if err != nil || len(pending) != 3 || pending[2].EntryId != ref.EntryId {
+			t.Fatalf("the pending chain: %d, %v", len(pending), err)
+		}
+		hand := device.handChain()
+		if _, err := hand.env.Chain.Adopt(world.vaultId, sidecar.RecordChainHead{Seq: first.Seq, Leaf: first.Leaf}); err != nil {
+			t.Fatal(err)
+		}
+		entries := map[string]*sidecar.RecordSealedEntry{one: pending[0], two: pending[1], three: pending[2], other: hand.seal("Another second entry.")}
+		if entries[other].Seq != entries[two].Seq || entries[other].Leaf == entries[two].Leaf {
+			t.Fatal("the other entry must stand beside the second")
+		}
+		for index, name := range order {
+			device.pushHand([]uint64{uint64(index + 1)}, []*sidecar.RecordSealedEntry{entries[name]}, nil)
+		}
+		if saved, err := store.Get(t.Context(), program.Id); err != nil || saved.EntryId != ref.EntryId {
+			t.Fatalf("read as %v, the program: %+v, %v", order, saved, err)
+		}
+		edit := *program
+		edit.Favorite = true
+		written, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
+			Program: &edit, Replaces: &ref.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
+		})
+		if !slices.Contains(order, other) {
+			if err != nil || written == nil || written.Seq != ref.Seq+1 {
+				t.Errorf("read as %v, a whole chain refused the write: %+v, %v", order, written, err)
+			}
+			continue
+		}
+		if written != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("read as %v, a version was written past the fork: %+v, %v", order, written, err)
+		}
+		if written, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
+			Program: testVaultProgram(), Source: sidecar.RecordSourceObserved,
+		}); written != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+			t.Errorf("read as %v, a new program was written past the fork: %+v, %v", order, written, err)
+		}
+		if head, err := sidecar.NewRecordChainStore(device.store, device.sidecarId).Head(world.vaultId); err != nil || head.Seq != ref.Seq || head.Leaf != ref.Leaf {
+			t.Errorf("read as %v, the refused writes changed the journal: %+v, %v", order, head, err)
+		}
 	}
 }
 
@@ -1364,7 +1439,7 @@ func testProgramStoreRequiresLandedAncestryPastPin(t *testing.T, world *testReco
 	put := &sidecar.ProgramPutArgs{
 		Program: &edit, Replaces: &child.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}
-	if ref, err := view.Put(t.Context(), put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(t.Context(), view, put); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Fatalf("the pin authorized a committed child with a pending ancestor: %+v, %v", ref, err)
 	}
 	if entry, ok := record.Reader().Entry(world.vaultId, child.EntryId); !ok || entry.State != sidecar.RecordEntryLive {
@@ -1479,7 +1554,7 @@ func TestProgramStoreDoesNotDepositAfterWritePermissionEnds(t *testing.T) {
 	if len(device.tap.deposits) != 0 || len(device.tap.pushes) != 0 {
 		t.Fatalf("program left via deposit or push after losing write permission")
 	}
-	if _, err := store.Put(t.Context(), &sidecar.ProgramPutArgs{
+	if _, err := testProgramPut(t.Context(), store, &sidecar.ProgramPutArgs{
 		Program: testVaultProgram(), Source: sidecar.RecordSourceObserved,
 	}); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("deposit-only device filed a program: %v", err)
@@ -1711,7 +1786,7 @@ func TestProgramStorePersistsOwnedDeclarationThroughPendingAndSyncedVersions(t *
 		{Program: program, Source: sidecar.RecordSourceObserved, Confirmed: true},
 		{Program: program, Replaces: &first.EntryId, Source: sidecar.RecordSourceApprover},
 	} {
-		if ref, err := store.Put(t.Context(), denied); ref != nil || !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
+		if ref, err := testProgramPut(t.Context(), store, denied); ref != nil || !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
 			t.Fatalf("an unauthorized declaration was appended: %+v, %v", ref, err)
 		}
 	}

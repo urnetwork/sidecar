@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A clock a test moves by hand, firing what AfterFunc armed once it is due.
@@ -63,6 +65,26 @@ func (self *testStorageClock) waiting() int {
 		}
 	}
 	return count
+}
+
+// A restored store's lock-down is none of the state's fields, so its end is told though the state is the one told last, and a
+// change after it is told as before.
+func TestStorageEventAtTheEndOfARestoresLockDown(t *testing.T) {
+	sidecar := newTestStorageStatusSidecar(t, &testStorageClock{now: time.Unix(1_800_000_000, 0)})
+	events := recordStorageEvents(sidecar)
+	sidecar.StorageChanged()
+	sidecar.StorageChanged()
+	if list := events.list(); len(list) != 1 {
+		t.Fatalf("an unchanged state raised %d events", len(list))
+	}
+	sidecar.tellStorageAloneEnded()
+	if list := events.list(); len(list) != 2 || !storageStatesEqual(list[0], list[1]) {
+		t.Fatalf("the lock-down's end: %+v", list)
+	}
+	sidecar.StorageChanged()
+	if list := events.list(); len(list) != 2 {
+		t.Fatalf("an unchanged state after it raised %d events", len(list))
+	}
 }
 
 // Moves the clock by, running each call now due on this goroutine.
@@ -205,6 +227,32 @@ func TestStorageEventsCoalesceTheQueueCount(t *testing.T) {
 	set(5, 100)
 	if list := events.list(); len(list) != 4 || list[3].Queued != 5 {
 		t.Fatalf("after the interval: %+v", list)
+	}
+}
+
+// "Storage full on" names the device whose own store is full: this one, where a Community network keeps its storage.
+func TestAFullStoreOfThisDeviceHasItsName(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.host.sidecarId.Bytes(), Name: "studio"},
+	}})
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	base := net.log.State().Base()
+	held := configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
+	copy(held.chain[:], base.GetConfigHeadSha256())
+	client.localHead.Store(&held)
+	device := newTestStorageStatusSidecar(t, &testStorageClock{now: time.Unix(1_800_000_000, 0)})
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: net.host.sidecarId})
+	device.authorities.authority = &ConfigAuthority{client: client}
+	full := false
+	device.RegisterStorageStatusSource("service", func(state *SidecarStorageState) { state.Full = full })
+	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis || state.Holder != "" {
+		t.Fatalf("a store with room is shown as %+v", state)
+	}
+	full = true
+	if state := device.StorageStatus(); state.Holder != "studio" {
+		t.Fatalf("a full store is on %q", state.Holder)
 	}
 }
 

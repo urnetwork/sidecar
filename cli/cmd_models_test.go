@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur models (cmd_models.go; INFER-M11-08): the list with its labels, efforts, file states and disclosure lines, its
 // filters reaching the daemon, an unsigned name between the markers; a pull followed by chunks done, resumed where a cut
@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -190,10 +191,10 @@ func TestUrModelsListsLabelsAndLines(t *testing.T) {
 		args []string
 		want sidecar.InferModelsFilter
 	}{
-		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true}},
-		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true}},
-		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true}},
-		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes"}},
+		{args: []string{"--local"}, want: sidecar.InferModelsFilter{Local: true, Tuned: true}},
+		{args: []string{"--harness"}, want: sidecar.InferModelsFilter{Harness: true, Tuned: true}},
+		{args: []string{"--tee"}, want: sidecar.InferModelsFilter{Tee: true, Tuned: true}},
+		{args: []string{"--provider=chutes"}, want: sidecar.InferModelsFilter{Provider: "chutes", Tuned: true}},
 	} {
 		if code := cli.main(context.Background(), append([]string{"ur", "models"}, c.args...)); code != urExitOk {
 			t.Fatalf("ur models %v: %d", c.args, code)
@@ -282,6 +283,29 @@ func TestUrModelsPullResumesAtFirstMissingChunk(t *testing.T) {
 	}
 }
 
+// A file our api doesn't serve yet: ur says that the model isn't available yet and nothing of a resume, since asking
+// again at once changes nothing. No line of a pull names a source.
+func TestUrModelsPullSaysAnAbsentModel(t *testing.T) {
+	stand := &testUrModelsStand{
+		replies: map[string][]any{sidecar.DaemonMethodModelsPull: {&sidecar.DaemonModelsPullReply{
+			Name: "local-gemma-4-e2b-off", State: sidecar.DaemonModelsPullFailed,
+			Error: &sidecar.InferPullError{Code: string(sidecar.InferDownloadErrorAbsent), Message: "the api holds no copy of it"},
+		}}},
+		notifications: map[string][][]any{sidecar.DaemonMethodModelsPull: {{testUrModelsPullProgress(0, 3)}}},
+	}
+	cli, output, _ := testUrModelsCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "models", "pull", "local-gemma-4-e2b-off"}); code == urExitOk {
+		t.Fatal("a pull of an absent file succeeded")
+	}
+	stderr := output.stderr.String()
+	if !strings.Contains(stderr, "the model isn't available yet") || strings.Contains(stderr, "resumes") {
+		t.Errorf("the absent model says %q", stderr)
+	}
+	if stdout := output.stdout.String(); strings.Contains(stdout, "from the") {
+		t.Errorf("a line names a source:\n%s", stdout)
+	}
+}
+
 // A watch that ends before its pull says what became of the pull and how to come back to it: an interrupt leaves it to
 // the daemon, and a daemon that stops keeps what passed.
 func TestUrModelsPullSaysWhyTheWatchEnded(t *testing.T) {
@@ -365,7 +389,7 @@ func TestUrModelsSetNeedsTty(t *testing.T) {
 		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
 	}
 	shown := tty.written.String()
-	if !strings.Contains(shown, "tee_only: off -> on") || !strings.Contains(shown, "allow: every model -> local-* chutes-*") {
+	if !strings.Contains(shown, "privacy tier "+sidecar.ModelTierNotPrivate.Words()+": on -> off") || !strings.Contains(shown, "allow: every model -> local-* chutes-*") {
 		t.Errorf("the change shown on /dev/tty: %q", shown)
 	}
 	calls, confirmed, params := stand.recorded()
@@ -435,6 +459,71 @@ func TestUrModelsSetMcpMail(t *testing.T) {
 	}
 }
 
+// The engine web searches may ask is confirmed on /dev/tty with what it means, sent as its word, and printed (decision
+// 1498).
+func TestUrModelsSetSearchEngine(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto"}},
+		sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{SearchEngine: "parallel"}},
+	}}
+	cli, output, tty := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code != urExitOk {
+		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "search_engine: auto (Brave, then Parallel) -> parallel (Parallel only)") {
+		t.Errorf("the change shown on /dev/tty: %q", shown)
+	}
+	calls, confirmed, params := stand.recorded()
+	last := len(calls) - 1
+	set := &sidecar.DaemonModelsSetParams{}
+	if calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil ||
+		set.SearchEngine == nil || *set.SearchEngine != "parallel" {
+		t.Errorf("sent %s %v %s", calls[last], confirmed[last], params[last])
+	}
+	count := len(calls)
+	cli, output, _ = testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=other"}); code == urExitOk ||
+		!strings.Contains(output.stderr.String(), "--search-engine is auto, brave or parallel") {
+		t.Errorf("another engine: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != count {
+		t.Error("a refused word reached the daemon")
+	}
+	if lines := strings.Join(urModelsSettingsLines(&sidecar.InferModelsSettings{SearchEngine: "brave"}), "\n") + "\n"; !strings.Contains(lines, "search_engine: brave (Brave only)\n") {
+		t.Errorf("printed %s", lines)
+	}
+}
+
+// A search engine whose privacy tier is off is said with every choice and can't be chosen alone (decision 1557).
+func TestUrModelsSearchEngineTierOff(t *testing.T) {
+	brave, parallel := sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	for _, c := range []struct {
+		engine string
+		off    []string
+		want   string
+	}{
+		{engine: "auto", off: []string{parallel}, want: "auto (Brave only: the other's privacy tier is off)"},
+		{engine: "auto", off: []string{brave}, want: "auto (Parallel only: the other's privacy tier is off)"},
+		{engine: "auto", off: []string{brave, parallel}, want: "auto (no web search: the privacy tiers of its engines are off)"},
+		{engine: parallel, off: []string{parallel}, want: "parallel (no web search: Parallel's privacy tier is off)"},
+		{engine: brave, off: []string{parallel}, want: "brave (Brave only)"},
+	} {
+		if lines := urModelsSettingsLines(&sidecar.InferModelsSettings{SearchEngine: c.engine, SearchEnginesOff: c.off}); !slices.Contains(lines, "search_engine: "+c.want) {
+			t.Errorf("%s with %v off is printed as %q", c.engine, c.off, lines)
+		}
+	}
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto", SearchEnginesOff: []string{parallel}}},
+	}}
+	cli, output, _ := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code == urExitOk || !strings.Contains(output.stderr.String(), "ur models tiers") {
+		t.Errorf("an engine whose tier is off: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
+		t.Error("it was set")
+	}
+}
+
 // Under a harness the daemon refuses the set, confirmed or not, and the key's writer is never reached.
 func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}}}}
@@ -443,7 +532,7 @@ func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--tee-only=on"}); code == urExitOk {
 		t.Fatal("a set under a harness succeeded")
 	}
-	if !strings.Contains(output.stderr.String(), "harness") {
+	if !strings.Contains(output.stderr.String(), errUrModelsSetUnderHarness.Error()) {
 		t.Errorf("under a harness says %q", output.stderr)
 	}
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
@@ -454,17 +543,20 @@ func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 // The settings print as the person reads them.
 func TestUrModelsSettingsPrints(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{
-		Default: "local-gemma-4-e4b-off", Allow: []string{}, TeeOnly: true, SignInMail: "withhold",
+		Default: "local-gemma-4-e4b-off", Allow: []string{}, Tiers: []sidecar.ModelTier{sidecar.ModelTierEnterprise}, TeeOnly: true, SignInMail: "withhold",
 		Harness: map[string]map[string]string{"codex": {"model": "chutes-qwen3.8-27b-tee-high"}},
 	}}}}
 	cli, output, _ := testUrModelsCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "models", "settings"}); code != urExitOk {
 		t.Fatal("ur models settings failed")
 	}
-	for _, want := range []string{"default: local-gemma-4-e4b-off\n", "allow: no model\n", "tee_only: on\n", "harness codex model: chutes-qwen3.8-27b-tee-high\n"} {
+	for _, want := range []string{"default: local-gemma-4-e4b-off\n", "allow: no model\n", "privacy tiers on: " + sidecar.ModelTierEnterprise.Words() + "\n", "harness codex model: chutes-qwen3.8-27b-tee-high\n"} {
 		if !strings.Contains(output.stdout.String(), want) {
 			t.Errorf("no %q in %s", want, output.stdout)
 		}
+	}
+	if strings.Contains(output.stdout.String(), "tee_only") {
+		t.Errorf("the older word for the tier shows: %s", output.stdout)
 	}
 }
 
@@ -597,5 +689,73 @@ func TestUrModelsAttachedFlagAndTier(t *testing.T) {
 	cli, out, _ := testUrModelsCli(t, &testUrModelsStand{})
 	if code := cli.main(t.Context(), []string{"ur", "models", "--help"}); code != urExitOk || !strings.Contains(out.stdout.String(), " | --harness]") || !strings.Contains(out.stdout.String(), "--harness=<h>") {
 		t.Fatalf("missing public form %s", out.stdout)
+	}
+}
+
+// The models of a person's own provider key are offered to a program that was turned on for the key on this computer, and
+// to no other: neither to be chosen nor by a name the models key already has. The keys are read only where there are any.
+func TestUrGatewayOffersKeyModels(t *testing.T) {
+	const name = "anthropickey-claude-opus-5-5-high"
+	app := func(change func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView)) []*sidecar.ProviderKeyView {
+		view, app := testUrProviderKeyView(), &sidecar.ProviderKeyAppView{Harness: "codex", Allowed: true, Here: true}
+		view.Apps = []*sidecar.ProviderKeyAppView{app}
+		if change != nil {
+			change(view, app)
+		}
+		return []*sidecar.ProviderKeyView{view}
+	}
+	for what, test := range map[string]struct {
+		views   []*sidecar.ProviderKeyView
+		offered bool
+	}{
+		"on here":             {app(nil), true},
+		"off here":            {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Allowed = false }), false},
+		"on another computer": {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Here = false }), false},
+		"another program":     {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { app.Harness = "claude" }), false},
+		"another key":         {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { view.Slug = "openaikey" }), false},
+		"no limit any more":   {app(func(view *sidecar.ProviderKeyView, app *sidecar.ProviderKeyAppView) { view.NoLimit = true }), false},
+		"no key":              {nil, false},
+	} {
+		local := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindLocal, Name: "local", Names: []string{"local"}, Tools: true}
+		row := &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindKey, Provider: "anthropickey", Alias: "anthropickey-claude-opus-5-5",
+			Name: name, Names: []string{name}, DefaultEffort: "high", Tools: true, ContextWindow: 1_000_000, MaxOutput: 32_000}
+		listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{local, row}}
+		if err := urGatewayKeyRows("codex", listing, func() ([]*sidecar.ProviderKeyView, error) { return test.views, nil }); err != nil {
+			t.Fatal(err)
+		}
+		choices := urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})
+		tiers, _, _, err := urGatewayModels("codex", &sidecar.InferModelsSettings{Harness: map[string]map[string]string{"codex": {"model": name}}}, listing)
+		if slices.Contains(choices, name) != test.offered || (err == nil) != test.offered || !slices.Contains(choices, "local") || test.offered && tiers["model"] != name {
+			t.Errorf("%s: offered %q, %v", what, choices, err)
+		}
+		if !test.offered && (err == nil || !strings.Contains(err.Error(), "ur provider-key gateway anthropickey --harness=codex on")) {
+			t.Errorf("%s: it doesn't say how: %v", what, err)
+		}
+	}
+	unread := func() ([]*sidecar.ProviderKeyView, error) { return nil, errors.New("no store") }
+	if err := urGatewayKeyRows("codex", &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{{Kind: sidecar.InferCatalogKindLocal}}}, unread); err != nil {
+		t.Errorf("the keys were read for a list without them: %v", err)
+	}
+	if err := urGatewayKeyRows("codex", &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{{Kind: sidecar.InferCatalogKindKey}}}, unread); err == nil {
+		t.Error("offered with keys that don't read")
+	}
+	if hint := urGatewayKeyHint("opencode", name); !strings.Contains(hint, "opencode can't use your own provider keys.") || urGatewayKeyHint("codex", "grok-plain-high") != "" {
+		t.Errorf("the hints: %q", hint)
+	}
+}
+
+// A person without a model reads why and the command for each way to one, and no error's words.
+func TestModelsListSaysTheWaysOutWithoutAModel(t *testing.T) {
+	lines := strings.Join(urModelsListingLines(&sidecar.InferModelsListing{RemoteUnavailable: "it is unavailable", NoModel: &sidecar.InferNoModel{Why: sidecar.InferNoModelNoneYet,
+		Ways: []*sidecar.InferNoModelWay{{Way: sidecar.InferNoModelWayDownload, Model: "local-small", ByteCount: 3_000_000_000},
+			{Way: sidecar.InferNoModelWayPlans}, {Way: sidecar.InferNoModelWayComputer}}}}), "\n")
+	for _, want := range []string{"URnetwork has no models of its own to offer yet.", "ur models pull local-small\n", "ur plan connect chatgpt",
+		"ur provider-key add <provider>", "ur harness ls"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("the list leaves out %q:\n%s", want, lines)
+		}
+	}
+	if strings.Contains(lines, "unavailable") || strings.Contains(lines, "no model is offered") {
+		t.Errorf("the list speaks of an error:\n%s", lines)
 	}
 }

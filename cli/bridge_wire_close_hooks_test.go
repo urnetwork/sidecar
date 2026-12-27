@@ -13,7 +13,7 @@
 // daemon close. Before the fix its close returned with the write still held. Now it reaches its wait on the component,
 // held there until the write is let go, and returns only once the write is done.
 
-package main
+package cli
 
 import (
 	"context"

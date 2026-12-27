@@ -1,14 +1,15 @@
-package main
+package cli
 
 // ur compute (cmd_compute.go, cmd_compute_methods.go; BAL-M12-18): each row of §15.1 parsed into its method and
 // params, the acts on money and codes confirmed on /dev/tty and sent as Confirm calls, redemption refused under a
-// harness at the daemon, the spend view by agent for the 7 days alone, a budget raise filed and waited on, and each
+// harness at the daemon, the spend view by agent for the recent days alone, a budget raise filed and waited on, and each
 // refusal code printed with its fix; on a stand-in daemon's compute methods, no goldens on disk.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +60,9 @@ func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 				if 1 < len(replies) {
 					self.replies[name] = replies[1:]
 				}
+				if err, refused := reply.(error); refused {
+					return nil, err
+				}
 				return reply, nil
 			},
 		})
@@ -92,7 +96,7 @@ func newTestUrComputeStand() *testUrComputeStand {
 			State: sidecar.ComputeAccountStateActive, MayBuy: true, SalesOpen: true,
 			StorageReserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 7_000_000_000, TargetNanoUsd: 7_000_000_000, Funded: true},
 		}},
-		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
+		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, CreditOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
 		sidecar.DaemonMethodComputePaygo:    {&sidecar.ComputePaygo{State: "on", BlockNanoUsd: 5_000_000_000, PeriodBlocksNanoUsd: 15_000_000_000}},
 		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Quantity: 2, IntentId: "synthetic", Network: "Bitcoin", NetworkWarning: "Bitcoin only", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeCheckout: {&sidecar.ComputeCheckout{Url: "https://checkout.example/c/test", ExpireTime: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)}},
@@ -113,6 +117,9 @@ func testUrComputeCli(t *testing.T, stand *testUrComputeStand) (*urCli, *testUrC
 	})
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	output := &testUrComputeOutput{stdout: stdout, stderr: stderr}
+	// the pages it opens are kept there, and never in the state of whoever runs the tests
+	state := t.TempDir()
+	cli.stateDirectory = func(string) (string, error) { return state, nil }
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes", "yes"}}, nil }
 	opened := urComputeOpenBrowser
 	urComputeOpenBrowser = func(url string) error {
@@ -152,20 +159,21 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 		{args: []string{"status", "--network=net-a"}, methods: []string{sidecar.DaemonMethodComputeBalance}, params: map[string]any{"network": "net-a"}},
 		{
 			args:    []string{"buy", "25"},
-			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
+			methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"credits": float64(25)},
 		},
 		{
-			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
+			args: []string{"buy", "10", "--crypto", "btc"}, methods: []string{sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice}, params: map[string]any{"usd": float64(10), "asset": "btc"},
 		},
 		{
+			// the page that buy 10 opened may be paid by now, which the balance says
 			args: []string{"buy", "--tier=pro"}, confirmed: true,
-			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout},
+			methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout},
 			params:  map[string]any{"tier": float64(sidecar.ComputeTierPro)},
 		},
 		{args: []string{"redeem", "Spring2026Code"}, methods: []string{sidecar.DaemonMethodComputeRedeem}, confirmed: true, params: map[string]any{"code": "Spring2026Code"}},
 		{args: []string{"plan", "--prices"}, methods: []string{sidecar.DaemonMethodComputeTiers}},
-		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
+		{args: []string{"plan", "ultra"}, confirmed: true, methods: []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeCheckout}, params: map[string]any{"tier": float64(sidecar.ComputeTierUltra)}},
 		{args: []string{"paygo"}, methods: []string{sidecar.DaemonMethodComputePaygo}},
 		{args: []string{"charges", "--cursor=page-2"}, methods: []string{sidecar.DaemonMethodComputeCharges}, params: map[string]any{"cursor": "page-2"}},
 		{args: []string{"statement", "--month=2026-11"}, methods: []string{sidecar.DaemonMethodComputeStatement}, params: map[string]any{"month": "2026-11"}},
@@ -210,6 +218,75 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	// Status and the list carry their own live amounts and limits.
 	if !strings.Contains(output.stdout.String(), "Storage reserve  7") || !strings.Contains(output.stdout.String(), "256K") || !strings.Contains(output.stdout.String(), "128K") || !strings.Contains(output.stdout.String(), "balance    $12.35") {
 		t.Errorf("status printed:\n%s", output.stdout.String())
+	}
+}
+
+// Status says what was used since when: the plan's renewal or the last 30 days, and nothing where the server or the
+// person's role gives no period.
+func TestUrComputeStatusSaysWhatWasUsed(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	start := time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)
+	for _, r := range []struct {
+		period *sidecar.ComputeSpendPeriod
+		want   string
+	}{
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start, Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000},
+			want: "used       $3.10 since the plan renewed on Dec 14, with $4.32 set aside now\n"},
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start}, want: "used       $0.00 in the last 30 days, since Dec 14, with $0.00 set aside now\n"},
+		{},
+	} {
+		stand.reset()
+		before := len(output.stdout.String())
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Period: r.period}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		printed := output.stdout.String()[before:]
+		if r.want == "" && strings.Contains(printed, "used  ") || !strings.Contains(printed, r.want) {
+			t.Errorf("want %q, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
+// The storage the plan includes is the first line, before the balance, and there is none without it.
+func TestUrComputeStatusBeginsWithTheIncludedStorage(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	for _, r := range []struct {
+		storage *sidecar.ComputeIncludedStorage
+		want    string
+	}{
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 3_200_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    3.2 GB of 10 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 30_000_000_000, MonthNanoUsd: 1_500_000_000},
+			want: "storage    0 GB of 30 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 12_000_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    12 GB of 10 GB included, used before the balance\nbalance    "},
+		{want: "balance    "},
+	} {
+		stand.reset()
+		before := len(output.stdout.String())
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Storage: r.storage}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		if printed := output.stdout.String()[before:]; !strings.HasPrefix(printed, r.want) {
+			t.Errorf("want %q first, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
+// Where the network has no Sidecar, and api lets none in outside the preview (TestConnectSaysThatANetworkIsNotInThePreviewYet),
+// status prints nothing of a balance or a storage.
+func TestUrComputeStatusSaysNothingWithoutASidecar(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBalance] = []any{sidecar.ErrSidecarNoIdentity}
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{"ur", "compute", "status"}, {"ur", "compute", "status", "--json"}} {
+		if code := cli.main(context.Background(), args); code == urExitOk || output.stdout.String() != "" {
+			t.Errorf("%v ended with %d and printed %q", args, code, output.stdout.String())
+		}
 	}
 }
 
@@ -281,7 +358,7 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	if calls, _, _ := stand.recorded(); len(calls) != 0 {
 		t.Errorf("the redeem method ran: %v", calls)
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person redeems") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// the guard is the daemon's: a caller it cannot name is refused too
@@ -355,10 +432,10 @@ func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
 	}
 }
 
-// By agent the view gives each agent's 7 days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
-// row's total since the first charge beside its 7 days, and its cached share of the 7 days' input. A name no signed
-// source vouches for prints between the untrusted-data markers.
-func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
+// By agent the view gives each agent's recent days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
+// row's total since the first charge beside its recent days, and its cached share of the recent days' input. A name no
+// signed source vouches for prints between the untrusted-data markers.
+func TestUrComputeSpendByAgentOnlyForRecentDays(t *testing.T) {
 	stand := newTestUrComputeStand()
 	agentId := sidecar.NewId()
 	days := func(amounts ...int64) []*sidecar.ComputeSpendFigures {
@@ -368,10 +445,14 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 		return figures
 	}
+	window := []string{}
+	for day := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC); len(window) < 30; day = day.AddDate(0, 0, 1) {
+		window = append(window, day.Format("2006-01-02"))
+	}
 	view := func(by sidecar.ComputeSpendBy, name *sidecar.ComputeDisplayName, rowTotal *sidecar.ComputeSpendFigures) *sidecar.ComputeSpendView {
 		return &sidecar.ComputeSpendView{
-			By: by, Days: []string{"2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25"},
-			WindowStart: time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
+			By: by, Days: window,
+			WindowStart: time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC),
 			FirstChargeDay: "2026-10-02", UpdateTime: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC),
 			AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: 40 * urComputeNanoUsdPerUsd}, AllDays: days(urComputeNanoUsdPerUsd, 2*urComputeNanoUsdPerUsd),
 			Lines: []*sidecar.ComputeSpendViewLine{{
@@ -395,11 +476,11 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	byAgent := output.stdout.String()
 	agentLines := []string{}
 	for _, line := range strings.Split(byAgent, "\n") {
-		if strings.Contains(line, "in the 7 days") && strings.HasPrefix(line, "  ") || strings.Contains(line, sidecar.ComputeUntrustedEnd) {
+		if strings.Contains(line, "in the 30 days") && strings.HasPrefix(line, "  ") || strings.Contains(line, sidecar.ComputeUntrustedEnd) {
 			agentLines = append(agentLines, line)
 		}
 	}
-	if !strings.Contains(byAgent, sidecar.ComputeUntrustedBegin+"\nnightly-builder\n"+sidecar.ComputeUntrustedEnd+" (written by a member's laptop)  $1.50 in the 7 days") {
+	if !strings.Contains(byAgent, sidecar.ComputeUntrustedBegin+"\nnightly-builder\n"+sidecar.ComputeUntrustedEnd+" (written by a member's laptop)  $1.50 in the 30 days") {
 		t.Errorf("by agent printed:\n%s", byAgent)
 	}
 	for _, line := range agentLines {
@@ -408,14 +489,14 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 	}
 	// the service's own line keeps its total and its refunds, and the window says UTC
-	if !strings.Contains(byAgent, "$40.00 after $1.00 refunded in all, $3.00 in the 7 days") || !strings.Contains(byAgent, "2026-11-19 to 2026-11-25 UTC") {
+	if !strings.Contains(byAgent, "$40.00 after $1.00 refunded in all, $3.00 in the 30 days") || !strings.Contains(byAgent, "2026-10-27 to 2026-11-25 UTC") {
 		t.Errorf("by agent printed:\n%s", byAgent)
 	}
 	before := len(byAgent)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens) in the 7 days") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
+	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens) in the 30 days") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 30 days") {
 		t.Errorf("by model printed:\n%s", byModel)
 	}
 }
@@ -558,7 +639,7 @@ func TestUrComputeBindingBudget(t *testing.T) {
 }
 
 // A raise files kind 21, prints the approval to decide, asks again each interval while it is pending, and ends once the
-// approved raise reached the broker; the current amount comes from the device's budgets, and with no budget view
+// approved raise reached the broker; the current amount comes from the device's budgets, and with none to raise from
 // nothing is filed.
 func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	stand := newTestUrComputeStand()
@@ -571,16 +652,33 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	cli, output := testUrComputeCli(t, stand)
 	agentId := sidecar.NewId()
 	args := []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"}
-	// a device that holds no such budget files nothing
-	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{}, []*sidecar.ComputeBudgetRow{
-		{Subject: "ceiling", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 50 * urComputeNanoUsdPerUsd},
-		{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd},
-	}}
-	if code := cli.main(context.Background(), args); code == urExitOk {
-		t.Fatal("raised a budget the device does not hold")
+	left := int64(urComputeNanoUsdPerUsd)
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{
+		// no budget of that agent, one at the amount asked already: nothing is filed for either
+		[]*sidecar.ComputeBudgetRow{},
+		[]*sidecar.ComputeBudgetRow{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 12_500_000_000, LeftNanoUsd: &left}},
+		// nor for a grant this device doesn't list
+		[]*sidecar.ComputeBudgetRow{{Subject: "grant", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left}},
+		[]*sidecar.ComputeBudgetRow{
+			{Subject: "ceiling", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left},
+			{Subject: "agent", SubjectId: sidecar.NewId(), Period: "day", CapNanoUsd: 2 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left},
+			{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left},
+			{Subject: "agent", SubjectId: agentId, Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left},
+		},
 	}
-	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets}) {
-		t.Fatalf("called %v for no budget", calls)
+	for range 2 {
+		if code := cli.main(context.Background(), args); code == urExitOk {
+			t.Fatal("raised with no budget to raise from")
+		}
+	}
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "raise", "--grant=" + sidecar.NewId().String(), "--day=12.50"}); code == urExitOk {
+		t.Fatal("raised the budget of a grant the device does not list")
+	}
+	if text := output.stderr.String(); strings.Count(text, "Nothing was asked") != 3 {
+		t.Errorf("refused with %q", text)
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeBudgetRaise) {
+		t.Fatalf("filed: %v", calls)
 	}
 	stand.reset()
 	waits := 0
@@ -589,9 +687,7 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 		waits += 1
 		return nil
 	}
-	defer func() {
-		urComputeWait = wait
-	}()
+	defer func() { urComputeWait = wait }()
 	if code := cli.main(context.Background(), args); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
@@ -600,7 +696,7 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 		t.Fatalf("called %v, confirmed %v, waited %d", calls, confirmed, waits)
 	}
 	asked := &sidecar.DaemonComputeBudgetsParams{}
-	if err := json.Unmarshal(params[0], asked); err != nil || asked.AgentId == nil || *asked.AgentId != agentId {
+	if err := json.Unmarshal(params[0], asked); err != nil || asked.Agent != agentId.String() {
 		t.Fatalf("asked for %+v: %v", asked, err)
 	}
 	sent := &sidecar.DaemonComputeBudgetRaiseParams{}
@@ -623,6 +719,23 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	text := output.stdout.String()
 	if strings.Count(text, "approval pending: run ur approve "+approvalId.String()) != 1 || !strings.Contains(text, "raised     the agent's day budget from $5.00 to $12.50") {
 		t.Errorf("printed:\n%s", text)
+	}
+}
+
+// A raise whose end isn't known yet says so, neither raised nor refused, and asks nothing further by itself.
+func TestUrComputeBudgetRaiseSaysWhatIsNotKnown(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBudgetRaise] = []any{&sidecar.ComputeBudgetRaiseResult{Outcome: sidecar.ComputeBudgetRaiseUncertain}}
+	cli, output := testUrComputeCli(t, stand)
+	agentId := sidecar.NewId()
+	left := int64(urComputeNanoUsdPerUsd)
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{
+		[]*sidecar.ComputeBudgetRow{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left}},
+	}
+	code := cli.main(context.Background(), []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"})
+	calls, _, _ := stand.recorded()
+	if text := output.stderr.String(); code == urExitOk || !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgetRaise}) || !strings.Contains(text, "it isn't known yet whether the limit was raised") || output.stdout.String() != "" {
+		t.Fatalf("exit %d after %d calls: %q, %q", code, len(calls), text, output.stdout.String())
 	}
 }
 
@@ -651,28 +764,29 @@ func TestUrComputeBudgetRaiseOfAGrant(t *testing.T) {
 	}
 }
 
-// ur compute budget prints each budget the device holds with its cap and room, or the rows as JSON.
+// ur compute budget prints each budget the device holds with its name, cap and room, or the rows as JSON.
 func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
 	stand := newTestUrComputeStand()
 	device, agent, grant := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	ceilingLeft, agentLeft, grantLeft := 45*urComputeNanoUsdPerUsd, int64(0), 12*urComputeNanoUsdPerUsd
 	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
-		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 45 * urComputeNanoUsdPerUsd},
-		{Subject: "agent", SubjectId: agent, Name: "inbox", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
-		{Subject: "grant", SubjectId: grant, Name: "codex, agent builder", Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 12 * urComputeNanoUsdPerUsd},
+		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &ceilingLeft},
+		{Subject: "agent", SubjectId: agent, Name: "inbox", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: &agentLeft},
+		{Subject: "grant", SubjectId: grant, Name: "codex, agent builder", Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &grantLeft},
 	}}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
-	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left  inbox\n"+
-		"grant    %s  $50.00 a month, $12.00 left  codex, agent builder\n", device, agent, grant)
+	want := fmt.Sprintf("this device and all its agents: $50.00 a day, $45.00 left\nagent %s (inbox): $5.00 a day, $0.00 left\n"+
+		"grant %s (codex, agent builder): $50.00 a month, $12.00 left\n", agent, grant)
 	if got := output.stdout.String(); got != want {
 		t.Fatalf("printed:\n%s\nwant:\n%s", got, want)
 	}
 	cli, output = testUrComputeCli(t, stand)
 	rows := []*sidecar.ComputeBudgetRow{}
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "--json"}); code != urExitOk ||
-		json.Unmarshal([]byte(output.stdout.String()), &rows) != nil || len(rows) != 3 || rows[1].SubjectId != agent || rows[1].LeftNanoUsd != 0 {
+		json.Unmarshal([]byte(output.stdout.String()), &rows) != nil || len(rows) != 3 || rows[1].SubjectId != agent || rows[1].LeftNanoUsd == nil || *rows[1].LeftNanoUsd != 0 {
 		t.Fatalf("exit %d, rows %+v: %s", code, rows, output.stdout.String())
 	}
 }
@@ -684,9 +798,9 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		code string
 		fix  string
 	}{
-		{code: "may_not_see", fix: "your role sees no charges or spend"},
-		{code: "consented_device_required", fix: "your own consented device"},
-		{code: "not_built", fix: "does not serve this route yet"},
+		{code: "may_not_see", fix: "your role can't see the network's charges and spending"},
+		{code: "consented_device_required", fix: "only on a device of your own"},
+		{code: "not_built", fix: "This isn't available yet."},
 		{code: "something_new", fix: ""},
 	} {
 		stand := newTestUrComputeStand()
@@ -760,6 +874,40 @@ func TestUrComputeBudgetListRefusesAnAnswerOutOfShape(t *testing.T) {
 	}
 }
 
+// ur compute budget says of each budget whose it is, its limit and what is left of it, and only asks for them.
+func TestUrComputeBudgetListSaysWhatIsLeft(t *testing.T) {
+	stand := newTestUrComputeStand()
+	agentId, left, none := sidecar.NewId(), int64(2_250_000_000), int64(0)
+	raisedUntil := time.Date(2026, 12, 27, 6, 0, 0, 0, time.UTC)
+	budgets := []*sidecar.ComputeBudgetRow{
+		{Subject: sidecar.ComputeBudgetNameAgent, SubjectId: agentId, Period: "day", CapNanoUsd: 10 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left, RaisedUntilMs: raisedUntil.UnixMilli()},
+		{Subject: sidecar.ComputeBudgetNameCeiling, Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &none},
+		// only the server counts it, so what is left isn't known here and isn't said as nothing
+		{Subject: sidecar.ComputeBudgetNameNetwork, Period: "month", CapNanoUsd: 200 * urComputeNanoUsdPerUsd},
+	}
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{budgets, budgets}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	want := "agent " + agentId.String() + ": $10.00 a day, $2.25 left, raised until 2026-12-27T06:00:00Z\n" +
+		"this device and all its agents: $50.00 a month, $0.00 left\n" +
+		"the whole network: $200.00 a month\n"
+	if text := output.stdout.String(); text != want {
+		t.Errorf("printed %q, want %q", text, want)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("--json: exit %d: %s", code, output.stderr.String())
+	}
+	printed := []*sidecar.ComputeBudgetRow{}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(output.stdout.String(), want)), &printed); err != nil || !reflect.DeepEqual(printed, budgets) {
+		t.Errorf("--json printed %q: %v", output.stdout.String(), err)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgets}) {
+		t.Errorf("called %q", calls)
+	}
+}
+
 // A provider choice is confirmed on the terminal, refers to the revision
 // just displayed and cannot be inspected or changed by a harness caller.
 func TestUrComputeProviderChoice(t *testing.T) {
@@ -826,13 +974,13 @@ func TestSpendViewShowsPlanRowsUnpriced(t *testing.T) {
 	stand := newTestUrComputeStand()
 	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.ComputeSpendView{By: sidecar.ComputeSpendByModel,
 		AllTotal: &sidecar.ComputeSpendFigures{AmountNanoUsd: urComputeNanoUsdPerUsd},
-		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", SevenDays: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
+		Plans:    []*sidecar.PlanUsage{{Plan: "grok", Model: "grok-x", DayCount: 30, Recent: sidecar.PlanUsageCount{Calls: 1, Tokens: 11}, AllTime: sidecar.PlanUsageCount{Calls: 3, Tokens: 39}}}}}
 	cli, out := testUrComputeCli(t, stand)
 	if code := cli.main(t.Context(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("%d %s", code, out.stderr)
 	}
 	charges, plans, ok := strings.Cut(out.stdout.String(), "Personal plans")
-	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 7 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
+	if !ok || !strings.Contains(charges, "$1.00") || strings.Contains(plans, "$") || !strings.Contains(plans, "grok-x  last 30 days 1 call, 11 tokens  all time 3 calls, 39 tokens") {
 		t.Fatalf("spend %q", out.stdout)
 	}
 }

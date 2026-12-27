@@ -641,9 +641,9 @@ func TestMemberSearchScansTheTextOfTheFilesItRead(t *testing.T) {
 	read := &EvsReadRecord{RepoId: repo, RefId: ref, Path: "src/dock.go", search: &evsSearchObservation{
 		Version: 2, Head: pin.Version, Chain: pin.Chain, Signer: net.owner.sidecarId, TimeMs: 1000,
 	}}
-	source.evs.pins.repoIdRepos[repo] = &evsRepoState{
-		refIdPins: map[Id]*EvsPin{ref: pin}, reads: map[evsReadKey]*EvsReadRecord{{refId: ref, path: read.Path}: read},
-	}
+	state := newEvsRepoState(repo)
+	state.refIdPins[ref], state.reads[evsReadKey{refId: ref, path: read.Path}] = pin, read
+	source.evs.pins.repoIdRepos[repo] = state
 	source.evs.searchTexts.put(evsSearchTextKey{repoId: repo, refId: ref, path: read.Path, version: 2},
 		[]byte("package dock\n\nfunc Harbormaster() {}\n"), source.evs.searchTexts.begin(), 1<<20, time.Hour)
 

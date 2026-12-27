@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -24,15 +25,40 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A source repo of the merge: the ingest world's files and its erasure ref.
+// A source repo of the merge: the ingest world's files, its deposits and its erasure ref.
 type mailMergeTestSource struct {
 	*mailTestStore
 	repo *mailIngestTestRepo
+	// told of each read of a message's body, by its path
+	onRead func(path string)
+	// what a read of a path answers instead of its content
+	readErrs map[string]error
+}
+
+func (self *mailMergeTestSource) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if err := self.readErrs[path]; err != nil {
+		return nil, 0, err
+	}
+	return self.mailTestStore.Read(ctx, path, maxByteCount)
+}
+
+func (self *mailMergeTestSource) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	if self.onRead != nil && strings.HasPrefix(path, mailMessageFamily+"/") {
+		self.onRead(path)
+	}
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
+func (self *mailMergeTestSource) UnfiledCount(ctx context.Context, isErased func(messageId Id, opens bool) bool) (int, error) {
+	return (&mailMergeEvsSource{deposits: self.repo}).UnfiledCount(ctx, isErased)
 }
 
 func (self *mailMergeTestSource) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	return self.repo.Erasures(ctx, afterVersion)
 }
+
+// What a write of the merge answers where a test cuts it.
+var errMailMergeTestCut = errors.New("cut by the test")
 
 // A destination repo of the merge: the ingest world's files, and its deposit refs, into which the merging device
 // deposits as itself.
@@ -40,10 +66,68 @@ type mailMergeTestDestination struct {
 	world    *mailIngestTestWorld
 	merger   Id
 	deposits int
+	// the files' store where it isn't the world's own
+	store mailStore
+	// the devices whose waiting sends it takes
+	senders map[Id]bool
+	// called before the next write, once: what another run does first
+	beforeWrite func()
+	// the writes so far, and the one that fails before it lands or lands and loses its answer; 0 for none
+	writeCount int
+	cutAt      int
+	loseAt     int
+	// told of each deposit
+	onDeposit func(byteCount int64)
+}
+
+// One write of the merge, cut where the test says so.
+func (self *mailMergeTestDestination) land(write func() error) error {
+	if before := self.beforeWrite; before != nil {
+		self.beforeWrite = nil
+		before()
+	}
+	self.writeCount += 1
+	at := self.writeCount
+	if at == self.cutAt {
+		return errMailMergeTestCut
+	}
+	if err := write(); err != nil {
+		return err
+	}
+	if at == self.loseAt {
+		return errMailMergeTestCut
+	}
+	return nil
+}
+
+func (self *mailMergeTestDestination) files() mailStore {
+	if self.store != nil {
+		return self.store
+	}
+	return self.world.store
 }
 
 func (self *mailMergeTestDestination) List(ctx context.Context, directory string) ([]string, error) {
-	return self.world.store.List(ctx, directory)
+	return self.files().List(ctx, directory)
+}
+
+func (self *mailMergeTestDestination) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
+	return self.world.repo.Erasures(ctx, afterVersion)
+}
+
+func (self *mailMergeTestDestination) DepositedIds(ctx context.Context) (map[Id]bool, error) {
+	ids := map[Id]bool{}
+	settings := DefaultMailMergeSettings()
+	err := mailMergeDeposits(ctx, self.world.repo, self.merger, func(messageId Id, body BlobSource) error {
+		_, deposit, err := mailOpenDeposit(body, settings.DepositMaxByteCount, settings.TrailerMaxByteCount)
+		if err != nil {
+			return err
+		}
+		id, err := IdFromBytes(deposit.GetMerged().GetId())
+		ids[id] = true
+		return err
+	})
+	return ids, err
 }
 
 func (self *mailMergeTestDestination) Deposit(ctx context.Context, plaintext BlobSource) error {
@@ -51,29 +135,51 @@ func (self *mailMergeTestDestination) Deposit(ctx context.Context, plaintext Blo
 	if err != nil {
 		return err
 	}
-	self.world.repo.deposit(self.merger, self.merger, content)
-	self.deposits += 1
-	return nil
+	if self.onDeposit != nil {
+		self.onDeposit(plaintext.Size())
+	}
+	return self.land(func() error {
+		self.world.repo.deposit(self.merger, self.merger, content)
+		self.deposits += 1
+		return nil
+	})
 }
 
 func (self *mailMergeTestDestination) AppendFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
-	return NewMailFlagWriter(self.world.store, NewMailHlc(nil), self.merger, DefaultMailStoreSettings()).Carry(ctx, month, records)
+	count := 0
+	err := self.land(func() (err error) {
+		count, err = NewMailFlagWriter(self.files(), NewMailHlc(nil), self.merger, DefaultMailStoreSettings()).Carry(ctx, month, records)
+		return err
+	})
+	return count, err
 }
 
-func (self *mailMergeTestDestination) Create(ctx context.Context, path string, content []byte) (bool, error) {
-	_, err := self.world.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content}})
-	if mailStoreConflictOn(err, path) {
-		return false, nil
-	}
-	return err == nil, err
+func (self *mailMergeTestDestination) LackingFlags(ctx context.Context, month MailYearMonth, records [][]byte) (int, error) {
+	return NewMailFlagWriter(self.files(), NewMailHlc(nil), self.merger, DefaultMailStoreSettings()).lacking(ctx, month, records)
 }
 
-func (self *mailMergeTestDestination) CreateOnce(ctx context.Context, path string, content BlobSource) (bool, error) {
-	_, err := self.world.store.Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
-	if mailStoreConflictOn(err, path) || errors.Is(err, ErrEvsPathMoved) {
-		return false, nil
-	}
-	return err == nil, err
+func (self *mailMergeTestDestination) Create(ctx context.Context, path string, content BlobSource) (bool, error) {
+	created := false
+	err := self.land(func() error {
+		_, err := self.files().Write(ctx, []*mailStoreWrite{{Path: path, Source: content, CreateOnce: true}})
+		if mailStoreConflictOn(err, path) || errors.Is(err, ErrEvsPathMoved) {
+			return nil
+		}
+		created = err == nil
+		return err
+	})
+	return created, err
+}
+
+func (self *mailMergeTestDestination) Stood(ctx context.Context, path string) (bool, error) {
+	store := self.world.store
+	store.stateLock.Lock()
+	defer store.stateLock.Unlock()
+	return store.files[path] != nil || store.removed[path], nil
+}
+
+func (self *mailMergeTestDestination) SendsFor(signerId Id) bool {
+	return self.senders[signerId]
 }
 
 // The ingest authority with the merge's question answered: the writers named.
@@ -317,8 +423,8 @@ func TestMailMergePassesOverAnErasedFileWhosePathStands(t *testing.T) {
 	}
 }
 
-// A merge killed after its deposits and before the destination's ingest: the rerun deposits again, and ingest writes
-// each message once, consuming the second deposit as present.
+// A merge killed after its deposits and before the destination's ingest: the rerun finds its deposit waiting and makes
+// no second one. One made beside another run's is written once by ingest, which consumes the second as present.
 func TestMailMergeRerunBeforeIngestWritesEachMessageOnce(t *testing.T) {
 	ctx := context.Background()
 	source := newMailIngestTestWorld(t)
@@ -328,9 +434,15 @@ func TestMailMergeRerunBeforeIngestWritesEachMessageOnce(t *testing.T) {
 	merger := NewId()
 	target := &mailMergeTestDestination{world: destination, merger: merger}
 	merge := &MailMergeArgs{Source: &mailMergeTestSource{mailTestStore: source.store, repo: source.repo}, Destination: target}
-	for range 2 {
-		if _, err := MailMerge(ctx, merge); err != nil {
-			t.Fatal(err)
+	target.beforeWrite = func() {
+		// a whole run between this one's look at what waits and its deposit
+		if result, err := MailMerge(ctx, merge); err != nil || result.Written != 1 {
+			t.Fatalf("the run beside: %+v, %v", result, err)
+		}
+	}
+	for _, written := range []int{1, 0} {
+		if result, err := MailMerge(ctx, merge); err != nil || result.Written != written || result.Kept != 1-written {
+			t.Fatalf("a run: %+v, %v", result, err)
 		}
 	}
 	authority := &mailMergeTestAuthority{mailIngestTestAuthority: destination.authority, writers: map[Id]bool{merger: true}}
@@ -382,7 +494,7 @@ func TestMailMergeTakesAMergedRowOnlyFromAWriter(t *testing.T) {
 }
 
 // Every refusal comes before anything is written: past the rows a merge carries, a row past the deposit's bound,
-// past the saved files a merge carries, and a merge with nothing to read from or write to.
+// past the files beside the messages a merge carries, saved ones alone or with the records and the waiting mail, and a merge with nothing to read from or write to.
 func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 	ctx := context.Background()
 	source := newMailIngestTestWorld(t)
@@ -411,7 +523,7 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 		}(),
 		"past the records and the waiting mail": func() *MailMergeSettings {
 			settings := DefaultMailMergeSettings()
-			settings.RecordMaxCount = 1
+			settings.VaultEntryMaxCount = 3
 			return settings
 		}(),
 	} {

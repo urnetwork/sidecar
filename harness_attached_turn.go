@@ -107,7 +107,7 @@ func (self *AttachedHarnessHost) working(ctx context.Context, vault *attachedVau
 		now.Before(held.last.Add(settings.WorkingInterval)) {
 		return nil
 	}
-	text := "still working"
+	text := attachedStillWorking
 	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
 	if err == nil {
 		held.last = now

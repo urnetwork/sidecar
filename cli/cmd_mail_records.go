@@ -1,10 +1,11 @@
 // One preview and one human approval for the proposed fixes. A substituted
 // key has its own approval, on the device whose key the person sees.
-package main
+package cli
 
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -97,6 +98,34 @@ func (self *urDoctor) mailRecords(ctx context.Context) []urDoctorFinding {
 	return nil
 }
 
+// One record as it has to be: a line for each value that it needs, the name, type and state first, so that each line is
+// what a person sets at their DNS host. What is there instead stands under it.
+func printUrMailRecord(cli *urCli, row *sidecar.MailRecord) {
+	head := fmt.Sprintf("  %s %s  %s", sidecar.HarnessSanitizeLine(row.Owner), sidecar.HarnessSanitizeLine(row.Type), sidecar.HarnessSanitizeLine(row.State))
+	if row.Want == "" {
+		cli.printf("%s\n", head)
+	}
+	for _, value := range urMailRecordValues(row.Want) {
+		cli.printf("%s  %s\n", head, value)
+	}
+	if row.State != "ok" && row.Have != row.Want {
+		for _, value := range urMailRecordValues(row.Have) {
+			cli.printf("    found now: %s\n", value)
+		}
+	}
+}
+
+// A record's values, one a line in the daemon's and the server's answers.
+func urMailRecordValues(text string) []string {
+	values := []string{}
+	for value := range strings.SplitSeq(text, "\n") {
+		if value = sidecar.HarnessSanitizeLine(value); value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
 // Print DNS values as untrusted terminal text. The authenticated daemon
 // rereads each preview on apply, so a stale answer has no effect.
 func runUrMailRecords(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -132,7 +161,7 @@ func runUrMailRecords(ctx context.Context, cli *urCli, options docopt.Opts) erro
 				replacements = append(replacements, row)
 			}
 			if !fix {
-				cli.printf("  %s %s  %s\n", sidecar.HarnessSanitizeLine(row.Owner), sidecar.HarnessSanitizeLine(row.Type), sidecar.HarnessSanitizeLine(row.State))
+				printUrMailRecord(cli, row)
 			}
 		}
 	}

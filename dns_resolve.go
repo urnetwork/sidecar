@@ -155,6 +155,8 @@ type NetworkLabelTable struct {
 	// the rows differ from the store's file, since the open bounded or dropped a retiring alias there, so the next
 	// change writes even one that changes nothing else
 	unwritten bool
+	// closed at the next change of the rows (Changed), nil while nobody waits
+	changed chan struct{}
 
 	// told of each change once it is installed (AddChangeCallback)
 	changeCallbacks CallbackList[func()]
@@ -477,8 +479,22 @@ func (self *NetworkLabelTable) install(change func(rows []NetworkLabelRow) ([]Ne
 		defer self.stateLock.Unlock()
 		self.rows = rows
 		self.unwritten = false
+		if self.changed != nil {
+			close(self.changed)
+			self.changed = nil
+		}
 	}()
 	return true, nil
+}
+
+// Closes at the next change of the rows after this call: taken before Networks is read, no change is missed.
+func (self *NetworkLabelTable) Changed() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.changed == nil {
+		self.changed = make(chan struct{})
+	}
+	return self.changed
 }
 
 // Adds a network this client belongs to, or replaces its row under the same root. A retiring alias the

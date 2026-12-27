@@ -341,7 +341,7 @@ func (follower *SidecarConfigFollower) beginOwnIsland() error {
 	if projection == nil {
 		projection = &ConfigProjection{}
 	}
-	err = follower.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
+	err = follower.trustFirstOwnerGenesis(ctx, source, projection, err)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return ErrStorageStoreUnreachable
 	}

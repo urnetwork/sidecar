@@ -3,7 +3,7 @@
 // logind's resume (resume_linux.go): only PrepareForSleep(false) on logind's path is a resume; the signal before a
 // sleep, another member or path, and a body of another shape are not.
 
-package main
+package cli
 
 import (
 	"testing"

@@ -85,6 +85,11 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 		{feature: AuthFeatureComputePolicy, value: 2, name: "compute_policy"},
 		{feature: AuthFeatureListeners, value: 4, name: "listeners"},
 		{feature: AuthFeatureEnclaves, value: 8, name: "enclaves"},
+		{feature: AuthFeatureMailRules, value: 32, name: "mail_rules"},
+		{feature: AuthFeatureTeamRoles, value: 64, name: "team_roles"},
+		{feature: AuthFeatureAgentRequests, value: 128, name: "agent_requests"},
+		{feature: AuthFeatureEnclaveMail, value: 256, name: "enclave_mail"},
+		{feature: AuthFeaturePublishUntilEnded, value: 512, name: "publish_until_ended"},
 	} {
 		parsed, err := ParseAuthFeature(c.name)
 		if uint32(c.feature) != c.value || c.feature.String() != c.name || err != nil || parsed != c.feature {
@@ -94,11 +99,11 @@ func TestAuthFeatureFieldsReserved(t *testing.T) {
 	if _, err := ParseAuthFeature("everything"); !errors.Is(err, ErrAuthFeatureUnknown) {
 		t.Fatalf("an unknown name: %v", err)
 	}
-	if names := (AuthFeatureAgentRepos | AuthFeatureEnclaves | AuthFeature(64)).String(); names != "agent_repos,enclaves,bit6" {
+	if names := (AuthFeatureAgentRepos | AuthFeatureEnclaves | AuthFeature(1<<30)).String(); names != "agent_repos,enclaves,bit30" {
 		t.Fatalf("names %q", names)
 	}
 	// the names read back as the set, as a daemon event's do across the wire
-	for _, features := range []AuthFeature{0, AuthFeatureListeners, AuthFeatureAgentRepos | AuthFeatureEnclaves | AuthFeature(64)} {
+	for _, features := range []AuthFeature{0, AuthFeatureListeners, AuthFeatureAgentRepos | AuthFeatureEnclaves | AuthFeature(1<<30)} {
 		if parsed := ParseAuthFeatureNames(features.String()); parsed != features {
 			t.Errorf("%q reads back as %d", features.String(), parsed)
 		}

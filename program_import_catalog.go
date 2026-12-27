@@ -32,11 +32,18 @@ type ProgramPackChange struct {
 	Reason          string        `json:"reason,omitempty"`
 }
 
-// Every price is obtained in the same enrolled scope as a subsequent Get.
+// Every price is obtained in the same enrolled scope as a subsequent Get. It is
+// 0 only while nobody provides an enclave (Sidecar.NoEnclaveProvider): then the
+// skills can be read, and there is neither an offer nor a Get.
 type ProgramImportCard struct {
 	Skill ProgramFeaturedSkill `json:"skill"`
 	// Zero where this device has no enclave provider: the card shows, and nothing can be got from it.
 	PricePerHour uint64 `json:"price_per_hour"`
+}
+
+// A host that knows it has no enclave provider. Another host has one.
+type programImportNoProvider interface {
+	noEnclaveProvider() bool
 }
 
 // An empty release has no price request. Never substitute an estimate for
@@ -53,8 +60,19 @@ func (self *ProgramSettings) FeaturedCards(ctx context.Context, category string)
 	if err != nil {
 		return nil, err
 	}
+	return self.featuredCards(ctx, skills)
+}
+
+// The cards for featured skills, with what an enclave offer adds when there is a provider.
+func (self *ProgramSettings) featuredCards(ctx context.Context, skills []ProgramFeaturedSkill) ([]ProgramImportCard, error) {
 	rows := make([]ProgramImportCard, 0, len(skills))
 	if len(skills) == 0 {
+		return rows, nil
+	}
+	if host, ok := self.ImportHost.(programImportNoProvider); ok && host.noEnclaveProvider() {
+		for _, skill := range skills {
+			rows = append(rows, ProgramImportCard{Skill: skill})
+		}
 		return rows, nil
 	}
 	offer, err := self.ImportHost.EnclaveOffer(ctx, "cpu-2")

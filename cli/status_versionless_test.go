@@ -1,7 +1,7 @@
 // `ur status`'s versionless lines (EVS2-M10-23): a fixture repo's lines carry its bytes and the person's own path names,
-// and the daemon with no evs client says so in one line.
+// and the daemon fills the section (daemon_status_test.go).
 
-package main
+package cli
 
 import (
 	"strings"
@@ -23,7 +23,7 @@ func TestStatusVersionlessLines(t *testing.T) {
 			t.Errorf("the lines do not show %q:\n%s", want, lines)
 		}
 	}
-	if urDaemonVersionless != nil {
-		t.Fatalf("a composition set the seam in a test binary")
+	if urDaemonVersionless == nil || urDaemonCoverage == nil {
+		t.Fatal("the daemon's composition leaves a section of ur status without its source")
 	}
 }

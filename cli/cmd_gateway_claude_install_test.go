@@ -1,7 +1,7 @@
 // The real command parser and plan, with an in-memory catalog and grant.
 // The daemon, unit manager and provider are never contacted.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -117,7 +117,7 @@ func TestClaudeGatewayRejectsUnmappedOrIneligibleTier(t *testing.T) {
 		func(d *testUrGatewayDaemon) { d.listing.Entries[0].Unavailable = "revoked" },
 		func(d *testUrGatewayDaemon) { d.listing.Entries[1].Tools = false },
 		func(d *testUrGatewayDaemon) { d.settings.Allow = []string{} },
-		func(d *testUrGatewayDaemon) { d.settings.TeeOnly = true },
+		func(d *testUrGatewayDaemon) { d.settings.Tiers = []sidecar.ModelTier{sidecar.ModelTierEnterprise} },
 	} {
 		daemon := testClaudeGatewayCatalog()
 		change(daemon)

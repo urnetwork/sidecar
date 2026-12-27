@@ -934,3 +934,25 @@ func (self *testSupportProbeWriter) Commit() error {
 func (self *testSupportProbeWriter) Close() error {
 	return nil
 }
+
+// SupportCheckFile answers an app that has a file's bytes and no disk as Send's check answers the same bytes.
+func TestSupportCheckFileAnswersAsSend(t *testing.T) {
+	settings := DefaultSupportSettings()
+	if err := SupportCheckFile(&SupportFile{Name: "steps.txt", Data: []byte("It stops here.")}, 0, settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		file  *SupportFile
+		index int
+	}{
+		{name: "none", file: nil, index: 0},
+		{name: "a name that is a place", file: &SupportFile{Name: "../steps.txt", Data: []byte("text")}, index: 1},
+		{name: "no name", file: &SupportFile{Data: []byte("text")}, index: 0},
+		{name: "another kind", file: &SupportFile{Name: "tool.exe", Data: []byte("MZ\x90\x00\x03\x00")}, index: 2},
+		{name: "past its bytes", file: &SupportFile{Name: "steps.txt", Data: []byte(strings.Repeat("a", int(settings.FileMaxByteCount)+1))}, index: 0},
+		{name: "past the count", file: &SupportFile{Name: "steps.txt", Data: []byte("text")}, index: settings.FileMaxCount},
+	} {
+		requireTestSupportSendFileRefusal(t, SupportCheckFile(test.file, test.index, settings), test.index, test.name)
+	}
+}

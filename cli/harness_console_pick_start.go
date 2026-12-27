@@ -1,5 +1,5 @@
 // Suspend the first prompt until the user has a valid choice for this task.
-package main
+package cli
 
 import (
 	"context"
@@ -22,6 +22,29 @@ func urHarnessConsoleNeedsPick(params *sidecar.HarnessAgentParams, err error) bo
 	}
 	message := sidecar.ErrInferPickRequired.Error()
 	return rpc.Message == message || strings.HasPrefix(rpc.Message, message+": ")
+}
+
+// A session that can't start because the person has no model at all: why, and the ways to one, as ur models has them.
+type urNoModelError struct {
+	state *sidecar.InferNoModel
+}
+
+// See error.
+func (self *urNoModelError) Error() string {
+	return "there is no model to start with\n" + strings.TrimSpace(strings.Join(urNoModelLines(self.state), "\n"))
+}
+
+// err, or an *urNoModelError in its place where a new session only waits for a model and the person has none to pick. A
+// list that doesn't read leaves err as it is.
+func (self *urCli) orNoModel(ctx context.Context, params *sidecar.HarnessAgentParams, err error) error {
+	if err == nil || !urHarnessConsoleNeedsPick(params, err) {
+		return err
+	}
+	listing := &sidecar.InferModelsListing{}
+	if self.callDaemon(ctx, sidecar.DaemonMethodModelsList, &sidecar.DaemonModelsListParams{Network: params.Network}, false, listing) != nil || listing.NoModel == nil {
+		return err
+	}
+	return &urNoModelError{state: listing.NoModel}
 }
 
 // A session cannot open until the host has a choice. This decoder has neither a

@@ -31,7 +31,7 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 			continue
 		}
 		entry := &InferModelsEntry{Name: choice.Name, Names: []string{choice.Name}, Attached: choice,
-			Kind: InferCatalogKindAttached, Label: ComputeLabelNone, Provider: selector,
+			Kind: InferCatalogKindAttached, Label: ComputeLabelNone, Tier: ModelTierNotPrivate, Provider: selector,
 			DefaultEffort: InferEffort(choice.Effort), DisclosureId: selector}
 		for _, effort := range choice.model.Efforts {
 			entry.Efforts = append(entry.Efforts, InferEffort(effort))
@@ -47,6 +47,7 @@ func attachedModelRows(choices []*AttachedModelChoice, provider string, allowed 
 			entry.Unavailable = "disclosure_required"
 		}
 		if choice.Disclosure != nil {
+			entry.onPage = choice.Disclosure.OnPage
 			entry.DisclosureLine = choice.Disclosure.Text
 		}
 		rows = append(rows, entry)

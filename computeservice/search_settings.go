@@ -23,10 +23,11 @@ type ComputeSearchSettings struct {
 	// the network name's bound. nil: sidecar.DefaultWebSearchSettings.
 	WebSearch *sidecar.WebSearchSettings
 
-	// The gateway's price per search, in the asset's units: 10,000 ($0.01), the same in every mode (§21.3, D-SRCH-6).
-	// The catalog's search section lists each mode at this times the compute markup (§21.8), so a price change within
-	// the policy's ceiling is this setting, and a rise past the ceiling a new signed policy.
-	GatewayAmount uint64
+	// Each engine's price per search, in the asset's units: Brave's 5,000 ($0.005) and Parallel's 10,000 ($0.01), the
+	// same in every mode (§21.3, D-SRCH-6). The catalog's search section lists each engine's searches at this times
+	// the compute markup (§21.8), so a price change within the engine's ceiling in the policy is this setting, and a
+	// rise past it a new signed policy. An engine without a price here is in no catalog version.
+	GatewayAmounts map[string]uint64
 
 	// The most bytes a request's sealed payee may hold: 4 KiB, where X-Wing's encapsulation and one AES-128-GCM payee
 	// take under 1.2 KiB. A larger one is refused invalid before anything is held.
@@ -45,8 +46,9 @@ type ComputeSearchSettings struct {
 	DefaultDayMaxCount int
 	// The payer's global rate (§21.9, §21.5): at most GlobalWindowCount searches each GlobalWindow across all networks
 	// on {cmps}, each network active in the window, or in the window before it, given an equal share of it before any
-	// takes more. "Set from G-SRCH-parallel's test": 10 a second is the draft's figure until that load test (§21.11)
-	// sets it and Parallel's word raises it, and the signer's max_unsettled is an hour of it. Each must be positive.
+	// takes more, all engines together. "Set from G-SRCH-parallel's test": 10 a second is the draft's figure until that
+	// load test (§21.11) sets it and the engines' word raises it, and the signer's max_unsettled is an hour of it. Each
+	// must be positive.
 	GlobalWindow      time.Duration
 	GlobalWindowCount int
 	// How long {cmpr_<network_id>} outlives its last search: 48 hours, past the UTC day its count is of, so the day's
@@ -129,11 +131,14 @@ type ComputeSearchSettings struct {
 	// network's admitted searches today" would drop every honest report made the day after its searches).
 	OutcomesReportInterval time.Duration
 	OutcomesReportReach    time.Duration
+	// The most one report counts for an engine passed over for one reason: 1,000. Such a count has no search of the
+	// network's to be held to, since nothing was held for it.
+	PassedReportMaxCount int
 	// compute_search_outcomes (§14.5, SRCH-M13-09) moves an hour out of {cmpo} once it closed OutcomesMoveAfter ago,
 	// an hour, so a broker instance whose clock lags adds nothing to an hour already moved; less than OutcomesKeyTtl
 	// past the hour's end, so its fields are still there.
 	OutcomesMoveAfter time.Duration
-	// Parallel's failure rate (§21.8, SRCH-M13-09): an hour above FailurePageBasisPoints, 500 (5%), of at least
+	// The engines' failure rate together (§21.8, SRCH-M13-09): an hour above FailurePageBasisPoints, 500 (5%), of at least
 	// FailurePageMinCount searches, 100, pages; a month above FailureReviewBasisPoints, 200 (2%), or
 	// FailureReviewPageHours paging hours, 3, in FailureReviewWeek, a week, opens the owner's review.
 	FailurePageBasisPoints   int
@@ -173,7 +178,10 @@ func DefaultComputeSearchSettings() *ComputeSearchSettings {
 	return &ComputeSearchSettings{
 		WebSearch: sidecar.DefaultWebSearchSettings(),
 
-		GatewayAmount: 10_000,
+		GatewayAmounts: map[string]uint64{
+			sidecar.WebSearchEngineBrave:    5_000,
+			sidecar.WebSearchEngineParallel: 10_000,
+		},
 
 		SealedPayeeMaxByteCount: 4 * 1024,
 
@@ -216,6 +224,7 @@ func DefaultComputeSearchSettings() *ComputeSearchSettings {
 		OutcomeHourRetention:   400 * 24 * time.Hour,
 		OutcomesReportInterval: 24 * time.Hour,
 		OutcomesReportReach:    48 * time.Hour,
+		PassedReportMaxCount:   1_000,
 		OutcomesMoveAfter:      1 * time.Hour,
 
 		FailurePageBasisPoints:   500,
@@ -264,8 +273,8 @@ func (self *ComputeSearchSettings) Validate() error {
 		return fmt.Errorf("compute search: the authorization's grain is whole seconds")
 	case webSearch.WindowAfter <= 0 || webSearch.AssetUnitNanoUsd <= 0 || webSearch.NetworkMaxByteCount <= 0:
 		return fmt.Errorf("compute search: the window, the asset's unit and the network's bound are positive")
-	case self.GatewayAmount == 0:
-		return fmt.Errorf("compute search: the gateway's price is positive")
+	case len(self.GatewayAmounts) == 0:
+		return fmt.Errorf("compute search: at least one engine has a price")
 	case self.SealedPayeeMaxByteCount <= 0 || self.TicketByteCount <= 0:
 		return fmt.Errorf("compute search: the sealed payee's bound and the ticket's size are positive")
 	case self.NetworkRateCount <= 0 || self.NetworkRateInterval < time.Millisecond || self.NetworkBurstCount <= 0:
@@ -293,8 +302,8 @@ func (self *ComputeSearchSettings) Validate() error {
 		return fmt.Errorf("compute search: {cmpo}'s hour is whole seconds and its fields outlive it")
 	case self.OutcomesMoveAfter < 0 || self.OutcomesKeyTtl <= self.OutcomesMoveAfter+self.OutcomeHour:
 		return fmt.Errorf("compute search: an hour moves out of {cmpo} before its fields go")
-	case self.OutcomesReportInterval <= 0 || self.OutcomesReportReach <= 0:
-		return fmt.Errorf("compute search: the daily report's interval and reach are positive")
+	case self.OutcomesReportInterval <= 0 || self.OutcomesReportReach <= 0 || self.PassedReportMaxCount <= 0:
+		return fmt.Errorf("compute search: the daily report's interval, reach and bound are positive")
 	case self.VolumeReviewDayCount <= 0 || self.VolumeReviewWindow <= 0 || self.VolumeReviewBatchMaxCount <= 0:
 		return fmt.Errorf("compute search: the volume review's days, window and batch are positive")
 	case self.FailurePageMinCount <= 0 || self.FailurePageBasisPoints <= 0 || self.FailureReviewBasisPoints <= 0 ||
@@ -306,6 +315,11 @@ func (self *ComputeSearchSettings) Validate() error {
 		return fmt.Errorf("compute search: a day's gap is confirmed after a positive interval, no later than its next read")
 	case self.PersistenceCheckTimeout <= 0:
 		return fmt.Errorf("compute search: the persistence check's bound is positive")
+	}
+	for engine, amount := range self.GatewayAmounts {
+		if _, _, known := computeSearchProviderOf(engine); !known || amount == 0 {
+			return fmt.Errorf("compute search: %q is an engine of this build at a positive price", engine)
+		}
 	}
 	return nil
 }

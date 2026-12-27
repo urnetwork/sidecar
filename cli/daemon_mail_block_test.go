@@ -1,5 +1,5 @@
 // Check the daemon's caller and confirmation requirements for inbox blocking.
-package main
+package cli
 
 import (
 	"context"

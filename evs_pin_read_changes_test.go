@@ -1,51 +1,44 @@
 package sidecar
 
-// The pins' read records kept beside their whole file (evs_pin_read_changes.go).
+// The pins' read records kept as changes beside their whole file (state_document.go), and evicted past the bound.
 
 import (
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
 
 var errEvsPinTestCommit = errors.New("the commit's answer was lost")
 
-// A store that counts the commits of each directory's files, and answers the next lostCount of them with an error
-// though they stand.
+// A store with no log that answers the next lostCount commits with an error though they stand.
 type evsPinCommitStore struct {
 	SidecarStore
-	directoryCommits map[string]int
-	lostCount        int
+	lostCount int
 }
 
-// A writer that counts its directory's commits, and loses a commit's answer after the bytes are in while the store has
-// any to lose.
+// A writer that loses a commit's answer after the bytes are in while the store has any to lose.
 type evsPinCommitWriter struct {
 	SidecarStoreWriter
-	store     *evsPinCommitStore
-	directory string
+	store *evsPinCommitStore
 }
 
-// A writer that counts its commit under the name's first directory.
+// A writer whose commit's answer may be lost.
 func (self *evsPinCommitStore) Create(name string) (SidecarStoreWriter, error) {
 	writer, err := self.SidecarStore.Create(name)
 	if err != nil {
 		return nil, err
 	}
-	directory, _, _ := strings.Cut(name, "/")
-	return &evsPinCommitWriter{SidecarStoreWriter: writer, store: self, directory: directory}, nil
+	return &evsPinCommitWriter{SidecarStoreWriter: writer, store: self}, nil
 }
 
-// Commits, counts it, and loses the answer while the store has any to lose.
+// Commits, and loses the answer while the store has any to lose.
 func (self *evsPinCommitWriter) Commit() error {
 	if err := self.SidecarStoreWriter.Commit(); err != nil {
 		return err
 	}
-	self.store.directoryCommits[self.directory] += 1
 	if 0 < self.store.lostCount {
 		self.store.lostCount -= 1
 		return errEvsPinTestCommit
@@ -56,21 +49,38 @@ func (self *evsPinCommitWriter) Commit() error {
 // A pin store of one repo's records, and what another process would read of them from its files.
 type evsPinReadWorld struct {
 	t      *testing.T
-	store  *evsPinCommitStore
+	store  SidecarStore
 	pins   *EvsPinStore
 	repoId Id
 	refId  Id
 	at     time.Time
 }
 
-// That pin store, empty, one repo and ref to read.
-func newEvsPinReadWorld(t *testing.T, settings *EvsSettings) *evsPinReadWorld {
+// That pin store over store, empty, one repo and ref to read.
+func newEvsPinReadWorld(t *testing.T, store SidecarStore, settings *EvsSettings) *evsPinReadWorld {
 	t.Helper()
-	store := &evsPinCommitStore{SidecarStore: newEvsTestStore(t), directoryCommits: map[string]int{}}
 	return &evsPinReadWorld{
 		t: t, store: store, pins: NewEvsPinStore(store, settings), repoId: evsTestId("repo"), refId: evsTestId("ref"),
 		at: time.Date(2026, time.November, 8, 0, 0, 0, 0, time.UTC),
 	}
+}
+
+// One over a network's log, which keeps changes beside a whole file, and the log's instance.
+func newEvsPinReadLogWorld(t *testing.T) (*evsPinReadWorld, *SidecarInstance) {
+	t.Helper()
+	disk, keyStore := newNetworkLogTestDisk(t)
+	instance := openNetworkLogTestInstance(t, disk, keyStore)
+	return newEvsPinReadWorld(t, storeOf(t, instance, testNetworkId, evsComponentName), DefaultEvsSettings()), instance
+}
+
+// How many files hold the read records: the whole one and its changes.
+func (self *evsPinReadWorld) fileCount() int {
+	self.t.Helper()
+	entries, err := self.store.List(evsReadDirectory)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return len(entries)
 }
 
 // Raises path's read record, a second after the one before.
@@ -100,8 +110,6 @@ func (self *evsPinReadWorld) held(pins *EvsPinStore) map[string]uint64 {
 func (self *evsPinReadWorld) check(step string, want map[string]uint64) {
 	self.t.Helper()
 	restarted := NewEvsPinStore(self.store, self.pins.settings)
-	restarted.evsPinAuthority = newEvsPinAuthority()
-	restarted.bound.Store(true)
 	for name, pins := range map[string]*EvsPinStore{"the store": self.pins, "after a restart": restarted} {
 		if held := self.held(pins); !maps.Equal(held, want) {
 			self.t.Errorf("%s, %s: %v, not %v", step, name, held, want)
@@ -109,12 +117,11 @@ func (self *evsPinReadWorld) check(step string, want map[string]uint64) {
 	}
 }
 
-// A read's record goes beside the whole file until there are HeadReadChangeCount of them, and a restart at any point
+// A read's record goes beside the whole file until there are DocumentChangeCount changes, and a restart at any point
 // finds them all, a path raised twice at its newer version.
 func TestEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T) {
-	settings := DefaultEvsSettings()
-	settings.HeadReadChangeCount = 4
-	world := newEvsPinReadWorld(t, settings)
+	world, instance := newEvsPinReadLogWorld(t)
+	instance.settings.DocumentChangeCount = 4
 	want := map[string]uint64{}
 	for index := range 11 {
 		path := fmt.Sprintf("mail/%02d", index)
@@ -123,10 +130,10 @@ func TestEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		world.check(path, want)
-	}
-	// the first, the sixth and the eleventh write all
-	if whole, changes := world.store.directoryCommits["reads"], world.store.directoryCommits["read-changes"]; whole != 3 || changes != 8 {
-		t.Errorf("%d writes of all the records and %d of the changes", whole, changes)
+		// the first, the sixth and the eleventh write all
+		if count := world.fileCount(); count != 1+index%5 {
+			t.Errorf("%s: %d files hold the read records", path, count)
+		}
 	}
 	for _, version := range []uint64{20, 21} {
 		want["mail/03"] = version
@@ -136,25 +143,24 @@ func TestEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T) {
 		world.check("mail/03 again", want)
 	}
 
-	settings.HeadReadChangeCount = 0
-	before := world.store.directoryCommits["read-changes"]
-	// the change file left from before holds mail/03 at its older version, and is not laid over what is written after it
+	instance.settings.DocumentChangeCount = 0
+	// the changes left from before hold mail/03 at its older versions, and are not laid over what is written after them
 	for _, path := range []string{"mail/04", "mail/03"} {
 		want[path] = 30
 		if err := world.raise(path, 30); err != nil {
 			t.Fatal(err)
 		}
-		world.check("with no change file, "+path, want)
-	}
-	if changes := world.store.directoryCommits["read-changes"]; changes != before {
-		t.Errorf("%d writes of the changes with none kept", changes-before)
+		world.check("with no change kept, "+path, want)
+		if count := world.fileCount(); count != 1 {
+			t.Errorf("with no change kept, %s: %d files hold the read records", path, count)
+		}
 	}
 }
 
 // A record that a drop took stays gone after a restart, also where the drop leaves the very file the changes were over,
-// and a forgotten repo leaves neither file.
+// and a forgotten repo leaves no file.
 func TestEvsReadRecordsDroppedOutOfTheChanges(t *testing.T) {
-	world := newEvsPinReadWorld(t, DefaultEvsSettings())
+	world, _ := newEvsPinReadLogWorld(t)
 	for path, version := range map[string]uint64{"kept": 1} {
 		if err := world.raise(path, version); err != nil {
 			t.Fatal(err)
@@ -177,22 +183,19 @@ func TestEvsReadRecordsDroppedOutOfTheChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.check("forgotten", map[string]uint64{})
-	for _, directory := range []string{evsReadDirectory, evsReadChangeDirectory} {
-		if entries, err := world.store.List(directory); err != nil || len(entries) != 0 {
-			t.Errorf("%s keeps %v, %v", directory, entries, err)
-		}
+	if count := world.fileCount(); count != 0 {
+		t.Errorf("%d files of read records are kept", count)
 	}
 }
 
-// After a write whose outcome is unknown the next raise stands on its own, whichever file that write left.
+// After a write whose outcome is unknown the next raise stands on its own, whatever that write left.
 func TestEvsReadRecordsAfterAnUnknownWrite(t *testing.T) {
-	settings := DefaultEvsSettings()
-	settings.HeadReadChangeCount = 2
-	world := newEvsPinReadWorld(t, settings)
+	store := &evsPinCommitStore{SidecarStore: newEvsTestStore(t)}
+	world := newEvsPinReadWorld(t, store, DefaultEvsSettings())
 	want := map[string]uint64{}
 	for index := range 9 {
 		path := fmt.Sprintf("mail/%02d", index)
-		world.store.lostCount = 1
+		store.lostCount = 1
 		if err := world.raise(path, 1); !errors.Is(err, errEvsPinTestCommit) {
 			t.Fatalf("%s: %v", path, err)
 		}
@@ -204,29 +207,36 @@ func TestEvsReadRecordsAfterAnUnknownWrite(t *testing.T) {
 	}
 }
 
-// An eviction makes room for the next reads' records too, the least recently used gone, and a small bound evicts the
-// excess alone.
+// The records one read raises past the bound take out as many, the least recently used, and no more.
 func TestEvsReadRecordsEvictedSeveralAtOnce(t *testing.T) {
 	for _, each := range []struct {
-		recordCount, evictCount, raiseCount int
-		first, count                        int
+		recordCount, raiseCount, atOnceCount int
+		first                                int
 	}{
-		{recordCount: 32, evictCount: 1024, raiseCount: 32, first: 0, count: 32},
-		{recordCount: 32, evictCount: 1024, raiseCount: 33, first: 3, count: 30},
-		{recordCount: 32, evictCount: 1, raiseCount: 33, first: 2, count: 31},
-		{recordCount: 32, evictCount: 0, raiseCount: 33, first: 1, count: 32},
-		{recordCount: 8, evictCount: 1024, raiseCount: 9, first: 1, count: 8},
+		{recordCount: 32, raiseCount: 32, atOnceCount: 0, first: 0},
+		{recordCount: 32, raiseCount: 32, atOnceCount: 1, first: 1},
+		{recordCount: 32, raiseCount: 32, atOnceCount: 3, first: 3},
+		{recordCount: 32, raiseCount: 30, atOnceCount: 3, first: 1},
+		{recordCount: 8, raiseCount: 0, atOnceCount: 11, first: 3},
 	} {
 		settings := DefaultEvsSettings()
-		settings.HeadReadRecordCount, settings.HeadReadEvictCount = each.recordCount, each.evictCount
-		world := newEvsPinReadWorld(t, settings)
+		settings.HeadReadRecordCount = each.recordCount
+		world := newEvsPinReadWorld(t, newEvsTestStore(t), settings)
 		for index := range each.raiseCount {
 			if err := world.raise(fmt.Sprintf("mail/%02d", index), 1); err != nil {
 				t.Fatal(err)
 			}
 		}
+		records := []*EvsReadRecord{}
+		for index := range each.atOnceCount {
+			records = append(records, &EvsReadRecord{RefId: world.refId, Path: fmt.Sprintf("mail/%02d", each.raiseCount+index),
+				EntryVersion: 1, PinVersion: 1, UsedAt: world.at.Add(time.Second)})
+		}
+		if err := world.pins.RaiseReadRecords(world.repoId, records); err != nil {
+			t.Fatal(err)
+		}
 		paths := slices.Sorted(maps.Keys(world.held(world.pins)))
-		if len(paths) != each.count || paths[0] != fmt.Sprintf("mail/%02d", each.first) {
+		if len(paths) != each.recordCount || paths[0] != fmt.Sprintf("mail/%02d", each.first) {
 			t.Errorf("%+v: holds %d from %s", each, len(paths), paths[0])
 		}
 	}

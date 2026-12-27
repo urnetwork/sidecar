@@ -237,7 +237,7 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 }
 
 // A feature bit the broker does not implement, which holds a network that turns it on (§16.6): one no feature names.
-const testComputeFeatureUnimplemented ComputeAuthFeatures = 64
+const testComputeFeatureUnimplemented ComputeAuthFeatures = 1 << 31
 
 // A network whose state is not loaded answers 503 on every sidecar route and never runs a handler, through the fake
 // and through the real state over a cache that holds nothing, which is asked to load the network.

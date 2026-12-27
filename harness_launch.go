@@ -13,10 +13,10 @@
 //   - Limits: AgentDepthCount levels counted along the parent chain the Harness holds, never from a child's word; a
 //     child's budget comes out of its parent's, each period at most what the parent has, the run's at most what the
 //     parent's run has left, the parent's budget's id carried so the child's spending is counted against it; and a
-//     spec past the tool budget is refused before the child starts. AgentConcurrentCount agents are at work at once in
-//     a local Harness, each running prompt holding a work slot, and a woken one past them waits its turn (§20.7); an
-//     agent waiting in agent_wait gives its slot up while it waits, so parents waiting on children never hold the
-//     children out.
+//     spec past the tool budget is refused before the child starts. AgentConcurrentCount agents of one run are at
+//     work at once, AgentDesktopConcurrentCount on a desktop (§53.7), each running prompt holding a work slot, and a
+//     woken one past them waits its turn (§20.7); an agent waiting in agent_wait gives its slot up while it waits, so
+//     parents waiting on children never hold the children out.
 //   - A refused launch leaves no card: nothing is registered, no run is opened, no event is emitted.
 //   - Taint follows the work (D-HARN-8): a child launched by a tainted run starts tainted, its instructions being that
 //     run's text, which reach its model between untrusted-data markers as its first prompt; a prompt, steer or follow-up
@@ -42,6 +42,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -159,10 +160,18 @@ func (self *harnessAgent) workCapacity() chan struct{} {
 		if count < harnessHostBackstop() {
 			root.runSlots = self.harness.workSlots
 		} else {
-			root.runSlots = make(chan struct{}, max(count, self.harness.hostPool().logicalCores()/2))
+			root.runSlots = make(chan struct{}, max(count, self.harness.hostPool().logicalCores()/2, self.harness.desktopBackstop()))
 		}
 	})
 	return root.runSlots
+}
+
+// The agents one run may have at work on a desktop, 0 on a phone, in a browser and in an enclave.
+func (self *Harness) desktopBackstop() int {
+	if sidecarPhoneLeg || runtime.GOOS == "js" || self.profile() == HarnessProfileEnclave {
+		return 0
+	}
+	return self.settings.AgentDesktopConcurrentCount
 }
 
 // Takes one of the Harness's work slots for the agent's prompt, waiting its turn past AgentConcurrentCount, until ctx
@@ -190,6 +199,7 @@ func (self *harnessAgent) releaseWorkSlot() {
 		self.harness.stateLock.Lock()
 		defer self.harness.stateLock.Unlock()
 		<-slots
+		self.countAtWorkWithLock(-1)
 		if self.harness.workSlotChanged != nil {
 			close(self.harness.workSlotChanged)
 			self.harness.workSlotChanged = nil
@@ -348,7 +358,7 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 		refused := &HarnessLaunchError{Code: HarnessLaunchDisclosureRequired, Model: model, DisclosureId: inferError.DisclosureId,
 			DisclosureVersion: inferError.DisclosureVersion, Err: err,
 			Message: "the model's disclosure is not acknowledged: pick another model, or ask the person to acknowledge it"}
-		if parent.run.schedule != nil || !self.ui.Attached(runId) {
+		if parent.run.schedule != nil || !self.ui.Attached(runId) && inferError.DisclosureId != ComputeDisclosureIdModelTiers {
 			return refused
 		}
 		disclosure := &HarnessUiRequest{Method: HarnessUiDisclosure,
@@ -409,6 +419,9 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	parent, ok := self.agentOf(parentId)
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
+	}
+	if parent.worksForGuest() {
+		return nil, ErrHarnessGuestTool
 	}
 	now := self.clock.Now()
 	parentDue := parent.deadlineSnapshot(now)
@@ -531,6 +544,19 @@ func (self *Harness) childClosed(child *harnessAgent) {
 		return child.lastStopReason
 	}()
 	parent.emit(NewHarnessAgentExitedEvent(child.link(), stopReason))
+}
+
+// The open agents that ancestor launched, at any depth.
+func (self *Harness) launchedBy(ancestor *harnessAgent) []*harnessAgent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var launched []*harnessAgent
+	for _, agent := range self.agents {
+		if agent.launchedBy(ancestor) {
+			launched = append(launched, agent)
+		}
+	}
+	return launched
 }
 
 // The end of a run gives back the copies of its writers that have ended,

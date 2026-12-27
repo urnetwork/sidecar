@@ -93,8 +93,8 @@ func TestEvsImportKeepsWhatTheDeviceStillHoldsAside(t *testing.T) {
 			t.Fatalf("%s sets aside %q", label, contents)
 		}
 		for _, record := range records {
-			if !bytes.Equal(record.Source.GenesisSha256[:], first.genesis) || record.Kept.MigrationId != evsTestId("migration") || record.Kept.CommitVersion <= check.version {
-				t.Errorf("%s: a version set aside: %+v %+v", label, record.Source, record.Kept)
+			if !bytes.Equal(record.Source.GenesisSha256[:], first.genesis) || record.Aside.MigrationId != evsTestId("migration") || record.Aside.CommitVersion <= check.version {
+				t.Errorf("%s: a version set aside: %+v %+v", label, record.Source, record.Aside)
 			}
 		}
 		status, err := test.client.QueueStatus()

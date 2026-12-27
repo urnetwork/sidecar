@@ -1,5 +1,5 @@
 // The desktop daemon publishes owned refs from live mounts and from the sealed journal after restart.
-package main
+package cli
 
 import (
 	"bytes"

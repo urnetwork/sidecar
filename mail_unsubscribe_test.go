@@ -317,6 +317,47 @@ func TestMailUnsubscribeSendsTheFixedFormOnceApproved(t *testing.T) {
 	}
 }
 
+// A request counts while it is on its way, and not while a person decides nor once the list answered, however it did.
+func TestMailUnsubscribingCountsTheRequestOnItsWay(t *testing.T) {
+	world, list, ref := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	confirmed := &MailUnsubscribeArgs{Confirmed: true}
+	onItsWay := []MailUnsubscribing{}
+	world.client.unsubscribeState().egress = func() (*FetchClient, FetchSessionOpener, error) {
+		client, open, err := list.egress()
+		return client, func(ctx context.Context) (FetchSession, error) {
+			noted, _ := world.client.Unsubscribing()
+			onItsWay = append(onItsWay, noted)
+			return open(ctx)
+		}, err
+	}
+	noted := func(want MailUnsubscribing) {
+		t.Helper()
+		if got, _ := world.client.Unsubscribing(); got != want {
+			t.Fatalf("noted %+v for %+v", got, want)
+		}
+	}
+	_, changed := world.client.Unsubscribing()
+	world.gate.pending = true
+	if _, err := world.client.Unsubscribe(t.Context(), ref, confirmed); err == nil {
+		t.Fatal("sent while a person decides")
+	}
+	noted(MailUnsubscribing{})
+	world.gate.pending = false
+	list.answer(http.StatusInternalServerError)
+	if _, err := world.client.Unsubscribe(t.Context(), ref, confirmed); err != nil {
+		t.Fatal(err)
+	}
+	if len(onItsWay) != 1 || onItsWay[0] != (MailUnsubscribing{Running: 1, Started: 1}) {
+		t.Fatalf("while it was sent: %+v", onItsWay)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("the request was not told of")
+	}
+	noted(MailUnsubscribing{Started: 1})
+}
+
 // A redirect or permanent refusal stops. A temporary failure waits for another exit.
 func TestMailUnsubscribeRetriesOnlyTransientFailures(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusNotFound, http.StatusInternalServerError} {
@@ -641,5 +682,20 @@ func TestMailUnsubscribeStandaloneUsesTheMailboxClaimTimeout(t *testing.T) {
 	case <-sawClaim:
 	default:
 		t.Fatal("no claim under this mailbox's schedule before opening egress")
+	}
+}
+
+// A use of the gate's record says when the list was asked; one that ran for this call does not.
+func TestMailUnsubscribeSaysWhenTheListWasAskedBefore(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	for _, test := range []struct {
+		recorded time.Time
+		want     int64
+	}{{}, {recorded: at, want: at.UnixMilli()}} {
+		result, err := mailUnsubscribeOutcome(&SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: []byte(MailUnsubscribeStateSent + ":200"),
+			RecordedTime: test.recorded})
+		if err != nil || result.State != MailUnsubscribeStateSent || result.AskedBeforeMillis != test.want {
+			t.Errorf("recorded at %s: %+v, %v", test.recorded, result, err)
+		}
 	}
 }

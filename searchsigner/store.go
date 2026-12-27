@@ -4,8 +4,8 @@
 //
 //	issue      under one advisory lock across the signer's hosts, at read committed so each statement sees the last
 //	           holder's commit: a nonce already issued answers so; else the day's issued count and value and the
-//	           value not yet final are held to the daily cap and max_unsettled, and the nonce's row and the day's
-//	           issued counts go in together
+//	           value not yet final are held to the daily cap, the search engine's own and max_unsettled, and the
+//	           nonce's row and the day's issued counts, whole and by engine, go in together
 //	block      one finalized block: the outcomes of the nonces it used, the open rows whose window its time passed
 //	           lapsed, and the cursor moved to it, conditional on the cursor standing at its parent, so a block read
 //	           twice changes nothing and two passes never both move it
@@ -72,8 +72,11 @@ func searchSignerUnixDay(dayS int64) time.Time {
 
 // One issued nonce's row.
 type searchSignerNonce struct {
-	nonce       []byte
-	value       uint64
+	nonce []byte
+	value uint64
+	// The search engine it pays, and whether the policy names the addresses that engine is paid at.
+	engine      string
+	payeeNamed  bool
 	minute      time.Time
 	validAfter  time.Time
 	validBefore time.Time
@@ -87,6 +90,8 @@ type searchSignerNonce struct {
 type searchSignerIssue struct {
 	nonce       []byte
 	value       uint64
+	engine      string
+	payeeNamed  bool
 	minute      time.Time
 	validAfter  time.Time
 	validBefore time.Time
@@ -94,8 +99,10 @@ type searchSignerIssue struct {
 
 // The caps an issue is held to.
 type searchSignerCaps struct {
-	dayMaxCount       int64
-	dayMaxValue       uint64
+	dayMaxCount int64
+	dayMaxValue uint64
+	// The issue's own search engine's.
+	engineDayMaxValue uint64
 	maxUnsettledValue uint64
 }
 
@@ -107,6 +114,7 @@ const (
 	// The nonce's row stood already: issued before, under whichever ticket.
 	searchSignerIssueAlready
 	searchSignerIssueDayCap
+	searchSignerIssueEngineDayCap
 	searchSignerIssueUnsettledCap
 )
 
@@ -163,6 +171,22 @@ type searchSignerBlockApplied struct {
 	settled     int
 	outOfBand   int
 	lapsedCount int
+	// What went final, by search engine and kind.
+	engines map[searchSignerEngineFinal]int
+}
+
+// One search engine's authorizations of one final kind.
+type searchSignerEngineFinal struct {
+	engine string
+	kind   string
+}
+
+// Notes count of engine's authorizations final as kind.
+func (self *searchSignerBlockApplied) final(engine string, kind string, count int) {
+	if self.engines == nil {
+		self.engines = map[searchSignerEngineFinal]int{}
+	}
+	self.engines[searchSignerEngineFinal{engine: engine, kind: kind}] += count
 }
 
 // How a final authorization's answer is chosen from its outcome, in the answer's transaction.
@@ -187,8 +211,11 @@ type searchSignerStore interface {
 
 	position(ctx context.Context, name string) (*searchSignerPosition, error)
 	applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error)
+	// Writes stop, unless one of its block or a later one stands.
 	recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error
 	clearStop(ctx context.Context) error
+	// Keeps what the payer held at now, in the asset's units, in place of what it held before.
+	recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error
 	// Read the operator revision and independent watcher stop together on the isolated primary.
 	// A newer decision over the broker link advances only the operator revision.
 	operatorRevision(ctx context.Context, revision *int64) (int64, bool, error)
@@ -252,7 +279,7 @@ func (self *pgSearchSignerStore) nonce(ctx context.Context, nonce []byte) (*sear
 	var row *searchSignerNonce
 	err := self.db.Db(ctx, func(conn operator.DbConn) error {
 		rows, err := conn.Query(ctx, `
-			SELECT nonce, value, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE nonce = $1
 		`, nonce)
@@ -273,17 +300,21 @@ func (self *pgSearchSignerStore) nonce(ctx context.Context, nonce []byte) (*sear
 	return row, nil
 }
 
-// One nonce row from rows in the order nonce, value, minute_time, valid_after, valid_before, outcome, final_block,
-// answer.
+// One nonce row from rows in the order nonce, value, engine, payee_named, minute_time, valid_after, valid_before,
+// outcome, final_block, answer.
 func scanSearchSignerNonce(rows operator.DbRows) (*searchSignerNonce, error) {
 	var nonce []byte
 	var value, outcome, finalBlock, answer int64
+	var engine string
+	var payeeNamed bool
 	var minute, validAfter, validBefore time.Time
-	if err := rows.Scan(&nonce, &value, &minute, &validAfter, &validBefore, &outcome, &finalBlock, &answer); err != nil {
+	if err := rows.Scan(&nonce, &value, &engine, &payeeNamed, &minute, &validAfter, &validBefore, &outcome, &finalBlock, &answer); err != nil {
 		return nil, err
 	}
 	row := &searchSignerNonce{
 		nonce:       nonce,
+		engine:      engine,
+		payeeNamed:  payeeNamed,
 		minute:      minute.UTC(),
 		validAfter:  validAfter.UTC(),
 		validBefore: validBefore.UTC(),
@@ -352,6 +383,16 @@ func (self *pgSearchSignerStore) issue(ctx context.Context, issue *searchSignerI
 			answer.refusal = searchSignerIssueDayCap
 			return nil
 		}
+		var engineValue int64
+		if _, err := searchSignerQueryInts(ctx, tx, `
+			SELECT issued_value FROM search_signer_engine_day WHERE day = $1::date AND engine = $2
+		`, []any{searchSignerDayText(issue.minute), issue.engine}, &engineValue); err != nil {
+			return err
+		}
+		if caps.engineDayMaxValue < uint64(engineValue)+issue.value {
+			answer.refusal = searchSignerIssueEngineDayCap
+			return nil
+		}
 		var openValue int64
 		if _, err := searchSignerQueryInts(ctx, tx, `
 			SELECT COALESCE(SUM(value), 0)::bigint FROM search_signer_nonce WHERE outcome = 0
@@ -364,9 +405,9 @@ func (self *pgSearchSignerStore) issue(ctx context.Context, issue *searchSignerI
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO search_signer_nonce (nonce, value, minute_time, valid_after, valid_before)
-			VALUES ($1, $2, $3, $4, $5)
-		`, issue.nonce, value, issue.minute.UTC(), issue.validAfter.UTC(), issue.validBefore.UTC()); err != nil {
+			INSERT INTO search_signer_nonce (nonce, value, engine, payee_named, minute_time, valid_after, valid_before)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`, issue.nonce, value, issue.engine, issue.payeeNamed, issue.minute.UTC(), issue.validAfter.UTC(), issue.validBefore.UTC()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -376,6 +417,15 @@ func (self *pgSearchSignerStore) issue(ctx context.Context, issue *searchSignerI
 				issued_count = search_signer_day.issued_count + 1,
 				issued_value = search_signer_day.issued_value + EXCLUDED.issued_value
 		`, searchSignerDayText(issue.minute), value); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO search_signer_engine_day (day, engine, issued_count, issued_value)
+			VALUES ($1::date, $2, 1, $3)
+			ON CONFLICT (day, engine) DO UPDATE SET
+				issued_count = search_signer_engine_day.issued_count + 1,
+				issued_value = search_signer_engine_day.issued_value + EXCLUDED.issued_value
+		`, searchSignerDayText(issue.minute), issue.engine, value); err != nil {
 			return err
 		}
 		answer.unsettledValue = uint64(openValue) + issue.value
@@ -466,6 +516,42 @@ func (self *pgSearchSignerStore) position(ctx context.Context, name string) (*se
 // An error for a block that no longer follows the cursor: another pass moved it.
 var errSearchSignerCursorMoved = errors.New("searchsigner: the cursor moved")
 
+// Notes one of engine's authorizations a block used, with what it came to.
+func (self *searchSignerBlockApplied) used(engine string, outcome searchSignerOutcome) {
+	switch outcome {
+	case searchSignerOutcomeSettled:
+		self.settled += 1
+		self.final(engine, searchSignerFinalSettled, 1)
+	case searchSignerOutcomeOutOfBand:
+		self.outOfBand += 1
+		self.final(engine, searchSignerFinalOutOfBand, 1)
+	}
+}
+
+// Notes one of engine's authorizations a block's time lapsed.
+func (self *searchSignerBlockApplied) lapsed(engine string) {
+	self.lapsedCount += 1
+	self.final(engine, searchSignerFinalLapsed, 1)
+}
+
+// The search engine of each row sql changed, one an entry.
+func searchSignerFinalEngines(ctx context.Context, tx operator.DbTx, sql string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	engines := []string{}
+	for rows.Next() {
+		var engine string
+		if err := rows.Scan(&engine); err != nil {
+			return nil, err
+		}
+		engines = append(engines, engine)
+	}
+	return engines, rows.Err()
+}
+
 // See searchSignerStore.
 func (self *pgSearchSignerStore) applyBlock(ctx context.Context, block *searchSignerBlockApply) (*searchSignerBlockApplied, error) {
 	number, err := searchSignerInt64(block.number)
@@ -501,30 +587,29 @@ func (self *pgSearchSignerStore) applyBlock(ctx context.Context, block *searchSi
 			}
 		}
 		for _, used := range block.used {
-			result, err := tx.Exec(ctx, `
+			engines, err := searchSignerFinalEngines(ctx, tx, `
 				UPDATE search_signer_nonce SET outcome = $2, final_block = $3
 				WHERE nonce = $1 AND outcome = 0
+				RETURNING engine
 			`, used.nonce, int16(used.outcome), number)
 			if err != nil {
 				return err
 			}
-			if result.RowsAffected == 1 {
-				switch used.outcome {
-				case searchSignerOutcomeSettled:
-					applied.settled += 1
-				case searchSignerOutcomeOutOfBand:
-					applied.outOfBand += 1
-				}
+			for _, engine := range engines {
+				applied.used(engine, used.outcome)
 			}
 		}
-		result, err := tx.Exec(ctx, `
+		engines, err := searchSignerFinalEngines(ctx, tx, `
 			UPDATE search_signer_nonce SET outcome = $1, final_block = $2
 			WHERE outcome = 0 AND valid_before <= $3
+			RETURNING engine
 		`, int16(searchSignerOutcomeLapsed), number, block.time.UTC())
 		if err != nil {
 			return err
 		}
-		applied.lapsedCount = int(result.RowsAffected)
+		for _, engine := range engines {
+			applied.lapsed(engine)
+		}
 		applied.moved = true
 		return nil
 	})
@@ -537,7 +622,8 @@ func (self *pgSearchSignerStore) applyBlock(ctx context.Context, block *searchSi
 	return applied, nil
 }
 
-// See searchSignerStore: the first stop stands, a later one changing nothing.
+// See searchSignerStore: the stop of the latest block stands, so an incident after the first is never hidden behind it,
+// and the same one read again at a lower block changes nothing.
 func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSignerPosition, now time.Time) error {
 	number, err := searchSignerInt64(stop.blockNumber)
 	if err != nil {
@@ -547,7 +633,10 @@ func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSig
 		_, err := conn.Exec(ctx, `
 			INSERT INTO search_signer_cursor (name, block_number, block_hash, block_time, reason, update_time)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (name) DO NOTHING
+			ON CONFLICT (name) DO UPDATE SET
+				block_number = EXCLUDED.block_number, block_hash = EXCLUDED.block_hash, block_time = EXCLUDED.block_time,
+				reason = EXCLUDED.reason, update_time = EXCLUDED.update_time
+			WHERE search_signer_cursor.block_number < EXCLUDED.block_number
 		`, searchSignerCursorStop, number, stop.blockHash[:], stop.blockTime.UTC(), int16(stop.reason), now.UTC())
 		return err
 	}, operator.DbReadWrite)
@@ -557,6 +646,17 @@ func (self *pgSearchSignerStore) recordStop(ctx context.Context, stop *searchSig
 func (self *pgSearchSignerStore) clearStop(ctx context.Context) error {
 	return self.db.Db(ctx, func(conn operator.DbConn) error {
 		_, err := conn.Exec(ctx, `DELETE FROM search_signer_cursor WHERE name = $1`, searchSignerCursorStop)
+		return err
+	}, operator.DbReadWrite)
+}
+
+// See searchSignerStore. A balance no bigint holds is kept as the most one holds.
+func (self *pgSearchSignerStore) recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error {
+	return self.db.Db(ctx, func(conn operator.DbConn) error {
+		_, err := conn.Exec(ctx, `
+			INSERT INTO search_signer_float (singleton, payer, balance, read_time) VALUES (true, $1, $2, $3)
+			ON CONFLICT (singleton) DO UPDATE SET payer = EXCLUDED.payer, balance = EXCLUDED.balance, read_time = EXCLUDED.read_time
+		`, payer[:], int64(min(balance, math.MaxInt64)), now.UTC())
 		return err
 	}, operator.DbReadWrite)
 }
@@ -607,7 +707,7 @@ func (self *pgSearchSignerStore) unanswered(ctx context.Context, limit int) ([]*
 	err := self.db.Db(ctx, func(conn operator.DbConn) error {
 		rowsOut = rowsOut[:0]
 		rows, err := conn.Query(ctx, `
-			SELECT nonce, value, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE outcome <> 0 AND answer = 0
 			ORDER BY final_block, nonce
@@ -638,7 +738,7 @@ func (self *pgSearchSignerStore) answer(ctx context.Context, nonce []byte, choos
 	err := self.db.Tx(ctx, func(tx operator.DbTx) error {
 		answered = &searchSignerAnswered{}
 		rows, err := tx.Query(ctx, `
-			SELECT nonce, value, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
+			SELECT nonce, value, engine, payee_named, minute_time, valid_after, valid_before, outcome, COALESCE(final_block, 0), answer
 			FROM search_signer_nonce
 			WHERE nonce = $1
 			FOR UPDATE
@@ -725,6 +825,14 @@ func (self *pgSearchSignerStore) prune(ctx context.Context, nonceBefore time.Tim
 		result, err = conn.Exec(ctx, `
 			DELETE FROM search_signer_day
 			WHERE day IN (SELECT day FROM search_signer_day WHERE day < $1::date ORDER BY day LIMIT $2)
+		`, searchSignerDayText(dayBefore), limit)
+		if err != nil {
+			return err
+		}
+		deleted += result.RowsAffected
+		result, err = conn.Exec(ctx, `
+			DELETE FROM search_signer_engine_day
+			WHERE (day, engine) IN (SELECT day, engine FROM search_signer_engine_day WHERE day < $1::date ORDER BY day, engine LIMIT $2)
 		`, searchSignerDayText(dayBefore), limit)
 		if err != nil {
 			return err

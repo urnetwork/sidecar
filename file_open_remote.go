@@ -197,7 +197,9 @@ type fileSessionVersion struct {
 	Offset         *int               `json:"offset,omitempty"`
 	Total          int                `json:"total,omitempty"`
 	ChangedSeconds int64              `json:"changed_seconds,omitempty"`
+	ChangedBy      string             `json:"changed_by,omitempty"`
 	Writer         string             `json:"writer,omitempty"`
+	WriterDevice   string             `json:"writer_device,omitempty"`
 	ReadOnly       string             `json:"read_only,omitempty"`
 }
 
@@ -282,7 +284,7 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 		fields["query"] = args.Query
 	}
 	limit := self.settings.CardCount
-	if args.NamesOnly {
+	if args.NamesOnly || args.Typing {
 		fields["names_only"] = "yes"
 		limit = DefaultFileFindSettings().MaxResultCount
 	}
@@ -292,6 +294,11 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 	}
 	if len(result.Cards) > limit {
 		return nil, ErrHarnessRpcMalformed
+	}
+	result.Deleted, result.DeletedCount = nil, 0
+	if args.Typing && self.settings.CardCount < len(result.Cards) {
+		result.More += len(result.Cards) - self.settings.CardCount
+		result.Cards = result.Cards[:self.settings.CardCount]
 	}
 	for _, card := range result.Cards {
 		if card == nil || !indexNameAllowed(card.Path) {
@@ -307,7 +314,9 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 			return editor.store.route.Host == args.Host && editor.name == card.Path
 		})
 		card.DraftIds = nil
-		if args.NamesOnly || card.ReadOnly != "" {
+		card.setChange(fileChangeOfHost(card.ChangedBy, card.Writer, card.WriterDevice))
+		card.Mail = nil
+		if args.NamesOnly || args.Typing || card.ReadOnly != "" {
 			continue
 		}
 		vault, err := self.owner.personDrafts(self.settings)
@@ -363,7 +372,7 @@ func (self *fileRemoteTarget) version(ctx context.Context, method, name string, 
 	if !bytes.Equal(wire.File.Sha256, hash[:]) {
 		return nil, ErrHarnessRpcMalformed
 	}
-	return &fileEditorVersion{path: name, token: fileVersionToken(wire.File), link: wire.File, data: wire.Bytes, location: self.host.label, changedSeconds: wire.ChangedSeconds, writer: wire.Writer, viewOnly: wire.ReadOnly, size: uint64(len(wire.Bytes))}, nil
+	return &fileEditorVersion{path: name, token: fileVersionToken(wire.File), link: wire.File, data: wire.Bytes, location: self.host.label, changedSeconds: wire.ChangedSeconds, change: fileChangeOfHost(wire.ChangedBy, wire.Writer, wire.WriterDevice), named: true, viewOnly: wire.ReadOnly, size: uint64(len(wire.Bytes))}, nil
 }
 
 // Every read goes to the live host.
@@ -528,6 +537,7 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 		if !ok {
 			return refuse(ErrHarnessRpcMalformed)
 		}
+		self.nameFileChange(ctx, version)
 		response, next, err := fileSessionReply(command, version, offset, settings)
 		if err != nil {
 			return refuse(err)

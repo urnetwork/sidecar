@@ -303,7 +303,7 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 		switch {
 		case direct == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && resolved.subject.Id == subject:
 			direct = mode
-		case subject == aclEnclaveTagAtom && holdsAtom(subject):
+		case enclaves == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && subject == aclEnclaveTagAtom && holdsAtom(subject):
 			enclaves = mode
 		case held == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && holdsAtom(subject):
 			held = mode

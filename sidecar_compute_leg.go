@@ -111,6 +111,16 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 	return &EnclaveSettings{}
 }
 
+// No enclave is set up from these legs (enclave_indexer_plan.go on the others).
+func (self *Sidecar) enclaveMailOpen() bool {
+	return false
+}
+
+// See the file header: it opens none at any provider.
+func (self *Sidecar) enclaveMailOpenAt(provider string) bool {
+	return false
+}
+
 // DESIGN-COMPUTE §12's, which these legs do not run (ssh_settings.go on the others).
 type SshSettings struct{}
 
@@ -255,6 +265,14 @@ func (self *Sidecar) startComputeComponents() {}
 
 // These legs have no Harness or session claims.
 func (self *Sidecar) drainHarnessClaims(ctx context.Context) {}
+
+// No sessions' folders either.
+func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocument, networkId Id) []string {
+	return nil
+}
+
+// No sessions either, so none to end (identity_erase.go).
+func (self *Sidecar) endErasedSessions(ctx context.Context) error { return nil }
 
 // Closes nothing, since nothing was constructed.
 func (self *Sidecar) closeComputeComponents() {}

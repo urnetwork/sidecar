@@ -55,6 +55,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +79,9 @@ const sidecarRecoveryRecordVersion = 1
 // A moving config tip leaves the anchor undecided. Each attempt snapshots outside the group lock.
 const recoveryAnchorAttempts = 3
 
+// A sidecar that a verified SidecarRevoke ended enrolls only as a new sidecar_id, from new state (§5.5).
+var ErrSidecarRevoked = errors.New("this sidecar is revoked")
+
 // The proof must be repeated against a newly verified tip.
 var errRecoveryAnchorMoved = errors.New("recovery anchor: the verified log moved during the check")
 
@@ -93,8 +97,8 @@ var (
 	// A recovery by another code is under way on this device and may still admit it: finish it with that code, or sign
 	// out.
 	ErrSidecarRecoveryOtherCode = errors.New("a recovery by another code is under way on this device")
-	// The device is admitted by other than its own recovery: it needs no code to join, and recovery-rotate sets a new
-	// one.
+	// The device is admitted by other than its own recovery: it needs no code to join. Where it was given no key of its
+	// member's vault, OpenVaultWithCode opens that by the code. recovery-rotate sets a new code.
 	ErrSidecarRecoveryAdmitted = errors.New("this device is admitted already, by other than its recovery code")
 	// The anchor failed (§7.9's anchor): the network this device was admitted into is not the one the code was bound in,
 	// or not as its log says. head_alarm was raised and the device acts no further.
@@ -122,9 +126,29 @@ const (
 	SidecarRecoveryStopped SidecarRecoveryPhase = "stopped"
 )
 
+// Why a pending recovery's admission can no longer take effect. The device isn't in, and the code may be entered again.
+type SidecarRecoveryEnd string
+
+const (
+	SidecarRecoveryEndNone SidecarRecoveryEnd = ""
+	// Another device stopped it (RecoveryVeto).
+	SidecarRecoveryVetoed SidecarRecoveryEnd = "vetoed"
+	// The member's code, or who administers the network, changed meanwhile.
+	SidecarRecoveryVoided SidecarRecoveryEnd = "voided"
+	// Its not_after passed first.
+	SidecarRecoveryExpired SidecarRecoveryEnd = "expired"
+	// It was closed, and the log no longer says how, or no longer holds the admission it gave.
+	SidecarRecoveryGone SidecarRecoveryEnd = "gone"
+	// It took effect, and the device was removed before the code was entered again. The log never admits a removed
+	// identity again: the person signs in on this device as a new one, and enters the code there.
+	SidecarRecoveryRemoved SidecarRecoveryEnd = "removed"
+)
+
 // What a code-only recovery did, and where it stands: ids and positions, never a key.
 type SidecarRecovery struct {
 	Phase SidecarRecoveryPhase
+	// Pending, and it will never land.
+	Ended SidecarRecoveryEnd
 	// The member whose code it is.
 	MemberId Id
 	// The statement this device filed: its plain SidecarAdmit's id, or its AuthorityProposal's proposal_id (§7.9),
@@ -140,6 +164,15 @@ type SidecarRecovery struct {
 	// activation row). Zero for one no window holds, which an admission signer's cosign completes, and for an
 	// admission that is not a proposal.
 	ActivatesAfter time.Time
+	// With ActivatesAfter: nobody else has to sign, since it's an Owner's own code, and only an Owner's device or another
+	// of this person's can stop it (config_recovery_owner.go).
+	Alone bool
+	// With ActivatesAfter: the device doesn't get in then as things stand, since an admin or another Owner has to sign too
+	// and nobody has (SidecarRecoveryRule.NeedsSignature).
+	NeedsSignature bool
+	// With NeedsSignature: from when on entering the code again here starts another recovery, which needs nobody else, in
+	// the past where that is now (SidecarRecoveryRule.AgainMs). Zero where that wouldn't help.
+	Again time.Time
 	// What it waits on, for the person, empty for nothing.
 	Waiting string
 	// Each repo KEYS-M2-24's pass left, once anchored.
@@ -209,6 +242,26 @@ type SidecarRecoveryLogView interface {
 	RecoveryLog() (*SidecarRecoveryLog, error)
 }
 
+// The statement a recovery filed, and what api answered to its post.
+type SidecarRecoveryFiled struct {
+	StatementId []byte
+	// The entry that carries it, 0 while no answer named one.
+	LandedAt uint64
+	// Unix ms, 0 where the record was written before it was kept.
+	NotAfterMs int64
+	// Api refused it as its post went again. An earlier post whose answer was lost may have landed all the same.
+	Refused bool
+}
+
+// An authority that can tell why the statement a recovery filed can no longer take effect, none while it can or while
+// the log isn't read to its end. Optional beside SidecarAuthority: without it a recovery pends.
+type SidecarRecoveryEndView interface {
+	// By what was read so far, which may be days old: for a page.
+	RecoveryEnd(filed *SidecarRecoveryFiled) SidecarRecoveryEnd
+	// By a read of the log to its end within this call, before another statement is filed: an error where there was none.
+	ReadRecoveryEnd(ctx context.Context, filed *SidecarRecoveryFiled) (SidecarRecoveryEnd, error)
+}
+
 // The keychain record: public values only.
 type sidecarRecoveryRecord struct {
 	Version  int `json:"version"`
@@ -218,14 +271,19 @@ type sidecarRecoveryRecord struct {
 	StatementId []byte               `json:"statement_id"`
 	Proposal    bool                 `json:"proposal,omitempty"`
 	Phase       SidecarRecoveryPhase `json:"phase"`
+	// The statement's not_after, 0 in a record written before it was kept.
+	NotAfterMs int64 `json:"not_after_ms,omitempty"`
+	// The log entry api answered the statement's post with, 0 while it answered none.
+	LandedAt uint64 `json:"landed_at,omitempty"`
+	// Api refused the statement when its post went again (SidecarRecoveryFiled).
+	Refused bool `json:"refused,omitempty"`
 	// The Signed statement of a recovery filed at a confirmed store another device holds (sidecarRecoveryStore),
 	// which goes there again with the same bytes until it lands; empty for one filed at the log in use, whose
 	// statement is a pending record.
 	StoreSigned []byte `json:"store_signed,omitempty"`
-	// The Signed statement of a pending recovery filed at the log in use, and its not_after: what goes again once no
-	// pending record holds it and the log does not show it (resumeRecovery). Gone once anchored.
-	Signed     []byte `json:"signed,omitempty"`
-	NotAfterMs int64  `json:"not_after_ms,omitempty"`
+	// The Signed statement of a pending recovery filed at the log in use: what goes again once no pending record holds it,
+	// api named no entry of it and the log does not show it (resumeRecovery). Gone once anchored.
+	Signed []byte `json:"signed,omitempty"`
 }
 
 // The log of a network's store that another device holds and the person confirmed, before it admits this device: where
@@ -252,6 +310,8 @@ var recoveryImportedStore func(sidecar *Sidecar, ctx context.Context, identity *
 type sidecarRecoveries struct {
 	// one recovery at a time, held across its requests, so never stateLock
 	flowLock sync.Mutex
+	// held across a change of the kept record, which a repost makes outside a recovery; taken after flowLock
+	recordLock sync.Mutex
 
 	stateLock sync.Mutex
 	args      *SidecarRecoveryArgs
@@ -322,6 +382,49 @@ func persistSidecarRecoveryRecord(secrets SidecarSecrets, record *sidecarRecover
 		return err
 	}
 	return secrets.Put(sidecarRecoveryRecordName, encoded)
+}
+
+// persistSidecarRecoveryRecord, after any change a repost is making.
+func (self *Sidecar) keepRecoveryRecord(secrets SidecarSecrets, record *sidecarRecoveryRecord) error {
+	self.recoveries.recordLock.Lock()
+	defer self.recoveries.recordLock.Unlock()
+	return persistSidecarRecoveryRecord(secrets, record)
+}
+
+// Deletes the stored recovery record.
+func (self *Sidecar) dropRecoveryRecord(secrets SidecarSecrets) error {
+	self.recoveries.recordLock.Lock()
+	defer self.recoveries.recordLock.Unlock()
+	return secrets.Delete(sidecarRecoveryRecordName)
+}
+
+// Takes a filing's record back: the ended one it replaced is kept again, so the gate of a device that recovers holds on;
+// nil for none.
+func (self *Sidecar) undoRecoveryRecord(secrets SidecarSecrets, ended *sidecarRecoveryRecord) error {
+	if ended == nil {
+		return self.dropRecoveryRecord(secrets)
+	}
+	return self.keepRecoveryRecord(secrets, ended)
+}
+
+// Notes api's answer to a statement's post where it is the one this device's recovery filed: the entry that carries it,
+// or 0 for a refusal. Called before the statement leaves the pending records, so a kill between the two posts it again.
+func (self *Sidecar) noteRecoveryPosted(statementId string, landedAt uint64) {
+	secrets := self.currentCoreSecrets()
+	if secrets == nil {
+		return
+	}
+	self.recoveries.recordLock.Lock()
+	defer self.recoveries.recordLock.Unlock()
+	record, err := loadSidecarRecoveryRecord(secrets)
+	if err == nil && record != nil && record.Phase == SidecarRecoveryPending && hex.EncodeToString(record.StatementId) == statementId {
+		record.LandedAt, record.Refused = landedAt, landedAt == 0
+		err = persistSidecarRecoveryRecord(secrets, record)
+	}
+	if err != nil {
+		// its not_after ends it then
+		self.log.Warningf("[identity]what api answered a recovery's admission was not kept: %s", err)
+	}
 }
 
 // Selects the member named by the stored client token for the signed binding lookup. Team credentials carry an
@@ -453,8 +556,11 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	if result.Phase != SidecarRecoveryPending {
 		return result
 	}
-	if ended := self.recoveryEnded(record, authority); ended != "" {
-		result.Waiting = ended + ": type the recovery code in effect to ask again"
+	if result.Ended = self.recoveryEnd(record, authority); result.Ended != SidecarRecoveryEndNone {
+		result.Waiting = self.recoveryEndWhy(record, result.Ended, authority) + ": type the recovery code in effect to ask again"
+		if result.Ended == SidecarRecoveryRemoved {
+			result.Waiting = "this device was let in and removed since: sign in on it as a new device, then enter the code"
+		}
 		return result
 	}
 	result.Waiting = "the admission is filed and not yet landed"
@@ -474,10 +580,133 @@ func (self *Sidecar) recoveryResult(record *sidecarRecoveryRecord, authority Sid
 	case bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED:
 		result.Waiting = "the admission waits for one admin's cosign: ur approve on an admin's device"
 	case bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY:
-		result.ActivatesAfter = time.UnixMilli(row.GetWindowTimeMs() + sidecarAuthorityRecoverySettings(authority).Window.Milliseconds())
+		result.ActivatesAfter = sidecarAuthorityWindowEnd(authority, row.GetWindowTimeMs())
 		result.Waiting = "the admission waits out the recovery window, in which an admin may veto it, and for its cosigns where the network needs more than one admin"
+		rule := sidecarAuthorityRecoveryRule(authority, record.StatementId)
+		result.Alone, result.NeedsSignature = rule.Alone, rule.NeedsSignature
+		if rule.AgainMs != 0 {
+			result.Again = time.UnixMilli(rule.AgainMs)
+		}
+		switch {
+		case rule.StopBy == SidecarStopByOwner && !rule.NeedsSignature:
+			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it. Nobody else has to sign it"
+		case rule.StopBy == SidecarStopByOwner:
+			result.Waiting = "the admission waits out the recovery window, in which an Owner or another device of yours may veto it, and for an admin's cosign: a later recovery used the same code, or it was contested. Ask an admin to sign it: ur approve"
+			if !result.Again.IsZero() {
+				result.Waiting += ". Or enter the code again, from " + result.Again.UTC().Format(time.RFC3339) + " on, to start one that nobody else has to sign"
+			}
+		}
 	}
 	return result
+}
+
+// Why a pending record's admission can no longer take effect, by what authority read so far.
+func (self *Sidecar) recoveryEnd(record *sidecarRecoveryRecord, authority SidecarAuthority) SidecarRecoveryEnd {
+	if record.Phase != SidecarRecoveryPending {
+		return SidecarRecoveryEndNone
+	}
+	if self.removedBy(authority) {
+		return SidecarRecoveryRemoved
+	}
+	end := SidecarRecoveryEndNone
+	if view, ok := authority.(SidecarRecoveryEndView); ok {
+		end = view.RecoveryEnd(record.filed())
+	}
+	if end == SidecarRecoveryEndNone {
+		end = recoveryStandingEnd(record, authority)
+	}
+	// asked last: the log only grows, so an admission that closed the proposal shows here
+	if end != SidecarRecoveryEndNone && self.admittedBy(authority) {
+		return SidecarRecoveryEndNone
+	}
+	return end
+}
+
+// Whether another statement may be filed in the record's place: it ended by the log as api serves it now, or it waits for
+// a signature that another one wouldn't need. What this device read last may be days old, and a request that seems over by
+// it may have landed, or let the device in, meanwhile.
+// An error where the log could not be read, or where this device was removed.
+func (self *Sidecar) recoveryOver(ctx context.Context, record *sidecarRecoveryRecord, authority SidecarAuthority) (bool, error) {
+	if self.admittedBy(authority) {
+		return false, nil
+	}
+	if self.recoveryEnd(record, authority) == SidecarRecoveryEndNone {
+		if !self.recoveryBetterAgain(record, authority) {
+			return false, nil
+		}
+		recoveryCatchUp(ctx, authority)
+		return !self.admittedBy(authority) && self.recoveryBetterAgain(record, authority), nil
+	}
+	end := SidecarRecoveryEndNone
+	var err error
+	if view, ok := authority.(SidecarRecoveryEndView); ok {
+		end, err = view.ReadRecoveryEnd(ctx, record.filed())
+	} else {
+		recoveryCatchUp(ctx, authority)
+	}
+	switch {
+	case self.admittedBy(authority):
+		return false, nil
+	case self.removedBy(authority):
+		return false, ErrSidecarRevoked
+	case err != nil:
+		return false, fmt.Errorf("whether the last request is over is not known: %w", err)
+	}
+	return end != SidecarRecoveryEndNone || self.recoveryEnd(record, authority) != SidecarRecoveryEndNone, nil
+}
+
+// Whether the record's recovery waits for a signature that one begun now by the same code wouldn't need.
+func (self *Sidecar) recoveryBetterAgain(record *sidecarRecoveryRecord, authority SidecarAuthority) bool {
+	if record.Phase != SidecarRecoveryPending || !record.Proposal {
+		return false
+	}
+	againMs := sidecarAuthorityRecoveryRule(authority, record.StatementId).AgainMs
+	return againMs != 0 && againMs <= self.statementTime().UnixMilli()
+}
+
+// What is shown of a filed recovery statement.
+func (self *sidecarRecoveryRecord) filed() *SidecarRecoveryFiled {
+	return &SidecarRecoveryFiled{StatementId: self.StatementId, LandedAt: self.LandedAt, NotAfterMs: self.NotAfterMs, Refused: self.Refused}
+}
+
+// Whether authority's log holds this sidecar's admission as revoked.
+func (self *Sidecar) removedBy(authority SidecarAuthority) bool {
+	identity := self.currentIdentity()
+	if authority == nil || identity == nil {
+		return false
+	}
+	admission := admissionForKeyHash(authority, identity.SidecarId)
+	return admission != nil && admission.Row.GetRevokedAt() != 0
+}
+
+// RecoveryEnd at a state read to the log's end, in which the device isn't admitted. What the log holds decides, and api's
+// refusal only where the log holds nothing of the statement.
+func configRecoveryEnd(state *ConfigState, filed *SidecarRecoveryFiled, now time.Time) SidecarRecoveryEnd {
+	if state == nil || len(filed.StatementId) != sha256.Size {
+		return SidecarRecoveryEndNone
+	}
+	notAfterMs := filed.NotAfterMs
+	if proposal := state.proposals[[sha256.Size]byte(filed.StatementId)]; proposal != nil {
+		switch {
+		case proposal.closed == ConfigProposalVetoed:
+			return SidecarRecoveryVetoed
+		case proposal.closed == ConfigProposalVoided:
+			return SidecarRecoveryVoided
+		case proposal.closedAt != 0:
+			// it took effect, and the admission is gone since
+			return SidecarRecoveryGone
+		}
+		notAfterMs = proposal.row.GetNotAfterMs()
+	} else if filed.LandedAt != 0 && filed.LandedAt <= state.Pin().GetVersion() {
+		// a base carries the open proposals alone
+		return SidecarRecoveryGone
+	} else if filed.Refused {
+		return SidecarRecoveryVoided
+	}
+	if notAfterMs != 0 && notAfterMs < now.UnixMilli() {
+		return SidecarRecoveryExpired
+	}
+	return SidecarRecoveryEndNone
 }
 
 // A statement header for a recovery's statement: this network, the verified pin, a fresh nonce and a not_after
@@ -521,6 +750,7 @@ func (self *Sidecar) recoveryStatement(identity *SidecarIdentity, memberId Id, k
 		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
 		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
+		Capabilities:      identity.browserCapability(),
 	})
 	if err != nil {
 		return nil, nil, false, err
@@ -575,12 +805,17 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 }
 
 // Recovers this device by its member's recovery code, in §5.6's and §7.9's order (see the file header): it files the
-// device's admission by the code's key once, again where the log ended it without admitting the device
-// (identity_recover_end.go), and on each later call, once admitted, runs the anchor and then KEYS-M2-24's pass. The code is erased whatever the outcome, and the keys it derives before this answers. origin must
+// device's admission by the code's key once, again once that one ended without admitting the device (SidecarRecoveryEnd,
+// identity_recover_end.go) or waits for a signature that a new one wouldn't need (SidecarRecovery.Again), and on each
+// later call, once admitted, runs the anchor and then
+// KEYS-M2-24's pass. The code is erased whatever the outcome, and the keys it derives before this answers. origin must
 // be the person's confirmation, on /dev/tty or in an app's UI (D-CORE-13); a recovery key's statements carry no
 // presence countersignature. Answers where the recovery stands. Refusals: ErrSidecarActMode, ErrSidecarNoIdentity,
 // ErrSidecarActNoAuthority, ErrSidecarRecoveryUnavailable, ErrSidecarRecoveryOtherCode, ErrSidecarRecoveryUnbound,
-// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing new signed or kept;
+// ErrSidecarRecoveryAdmitted, ErrSidecarRecoveryRefused and ErrSidecarActRefused, each with nothing new signed or kept, a
+// wrong code's count apart; ErrSidecarPassLimited once those are too many;
+// ErrSidecarRevoked for a device removed since it was let in, and the log's own error where a request that seems over could
+// not be looked up, both with the result and nothing filed;
 // ErrSidecarRecoveryStopped once the anchor failed; and, from an anchor or a pass that could not run, its error, with
 // the result.
 func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin) (*SidecarRecovery, error) {
@@ -617,13 +852,6 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	if err != nil {
 		return nil, err
 	}
-	otherCode := record != nil && record.byOtherCode(keys)
-	if otherCode && record.Phase != SidecarRecoveryPending {
-		return nil, ErrSidecarRecoveryOtherCode
-	}
-	if record != nil && record.Phase == SidecarRecoveryStopped {
-		return self.recoveryResult(record, self.authority()), ErrSidecarRecoveryStopped
-	}
 	filedAtStore := false
 	if recoveryConfirmedStore != nil && (record == nil || record.Phase == SidecarRecoveryPending) {
 		store, island, err := recoveryConfirmedStore(self, ctx)
@@ -643,10 +871,38 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	if filedAtStore && (authority == nil || authority.CurrentBinding(record.MemberId) == nil) {
 		// filed at a store this device does not reach now: its own island's log says nothing of it, unless that island
 		// is the store itself, which an export brought back here
-		if otherCode {
-			return nil, ErrSidecarRecoveryOtherCode
+		if err := self.holdRecoveryCode(secrets, record, keys, nil); err != nil {
+			return nil, err
 		}
 		return self.recoveryResult(record, nil), nil
+	}
+	// the request that a new one replaces, and why it ended
+	var ended *sidecarRecoveryRecord
+	why := ""
+	replaceEnded := func() error {
+		over, err := self.recoveryOver(ctx, record, authority)
+		if err != nil {
+			return err
+		}
+		if over {
+			// filed anew below, under a fresh code too. The old record stays until api took the new one
+			why = self.recoveryEndWhy(record, self.recoveryEnd(record, authority), authority)
+			record, ended = nil, record
+		}
+		return nil
+	}
+	if record != nil {
+		if err := replaceEnded(); err != nil {
+			return self.recoveryResult(record, authority), err
+		}
+	}
+	if record != nil {
+		if err := self.holdRecoveryCode(secrets, record, keys, authority); err != nil {
+			return nil, err
+		}
+		if record.Phase == SidecarRecoveryStopped {
+			return self.recoveryResult(record, authority), ErrSidecarRecoveryStopped
+		}
 	}
 	if authority == nil {
 		return nil, ErrSidecarActNoAuthority
@@ -658,25 +914,27 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	}
 
 	var entry *bridge.AuthPin
-	// why the recovery filed before ended, "" for one that did not
-	ended := ""
 	if record != nil && record.Phase == SidecarRecoveryPending {
 		// a post a kill or a lost answer left goes again, the same bytes
 		if err := self.PostPendingStatements(ctx); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[identity]a recovery's pending statement did not post: %s", err)
 		}
+		if posted, err := loadSidecarRecoveryRecord(secrets); err == nil && posted != nil {
+			// with what api answered
+			record = posted
+		}
 		recoveryCatchUp(ctx, authority)
-		if entry, ended, err = self.resumeRecovery(ctx, record, authority); err != nil {
+		if entry, err = self.resumeRecovery(ctx, record, authority); err != nil {
 			return nil, err
+		}
+		// what the posts and the read above found: a refusal, or an end that a lost answer had hidden
+		if err := replaceEnded(); err != nil {
+			return self.recoveryResult(record, authority), err
 		}
 	}
-	if record == nil || ended != "" {
-		record, entry, err = self.fileRecovery(ctx, identity, secrets, keys, authority, judge, recoveryArgs, nil, record)
+	if record == nil {
+		record, entry, err = self.fileRecovery(ctx, identity, secrets, keys, authority, judge, recoveryArgs, nil, ended)
 		if err != nil {
-			return nil, err
-		}
-	} else if otherCode {
-		if err := self.recoverByCodeInEffect(secrets, record, keys, authority); err != nil {
 			return nil, err
 		}
 	}
@@ -684,7 +942,7 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	resultOf := func() *SidecarRecovery {
 		result := self.recoveryResult(record, authority)
 		result.Entry = entry
-		result.filedAgain(ended)
+		result.filedAgain(why)
 		return result
 	}
 	if record.Phase == SidecarRecoveryPending && !self.admittedBy(authority) {
@@ -715,13 +973,13 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 		switch {
 		case err == nil:
 			record.Phase = SidecarRecoveryAnchored
-			record.Signed, record.NotAfterMs = nil, 0
-			if err := persistSidecarRecoveryRecord(secrets, record); err != nil {
+			record.Signed = nil
+			if err := self.keepRecoveryRecord(secrets, record); err != nil {
 				return nil, err
 			}
 		case errors.Is(err, ErrGkmRecoveryStopped):
 			record.Phase = SidecarRecoveryStopped
-			if persistErr := persistSidecarRecoveryRecord(secrets, record); persistErr != nil {
+			if persistErr := self.keepRecoveryRecord(secrets, record); persistErr != nil {
 				self.log.Warningf("[identity]a failed recovery anchor was not kept as stopped: %s", persistErr)
 			}
 			self.log.Errorf("[identity]the recovery anchor failed: the network's config does not chain to the genesis this code signed")
@@ -851,30 +1109,37 @@ func (self *Sidecar) recoverIntoStore(ctx context.Context, identity *SidecarIden
 	record *sidecarRecoveryRecord, store sidecarRecoveryStore) (*SidecarRecovery, error) {
 	var entry *bridge.AuthPin
 	var err error
-	ended := ""
-	if record != nil {
-		ended = self.recoveryEnded(record, store)
+	// why the recovery filed before ended, empty for one that did not
+	why := ""
+	readEnd := func() {
+		why = self.recoveryEndWhy(record, self.recoveryEnd(record, store), store)
 	}
-	if record != nil && ended == "" {
+	if record != nil {
+		if self.removedBy(store) {
+			return self.recoveryResult(record, store), ErrSidecarRevoked
+		}
+		readEnd()
+	}
+	if record != nil && why == "" {
 		if result := self.recoveryResult(record, store); result.Phase == SidecarRecoveryPending && result.ActivatesAfter.IsZero() &&
 			result.ProposalKind == 0 && len(record.StoreSigned) != 0 {
 			entry, err = self.postRecoveryAtStore(ctx, record, store)
 			if errors.Is(err, ErrSidecarActRefused) {
 				// refused at a later post than its first, or past its not_after: nothing of it is filed
-				ended, err = recoveryEndRefused, nil
+				why, err = recoveryEndRefused, nil
 			} else if err == nil {
 				// a lost answer had hidden how the store's log ended it
-				ended = self.recoveryEnded(record, store)
+				readEnd()
 			}
 		}
-		if err == nil && ended == "" && record.byOtherCode(keys) {
-			err = self.recoverByCodeInEffect(secrets, record, keys, store)
+		if err == nil && why == "" {
+			err = self.holdRecoveryCode(secrets, record, keys, store)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	if record == nil || ended != "" {
+	if record == nil || why != "" {
 		record, entry, err = self.fileRecovery(ctx, identity, secrets, keys, store, store, nil, store, record)
 	}
 	if err != nil {
@@ -882,7 +1147,7 @@ func (self *Sidecar) recoverIntoStore(ctx context.Context, identity *SidecarIden
 	}
 	result := self.recoveryResult(record, store)
 	result.Entry = entry
-	result.filedAgain(ended)
+	result.filedAgain(why)
 	return result, nil
 }
 
@@ -903,23 +1168,14 @@ func (self *Sidecar) postRecoveryAtStore(ctx context.Context, record *sidecarRec
 	return entry, nil
 }
 
-// Takes back the record of a recovery that nothing filed: the ended one it replaced stands again, so the gate of a
-// device that recovers holds on, and a first one leaves none.
-func (self *Sidecar) unfileRecovery(secrets SidecarSecrets, replaced *sidecarRecoveryRecord) error {
-	if replaced == nil {
-		return secrets.Delete(sidecarRecoveryRecordName)
-	}
-	return persistSidecarRecoveryRecord(secrets, replaced)
-}
-
 // The before row: the member, its binding in effect held to the code, the wraps fetched, the statement judged,
-// signed, kept with the record and posted. replaced is the ended recovery's record this one takes the place of, nil for
+// signed, kept with the record and posted. ended is the ended recovery's record this one takes the place of, nil for
 // a first; a refusal keeps that one and nothing else. Answers the record and where the post landed, nil
 // for a lost answer, which stays pending. With store it files there and leaves the wraps to the anchor, the group
 // client reading the island's until the join. secrets keeps the record: the core's, or an imported store's own
 // (storage_restore_merge.go).
 func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity, secrets SidecarSecrets, keys *RecoveryKeys, authority SidecarAuthority,
-	judge SidecarStatementJudge, recoveryArgs *SidecarRecoveryArgs, store sidecarRecoveryStore, replaced *sidecarRecoveryRecord) (*sidecarRecoveryRecord, *bridge.AuthPin, error) {
+	judge SidecarStatementJudge, recoveryArgs *SidecarRecoveryArgs, store sidecarRecoveryStore, ended *sidecarRecoveryRecord) (*sidecarRecoveryRecord, *bridge.AuthPin, error) {
 	if self.admittedBy(authority) {
 		return nil, nil, ErrSidecarRecoveryAdmitted
 	}
@@ -956,23 +1212,24 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 		StatementId: statementId,
 		Proposal:    proposal,
 		Phase:       SidecarRecoveryPending,
+		NotAfterMs:  pending.notAfterMs,
 	}
 	// the record and the statement are kept before the post, so a kill resumes on the same bytes
 	testHookBarrier("identity.recover.file.before", identity.SidecarId.String())
 	if store != nil {
 		record.StoreSigned = pending.signed
 	} else {
-		record.Signed, record.NotAfterMs = pending.signed, pending.notAfterMs
+		record.Signed = pending.signed
 	}
-	if err := persistSidecarRecoveryRecord(secrets, record); err != nil {
+	if err := self.keepRecoveryRecord(secrets, record); err != nil {
 		return nil, nil, err
 	}
 	if store != nil {
 		testHookBarrier("identity.recover.file.after", identity.SidecarId.String())
 		entry, err := self.postRecoveryAtStore(ctx, record, store)
 		if errors.Is(err, ErrSidecarActRefused) {
-			if unfileErr := self.unfileRecovery(secrets, replaced); unfileErr != nil {
-				return nil, nil, unfileErr
+			if undoErr := self.undoRecoveryRecord(secrets, ended); undoErr != nil {
+				return nil, nil, undoErr
 			}
 		}
 		if err != nil {
@@ -981,15 +1238,16 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 		return record, entry, nil
 	}
 	if err := self.keepPendingStatement(pending); err != nil {
-		self.unfileRecovery(secrets, replaced)
+		self.undoRecoveryRecord(secrets, ended)
 		return nil, nil, err
 	}
 	testHookBarrier("identity.recover.file.after", identity.SidecarId.String())
 	entry, err := self.postPendingStatement(ctx, pending)
 	if errors.Is(err, ErrSidecarActRefused) {
-		// api refused it at the tip: nothing was filed, and the record goes with the statement
-		if unfileErr := self.unfileRecovery(secrets, replaced); unfileErr != nil {
-			return nil, nil, unfileErr
+		// api refused it at the tip: nothing was filed, and the record goes with the statement. One that had ended is kept
+		// again, since a server that hid the log may have let this device in by it
+		if undoErr := self.undoRecoveryRecord(secrets, ended); undoErr != nil {
+			return nil, nil, undoErr
 		}
 		return nil, nil, err
 	}
@@ -1000,11 +1258,12 @@ func (self *Sidecar) fileRecovery(ctx context.Context, identity *SidecarIdentity
 		}
 		entry = nil
 	}
+	record.LandedAt = entry.GetVersion()
 	recoveryCatchUp(ctx, authority)
 	return record, entry, nil
 }
 
-// The member of this device's client token, whose binding in effect at authority is keys'.
+// The member of this device's client token, whose binding in effect at authority is keys'. A wrong code counts as a try.
 func (self *Sidecar) recoveryMember(authority SidecarAuthority, keys *RecoveryKeys) (Id, error) {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
@@ -1023,8 +1282,8 @@ func (self *Sidecar) recoveryMember(authority SidecarAuthority, keys *RecoveryKe
 	if binding == nil {
 		return Id{}, ErrSidecarRecoveryNoBinding
 	}
-	if !bytes.Equal(binding.GetKeySha256(), keys.KeySha256()) {
-		return Id{}, ErrSidecarRecoveryUnbound
+	if err := self.instance.checkRecoveryCode(keys.KeySha256(), binding.GetKeySha256(), ErrSidecarRecoveryUnbound); err != nil {
+		return Id{}, err
 	}
 	return memberId, nil
 }

@@ -83,7 +83,7 @@ func (self *EvsClient) queuesAt(endpoint *evsHttpEndpoint) bool {
 		return false
 	}
 	source, err := self.queueSource(endpoint)
-	return err == nil && self.writeQueue().waitsFor(source.GenesisSha256)
+	return err == nil && self.writeQueue().waitsForStore(source.GenesisSha256)
 }
 
 // Whether any change waits. A queue that does not load yet tells of none.
@@ -100,7 +100,7 @@ func (self *evsQueue) waits() bool {
 }
 
 // Whether a change waits for the store with genesis, once the queue has loaded.
-func (self *evsQueue) waitsFor(genesis [sha256.Size]byte) bool {
+func (self *evsQueue) waitsForStore(genesis [sha256.Size]byte) bool {
 	sources := self.waitingBySource.Load()
 	return sources != nil && 0 < (*sources)[genesis]
 }
@@ -222,7 +222,7 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 			record.Code = strings.TrimPrefix(refusal.Code.String(), "EVS_REFUSAL_")
 		}
 		if evsQueueConflictOf(failure) {
-			record.State, record.Code = EvsQueueConflict, "PATH_CONFLICT"
+			record.State, record.Code = EvsQueueConflict, evsQueueCodePathConflict
 		}
 		return nil, errors.Join(failure, self.end(record))
 	}
@@ -269,7 +269,32 @@ func (self *evsQueue) keepFileAttempt(
 		return err
 	}
 	record.Attempts = []*evsQueueAttempt{evsQueueAttemptOf(plan, attempt, writes)}
-	return self.keep(record)
+	if err := self.keep(record); err != nil {
+		return err
+	}
+	return self.dropOtherRequests(record.QueueId, &attempt.pushId)
+}
+
+// Removes the saved requests of a waiting change's attempts but pushId's, all with nil: a change may wait for room for
+// days, and each try saves its own.
+func (self *evsQueue) dropOtherRequests(queueId Id, pushId *Id) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	entries, err := store.List(evsQueueSentName(queueId))
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if pushId != nil && strings.HasPrefix(entry.Name, evsQueueFileAttemptName(queueId, *pushId)) {
+			continue
+		}
+		if err := store.Remove(entry.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The directory holding all saved requests for one queue entry.

@@ -1,0 +1,89 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: conflict-1
+kind: conflict
+date: 2026-12-23
+license: MPL-2.0
+forbid: <<<<<<<
+forbid: >>>>>>>
+
+A merge left conflicts in these files. Resolve them so that both sides' work is kept. MERGING.md has our rules.
+-- before/CHANGELOG.md --
+# Changes
+
+## Next
+
+<<<<<<< ours
+- Search finds file names.
+- The log says how long a start took.
+=======
+- The log says how long a start took.
+- Pictures load twice as fast.
+>>>>>>> theirs
+- Fewer warnings.
+
+## 2.3
+
+- First version with themes.
+-- before/MERGING.md --
+# Merging
+
+- Entries that both sides added are all kept: ours first, then theirs.
+- An entry that both sides added is kept once, where ours has it.
+- Where both sides changed the same version, the higher one wins.
+- No conflict marker is left.
+-- before/requirements.txt --
+flask==3.0.2
+<<<<<<< ours
+requests==2.31.0
+rich==13.7.1
+=======
+requests==2.32.3
+>>>>>>> theirs
+pyyaml==6.0.1
+<<<<<<< ours
+sqlalchemy==2.0.29
+=======
+sqlalchemy==2.0.9
+structlog==24.1.0
+>>>>>>> theirs
+-- after/CHANGELOG.md --
+# Changes
+
+## Next
+
+- Search finds file names.
+- The log says how long a start took.
+- Pictures load twice as fast.
+- Fewer warnings.
+
+## 2.3
+
+- First version with themes.
+-- after/requirements.txt --
+flask==3.0.2
+requests==2.32.3
+rich==13.7.1
+pyyaml==6.0.1
+sqlalchemy==2.0.29
+structlog==24.1.0
+-- wrong/CHANGELOG.md --
+# Changes
+
+## Next
+
+- Search finds file names.
+- The log says how long a start took.
+- The log says how long a start took.
+- Pictures load twice as fast.
+- Fewer warnings.
+
+## 2.3
+
+- First version with themes.
+-- wrong/requirements.txt --
+flask==3.0.2
+requests==2.31.0
+rich==13.7.1
+pyyaml==6.0.1
+sqlalchemy==2.0.9
+structlog==24.1.0

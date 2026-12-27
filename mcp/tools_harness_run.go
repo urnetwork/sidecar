@@ -754,6 +754,7 @@ func mcpHarnessAuthorize(call *McpCall) func(ctx context.Context, request *sidec
 		if err := authorizer.Authorize(ctx, action, nil); err != nil {
 			return nil, err
 		}
+		call.noteUse(action.Outcome)
 		return action.Outcome, nil
 	}
 }
@@ -848,18 +849,29 @@ func mcpHarnessModelsNamed(models []*McpHarnessModel, said string) []*McpHarness
 	})
 }
 
+// Whether harness_models answers modelCount granted models although err kept it from reading the attached sessions. A
+// network that serves no agents has none, and a limited_use run reaches none. Any other refusal, such as a member with no
+// agents repo yet or the feature off, is the answer only where there is no model to list. An unwritten taint still
+// refuses: the models' own labels ask for it again.
+func mcpHarnessModelsStand(err error, limitedUse bool, modelCount int) bool {
+	return errors.Is(err, errMcpAgentsUnavailable) || limitedUse || 0 < modelCount
+}
+
 // harness_models: one list, the person's own offers first.
 func (self *mcpHarnessRunTools) models(ctx context.Context, call *McpCall, in *mcpHarnessModelsIn, result *McpResult) (*mcpHarnessModelsOut, error) {
 	if err := self.checkModelsDevice(call); err != nil {
 		return nil, err
 	}
-	offers, err := self.offers(ctx, call, result, in.Model)
-	if err != nil {
-		return nil, err
+	offers, offersErr := self.offers(ctx, call, result, in.Model)
+	if offersErr == errMcpHarnessUnavailable {
+		return nil, offersErr
 	}
 	granted, err := self.granted(ctx, call, in.Model)
 	if err != nil {
 		return nil, err
+	}
+	if offersErr != nil && !mcpHarnessModelsStand(offersErr, call.LimitedUse(), len(granted)) {
+		return nil, offersErr
 	}
 	out := &mcpHarnessModelsOut{Models: slices.Concat([]*McpHarnessModel{}, offers, granted)}
 	result.SetSource(mcpHarnessRunConnectedSourceName)

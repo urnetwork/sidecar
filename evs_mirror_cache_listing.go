@@ -46,6 +46,8 @@ type evsCachedListing struct {
 	CachedAtMs int64               `json:"cached_at_ms"`
 	// the ref never wrote the path: there is no directory, no entry and no read record of one
 	Absent bool `json:"absent,omitempty"`
+	// how far the repo's ERASEs were applied to the cache before this was looked up, nil for none
+	erased *evsCacheErased
 }
 
 // One row of a cached listing.
@@ -60,7 +62,7 @@ func (self *evsCachedListing) pinView() *evsCachedVersion {
 	return &evsCachedVersion{
 		path: self.Path, version: self.EntryVersion, commitVersion: self.CommitVersion, headVersion: self.HeadVersion,
 		headChain: self.HeadChain, reseedId: self.ReseedId, erasureVersion: self.ErasureVersion,
-		erasureChain: self.ErasureChain,
+		erasureChain: self.ErasureChain, erased: self.erased,
 	}
 }
 

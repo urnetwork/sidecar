@@ -92,7 +92,7 @@ func (self *ProgramList) SetPick(ctx context.Context, programId Id, pick *Progra
 		spec.Mentor, spec.Fallback = mentor, fallback
 		spec.MentorLabelAcknowledged = mentor != "" && acknowledged
 		replaces := version.EntryId
-		ref, err := self.sources.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := self.sources.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil || self.sources.Land == nil {
 			return err
 		}

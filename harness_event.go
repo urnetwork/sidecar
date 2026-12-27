@@ -18,7 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"unicode/utf8"
 )
 
 // An event's type.
@@ -135,6 +137,8 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
+	HarnessEventSessionLeft:      {origin: harnessEventOriginSidecar},
+	HarnessEventProviderOnce:     {origin: harnessEventOriginSidecar},
 	HarnessEventRedaction:        {origin: harnessEventOriginSidecar},
 }
 
@@ -196,9 +200,21 @@ type HarnessEvent struct {
 	turnReceiptHandled bool
 	// An immutable local offer. Kept off the wire and bound to the sink's original envelope.
 	calendarOffer *calendarProposalOffer
+	// The agent's leaf node as a turn_start or an agent_settled was emitted, for the view log's start of a thread
+	// (harness_view_log.go). Never part of the event's JSON.
+	leafNodeId string
+	// A delta's nested event as its emitter gave it, so that no stage of the delivery parses it again
+	// (harnessEventIsDelta). Nil for any other event, and for one read from its JSON.
+	delta *harnessEventDelta
 	// The agent of this Harness that emitted it, on a subscriber's copy only: a listener can hear an agent's last events
 	// after the Harness let the agent go.
 	source *harnessAgent
+}
+
+// The nested event of a delta, and the JSON it holds for: a member set anew is parsed. Neither is changed.
+type harnessEventDelta struct {
+	encoded json.RawMessage
+	nested  *HarnessAssistantMessageEvent
 }
 
 // An event of type with no members yet.
@@ -363,10 +379,22 @@ const (
 	HarnessStopCheckFailed = "check_failed"
 	// The model failed and the person chose nothing more, or no one was attached to choose.
 	HarnessStopError = "error"
+	// A call that may have been paid was lost in a run nobody watched, and nobody came to say whether to make it again
+	// (harness_failure.go).
+	HarnessStopLostCall = "lost_call"
 	// A none model waits for a disclosure no attached person acknowledged (§2.8): the reason names it.
 	HarnessStopDisclosureRequired = "disclosure_required"
 	// The app left the foreground and the agent paused at an item boundary (§6.5, §20.7).
 	HarnessStopBackgrounded = "backgrounded"
+	// The session is still this device's, as far as it knows, and the turn stopped all the same (DESIGN-COMPUTE 7.10): the connection's
+	// certificate isn't the store's, or the store answered and didn't confirm it. The next prompt asks again.
+	HarnessStopConnectionUnsafe   = "connection_unsafe"
+	HarnessStopSessionUnconfirmed = "session_unconfirmed"
+	HarnessStopSessionNotAsked    = "session_not_asked"
+	// Another device has the session, and the event's device names it: it went on there for good, or somebody takes it there just now. The
+	// prompt wasn't taken where the session was at rest here, and nothing of it is in the record.
+	HarnessStopSessionMoved = "session_moved"
+	HarnessStopSessionHeld  = "session_held"
 )
 
 // agent_settled: no automatic work remains. aborted is Pi's; stopReason is the Harness's (§7.4), appended where
@@ -397,9 +425,17 @@ func NewHarnessMessageStartEvent(message *HarnessPiMessage) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventMessageStart, "message", message)
 }
 
-// message_end: the whole message, authoritative, so a view that dropped an update loses nothing.
+// message_end: the whole message, authoritative, so a view that dropped an update loses nothing. For a message the run's
+// session holds, entry is its node's id, by which a view knows the two for one, and untrusted says that the node is.
 func NewHarnessMessageEndEvent(message *HarnessPiMessage) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventMessageEnd, "message", message)
+	event := newHarnessEventOf(HarnessEventMessageEnd, "message", message)
+	if message != nil && message.entryId != "" {
+		event.fields.set("entry", message.entryId)
+		if message.entryUntrusted {
+			event.fields.set("untrusted", true)
+		}
+	}
+	return event
 }
 
 // One of message_update's nested events (json.md): its type, the content block's index, and the members its type
@@ -451,7 +487,21 @@ func NewHarnessMessageUpdateEvent(usage *HarnessPiUsage, assistantEvent *Harness
 		usage = &HarnessPiUsage{}
 	}
 	nested, _ := assistantEvent.object().MarshalJSON()
-	return newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(nested))
+	event := newHarnessEventOf(HarnessEventMessageUpdate, "usage", usage, "assistantMessageEvent", json.RawMessage(nested))
+	event.setDelta(nested, &HarnessAssistantMessageEvent{Type: assistantEvent.Type, ContentIndex: assistantEvent.ContentIndex,
+		Delta: assistantEvent.Delta, workPayload: assistantEvent.workPayload})
+	return event
+}
+
+// Keeps the nested event that encoded is of, where it is a delta that reads back from its JSON as it is.
+func (self *HarnessEvent) setDelta(encoded json.RawMessage, nested *HarnessAssistantMessageEvent) {
+	switch nested.Type {
+	case HarnessAssistantEventTextDelta, HarnessAssistantEventThinkingDelta, HarnessAssistantEventToolCallDelta:
+		if utf8.ValidString(nested.Delta) {
+			// its own copy, so that what changes the member's bytes in place cannot leave the two apart
+			self.delta = &harnessEventDelta{encoded: slices.Clone(encoded), nested: nested}
+		}
+	}
 }
 
 // The nested event of a message_update, or nil.
@@ -569,9 +619,12 @@ type HarnessCompactionResult struct {
 	TokensBefore         int64
 	EstimatedTokensAfter int64
 	Usage                *HarnessPiUsage
+	// the session's entry that holds it, by its id; empty for one that is in none
+	EntryId string
 }
 
-// compaction_end: its result where it succeeded, whether it aborted, whether a retry follows, and why it failed.
+// compaction_end: its result where it succeeded, whether it aborted, whether a retry follows, and why it failed. entry is
+// the id of the session's node that holds it, by which a view knows the two for one, as message_end's is.
 func NewHarnessCompactionEndEvent(reason string, result *HarnessCompactionResult, aborted bool, willRetry bool, errorMessage string) *HarnessEvent {
 	event := newHarnessEventOf(HarnessEventCompactionEnd, "reason", reason)
 	if result != nil {
@@ -585,6 +638,9 @@ func NewHarnessCompactionEndEvent(reason string, result *HarnessCompactionResult
 		}
 		encoded, _ := object.MarshalJSON()
 		event.fields.setRaw("result", encoded)
+		if result.EntryId != "" {
+			event.fields.set("entry", result.EntryId)
+		}
 	}
 	event.fields.set("aborted", aborted)
 	event.fields.set("willRetry", willRetry)
@@ -614,11 +670,40 @@ func NewHarnessAutoRetryEndEvent(success bool, attempt int, finalError string) *
 type harnessEventStamper struct {
 	stateLock sync.Mutex
 	agentSeqs map[Id]uint64
+	// each held across one emission of its agent, and no other lock with it: no agent waits for another's (§53.3)
+	agentEmitLocks map[Id]*sync.Mutex
 }
 
 // A stamper with every agent at seq 0.
 func newHarnessEventStamper() *harnessEventStamper {
-	return &harnessEventStamper{agentSeqs: map[Id]uint64{}}
+	return &harnessEventStamper{agentSeqs: map[Id]uint64{}, agentEmitLocks: map[Id]*sync.Mutex{}}
+}
+
+// Holds the agent's emissions, so its events are told in the order they are stamped, until unlock.
+func (self *harnessEventStamper) lockAgent(agentId Id) (unlock func()) {
+	emitLock := func() *sync.Mutex {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		emitLock, ok := self.agentEmitLocks[agentId]
+		if !ok {
+			emitLock = &sync.Mutex{}
+			self.agentEmitLocks[agentId] = emitLock
+		}
+		return emitLock
+	}()
+	emitLock.Lock()
+	return emitLock.Unlock
+}
+
+// Every agent that has emitted, or is about to.
+func (self *harnessEventStamper) agentIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := make([]Id, 0, len(self.agentEmitLocks))
+	for id := range self.agentEmitLocks {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // Stamps event as agentId's next, refusing a malformed event and a type no file registered (the event is then left

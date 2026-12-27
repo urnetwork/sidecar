@@ -6,8 +6,9 @@
 //
 //	listed    a payee on any of the screen's lists (lists.go) answers SearchSignerScreenRefused: Sign answers
 //	          payee_refused and signs nothing, returning the payee for the broker's sanctions record, and the screen
-//	          pages (search_sanctions_record, which the monitor's compute-search-sanctions-record reads)
-//	fresh     once the signed policy's search line sets payee_fresh (G-SRCH-parallel), a payee with code, a
+//	          pages (search_sanctions_record, which the monitor's compute-search-sanctions-record reads). A listed
+//	          address that the policy itself names closes its search engine instead (sign.go)
+//	fresh     once the engine's entry in the signed policy's search line sets payee_fresh, a payee with code, a
 //	          transaction count above zero, or an ETH or USDC balance at Base's latest block, read from either source
 //	          (SearchBaseReader.PayeeState), is refused the same way; a read that fails answers
 //	          SearchSignerScreenStale, refusing too, so no payee passes unread
@@ -204,6 +205,11 @@ func (self *SearchScreen) Check(ctx context.Context, payee sidecar.WebSearchAddr
 		return SearchSignerScreenStale, nil
 	}
 	if listed {
+		if line := self.signer.policyLine(); line != nil && searchSignerNames(line, payee) {
+			// a search engine's own address, which the policy names and no network chose: Sign closes that engine and
+			// alarms, and no sanctions record is any network's
+			return SearchSignerScreenRefused, nil
+		}
 		self.signer.alarm(SearchSignerAlarmSanctionsRecord, "the screen refused a payee its lists name")
 		return SearchSignerScreenRefused, nil
 	}
@@ -227,3 +233,10 @@ func (self *SearchScreen) Check(ctx context.Context, payee sidecar.WebSearchAddr
 }
 
 var _ SearchSignerScreen = (*SearchScreen)(nil)
+
+// Whether one of the search engines in line is paid at payee, by the line's own word.
+func searchSignerNames(line *sidecar.WebSearchPolicyLine, payee sidecar.WebSearchAddress) bool {
+	return slices.ContainsFunc(line.Engines, func(entry *sidecar.WebSearchPolicyEngine) bool {
+		return slices.Contains(entry.Payees, payee)
+	})
+}

@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -27,6 +26,8 @@ type harnessHumanPrompt struct {
 	answer  chan *HumanInputAnswer
 	// Why nothing was answered, empty for an answer. Set before closing ready, read only after it closes.
 	unanswered string
+	// It was not the person's refusal: they can't answer here. Set and read as unanswered is.
+	notHere bool
 	// Whether the run's record says these stand-ins were filled (human_event.go).
 	filled atomic.Bool
 }
@@ -82,9 +83,7 @@ func (self *harnessHumanPrompt) ask(ctx context.Context) {
 		close(self.ready)
 		return
 	}
-	shown := self.request
-	shown.Fields = slices.Clone(shown.Fields)
-	answer, err := self.input.settings.Host.Prompt(ctx, &shown)
+	answer, err := self.input.ask(ctx, self.run, self.request)
 	if err != nil || answer == nil || ctx.Err() != nil {
 		answer.clear()
 		self.unanswered = harnessHumanWhyEnded
@@ -94,6 +93,7 @@ func (self *harnessHumanPrompt) ask(ctx context.Context) {
 			self.unanswered = harnessHumanWhyDeclined
 			self.input.noteDecline(self.run, self.request.Fields)
 		}
+		self.notHere = errors.Is(err, ErrHumanInputNotHere)
 		close(self.ready)
 		return
 	}
@@ -159,6 +159,13 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	resume()
 	switch {
 	case ctx.Err() != nil:
+		return true
+	case err == nil && self.harness.clock.Now().Before(entry.view.Expires) && pending.notHere:
+		self.stateLock.Lock()
+		entry.view.Need = HarnessNeedPrivateInputNotHere
+		self.stateLock.Unlock()
+		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyEnded)
+		self.settle(ctx, entry, HarnessParkedRefused, ErrHumanInputNotHere.Error())
 		return true
 	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires) || pending.unanswered == harnessHumanWhyEnded:
 		why := harnessHumanWhyExpired

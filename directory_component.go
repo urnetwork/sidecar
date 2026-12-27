@@ -4,8 +4,8 @@
 // generation and stops with it. Its sealed directory is §5.9's directory/, under file class search, which
 // Sidecar.DirectoryClient opens under the same name.
 //
-// A daemon's composition adds it (HostDirectory, directory_host.go). The sidecar_http leg runs no component (§18.10):
-// the console's page Worker builds its read_only client with NewDirectoryClient.
+// A network's host composes it (HostDirectory, directory_host.go): the daemon's, and an app's own core's. The sidecar_http
+// leg runs no component (§18.10): the console's page Worker builds its read_only client with NewDirectoryClient.
 
 package sidecar
 

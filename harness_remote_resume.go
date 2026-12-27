@@ -83,6 +83,9 @@ func harnessSessionRefused(err error) bool {
 	if errors.Is(err, errRemoteHarnessUnread) {
 		return false
 	}
+	if refusal := (*HarnessLinkRefusal)(nil); errors.As(err, &refusal) {
+		return true
+	}
 	for _, refusal := range []error{ErrHarnessRpcRefused, ErrHarnessRpcMalformed, ErrHarnessRpcLineTooLong,
 		ErrHarnessAttachOriginRefused, ErrRemoteHarnessUnavailable, ErrSshDeviceKeyRefused, ErrSshCommandRefused,
 		ErrDeviceUnconsented, ErrEnclaveEvidenceInvalid, ErrEnclaveEvidenceRefused} {
@@ -111,7 +114,7 @@ func (self *harnessRemoteControlView) resume(ctx context.Context, held *HarnessR
 	}()
 	interrupted := context.AfterFunc(ctx, cancel)
 	timeout := clockOrReal(self.control.core.clock).AfterFunc(settings.Ssh.EvidenceTimeout, cancel)
-	next, err := self.control.core.AttachRemoteHarness(life, cmp.Or(self.enclave, self.name), held.sessionId)
+	next, err := self.control.core.openRemoteHarnessAs(life, self.permit, cmp.Or(self.enclave, self.name), held.sessionId)
 	if err != nil {
 		standing, inTime := interrupted(), timeout()
 		return standing && (!inTime || !harnessSessionRefused(err)), err

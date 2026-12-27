@@ -423,3 +423,34 @@ func TestProgramsShareTeamGivesMembers(t *testing.T) {
 		t.Errorf("the off refusal's code: %v", ErrProgramsShareOff)
 	}
 }
+
+// What each change of programs.share does to the programs already shared: a value no reader names is off, none is
+// anyone, and only a setting that allows any account opens those links to one again.
+func TestProgramsShareChangeSaysWhatOpensAgain(t *testing.T) {
+	unspecified, anyone := protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_UNSPECIFIED, protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE
+	team, off, later := protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_TEAM, protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_OFF, protocol.ProgramsShareMode(9)
+	for _, same := range [][2]protocol.ProgramsShareMode{{unspecified, anyone}, {anyone, unspecified}, {team, team}, {off, later}} {
+		if said := ProgramsShareChange(same[0], same[1]); said != "" {
+			t.Errorf("%s to %s says %q", same[0], same[1], said)
+		}
+	}
+	said := map[string]bool{}
+	for _, c := range []struct {
+		before protocol.ProgramsShareMode
+		after  protocol.ProgramsShareMode
+		wide   bool
+	}{
+		{before: team, after: anyone, wide: true}, {before: team, after: unspecified, wide: true},
+		{before: off, after: anyone, wide: true}, {before: off, after: team}, {before: anyone, after: team},
+		{before: anyone, after: off}, {before: team, after: later},
+	} {
+		text := ProgramsShareChange(c.before, c.after)
+		said[text] = true
+		if text == "" || strings.Contains(text, "every signed-in account") != c.wide {
+			t.Errorf("%s to %s says %q", c.before, c.after, text)
+		}
+	}
+	if len(said) != 5 {
+		t.Errorf("%d different lines: %v", len(said), said)
+	}
+}

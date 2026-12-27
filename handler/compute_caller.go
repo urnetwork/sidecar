@@ -11,6 +11,8 @@
 //	Auditor                 no                                all
 //	Member                  only with the policy's            their own and their agents'
 //	                        compute:buy grant
+//	billing by an own role  yes                               as the built-in role
+//	read by an own role     as the built-in role              all
 //	agent, tagged sidecar,  never                             none (an agent on its person's consented device
 //	enclave                                                   reads that person's spend view through compute_spend,
 //	                                                          on the person's surface's rights)
@@ -21,18 +23,20 @@
 // a device: the person's consented device, untagged and neither ephemeral nor Delegation-admitted (DESIGN §8.5, owner
 // decision 126; Q-BAL-11).
 //
-// compute:buy is CACL's grant check (C§16.2), which RegisterComputeBuyGrant takes; until CACL registers it, Owners and
-// Billing admins alone buy, and a Member's grant is never read (fails closed).
+// compute:buy is CACL's grant check (C§16.2), which RegisterComputeBuyGrant takes: api registers ComputeApiBuyGranted
+// (compute_buy_grant.go) over its gate cache. In a process that registers none, Owners and Billing admins alone buy, and
+// a Member's grant is never read (fails closed).
 //
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
 // there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
-// An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
+// An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
+// asks for before each web search; it accepts none.
 // Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above, but a Pro
-// network whose log its own devices hold (§48.11, D-TIER-11) has no projection either: its untagged device reads the
-// balance, plans and pay-as-you-go status as a Community one does (ComputeApiCaller.LocalLog), and nothing more, and its
-// owner's own sign-in takes the rest, as on Community (the owner, 2026-12-22: "Same rules as Community").
+// network whose log its own devices hold (§48.11, D-TIER-11) has no projection either: it carries Community's mark, its
+// untagged device reads what a Community one does, and nothing more, and its owner's own sign-in takes the rest (the
+// owner, 2026-12-22: "Same rules as Community").
 
 package handler
 
@@ -60,9 +64,12 @@ const (
 // Who calls a route, as the mount verified it. The zero value is no one: every right refuses.
 type ComputeApiCaller struct {
 	Credential ComputeApiCredential
-	// A signed-in network login from the web setup page, never a client or API key.
+	// A signed-in network login on the web, never a client or API key.
 	WebSignedIn bool
-	NetworkId   operator.Id
+	// The network's credential came by an API key, not by the person's own login. No compute:buy grant reaches it, and
+	// it buys nothing for a network that keeps its own storage (BuysSignedIn).
+	ApiKey    bool
+	NetworkId operator.Id
 	// The calling sidecar; nil for the network's credential.
 	SidecarId *operator.Id
 	// The member the sidecar's admission names, or the network credential's member; nil for a tagged sidecar.
@@ -70,6 +77,8 @@ type ComputeApiCaller struct {
 	// The member's role (DESIGN §7.5): for a sidecar, its member's in the verified config; for the network's
 	// credential, its user's in the network, the Owner of a personal network.
 	Role bridge.MemberRole
+	// What the network's own roles let that member manage besides (sidecar's config_rights.go), from the same source.
+	Rights sidecar.MemberRights
 	// Admitted with tags: a server, a CI runner, a cloud agent.
 	Tagged bool
 	// An agents' enclave's incarnation (SIDECAR_CAPABILITY_ENCLAVE).
@@ -79,18 +88,19 @@ type ComputeApiCaller struct {
 	DelegationAdmitted bool
 	// Consented for its member (DESIGN §8.5's consented(d, M)).
 	Consented bool
-	// The network keeps its log in a local store, Community's (D-CACL-9). Its sidecar token names no member.
+	// The network keeps its log in its own storage, as Community does and Pro without a compute plan (D-CACL-9;
+	// §11.13.1). Its sidecar token names no member. It names no plan: NetworkTier does.
 	Community bool
-	// A Pro network whose log is in a local store, so api holds no projection of it. Its sidecar token names no member.
-	LocalLog bool
-	// The network has no Pro, plan or Team: the plan sheet marks Community, wherever its log is kept. It changes no
-	// right, which follow Community.
-	NoPlan bool
+	// The network's billing tier as api read it, "free", "pro" or "team" (§20.5), for the routes that name its plan;
+	// empty where it was not read, and then those routes name none and answer unavailable.
+	NetworkTier string
 	// The verified network subscription is shared by a Team.
 	Team bool
+	// The person has no sign-in. Read only for the routes that open Stripe Checkout, which refuse them.
+	Guest bool
 	// Bound only for the invoice request, after verifying the current membership.
 	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
-	// The current personal owner authenticated with their own sign-in, on Community or a LocalLog network, which
+	// The current personal owner authenticated with their own sign-in, on a network with Community's mark, which
 	// authorizes their spend view.
 	CommunityOwnerSignedIn bool
 }
@@ -129,40 +139,50 @@ func (self *ComputeApiCaller) personSurface() bool {
 	return false
 }
 
-// Whether the caller may buy credits, redeem a promotion code and set auto-renew (§9.10): an Owner or a Billing admin,
-// or a member the policy grants compute:buy, from a person's surface; never an agent, MCP, a tagged sidecar or an
-// enclave.
+// Whether the caller manages the network's plan and payment: an Owner, a Billing admin, or a member whom an own role
+// gives billing, from a person's surface.
+func (self *ComputeApiCaller) managesBilling() bool {
+	return self.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN) ||
+		self.hasRight(sidecar.MemberRightBilling)
+}
+
+// Whether an own role gives the caller the right, from a person's surface.
+func (self *ComputeApiCaller) hasRight(right sidecar.MemberRights) bool {
+	return self.personSurface() && self.Role != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && self.Rights.Has(right)
+}
+
+// Whether the caller may buy credits, redeem a promotion code and set auto-renew (§9.10): who manages billing, or a
+// member the policy grants compute:buy, from a person's surface; never an agent, MCP, a tagged sidecar or an enclave.
+// Where the network keeps its own storage only the person's own sign-in buys (§14.3): a device's token names nobody
+// there, and a key may be an agent's.
 func (self *ComputeApiCaller) MayBuy() bool {
-	if !self.personSurface() {
+	if !self.personSurface() || self.Role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED || self.Community && self.ApiKey {
 		return false
 	}
-	switch self.Role {
-	case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN:
+	if self.managesBilling() {
 		return true
-	case bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED:
-		return false
 	}
 	return computeBuyGrant != nil && computeBuyGrant(self)
+}
+
+// Whether the caller is a device of a network that keeps its own storage, whose token names nobody: it never buys, and
+// a person at it buys with their own sign-in (§14.3). It grants nothing. The device itself knows whether it is tagged
+// or an agent's.
+func (self *ComputeApiCaller) BuysSignedIn() bool {
+	return self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil && self.MemberId == nil &&
+		!self.Tagged && !self.Enclave && !self.DelegationAdmitted
 }
 
 // Whether the caller is a device api cannot tell for its owner's, since the network's log is on its own devices, so that
 // the routes that need the owner take the owner's own sign-in (D-CACL-9).
 func (self *ComputeApiCaller) OwnerSignsIn() bool {
-	return self.Credential == ComputeApiCredentialSidecar && (self.Community || self.LocalLog)
+	return self.Credential == ComputeApiCredentialSidecar && self.Community
 }
 
 // Whether the caller sees the network's charges, statements and spend view: an Owner, Billing admin, Admin, Network
-// admin, IT admin or Auditor, from a person's surface.
+// admin, IT admin or Auditor, or a member whom an own role gives read, from a person's surface.
 func (self *ComputeApiCaller) SeesNetwork() bool {
-	if !self.personSurface() {
-		return false
-	}
-	for _, role := range computeApiNetworkViewRoles {
-		if self.Role == role {
-			return true
-		}
-	}
-	return false
+	return self.hasRole(computeApiNetworkViewRoles...) || self.hasRight(sidecar.MemberRightRead)
 }
 
 // The member whose charges a Member sees, what counts to them and their agents (§9.10, §9.13); false for a caller who
@@ -199,6 +219,8 @@ func (self *ComputeApiCaller) hasRole(roles ...bridge.MemberRole) bool {
 type ComputeApiVerifiedState interface {
 	SidecarRow(sidecarId sidecar.Id) *bridge.SidecarRow
 	Member(memberId sidecar.Id) *bridge.MemberRow
+	// What the network's own roles let a member manage.
+	GivenRights(memberId sidecar.Id) sidecar.MemberRights
 	Consented(sidecarId sidecar.Id) bool
 }
 
@@ -219,6 +241,10 @@ func (self *computeApiGateState) Member(memberId sidecar.Id) *bridge.MemberRow {
 	return self.config.Member(memberId)
 }
 
+func (self *computeApiGateState) GivenRights(memberId sidecar.Id) sidecar.MemberRights {
+	return self.config.GivenRights(memberId)
+}
+
 func (self *computeApiGateState) Consented(sidecarId sidecar.Id) bool {
 	return self.acl.Consented(sidecarId)
 }
@@ -232,7 +258,7 @@ func ComputeApiStateOf(snapshot *sidecar.AclGateSnapshot) (ComputeApiVerifiedSta
 }
 
 // The caller a sidecar's token makes, every right from state: its row's member, tags, ephemeral mark, Delegation and
-// enclave capability, its member's role and its consent. A sidecar state lacks, revoked or parked, is refused.
+// enclave capability, its member's role and rights, and its consent. A sidecar state lacks, revoked or parked, is refused.
 func NewComputeApiSidecarCaller(state ComputeApiVerifiedState, networkId operator.Id, sidecarId operator.Id) (*ComputeApiCaller, error) {
 	row := state.SidecarRow(sidecarId)
 	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
@@ -260,6 +286,7 @@ func NewComputeApiSidecarCaller(state ComputeApiVerifiedState, networkId operato
 		memberIdCopy := operator.Id(memberId)
 		caller.MemberId = &memberIdCopy
 		caller.Role = member.GetRole()
+		caller.Rights = state.GivenRights(memberId)
 	}
 	return caller, nil
 }

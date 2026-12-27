@@ -56,6 +56,8 @@ type FakeRecordAuthFixture struct {
 	Logs *sidecar.RecordLogIds
 	// Each member's vault.
 	Vaults map[sidecar.Id]sidecar.Id
+	// The merge entries of stores given over to this log's, each with the writers it vouches for by sidecar_id.
+	Merges []sidecar.ConfigHostedMerge
 	// The time_ms of the entry that made this position, which RightEnded answers.
 	TimeMillis int64
 }
@@ -117,6 +119,10 @@ func (self *FakeRecordAuthFixture) clone() *FakeRecordAuthFixture {
 	}
 	for memberId, vaultId := range self.Vaults {
 		cloned.Vaults[memberId] = vaultId
+	}
+	for _, merge := range self.Merges {
+		merge.Writers = slices.Clone(merge.Writers)
+		cloned.Merges = append(cloned.Merges, merge)
 	}
 	cloned.TimeMillis = self.TimeMillis
 	return cloned
@@ -211,23 +217,26 @@ func (self *fakeRecordAuthView) AtPosition(version uint64) (sidecar.RecordAuthVi
 }
 
 // The first position after after, up to this one, at which the sidecar neither writes nor deposits repo while it did
-// at after.
-func (self *fakeRecordAuthView) RightEnded(repoId sidecar.Id, sidecarId sidecar.Id, after uint64) (int64, bool) {
+// at after. No answer where a position after after is not retained.
+func (self *fakeRecordAuthView) RightEnded(repoId sidecar.Id, sidecarId sidecar.Id, after uint64) (int64, bool, error) {
 	self.auth.stateLock.Lock()
 	defer self.auth.stateLock.Unlock()
 	holds := func(view *fakeRecordAuthView) bool {
 		return view.Writes(repoId, sidecarId) || view.Deposits(repoId, sidecarId)
 	}
+	if after < self.pin.GetVersion() && after+1 < self.auth.retainedFrom {
+		return 0, false, sidecar.ErrRecordAuthNotRetained
+	}
 	if after == 0 || self.pin.GetVersion() < after || !holds(self.auth.views[after-1]) {
-		return 0, false
+		return 0, false, nil
 	}
 	for version := after + 1; version <= self.pin.GetVersion(); version += 1 {
 		view := self.auth.views[version-1]
 		if !holds(view) {
-			return view.fixture.TimeMillis, true
+			return view.fixture.TimeMillis, true, nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 func (self *fakeRecordAuthView) IdentityKey(sidecarId sidecar.Id) []byte {
@@ -319,6 +328,17 @@ func (self *fakeRecordAuthView) Logs() *sidecar.RecordLogIds {
 func (self *fakeRecordAuthView) Vault(memberId sidecar.Id) (sidecar.Id, bool) {
 	vaultId, ok := self.fixture.Vaults[memberId]
 	return vaultId, ok
+}
+
+// sidecar.RecordMergeEntries: the fixture's merge entry of the store with this Genesis.
+func (self *fakeRecordAuthView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	for _, merge := range self.fixture.Merges {
+		if merge.SourceGenesisSha256 == sourceGenesisSha256 {
+			merge.Writers = slices.Clone(merge.Writers)
+			return merge, true
+		}
+	}
+	return sidecar.ConfigHostedMerge{}, false
 }
 
 // §16.6's run files as a test drives them: a run starts untainted, may turn tainted and never back, and may lose its

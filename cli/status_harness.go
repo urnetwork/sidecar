@@ -8,7 +8,7 @@
 // this release's set (sidecar.SkillSet, as ur install takes it) its install lacks: a project's, which the daemon never
 // rewrites (cmd_install_refresh.go), until it is installed again, and a person's where the daemon left a file.
 
-package main
+package cli
 
 import (
 	"context"

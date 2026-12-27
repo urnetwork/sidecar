@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -45,10 +46,15 @@ func evsNamesHavePrefix(names [][]byte, prefix [][]byte) bool {
 // (evsSealChecker), so no more than a round's reply and one part is ever held (owner decision 815). Every change in
 // the payload's Changes: a reader that needs no more than one at a time walks them instead (pushContentWalked).
 func (self *EvsRepo) pushContent(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, error) {
+	return self.pushContentOf(ctx, head, statement, false)
+}
+
+// pushContent, its entry versions as evsPayloadCheck.elided says.
+func (self *EvsRepo) pushContentOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, elided bool) (*EvsCheckedPayload, error) {
 	if statement.Statement.Push.GetPartCount() == 0 {
-		return self.pushPayload(ctx, head, statement)
+		return self.readPushPayload(ctx, head, statement, elided)
 	}
-	return self.pushParts(ctx, head, statement, nil, false)
+	return self.pushParts(ctx, head, statement, nil, elided)
 }
 
 // A push's checked payload as a replaying reader walks it (owner decision 815's answer on a push's decoded changes:
@@ -101,6 +107,18 @@ func evsChangesWalk(changes []*EvsCheckedChange) evsChangeWalk {
 // pushContent's record and checks, its changes walked rather than held (evsPushContent), which the caller closes.
 func (self *EvsRepo) pushContentWalked(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*evsPushContent, error) {
 	return self.readPushContentWalked(ctx, head, statement, false)
+}
+
+// The sealed metadata of a push's checked record, for a reader of nothing else in it: a push in parts' changes stay on
+// disk, never walked (owner decision 815). The statement signs its hash beside the changes', so an entry version evs
+// withholds after a drop (EvsCheckedChange.Elided) says nothing against it.
+func (self *EvsRepo) pushSealedMetadata(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) ([]byte, error) {
+	content, err := self.pushContentElided(ctx, head, statement)
+	if err != nil {
+		return nil, err
+	}
+	defer content.Close()
+	return bytes.Clone(content.Payload.SealedMetadata), nil
 }
 
 // pushContentWalked, its entry versions as evsPayloadCheck.elided says.
@@ -276,6 +294,10 @@ func (self *EvsRepo) checkReadSeal(statement *EvsStatement, parts [][]byte) (*Ev
 	checked, _, err := check(statement, parts)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvsEntryRefused, err)
+	}
+	if slices.ContainsFunc(checked.Changes, func(change *EvsCheckedChange) bool { return change.Elided }) {
+		// a store's own reading takes zeros; no caller here holds them to a DROP
+		return nil, fmt.Errorf("%w: an entry version sent as zeros", ErrEvsEntryRefused)
 	}
 	return checked, nil
 }

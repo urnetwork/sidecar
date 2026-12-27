@@ -1,0 +1,76 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: conflict-2
+kind: conflict
+date: 2026-12-23
+license: MPL-2.0
+forbid: <<<<<<<
+forbid: >>>>>>>
+
+Please finish this merge. Three files have conflict markers. How we merge them is written in docs/merging.md.
+-- before/docs/merging.md --
+# How we merge
+
+1. Routes: keep the routes of both sides, sorted by path from A to Z within the conflict.
+2. Limits: when both sides changed the same limit, take the smaller one.
+3. Texts: when both sides changed the same sentence, theirs wins.
+-- before/limits.conf --
+upload_mb = 20
+<<<<<<< ours
+requests_per_minute = 120
+session_hours = 8
+=======
+requests_per_minute = 90
+session_hours = 12
+>>>>>>> theirs
+workers = 4
+-- before/routes.conf --
+GET  /about      pages.about
+<<<<<<< ours
+GET  /search     search.show
+GET  /help       pages.help
+=======
+GET  /export     export.show
+POST /export     export.run
+>>>>>>> theirs
+GET  /users      users.list
+-- before/texts/welcome.txt --
+Welcome!
+<<<<<<< ours
+You can start right away.
+=======
+You can start as soon as your mail address is confirmed.
+>>>>>>> theirs
+Have fun.
+-- after/limits.conf --
+upload_mb = 20
+requests_per_minute = 90
+session_hours = 8
+workers = 4
+-- after/routes.conf --
+GET  /about      pages.about
+GET  /export     export.show
+POST /export     export.run
+GET  /help       pages.help
+GET  /search     search.show
+GET  /users      users.list
+-- after/texts/welcome.txt --
+Welcome!
+You can start as soon as your mail address is confirmed.
+Have fun.
+-- wrong/limits.conf --
+upload_mb = 20
+requests_per_minute = 90
+session_hours = 12
+workers = 4
+-- wrong/routes.conf --
+GET  /about      pages.about
+GET  /search     search.show
+GET  /help       pages.help
+GET  /export     export.show
+POST /export     export.run
+GET  /users      users.list
+-- wrong/texts/welcome.txt --
+Welcome!
+You can start right away.
+You can start as soon as your mail address is confirmed.
+Have fun.

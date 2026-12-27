@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The spend view's labels on the device (DESIGN-COMPUTE §9.13, D-BAL-6, D-BAL-7; BAL-M12-17). The server answers ids
 // and typed numbers (I-13), and the device names them, as statements do:
@@ -29,7 +29,7 @@
 //
 // The views (ComputeSpendView, ComputeChargesView, ComputeStatementView) hold the server's ids and numbers and the
 // device's names beside them, nothing else; every other field of an answer was dropped as it was read
-// (compute_client_api.go). Amounts render to the cent, "< $0.01" below one (ComputeMoneyText), and the 7 days in UTC
+// (compute_client_api.go). Amounts render to the cent, "< $0.01" below one (ComputeMoneyText), and the recent days in UTC
 // with their local bounds beside (ComputeSpendWindowText; Q-BAL-8).
 //
 // Safe for concurrent use: a labeler is not changed once built.
@@ -248,7 +248,7 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 // The members the config names: this device's own member as you, from its verified admission, and each member the
 // policy's resolution names, by the email it resolves.
 func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]string, error) {
-	names := self.configMemberEmails()
+	names := self.computeConfigMemberEmails()
 	if identity := self.currentIdentity(); identity != nil {
 		if authority := self.authority(); authority != nil {
 			if own := authority.Admission(identity.SidecarId); own != nil && len(own.TagIds) == 0 && own.MemberId != (Id{}) {
@@ -300,6 +300,7 @@ var computeProviderSlugs = map[int16]string{
 	8:  "parallel",
 	9:  "gcp",
 	10: "aws",
+	11: "brave",
 }
 
 // One read of every source, which names one view.
@@ -741,11 +742,13 @@ type ComputeStatementViewReserve struct {
 	Reserve *ComputeReserve     `json:"reserve"`
 }
 
-// A month's statement, its rows and reserved months named, its lots as answered.
+// A month's statement, its rows and reserved months named, its lots and extensions as
+// answered.
 type ComputeStatementView struct {
-	Month string                     `json:"month"`
-	Rows  []*ComputeStatementViewRow `json:"rows"`
-	Lots  []*ComputeLotRow           `json:"lots"`
+	Month      string                     `json:"month"`
+	Rows       []*ComputeStatementViewRow `json:"rows"`
+	Lots       []*ComputeLotRow           `json:"lots"`
+	Extensions []*ComputeCreditExtension  `json:"extensions,omitempty"`
 	// The enclave months reserved, or ended, in the month.
 	Reserves []*ComputeStatementViewReserve `json:"reserves"`
 }
@@ -753,7 +756,8 @@ type ComputeStatementView struct {
 // The view of a statement, named by this labeler.
 func (self *ComputeLabeler) StatementView(statement *ComputeStatement) *ComputeStatementView {
 	view := &ComputeStatementView{
-		Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Reserves: []*ComputeStatementViewReserve{},
+		Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Extensions: statement.Extensions,
+		Reserves: []*ComputeStatementViewReserve{},
 	}
 	for _, reserve := range statement.Reserves {
 		view.Reserves = append(view.Reserves, &ComputeStatementViewReserve{Enclave: self.Enclave(&reserve.EnclaveId), Reserve: reserve})

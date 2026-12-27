@@ -55,7 +55,7 @@ func HarnessRunsSearchMemberDaemonMethod(underHarness func(context.Context, *Dae
 // Searches the vault of memberId, who must be the enrolled member of a network this daemon hosts, for as long as that
 // enrollment stands under the configuration it was read with.
 func (self *Sidecar) searchHostedMemberSessions(ctx context.Context, networkId Id, memberId Id, query string) (*SessionSearchResult, error) {
-	owner, err := self.captureSettledMemberTeamScope(ctx, memberId)
+	owner, err := self.settleMemberTeamScope(ctx, self.captureDaemonMemberTeamScope, memberId)
 	if err != nil {
 		if errors.Is(err, ErrMemberTeamScopeRefused) {
 			return nil, errSessionSearchVault

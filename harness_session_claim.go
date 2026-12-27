@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,28 @@ func (self *SessionClaimHeldError) Error() string {
 // Preserves the typed refusal through ordinary error handling.
 func (self *SessionClaimHeldError) Unwrap() error {
 	return ErrSessionClaimHeld
+}
+
+// A claim that could not be read or written, with why. The text doesn't name the cause: it can end up with a model.
+type sessionClaimError struct {
+	// One of the errors above that says what became of the claim, nil for ErrSessionClaimUnavailable.
+	kind  error
+	cause error
+}
+
+// The kind's own text, which leaves the cause out.
+func (self *sessionClaimError) Error() string {
+	return cmp.Or(self.kind, ErrSessionClaimUnavailable).Error()
+}
+
+// Matches ErrSessionClaimUnavailable and the kind.
+func (self *sessionClaimError) Is(target error) bool {
+	return target == ErrSessionClaimUnavailable || self.kind != nil && errors.Is(self.kind, target)
+}
+
+// The underlying cause.
+func (self *sessionClaimError) Unwrap() error {
+	return self.cause
 }
 
 // The signed push identifies the holder independently of these sealed bytes.
@@ -142,6 +165,21 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	return vault, nil
 }
 
+// Whether the network revoked deviceId, by the last state that this device verified.
+func (self *Sidecar) isDeviceRevoked(deviceId Id) bool {
+	state, err := self.configState()
+	if err != nil || state == nil {
+		return false
+	}
+	device := state.Sidecar(deviceId)
+	return device != nil && device.Row.GetRevokedAt() != 0
+}
+
+// The same, for a run under this lease.
+func (self *harnessSessionLease) isRevoked(deviceId Id) bool {
+	return self != nil && self.claims.isRevoked != nil && self.claims.isRevoked(deviceId)
+}
+
 // Makes this device's member's vault for the first session they start, where no device of theirs has one: §11.12's first
 // device with something to write, as a browser that is the first device of an island of its own. The session's claim is
 // written there before the run's first entry, so the record's push loop, which makes a vault for an entry that waits,
@@ -189,6 +227,11 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 // again within the lease's term and never past it. So is another device's where the time ended after it had answered a
 // part of the read or the write, as where others overtook its first tries: it is not away.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
+	return &sessionClaimError{kind: self.failureKind(ctx, endpoint, err), cause: cmp.Or(err, ctx.Err())}
+}
+
+// See failure.
+func (self *sessionClaimVault) failureKind(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
 	if evsWriteOvertaken(err) || evsReadOvertaken(err) {
 		return errSessionClaimOvertaken
 	}
@@ -233,7 +276,7 @@ func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, sett
 	}
 	if info != nil && info.Offline != nil {
 		// this device's copy, which can't say who holds the session now
-		return nil, 0, 0, errSessionClaimStoreAway
+		return nil, 0, 0, &sessionClaimError{kind: errSessionClaimStoreAway, cause: ErrStorageHolderOffline}
 	}
 	var claim sessionClaim
 	if info == nil || info.Version == 0 || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
@@ -287,16 +330,16 @@ func (self *sessionClaimVault) put(ctx context.Context, path string, content []b
 		return 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
-		return 0, errSessionClaimStoreReadOnly
+		return 0, &sessionClaimError{kind: errSessionClaimStoreReadOnly, cause: err}
 	}
 	if ctx.Err() != nil && overtaken {
 		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
 		// absent holder's lease would go on past the term in which no other device can take the session
-		return 0, errSessionClaimUnanswered
+		return 0, &sessionClaimError{kind: errSessionClaimUnanswered, cause: cmp.Or(err, ctx.Err())}
 	}
 	var conflict *EvsPathConflictError
 	if ctx.Err() == nil && errors.As(err, &conflict) && 0 < len(conflict.Paths) {
-		return 0, errSessionClaimMoved
+		return 0, &sessionClaimError{kind: errSessionClaimMoved, cause: err}
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)
@@ -358,11 +401,16 @@ type harnessSessionClaims struct {
 	clock    Clock
 	settings *HarnessSettings
 	owner    context.Context // The native Sidecar's lifetime, when installed on one.
+	silence  *storeSilence   // Shared with the settings file's reads, nil for none.
+	// Whether a device of the person was revoked; nil for a harness that no Sidecar has, which knows of none.
+	isRevoked func(deviceId Id) bool
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
-	pending      map[*harnessSessionLease]bool
-	drained      chan struct{}
+	// the last session that this device took and gave back, with the claim that stood there before (harness_session_switch.go)
+	givenBack *sessionClaimGivenBack
+	pending   map[*harnessSessionLease]bool
+	drained   chan struct{}
 }
 
 // Count a claim from before its first write through its final release.
@@ -431,28 +479,61 @@ func (self *harnessSessionClaims) forget(runId Id) {
 
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
-	moved, begun := vault.moved(), self.clock.Now()
-	claim, version, takesWritesMs, err := vault.readWithBreak(ctx, runId, self.settings)
+	holder, _, version, err := self.observeClaim(ctx, vault, runId)
+	return holder, version, err
+}
+
+// The same with the claim as it was read, nil for none.
+func (self *harnessSessionClaims) observeClaim(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaim, uint64, error) {
+	read, err := self.read(ctx, vault, runId)
+	if err != nil {
+		return Id{}, nil, 0, err
+	}
+	return self.heldBy(vault, runId, read), read.claim, read.version, nil
+}
+
+// One fresh read of a claim, nil for none, and what the store said with it.
+type sessionClaimRead struct {
+	claim   *sessionClaim
+	version uint64
+	// The next change of the link to the store's holder, and the time, both from before the read.
+	moved <-chan struct{}
+	begun time.Time
+	// For how long the store has taken writes (sessionClaimVault.readWithBreak).
+	takesWritesMs uint64
+}
+
+// Reads a claim for heldBy.
+func (self *harnessSessionClaims) read(ctx context.Context, vault *sessionClaimVault, runId Id) (*sessionClaimRead, error) {
+	read := &sessionClaimRead{moved: vault.moved(), begun: self.clock.Now()}
+	var err error
+	read.claim, read.version, read.takesWritesMs, err = vault.readWithBreak(ctx, runId, self.settings)
 	if err != nil {
 		// a store that answered took renewals too, so a read that others overtook leaves the wait as it was
 		if !errors.Is(err, errSessionClaimOvertaken) {
 			self.forget(runId)
 		}
-		return Id{}, 0, err
+		return nil, err
 	}
+	return read, nil
+}
+
+// Who holds a claim just read, zero for nobody: absent, released, or unchanged for its whole term.
+func (self *harnessSessionClaims) heldBy(vault *sessionClaimVault, runId Id, read *sessionClaimRead) Id {
+	claim, version := read.claim, read.version
 	now, writes := self.clock.Now(), vault.current(true)
 	var takesWritesSince time.Time
-	if takesWritesMs != 0 {
+	if read.takesWritesMs != 0 {
 		// an elapsed time, so no two clocks are compared. Counted back from after the answer, it is never too early, and
 		// one longer than any claim's term says no more than that
-		elapsed := min(takesWritesMs, uint64(self.settings.SessionClaimMaxDuration.Milliseconds()))
+		elapsed := min(read.takesWritesMs, uint64(self.settings.SessionClaimMaxDuration.Milliseconds()))
 		takesWritesSince = now.Add(-time.Duration(elapsed) * time.Millisecond)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if claim == nil || claim.Released {
+	if claim == nil || claim.Released || claim.DurationMillis == sessionClaimBackMillis {
 		delete(self.observations, runId)
-		return Id{}, version, nil
+		return Id{}
 	}
 	seen, ok := self.observations[runId]
 	interrupted := false
@@ -464,7 +545,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	if ok && !interrupted && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
 		seen.takesWritesSince = takesWritesSince
-		if takesWritesMs == 1 {
+		if read.takesWritesMs == 1 {
 			// the store refuses writes now, or did just now: only another write of this device's shows that it takes them
 			seen.writable = time.Time{}
 		}
@@ -475,8 +556,8 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 			since = seen.since
 		}
 		// the term has to have passed before the store answered, which says nothing of what it refuses from then on
-		if !since.IsZero() && seen.left(since, begun) <= 0 {
-			return Id{}, version, nil
+		if !since.IsZero() && seen.left(since, read.begun) <= 0 {
+			return Id{}
 		}
 	} else if self.settings.SessionClaimObservationCount > 0 {
 		if self.observations == nil {
@@ -492,11 +573,11 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 			delete(self.observations, oldest)
 		}
 		self.observations[runId] = sessionClaimObservation{
-			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, moved: moved, vaultId: vault.repo.RepoId(),
+			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, moved: read.moved, vaultId: vault.repo.RepoId(),
 			version: version, claim: *claim, since: now, takesWritesSince: takesWritesSince,
 		}
 	}
-	return claim.Holder, version, nil
+	return claim.Holder
 }
 
 // How long a device that waits must see the claim unchanged.
@@ -627,31 +708,82 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 	}
 }
 
-// The device that holds the run now, zero for none. A continue's Switch is
-// unavailable when the source is still held, and names its holder, or cannot
-// be checked. Fork and clone keep their independent rules.
+// What refuses a start on a session that holder has. The wait for it counts from here on.
+func (self *harnessSessionClaims) refusal(ctx context.Context, vault *sessionClaimVault, runId Id, holder Id) error {
+	if err := self.startWaits(ctx, vault, runId); errors.Is(err, errSessionClaimStoreReadOnly) && self.sawTerm(runId) {
+		// the claim would be free by now, and its holder can't renew it there either
+		self.forget(runId)
+		return err
+	} else if err != nil && holder == vault.device {
+		// this device's own earlier claim, which it asks for again sooner than after a term that has not begun
+		return err
+	}
+	return &SessionClaimHeldError{Holder: holder}
+}
+
+// Whether a run's session is free, and whether writerId, another device that wrote it, may have done more than the record says, or do
+// more: harnessSessionClaims.available. Nil where no claim is read.
+type harnessSessionAvailable func(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error)
+
+// The second alone, true too where it can't be found out.
+func (self harnessSessionAvailable) mayAct(ctx context.Context, runId Id, writerId Id) bool {
+	if self == nil || writerId == (Id{}) {
+		return false
+	}
+	_, isAway, _ := self(ctx, runId, writerId)
+	return isAway
+}
+
+// See harnessSessionAvailable.
+func (self *Harness) sessionAvailable() harnessSessionAvailable {
+	if self.sessionClaims == nil {
+		return self.available
+	}
+	return self.sessionClaims.available
+}
+
+// Who holds a run now, zero for nobody, and its claim as it was read. The wait for a session that is held counts from here on.
+func (self *harnessSessionClaims) holding(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, *sessionClaim, error) {
+	holder, claim, _, err := self.observeClaim(ctx, vault, runId)
+	if err == nil && holder != (Id{}) {
+		// where it fails the session is held all the same, and the next look tries again
+		_ = self.startWaits(ctx, vault, runId)
+	}
+	return holder, claim, err
+}
+
+// The device that holds the run now, zero for none, which a refused continue names.
 func (self *harnessSessionClaims) holder(ctx context.Context, runId Id) (Id, error) {
 	vault, err := self.openCurrent()
 	if err != nil {
 		return Id{}, err
 	}
-	holder, _, err := self.observe(ctx, vault, runId)
-	if err == nil && holder != (Id{}) {
-		// where it fails the session is held all the same, and the next look tries again
-		_ = self.startWaits(ctx, vault, runId)
-	}
+	holder, _, err := self.holding(ctx, vault, runId)
 	return holder, err
 }
 
-// Whether err refuses a claim for one this device still holds, as a daemon
-// that crashed leaves it until its term has passed.
-func (self *harnessSessionClaims) heldByThisDevice(err error) bool {
-	var held *SessionClaimHeldError
-	if self == nil || !errors.As(err, &held) {
-		return false
-	}
+// A continue's Switch is unavailable when the source is still held or
+// cannot be checked. Fork and clone keep their independent rules. isAway:
+// see sessionWriterAway. It counts for a fork as well, and for one of a session that is held or can't be checked.
+func (self *harnessSessionClaims) available(ctx context.Context, runId Id, writerId Id) (free bool, isAway bool, err error) {
 	vault, err := self.openCurrent()
-	return err == nil && held.Holder == vault.device
+	if err != nil {
+		// nor is it known which device this one is
+		return false, writerId != (Id{}), err
+	}
+	holder, claim, err := self.holding(ctx, vault, runId)
+	if err != nil || holder != (Id{}) {
+		// it isn't known to have given the session up, or it still has it
+		return false, writerId != (Id{}) && writerId != vault.device, err
+	}
+	return true, sessionWriterAway(self.before(claim), writerId, vault.device), nil
+}
+
+// Whether the device that wrote a run, another one than deviceId, never gave its session up, by the claim that is free now, nil for a run
+// that never had one. It gave the session up only with a release in its own name, which says that the vault has all of the run
+// (harnessSessionLease.release). A claim in any other name says that somebody took the session after it, and not how it was left.
+func sessionWriterAway(claim *sessionClaim, writerId Id, deviceId Id) bool {
+	return claim != nil && writerId != (Id{}) && writerId != deviceId && !(claim.Released && claim.Holder == writerId)
 }
 
 // Forget interrupted observations after an unavailable or replaced owner.

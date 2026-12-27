@@ -59,7 +59,7 @@ func TestBitOneMarksNothing(t *testing.T) {
 	if err := app.subprotocol.EnsureHello(t.Context(), Id(indexer.clientId)); err != nil {
 		t.Fatal(err)
 	}
-	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != 0 {
+	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureReadsHostedStorage {
 		t.Fatalf("the app's first Hello carried %#x", identity.Features)
 	}
 	if err := app.subprotocol.SetFeatures(0, func(clientId Id) bool {
@@ -81,7 +81,7 @@ func TestBitOneMarksNothing(t *testing.T) {
 	if err := app.subprotocol.EnsureHello(t.Context(), Id(indexer.clientId)); err != nil {
 		t.Fatal(err)
 	}
-	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureAsksSearch {
+	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureReadsHostedStorage|SubprotocolFeatureAsksSearch {
 		t.Errorf("the indexer read the app's features %#x", identity.Features)
 	}
 	if types := testEnvelopeTypes(app.sent()[appBefore:]); !slices.Equal(types, []string{"HELLO"}) {
@@ -265,22 +265,22 @@ func TestFeaturesRideHelloAndHelloResult(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureAsksSearch {
+	if identity, _ := indexer.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureReadsHostedStorage|SubprotocolFeatureAsksSearch {
 		t.Errorf("the indexer read the app's features %#x", identity.Features)
 	}
-	if identity, _ := other.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != 0 {
+	if identity, _ := other.subprotocol.PeerIdentity(Id(app.clientId)); identity.Features != SubprotocolFeatureReadsHostedStorage {
 		t.Errorf("another peer read the app's features %#x", identity.Features)
 	}
-	if identity, _ := app.subprotocol.PeerIdentity(Id(indexer.clientId)); identity.Features != SubprotocolFeatureServesSearch {
+	if identity, _ := app.subprotocol.PeerIdentity(Id(indexer.clientId)); identity.Features != SubprotocolFeatureReadsHostedStorage|SubprotocolFeatureServesSearch {
 		t.Errorf("the app read the indexer's HelloResult features %#x", identity.Features)
 	}
 }
 
-// A bit this release does not implement, and bit 1 toward every peer, are refused.
+// A bit this release does not implement, bit 1 toward every peer, and bit 2, which this side sends by itself, are refused.
 func TestSetFeaturesRefusesBitsItMayNotSend(t *testing.T) {
 	pair := newTestRpcPair(t)
 	a := pair.add(nil, nil)
-	for _, features := range []uint64{1 << 2, 1 << 63, SubprotocolFeatureAsksSearch, SubprotocolFeatureServesSearch | SubprotocolFeatureAsksSearch} {
+	for _, features := range []uint64{1 << 3, 1 << 63, SubprotocolFeatureReadsHostedStorage, SubprotocolFeatureAsksSearch, SubprotocolFeatureServesSearch | SubprotocolFeatureAsksSearch} {
 		if err := a.subprotocol.SetFeatures(features, nil); !errors.Is(err, errSubprotocolFeatures) {
 			t.Errorf("%#x: %v", features, err)
 		}

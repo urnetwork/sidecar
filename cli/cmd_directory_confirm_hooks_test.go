@@ -1,6 +1,6 @@
 //go:build sidecar_testhooks
 
-package main
+package cli
 
 import (
 	"context"

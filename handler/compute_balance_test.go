@@ -50,6 +50,27 @@ func TestComputeBalanceAnswersTheStorageDeleteTime(t *testing.T) {
 	}
 }
 
+// The period is in the answer only where the read gave one, its day in Unix milliseconds.
+func TestComputeBalanceAnswersThePeriodAskedFor(t *testing.T) {
+	start := time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	balance := &controller.ComputeBalanceState{State: model.ComputeAccountStateActive, Period: &controller.ComputePeriodState{
+		StartTime: start, Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000,
+	}}
+	answer := ComputeBalanceAnswerOf(balance, autoRenew, true, true)
+	if want := (ComputePeriodBody{StartTimeMs: start.UnixMilli(), Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000}); answer.Period == nil || *answer.Period != want {
+		t.Errorf("the period %+v, want %+v", answer.Period, want)
+	}
+	balance.Period = nil
+	encoded, err := json.Marshal(ComputeBalanceAnswerOf(balance, autoRenew, true, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"period"`) {
+		t.Errorf("a period nobody asked for: %s", encoded)
+	}
+}
+
 // The answer names when the account entered its state, whatever the state, and no time where none is known.
 func TestComputeBalanceAnswersTheStatesTime(t *testing.T) {
 	stateTime := time.Date(2026, time.December, 1, 9, 30, 0, 0, time.UTC)
@@ -125,8 +146,8 @@ func TestComputeBalanceStorageWarningRecipients(t *testing.T) {
 // network's device and the sign-in itself do not.
 func TestComputeBalanceSaysWhoseSignInBuys(t *testing.T) {
 	sidecarId := operator.Id(sidecar.NewId())
-	device := func(community bool, localLog bool) *ComputeApiCaller {
-		return &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, SidecarId: &sidecarId, Community: community, LocalLog: localLog}
+	device := func(tier string) *ComputeApiCaller {
+		return &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, SidecarId: &sidecarId, Community: true, NetworkTier: tier}
 	}
 	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
 	for _, c := range []struct {
@@ -134,8 +155,8 @@ func TestComputeBalanceSaysWhoseSignInBuys(t *testing.T) {
 		caller *ComputeApiCaller
 		want   bool
 	}{
-		{label: "a Community device", caller: device(true, false), want: true},
-		{label: "a Pro device whose log is at home", caller: device(false, true), want: true},
+		{label: "a Community device", caller: device("free"), want: true},
+		{label: "a Pro device whose log is at home", caller: device("pro"), want: true},
 		{label: "a hosted network's device", caller: testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)},
 		{label: "the owner's sign-in", caller: testComputeCommunityOwner()},
 	} {

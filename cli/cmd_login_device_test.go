@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur login --device (cmd_login_device.go; RFC 8628): against a fake issuer and api on loopback TLS, the device
 // authorization carries v0's command and the consent code the terminal shows, the polls wait as RFC 8628 says and each
@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -52,10 +51,9 @@ type testUrcliDeviceServer struct {
 }
 
 func newTestUrcliDeviceServer(t *testing.T, pollAnswers ...string) *testUrcliDeviceServer {
-	base := &testUrcliServer{t: t, proofJtis: map[string]bool{}, authKey: newTestUrcliAuthKey(t)}
+	base := newTestUrcliServer(t)
 	fake := &testUrcliDeviceServer{testUrcliServer: base, pollAnswers: pollAnswers}
-	base.server = httptest.NewTLSServer(http.HandlerFunc(fake.serveDevice))
-	t.Cleanup(base.server.Close)
+	base.server.Config.Handler = http.HandlerFunc(fake.serveDevice)
 	return fake
 }
 
@@ -262,11 +260,11 @@ func TestDeviceGrantDropsToken(t *testing.T) {
 		}
 		return dial(ctx, socketPath, hello)
 	}
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		t.Error("ur login --device ran the browser login")
 		return "", nil, errors.New("not this login")
 	}
-	cli.loginDevice = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.loginDevice = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		authKey, drop, err := urcliDeviceLogin(ctx, cli, invite)
 		return authKey, func() {
 			if drop != nil {
@@ -299,7 +297,7 @@ func TestDeviceGrantRefusals(t *testing.T) {
 	for _, code := range []string{"access_denied", "expired_token"} {
 		fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, code)
 		installTestUrcliDeviceEnv(t, fake)
-		_, drop, err := urcliDeviceLogin(context.Background(), &urCli{}, "")
+		_, drop, err := urcliDeviceLogin(context.Background(), &urCli{}, nil)
 		if drop != nil {
 			drop()
 		}
@@ -312,13 +310,10 @@ func TestDeviceGrantRefusals(t *testing.T) {
 	none := newTestUrcliDeviceServer(t)
 	none.omit = "endpoint"
 	installTestUrcliDeviceEnv(t, none)
-	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, ""); err == nil || !strings.Contains(err.Error(), "no device sign-in") {
+	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, nil); err == nil || !strings.Contains(err.Error(), "no device sign-in") {
 		t.Fatalf("an issuer without the device grant: %v", err)
 	}
 
-	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil || !strings.Contains(err.Error(), "without --device") {
-		t.Fatalf("an invite by the device grant: %v", err)
-	}
 	if urcliDeviceLoginEntry == nil {
 		t.Fatal("ur login --device has no ur-cli")
 	}
@@ -330,7 +325,7 @@ func TestDeviceGrantPollsAgainAfterALostAnswer(t *testing.T) {
 	fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, testUrcliPollDropped, testUrcliPollUnavailable,
 		testUrcliPollLimited, testUrcliPollCut, testUrcliPollDropped, urcliDeviceAuthorizationPending)
 	terminal, waits := installTestUrcliDeviceEnv(t, fake)
-	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, "")
+	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
 	if drop != nil {
 		drop()
 	}
@@ -352,7 +347,7 @@ func TestDeviceGrantPollsAgainAfterALostAnswer(t *testing.T) {
 func TestDeviceGrantPollsAgainAfterAPendingAnswerCutShort(t *testing.T) {
 	fake := newTestUrcliDeviceServer(t, testUrcliPollCutPending, urcliDeviceAuthorizationPending)
 	terminal, waits := installTestUrcliDeviceEnv(t, fake)
-	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, "")
+	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
 	if drop != nil {
 		drop()
 	}
@@ -368,7 +363,7 @@ func TestDeviceGrantPollsAgainAfterAPendingAnswerCutShort(t *testing.T) {
 
 	denied := newTestUrcliDeviceServer(t, testUrcliPollCutPending, "access_denied")
 	installTestUrcliDeviceEnv(t, denied)
-	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, "")
+	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, nil)
 	var httpErr *urcliHttpError
 	if !errors.As(err, &httpErr) || httpErr.Code != "access_denied" || denied.commands() != 0 {
 		t.Errorf("a refusal after an answer cut short: %v after %d commands", err, denied.commands())
@@ -381,7 +376,7 @@ func TestDeviceGrantPollsAgainAfterAPendingAnswerCutShort(t *testing.T) {
 func TestDeviceGrantSaysWhenAnAnswerWasLost(t *testing.T) {
 	taken := newTestUrcliDeviceServer(t, testUrcliPollCut, urcliDeviceExpiredToken)
 	installTestUrcliDeviceEnv(t, taken)
-	_, _, err := urcliDeviceLogin(t.Context(), &urCli{}, "")
+	_, _, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "answer was lost on the way") || !strings.Contains(err.Error(), "ur login --device again") || taken.commands() != 0 {
 		t.Errorf("a code redeemed by a lost answer: %v", err)
 	}
@@ -389,7 +384,7 @@ func TestDeviceGrantSaysWhenAnAnswerWasLost(t *testing.T) {
 	silent := newTestUrcliDeviceServer(t, slices.Repeat([]string{testUrcliPollUnavailable}, 200)...)
 	installTestUrcliDeviceEnv(t, silent)
 	installTestUrcliDeviceClock(t)
-	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, "")
+	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "in time") || !strings.Contains(err.Error(), "the last try got no answer") {
 		t.Errorf("an issuer that never answers: %v", err)
 	}
@@ -416,7 +411,7 @@ func TestDeviceGrantSaysWhenAnAnswerWasLost(t *testing.T) {
 		return env, nil
 	}
 	t.Cleanup(func() { newUrcliDeviceEnv = previous })
-	if _, _, err := urcliDeviceLogin(ctx, &urCli{}, ""); !errors.Is(err, context.Canceled) || stopped.commands() != 0 {
+	if _, _, err := urcliDeviceLogin(ctx, &urCli{}, nil); !errors.Is(err, context.Canceled) || stopped.commands() != 0 {
 		t.Errorf("a stopped sign-in: %v", err)
 	}
 }
@@ -449,7 +444,7 @@ func TestDeviceGrantStopsAtItsDeadline(t *testing.T) {
 	fake := newTestUrcliDeviceServer(t, pending...)
 	installTestUrcliDeviceEnv(t, fake)
 	installTestUrcliDeviceClock(t)
-	_, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "")
+	_, _, err := urcliDeviceLogin(context.Background(), &urCli{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "in time") {
 		t.Fatalf("a login past its deadline: %v", err)
 	}

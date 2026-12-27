@@ -17,7 +17,8 @@ import (
 // apply the general policy view's default AP as a label for a room that
 // has none. An explicit AP is a requirement, just like A1 or A2.
 func cathedralPolicyAllows(rows *protocol.AclComputeRows, shape string) bool {
-	return shape != "" && rows.GetEnclaveAssuranceFloor() == protocol.ComputeAssurance_COMPUTE_ASSURANCE_UNSPECIFIED &&
+	// its pill is Privacy light at most: it has no label of its own (enclaveTierOf)
+	return shape != "" && modelTierOn(ComputeRowsTiers(rows), ModelTierLight) && rows.GetEnclaveAssuranceFloor() == protocol.ComputeAssurance_COMPUTE_ASSURANCE_UNSPECIFIED &&
 		(rows.GetEnclaveShapes() == nil || slices.Contains(rows.GetEnclaveShapes(), shape))
 }
 
@@ -56,4 +57,9 @@ func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool
 		return Id{}, ErrSidecarGateDenied
 	}
 	return id, nil
+}
+
+// Whether the network is a Team, whose limits are the Team's (DESIGN-COMPUTE §11.13).
+func (self *ConfigState) TeamNetwork() bool {
+	return self != nil && self.teamNetwork()
 }

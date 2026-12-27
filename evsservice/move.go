@@ -23,6 +23,7 @@ package evsservice
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/http"
 
 	"github.com/urnetwork/sidecar"
@@ -117,6 +118,11 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	decide := decideMove(migrationId, body.GetTo(), movedTo, request.Now())
 	read, err := transitionRepo(request.Ctx, request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
 		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), func(current *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+			if body.GetTo() == protocol.EvsRepoState_EVS_REPO_MOVED && sidecar.EvsRepoMergeArrival(current.Object.GetState()) {
+				if err := self.mergeMayBeGivenUp(request, current.Object); err != nil {
+					return nil, err
+				}
+			}
 			return decideSourceCut(current, decide, body, migrationId, cut, protected)
 		})
 	if !self.answerTransition(request, err) {
@@ -131,6 +137,27 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	} else {
 		request.Reply(nil)
 	}
+}
+
+// Whether a merge's hidden copy may be given up, by the network's newest state: until the entry stands that gives its store
+// over, ended or not. From then on that store never opens again, and the copy stays. Without a state to read it stays too.
+func (self *EvsEngine) mergeMayBeGivenUp(request *EvsRequest, arrival *protocol.EvsRepoObject) error {
+	busy := func() error {
+		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the network's log can't be read now")
+	}
+	if self.deps.GateViews == nil {
+		return busy()
+	}
+	view, answer := self.deps.GateViews.View(networkIdOf(request.Principal))
+	merged, ok := view.(evsHostedMergeView)
+	sourceGenesis := arrival.GetMigrationSourceGenesis()
+	if answer != EvsAuthAllowed || !ok || len(sourceGenesis) != sha256.Size {
+		return busy()
+	}
+	if _, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis)); given {
+		return newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "the store this copy came from was given over")
+	}
+	return nil
 }
 
 // A source cut changes on every new entry into MOVING, even when the migration ID is reused.

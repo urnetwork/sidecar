@@ -841,7 +841,8 @@ func TestEvsQueueDropsAChangeAKillLeftFilling(t *testing.T) {
 
 // The evict row: a queued write's content is pinned, so a cap of one byte keeps it whole past the cap and the usage
 // shows the excess; delivered, it is unpinned and leaves the cache. A chunked content (QueueChunkByteCount) reads back
-// whole across its chunks, and a chunk that reads as other bytes ends the change refused (EVS_QUEUE_CONTENT).
+// whole across its chunks, and a chunk that reads as other bytes for QueueFailureCount rounds ends the change refused
+// (EVS_QUEUE_CONTENT), its content kept until the person has decided (owner decision 1480).
 func TestEvsQueueContentStaysPastTheCacheCap(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
@@ -882,19 +883,28 @@ func TestEvsQueueContentStaysPastTheCacheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer.holder.comeBack()
-	if err := client.DeliverQueue(ctx); err != nil {
-		t.Fatal(err)
+	for round := range client.settings.QueueFailureCount {
+		err := client.DeliverQueue(ctx)
+		if last := round == client.settings.QueueFailureCount-1; last != (err == nil) {
+			t.Fatalf("round %d with the broken change: %v", round, err)
+		}
 	}
 	writer.requireCommittedOnceInOrder(t, bigId)
 	if entry := writer.entry(t, brokenId); entry.State != EvsQueueRefused || entry.Code != EvsQueueCodeContent {
 		t.Fatalf("the broken change: %+v", entry)
 	}
 	writer.requireRead(t, "cap/big.bin", content)
+	if usage, err := client.CacheUsage(); err != nil || usage.QueuedByteCount < 5000 || int64(len(content)) <= usage.QueuedByteCount {
+		t.Fatalf("the cache with the broken change alone: %+v, %v", usage, err)
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 1 || status.Kept != 1 {
+		t.Fatalf("the status: %+v, %v", status, err)
+	}
+	if _, err := client.SettleChange(ctx, brokenId, EvsConflictDelete, nil); err != nil {
+		t.Fatal(err)
+	}
 	if usage, err := client.CacheUsage(); err != nil || usage.QueuedByteCount != 0 {
 		t.Fatalf("the queue's content stays in the cache: %+v, %v", usage, err)
-	}
-	if status, err := client.QueueStatus(); err != nil || status.Refused != 1 {
-		t.Fatalf("the status: %+v, %v", status, err)
 	}
 }
 

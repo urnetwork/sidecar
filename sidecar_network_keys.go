@@ -14,6 +14,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -46,12 +47,44 @@ func (self *Sidecar) GkmGroupClientArgs(api GkmGroupApi, mls MlsEngine) (*GkmGro
 		AwaitStartRead:         self.awaitStartRead,
 		AwaitPin:               self.evsConfigWait,
 		ReportFork:             self.reportHeadFork,
+		AuthFork:               self.configFork,
+		EnrolledLog:            self.enrolledLog,
+		SourceAuth:             self.GkmSourceAuth(),
+		IdentityPublicKey:      identity.IdentityPublicKey,
 		Settings:               self.settings.Gkm,
 		Clock:                  self.statementClock(),
 		Log:                    self.log,
 		clockRead:              self.statementClockRead,
 		beforeWork:             self.awaitWorkItem,
 	}, nil
+}
+
+// A_0 of the log this sidecar enrolled in, whatever store it joined since; nil where none is recorded.
+func (self *Sidecar) enrolledLog() ([]byte, error) {
+	anchor, err := self.Anchor()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return anchor.GenesisSha256, nil
+}
+
+// The fork the network's verified log stopped at, nil while it follows and for a hold, which is no fork.
+func (self *Sidecar) configFork() error {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	client := follower.Client()
+	if client == nil {
+		return nil
+	}
+	if fork := client.Fork(); fork != nil && !fork.Held() {
+		return fork
+	}
+	return nil
 }
 
 // Reads an already-held generation directly from the encrypted keychain. Config callbacks can run inside a

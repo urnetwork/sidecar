@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An own-cloud agents' enclave in its member's record (DESIGN-COMPUTE §11.6, §11.12), as a broker's enclave is there
 // (enclave_record.go). No broker takes part, so the device whose wizard runs the steps writes the entries:

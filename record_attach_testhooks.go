@@ -10,7 +10,15 @@ import "testing"
 // and the watch that activates the grants this device's approvals give (attachRecord).
 func AttachRecordForTest(t testing.TB, follower *SidecarConfigFollower, record *SidecarRecord) {
 	t.Helper()
-	if _, err := follower.attachRecord(record); err != nil {
+	evs, err := follower.args.RecordEvs()
+	if err != nil {
+		t.Fatalf("the evs client of the device's record: %v", err)
+	}
+	attach, err := follower.attachRecord(record, follower.Client(), evs)
+	if err == nil {
+		_, err = attach()
+	}
+	if err != nil {
 		t.Fatalf("run the device's record: %v", err)
 	}
 }

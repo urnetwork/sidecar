@@ -145,6 +145,10 @@ func (self *Subprotocol) receiveStreamOpen(
 			reject(protocol.StreamRejectCode_SR_INVALID)
 			return
 		}
+		if self.peerSuspended(identity) {
+			reject(protocol.StreamRejectCode_SR_DENIED)
+			return
+		}
 	}
 	opts := []any{self.replyLane(peer.TransferKey)}
 
@@ -308,6 +312,8 @@ func (self *Subprotocol) runAccept(listener *streamListener, incoming *StreamInc
 		}
 		if err == nil {
 			frames, _ = stream.state.accept()
+			// the stream is open to its server from here on, whose first bytes wait until the accept is on its way
+			stream.acceptSending = frames.accept != nil
 		} else {
 			code := protocol.StreamRejectCode_SR_RETRY
 			retryAfterMs := uint32(0)
@@ -330,6 +336,9 @@ func (self *Subprotocol) runAccept(listener *streamListener, incoming *StreamInc
 	// a refused stream leaves the table before its answer goes
 	stream.removeIfDone()
 	stream.sendFrames(frames)
+	if frames.accept != nil {
+		stream.acceptSent()
+	}
 }
 
 // Counts an open's answer as given, so its peer may have another awaiting one.

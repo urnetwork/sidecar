@@ -1,6 +1,6 @@
 // Lays out native console frames from supplied Harness events and view state.
 
-package main
+package cli
 
 import (
 	"context"
@@ -31,9 +31,11 @@ type urHarnessConsoleFrame struct {
 	focusedPill     string
 	needsYouCount   int
 	threadShown     bool
-	threads         *sidecar.ThreadReview
+	threads         urHarnessLeftOpen
 	threadHint      string
-	running         bool
+	// The line above the pills while a network needs a newer version, "" for none (cmd_newer_version.go).
+	newerVersion string
+	running      bool
 }
 
 // An update from the view or input owner for this viewport.
@@ -257,6 +259,13 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		hintRows = 1
 	}
 	footer, focusRow, focusColumn := self.footer(max(1, size.columns-1))
+	if self.newerVersion != "" {
+		lines := urHarnessConsoleWrap(sidecar.HarnessSanitizeLine(self.newerVersion), max(1, size.columns-1))
+		footer = slices.Concat(lines, footer)
+		if 0 <= focusRow {
+			focusRow += len(lines)
+		}
+	}
 	footerLimit := max(0, size.rows-hintRows-1)
 	if size.rows >= 4 {
 		footerLimit--
@@ -307,7 +316,7 @@ func (self urHarnessConsoleFrame) layoutRegions(size urHarnessConsoleSize) urHar
 		result.rows[pageRows+promptHeight] = urHarnessConsoleClip(hint, size.columns)
 	}
 	copy(result.rows[size.rows-footerHeight:], footer)
-	if self.threadShown && self.threads != nil && self.threads.Amber {
+	if self.threadShown && self.threads.review != nil && self.threads.review.Amber {
 		label := urHarnessThreadBadge(self.threads, size.columns-1 < 45)
 		for i := size.rows - footerHeight; i < size.rows; i++ {
 			if strings.Contains(result.rows[i], label) {

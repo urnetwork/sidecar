@@ -114,6 +114,10 @@ type TeacherDecision struct {
 	Content  string
 	Effort   string
 	Decision *SettingDecision
+	// How often the pack's own skills were opened in the runs that had it (§31.10, §54.3).
+	Skills []SkillRate
+	// The pack didn't raise goodput and most of its runs left a skill of it unread, so its text isn't what was measured.
+	Unopened bool
 }
 
 // A provider must bound generation to its remaining allowance even on a
@@ -152,6 +156,7 @@ func (self *TeacherRelease) Measure(ctx context.Context, model *ModelCalibration
 			return nil, err
 		}
 	}
+	openings := &teacherOpenings{}
 	decision, err := model.MeasureSetting(ctx, setting, false, func(ctx context.Context, trial SettingRequest) (CalibrationObservation, error) {
 		if slices.Contains(protected, trial.Trial.TaskId) {
 			return CalibrationObservation{}, errors.New("training task leaked into held-out measurements")
@@ -160,14 +165,24 @@ func (self *TeacherRelease) Measure(ctx context.Context, model *ModelCalibration
 		if trial.Enabled {
 			content = proposal.Content
 		}
-		return run(ctx, trial, content)
+		observation, err := run(ctx, trial, content)
+		if err == nil {
+			openings.add(trial.Enabled, observation.Run)
+		}
+		return observation, err
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := &TeacherDecision{Decision: decision, Effort: model.selectedEffort}
+	if setting == "teacher_pack" {
+		out.Skills = openings.own(self.family)
+	}
 	if decision.Measured && decision.Enabled && decision.GoodputLower > 0 {
 		out.Content = proposal.Content
+	} else if decision.Measured {
+		below := sidecar.DefaultProgramSettings().EvalRarelyOpenedBelow
+		out.Unopened = slices.ContainsFunc(out.Skills, func(rate SkillRate) bool { return rate.Rare(below) })
 	}
 	return out, nil
 }

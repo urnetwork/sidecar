@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The enrolled device's cloud revocation host (QD-2055). Preview reads the member vault and private keychain.
 // Provider checks and removals belong only to a confirmed landing or retry. A receipt keeps a digest, never
@@ -18,7 +18,6 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -41,14 +40,11 @@ func prepareEnrolledCloudRevokeHost(sidecar *Sidecar, enrollment deviceCloudEnro
 	if effects, _, known := sidecar.cloudRevokeEffects(enrollment); effects != nil || known {
 		return
 	}
-	adapters := map[string]CloudAdapter{}
-	if aws, err := sidecar.NewCloudAwsAdapterOn(nil); err == nil {
-		adapters[CloudAws] = aws
+	host, err := sidecar.CloudHost()
+	if err != nil {
+		return
 	}
-	if gcp, err := sidecar.NewCloudGcpAdapterOn(nil); err == nil {
-		adapters[CloudGcp] = gcp
-	}
-	wizard, err := sidecar.newEnrolledCloudWizard(&CloudWizardHostArgs{Adapters: adapters})
+	wizard, err := sidecar.newEnrolledCloudWizard(host)
 	if err == nil {
 		sidecar.installCloudRevokeHost(wizard, enrollment, true)
 	}
@@ -76,6 +72,11 @@ func (self *Sidecar) installCloudRevokeHost(wizard *CloudWizard, enrollment devi
 type cloudIdentityChecker interface {
 	CloudAdapter
 	cloudIdentityPresent(ctx context.Context, stack *CloudStackResources, digest string) (bool, error)
+}
+
+// An adapter that derives a stack's names from its id refuses resources whose names are others.
+type cloudStackNames interface {
+	checkStack(resources *CloudStackResources) error
 }
 
 // A complete listing is required independently of the credentials this device still holds.
@@ -108,16 +109,8 @@ func (self *cloudVaultStackStore) cloudStackIds(ctx context.Context) ([]Id, erro
 	}
 	ids := make([]Id, 0, len(listing.Entries))
 	for _, entry := range listing.Entries {
-		if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			return nil, ErrCloudStackUnreadable
-		}
-		name := string(entry.Name)
-		var id Id
-		encoded, ok := strings.CutSuffix(name, ".json")
-		if !ok || len(encoded) != hex.EncodedLen(len(id)) {
-			return nil, ErrCloudStackUnreadable
-		}
-		if _, err := hex.Decode(id[:], []byte(encoded)); err != nil || id == (Id{}) || CloudStackPath(id) != cloudStackDirectory+name {
+		id, ok := cloudStackEntryId(entry)
+		if !ok {
 			return nil, ErrCloudStackUnreadable
 		}
 		ids = append(ids, id)
@@ -209,7 +202,7 @@ func (self *cloudRevokeHost) stack(ctx context.Context, id Id, authority Sidecar
 		if err != nil || place.memberId != memberId || place.sidecarId != self.enrollment.identity.SidecarId {
 			return nil, ErrCloudStackUnreadable
 		}
-		current, err := vault.read(ctx, id, true)
+		current, err := vault.readFresh(ctx, id)
 		if err != nil || current == nil || place.vaultId != current.vaultId {
 			return nil, ErrCloudStackUnreadable
 		}
@@ -236,8 +229,8 @@ func (self *cloudRevokeHost) stack(ctx context.Context, id Id, authority Sidecar
 	if err != nil {
 		return nil, err
 	}
-	if gcp, ok := adapter.(*CloudGcpAdapter); ok {
-		if _, err := gcp.stackOf(resources); err != nil || credential != nil && !cloudGcpSameStack(id, resources.Names, credential.Identifiers) {
+	if names, ok := adapter.(cloudStackNames); ok {
+		if err := names.checkStack(resources); err != nil || credential != nil && !cloudGcpSameStack(id, resources.Names, credential.Identifiers) {
 			return nil, ErrCloudStackUnreadable
 		}
 	}

@@ -28,6 +28,12 @@
 //	            no device announces a private repo on its own, and its owner may later, a full item at a higher version;
 //	            a create marked private is filed only while the directory stands, a directory admin's device filing it
 //	            first and any other refusing (QD-748, directory_private.go), so no private repo predates the directory
+//	noted       the person said that the team isn't shown it, and the device had no directory to write a marker into: a
+//	            note in their vault keeps that (git_repository_unshown.go, decision 1487). The first of the person's own
+//	            devices with the right to sync writes the private marker, whichever of the two came first, the repo or
+//	            the directory. A device that can't read the notes, as one that is no person's own, announces no repo
+//	            without an item; one of another member's, whom the person made a repo admin, reads its own member's
+//	            notes alone
 //	explicit    ur directory announce repo: any announceable kind, a full item at a higher version; vault, mailbox,
 //	            secret and team_record only so, by their owner or repo admin
 //	predating   a general or record repo created before the directory, with no item and no version this state cannot
@@ -69,7 +75,14 @@ var (
 	// where this device can see it (QD-748): a create refuses before its RepoCreate is filed, and a repo already made
 	// waits for the directory to show, its create resumed by id to write the marker.
 	ErrDirectoryPrivateNeedsDirectory = errors.New("a repo marked private needs the team directory standing first")
+	// The person's notes of the repos that their team isn't shown don't read on this device now, so a repo without an item
+	// waits.
+	ErrDirectoryUnshownUnread = errors.New("the notes of the repos that the team isn't shown don't read")
 )
+
+// Reads the person's notes of the repos that their team isn't shown, set by git_repository_unshown.go, which neither the
+// ios_extension nor the sidecar_http leg links. A leg without it reads none, and announces no repo without an item.
+var directoryUnshownRepos func(ctx context.Context, sidecar *Sidecar) (map[Id]bool, error)
 
 // The warning a repo marked private takes while a config label may still name it (§16.11's labels row): the label
 // names it to every admitted sidecar outside the directory.
@@ -526,7 +539,9 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // whose standing version's signer was revoked, reaped or its member removed, or whose newest version a compromise
 // voided, is written again at a higher version. Each repo is written at most once until the copy reads that write
 // back, and one that cannot be written holds up no other. Answers what it wrote, with the errors of what it could not;
-// a read_only client, or one with no writer, writes nothing.
+// a read_only client, or one with no writer, writes nothing, and one that holds what nobody asked for (HoldUnasked)
+// leaves a predating repo unannounced. A repo with no item that the person noted as not shown to the team gets its
+// private marker, and none is announced while the notes don't read (the file's noted row).
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {
@@ -548,6 +563,7 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		return fold.keyVersions
 	}()
 	judge := &directoryJudge{fold: fold, auth: auth, readerPin: auth.Pin(), nowMillis: self.clock.Now().UnixMilli(), standingNow: map[Id]DirectoryStanding{}}
+	notes := &directoryUnshownPass{client: self}
 	var failed error
 	repos := auth.Repos()
 	// a deleted directory took its private markers with it, and nothing in this one says which repos had one
@@ -581,14 +597,23 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		} else if held := judge.repoHeld(versions); held != nil && auth.SignatureVoided(held.writerId, held.pushPin.GetVersion()) {
 			// the newest rightful version a compromise voided: its attested fields alone
 			args = directoryRepoArgsOf(held.item, false)
-		} else if aclRepoKindGeneral(repo.Kind) && repo.CreatedAt < directory.CreatedAt && !markersLost && !judge.anyPending(versions) {
-			// a repo predating the directory, with no item: the first of its admins' devices to sync announces it
-			// (owner decision 181's every repo by default). None was marked private, since a create marked private
-			// is filed only while the directory stands (QD-748), and no other directory ever stood; a version this
-			// state cannot judge yet, which may be a person's marker, waits
-			args = &DirectoryRepoAnnounceArgs{}
-			if self.repoDisplayName != nil {
-				args.DisplayName = self.repoDisplayName(repo.RepoId)
+		} else if aclRepoKindGeneral(repo.Kind) && !judge.anyPending(versions) {
+			// a repo with no item. A version this state cannot judge yet, which may be a person's marker, waits
+			if unshown, err := notes.unshown(ctx, repo.RepoId); err != nil {
+				if self.log.V(1).Enabled() {
+					self.log.Infof("[directory]a repo without an item waits: %s", err)
+				}
+			} else if unshown {
+				// made without a directory, or beside one that its device didn't know: the choice becomes its marker
+				args = &DirectoryRepoAnnounceArgs{Private: true}
+			} else if !self.holdUnasked && repo.CreatedAt < directory.CreatedAt && !markersLost {
+				// it predates the directory: the first of its admins' devices to sync announces it (owner decision
+				// 181's every repo by default). None was marked private, since a create marked private is filed only
+				// while the directory stands (QD-748), and no other directory ever stood
+				args = &DirectoryRepoAnnounceArgs{}
+				if self.repoDisplayName != nil {
+					args.DisplayName = self.repoDisplayName(repo.RepoId)
+				}
 			}
 		}
 		if args == nil {
@@ -630,6 +655,53 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 	return writes, failed
 }
 
+// See DirectoryClientArgs.UnshownRepos.
+func (self *Sidecar) unshownRepos(ctx context.Context) (map[Id]bool, error) {
+	if directoryUnshownRepos == nil {
+		return nil, ErrDirectoryUnshownUnread
+	}
+	return directoryUnshownRepos(ctx, self)
+}
+
+// The person's notes of the repos that their team isn't shown, as one MaintainRepos asks for them: read once at most, and
+// only for a repo of which this client doesn't know yet that it has none. A note is there before its repo is filed, so a
+// repo that a reading showed without one never gets one.
+type directoryUnshownPass struct {
+	client *DirectoryClient
+	isRead bool
+	noted  map[Id]bool
+	err    error
+}
+
+// Whether the person noted that their team isn't shown repoId.
+func (self *directoryUnshownPass) unshown(ctx context.Context, repoId Id) (bool, error) {
+	client := self.client
+	if client.unshownRepos == nil {
+		return false, nil
+	}
+	if func() bool {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.repoUnnoted[repoId]
+	}() {
+		return false, nil
+	}
+	if !self.isRead {
+		self.isRead = true
+		self.noted, self.err = client.unshownRepos(ctx)
+	}
+	if self.err != nil {
+		return false, self.err
+	}
+	if self.noted[repoId] {
+		return true, nil
+	}
+	client.stateLock.Lock()
+	defer client.stateLock.Unlock()
+	client.repoUnnoted[repoId] = true
+	return false, nil
+}
+
 // The args that write item again: its roles, requests and private bit, and its prose only when withProse, since a
 // voided signer's prose is vouched for by no one.
 func directoryRepoArgsOf(item *protocol.Announcement, withProse bool) *DirectoryRepoAnnounceArgs {
@@ -650,13 +722,28 @@ func directoryRepoArgsOf(item *protocol.Announcement, withProse bool) *Directory
 	return args
 }
 
+// Whether the directory reads of a new repo without AnnounceUnasked: a private one's marker always, which keeps that
+// choice, and one that its person made by a name and not as private. A mail inbox and a repo that a device made on its
+// own are neither.
+func createdRepoShown(created *EvsRepoCreated) bool {
+	return created != nil && (created.Private || (created.Confirmed && created.DisplayName != "" && !created.GroupInbox))
+}
+
 // EvsClientArgs.RepoCreated for this Sidecar: its team network's directory announces the new repo, or writes its
 // private marker. With no directory shown, or a directory client not bound yet, a repo the directory would announce is
 // left to §16.11's predating rule and nothing is written; but a general or record repo marked private answers
 // ErrDirectoryPrivateNeedsDirectory, since only its marker keeps the choice: EvsClientArgs.PrivateCreate let its
 // RepoCreate be filed only once the directory stood, so the view has not caught up yet, and a create resumed by its id
 // writes the marker once it has (QD-748).
+//
+// A repo that the person's note keeps from the team is left to MaintainRepos, which writes its marker.
 func (self *Sidecar) announceCreatedRepo(ctx context.Context, created *EvsRepoCreated) error {
+	if created != nil && created.unshown {
+		return nil
+	}
+	if !self.settings.Directory.AnnounceUnasked && !createdRepoShown(created) {
+		return nil
+	}
 	err := ErrDirectoryNone
 	if directory := self.Directory(); directory != nil {
 		_, err = directory.AnnounceNewRepo(ctx, created)

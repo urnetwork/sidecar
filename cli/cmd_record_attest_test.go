@@ -2,7 +2,7 @@
 // caller's pid handed to the daemon's ancestry check, a run with no terminal filing nothing, and its method a Confirm
 // one.
 
-package main
+package cli
 
 import (
 	"context"

@@ -337,6 +337,14 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 	if planLoginOf(entries, definition.Id) != nil {
 		return nil, ErrPlanLoginStands
 	}
+	if err := ctx.Err(); err != nil {
+		// the person left, and nothing was made
+		return nil, err
+	}
+	// finished or undone from here on, whoever leaves, as ConnectionStore.Save is
+	callerCtx := ctx
+	ctx, end := store.saveContext(callerCtx)
+	defer end()
 	repoId, err := store.repos.createRepo(ctx, memberId, args.Confirmed)
 	if err != nil {
 		return nil, err
@@ -373,7 +381,9 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 	if err != nil {
 		// the person is told only that the sign-in did not hold (PlanControlError)
 		store.log.Warningf("[plans]a new login in %s is not kept: %s", repoId, err)
-		if deleteErr := store.repos.deleteRepo(ctx, repoId); deleteErr != nil {
+		undoCtx, end := store.saveContext(callerCtx)
+		defer end()
+		if deleteErr := store.repos.deleteRepo(undoCtx, repoId); deleteErr != nil {
 			store.log.Warningf("[plans]a plan login's repo %s left behind was not deleted: %s", repoId, deleteErr)
 		}
 		return nil, err

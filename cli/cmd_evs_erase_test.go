@@ -4,7 +4,7 @@
 // and the listing names each device that may still hold a copy, with the copies no device reports. What an erasure
 // destroys is the root's (evs_file_erase_test.go).
 
-package main
+package cli
 
 import (
 	"context"

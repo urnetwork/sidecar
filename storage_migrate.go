@@ -91,18 +91,6 @@ func (self SidecarMigrationReason) Valid() bool {
 	return false
 }
 
-// A migration's state (§18's SidecarMigration.state).
-type SidecarMigrationState string
-
-const (
-	SidecarMigrationPending SidecarMigrationState = "pending"
-	SidecarMigrationClashed SidecarMigrationState = "clash"
-	SidecarMigrationRunning SidecarMigrationState = "running"
-	SidecarMigrationPaused  SidecarMigrationState = "paused"
-	SidecarMigrationDone    SidecarMigrationState = "done"
-	SidecarMigrationFailed  SidecarMigrationState = "failed"
-)
-
 // One repo's step, recorded before the next starts.
 type SidecarMigrationStep string
 
@@ -208,6 +196,9 @@ type SidecarMigrationRepo struct {
 	Take bool `json:"take,omitempty"`
 	// The source's verified ref inventory and carried GroupForm, recorded before publication.
 	ActivationDigest []byte `json:"activation_digest,omitempty"`
+	// The two that ActivationDigest binds, for the merge entry (ConfigHostedMergeRepo). They count with it alone.
+	RefsSha256      []byte `json:"refs_sha256,omitempty"`
+	GroupFormSha256 []byte `json:"group_form_sha256,omitempty"`
 	// The exact protected source cut that authorized verification and the later free.
 	SourceCutId *Id `json:"source_cut_id,omitempty"`
 	// The destination accepted the source repo's admissible grants before the group was formed.
@@ -218,6 +209,16 @@ type SidecarMigrationRepo struct {
 	BroughtGitRefs []string `json:"brought_git_refs,omitempty"`
 	// A scoped listener handler or verified prefix reached the merged step. Older generic replays lack this marker.
 	ListenerMergeApplied bool `json:"listener_merge_applied,omitempty"`
+	// A move to the hosted store's own (storage_upgrade_repo.go, storage_second_anew.go): the id that the repo arrives under, nil for the
+	// migration's, since one that was taken back never arrives under the same id again; and whether it arrives as a repo
+	// that moved before.
+	ArrivalId    *Id  `json:"arrival_id,omitempty"`
+	WholeArrival bool `json:"whole_arrival,omitempty"`
+	// The second device's: its hidden copy no longer matches this device's repo, by MismatchKey, and is taken back before
+	// another one is made (storage_second_anew.go).
+	GivenUp bool `json:"given_up,omitempty"`
+	// Such a move has closed it on this device, nil while it hasn't.
+	Closed *SidecarMigrationClosed `json:"closed,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
@@ -360,6 +361,23 @@ type SidecarMigration struct {
 	// A whole move (storage_migrate_whole.go): the store with its log and config into a destination with no log of
 	// its own, which continues the source's Genesis.
 	Whole bool `json:"whole,omitempty"`
+	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
+	Stage StorageMoveStage `json:"stage,omitempty"`
+	// Such a move's own (storage_upgrade.go), nil for every other migration.
+	Upgrade *SidecarMigrationToHosted `json:"upgrade,omitempty"`
+	// What stays on this device because it couldn't be read or compared.
+	KeptByteCount int64 `json:"kept_byte_count,omitempty"`
+	KeptCount     int64 `json:"kept_count,omitempty"`
+	// The second device alone: what is in its trash and can't be restored once it has changed over, and the agents and
+	// servers that it alone had let in, which are connected again afterwards.
+	TrashNames     []string `json:"trash_names,omitempty"`
+	ReconnectNames []string `json:"reconnect_names,omitempty"`
+	// Those of ReconnectNames that only deliver into folders, which they can't do in the merged ones until then.
+	DepositingNames []string `json:"depositing_names,omitempty"`
+	// Who can read this device's folders by the network's rules and couldn't here. The person's yes names exactly them.
+	ReaderNames []string `json:"reader_names,omitempty"`
+	// Such a move's own (storage_upgrade_second.go), nil for every other migration.
+	Second *SidecarMigrationSecond `json:"second,omitempty"`
 	// A whole move's destination sequences the log: the source never appends to it again.
 	LogHandedOver bool `json:"log_handed_over,omitempty"`
 	// A store removal's (storage_migrate_keep.go): the position of the store indexer's designation it was proposed
@@ -403,6 +421,11 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 		copied.Clashes[i] = clash.clone()
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
+	copied.Upgrade = self.Upgrade.clone()
+	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
+	copied.DepositingNames = slices.Clone(self.DepositingNames)
+	copied.ReaderNames = slices.Clone(self.ReaderNames)
+	copied.Second = self.Second.clone()
 	copied.Leaves = cloneStorageMigrationLeaves(self.Leaves)
 	copied.StoreNamingNonce = bytes.Clone(self.StoreNamingNonce)
 	return &copied
@@ -423,7 +446,13 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.OwnerId = storageMigrateCloneId(self.OwnerId)
 	copied.ClashId = storageMigrateCloneId(self.ClashId)
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
+	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	copied.RefsSha256, copied.GroupFormSha256 = bytes.Clone(self.RefsSha256), bytes.Clone(self.GroupFormSha256)
+	if self.Closed != nil {
+		closed := *self.Closed
+		copied.Closed = &closed
+	}
 	copied.BroughtGitRefs = slices.Clone(self.BroughtGitRefs)
 	copied.Forks = make([]*StorageMigrateFork, len(self.Forks))
 	for i, fork := range self.Forks {
@@ -592,6 +621,9 @@ type StorageMigrationEngineArgs struct {
 	// Called after each record is written, outside every lock, nil for none: a Sidecar's StorageChanged, so the bar's
 	// fields (FillStorageStatus) raise a storage event as a migration moves.
 	Changed func()
+	// Keeps this device's keychain open over a run while it gets on, until release (Sidecar.holdOpen). Each run is an act
+	// of a person's (storageMigrateConfirmed); one that went on by itself may not hold. Nil keeps nothing.
+	Hold func(ctx context.Context) (held context.Context, release func())
 	// Keep both's rename for a move within one log, where two repos never meet by name: a Sidecar's own engine wires
 	// none. A merge names repos through its access (StorageMigrationMergeAccess.Rename).
 	Rename StorageMigrationRenameFunction
@@ -741,6 +773,12 @@ func (self *Sidecar) StorageMigrations() *StorageMigrationEngine {
 				return sidecar.storageMigrationMailConfig(ctx, ref, client, address)
 			},
 			Settings: self.storageMigrateSettings(),
+			Hold: func(ctx context.Context) (context.Context, func()) {
+				if sidecar, err := held(); err == nil {
+					return sidecar.holdOpen(ctx)
+				}
+				return ctx, func() {}
+			},
 			Changed: func() {
 				if sidecar, err := held(); err == nil {
 					sidecar.StorageChanged()
@@ -813,7 +851,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.ForgetServiceToken = endpoint.ForgetToken
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
-	args.observeStoreMove, args.observeStoreStop = nil, nil
+	args.observeStoreMove, args.observeStoreStop, args.repoRoute = nil, nil, nil
 	return NewEvsClient(&args)
 }
 
@@ -1460,6 +1498,11 @@ func (self *StorageMigrationEngine) releaseRun(migrationId Id) {
 
 // Runs the claimed migration from its latest persisted step.
 func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *SidecarMigration) (*SidecarMigration, error) {
+	if self.args.Hold != nil {
+		held, release := self.args.Hold(ctx)
+		defer release()
+		ctx = held
+	}
 	run, err := self.newRun(ctx, migration)
 	if err != nil && migration.Whole && migration.Destination != nil && ctx.Err() == nil {
 		return self.wholeUnopened(migration, err)
@@ -1492,15 +1535,21 @@ func (self *StorageMigrationEngine) pauseAsked(migrationId Id) bool {
 
 // One run of a migration.
 type storageMigrationRun struct {
-	engine      *StorageMigrationEngine
-	migration   *SidecarMigration
+	engine    *StorageMigrationEngine
+	migration *SidecarMigration
+	// The record, where migration is one repo's part of it under an id of its own, nil where migration is the record.
+	recorded    *SidecarMigration
 	source      *EvsClient
 	destination *EvsClient
 	mergeAccess *StorageMigrationMergeAccess
 	whole       *StorageMigrationWholeAccess
 	keys        *StorageMigrateKeys
 	listeners   *storageMigrationListenerStores
-	pace        storageMigratePace
+	// What the last copy round newly took from the source, and how many versions the destination held after it, a round
+	// that stopped half-way among them.
+	tookByteCount       int64
+	arrivedVersionCount uint64
+	pace                storageMigratePace
 }
 
 // Opens the clients for the stores named by a saved migration.
@@ -1626,6 +1675,9 @@ func (self *storageMigrationRun) barrier(ctx context.Context, barrier StorageMig
 
 // Records the run's migration, before the next step starts.
 func (self *storageMigrationRun) save() error {
+	if self.recorded != nil {
+		return self.engine.save(self.recorded)
+	}
 	return self.engine.save(self.migration)
 }
 

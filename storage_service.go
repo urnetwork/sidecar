@@ -22,12 +22,6 @@
 //	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
 //	          first resets carry where the log stands; a log not yet readable, mid-adoption say, gives none until its
 //	          next entry lands
-//	gate      nothing raises {acl_}v here as api's script does for a hosted log, so each landed entry reaches the evs
-//	          engine's gate from the sequencer, before the append answers and before the hint goes out: a device that
-//	          made a repo is let into it, and one that was revoked let into nothing, by their next request and not by
-//	          the gate's poll. An append waits Tuning.GateTimeout for it at most, since the entry stands either way
-//	ticks     api appends no tick to a log it does not hold, so the service does: a recovery proposal activates once its
-//	          window ran (storage_log_tick.go)
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ and /sidecar/signing-key/ to
 //	          the log core's ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
@@ -36,8 +30,22 @@
 //	          /evs/v1/store/ path, and every path no route names, is 404. A route's access says which classes of peer
 //	          reach it; the holder's own sidecar, in process, reaches every route, and each engine and the log still
 //	          judge it as they judge any caller. Authorization and Cookie are stripped: a held store reads no token
+//	ticks     api appends no tick to a log it does not hold, so the ticks are the holder's (storage_log_tick.go): the ends of recovery windows, and the ephemeral
+//	          admissions whose clients api shows gone (ClientsGone), jobs of the store's queue that each landed entry
+//	          and each opening schedule
+//	gate      nothing raises {acl_}v here as api's script does for a hosted log, so evs's gate, which gkm, the
+//	          authenticator and the classifier judge by too, follows the log from the sequencer: an append answers, and
+//	          its hint goes out, once the gate holds its entry (storageServiceStates.follow), and not at the gate's poll, so a repo works for the request that
+//	          follows its RepoCreate, and a device is out of the store when its SidecarRevoke is confirmed. The wait ends
+//	          at GateFollowTimeout, with the request and with the service. A gate that still judges by an older state
+//	          then makes the answer 503 unavailable with the entry's position (awaitGate): the entry stands, the same
+//	          statement sent again asks again, and the gate takes the entry at its next load, at the latest at its poll
+//	alone     a store its holder restored from an export with no other device left (storage_recover_alone.go) serves
+//	          that device alone until its log holds nobody else; one whose restore did not finish does not open
 //	second    a second store, while a migration runs, opens at StorageStoreDirectoryName(networkId, genesisSha256),
 //	          beside the current store at StorageStoreDirectoryName(networkId, nil), each with its own lock and state
+//	place     a device that starts a storage beside the one an old device left here opens it at a place of its own
+//	          (PlaceId, storePlaceName), and never the old one
 //	close     Close stops taking streams, lets each request in flight end, a push committing or failing by its head
 //	          CAS, drains and closes the engines, ends the tasks and the memory, and closes the backend, every write of
 //	          which was synced as it landed
@@ -145,19 +153,19 @@ type StorageServiceTuning struct {
 	Sequencer *ConfigSequencerSettings
 	LogRoutes *ConfigLogRouteSettings
 	// The ticks the holder appends to its log (storage_log_tick.go).
-	LogTick *StorageLogTickSettings
+	LogTicks *StorageLogTickSettings
 	// An export's limits (storage_export_manifest.go).
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
-	// The longest an append waits for the store's gate to hold its entry: 10 s, past the one FailureBackoff a gate asked
-	// before the log's first entry waits out. Not positive waits for nothing, and the gate loads meanwhile.
-	GateTimeout time.Duration
+	// 10 s, §8.9's target for a gate and past the one FailureBackoff (5 s) a gate asked before the log's first entry waits
+	// out: how long an append to the log waits for the store's gate to hold its entry before it answers. Zero is the default.
+	GateFollowTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateTimeout: 10 * time.Second}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateFollowTimeout: 10 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -167,10 +175,14 @@ type StorageServiceArgs struct {
 	// nil for the network's current store; for a second store while a migration runs, the SHA-256 of that store's
 	// Genesis, which names its directory.
 	GenesisSha256 []byte
+	// Where the current store is (storePlaceName), zero for the network's first place. Not with GenesisSha256.
+	PlaceId Id
 	// The disk: nil is this system's under StateDirectory/store/ (SidecarConnectSettings.StorageFs).
 	Fs StorageFs
 	// <state>, read only when Fs is nil.
 	StateDirectory string
+	// ServiceHost.TemporaryDirectory.
+	TemporaryDirectory string
 	// The host's engines. Required.
 	Engines SidecarStorageEngines
 	// §5.4's Storage settings; nil for the defaults.
@@ -193,8 +205,26 @@ type StorageServiceArgs struct {
 	States AclContractStateSource
 	// Whether a state makes this store the network store; nil reads every store as an island (storage_peer.go).
 	NetworkStore func(state *ConfigState) bool
+	// This device's id, the only one an upload of its own log run is taken for when the store waits for its log after
+	// a restore (ConfigLogRouteSettings.HolderId). Nil takes none from inside the process.
+	HolderId func() Id
+	// The whole move to a device that the person started here and that waits for the log to go there
+	// (ConfigLogRouteSettings.HandoffTo); nil hands the log to nobody.
+	HandoffTo func(ctx context.Context, holderId Id) (migrationId Id, err error)
+	// api's word on whether the hosted store has the log of that Genesis, asked before the store's first append since it
+	// opened (ConfigSequencerHooks.Hosted); nil asks nothing.
+	HostedLog func(ctx context.Context, genesisSha256 []byte) (ConfigHostedLog, error)
+	// Which of repoIds the hosted store has in use, asked once the log is there and before the store serves by it. Nil
+	// asks nothing (storage_service_moved.go).
+	HostedRepos func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
 	// The holder's own current designation and api's word on this joining client. Missing refuses.
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
+	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
+	// none.
+	ClientsGone StorageLogClientsGone
+	// Told once a restored store's lock-down ended (storage_recover_alone.go), before the log lets go of the entry that ended
+	// it, so it answers at once and asks the store nothing. Nil tells nobody.
+	AloneEnded func()
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Hears each entry the store's log took, after its hints; nil for none.
@@ -224,15 +254,22 @@ type storageRoute struct {
 // The service's view of the store's verified state, set once the engines give one.
 type storageServiceStates struct {
 	source atomic.Pointer[AclContractStateSource]
+	// the newest entry confirmed while the source held no state: a load that began before it may still give an older one
+	floor atomic.Uint64
 }
 
-// The store's verified state from the engines' source, AclGateUnknown until they give one.
+// The store's verified state from the engines' source, AclGateUnknown until they give one, and AclGateNotLoaded for one
+// older than what was confirmed.
 func (self *storageServiceStates) State(networkId Id) (*AclGateSnapshot, AclGateStatus) {
 	source := self.source.Load()
 	if source == nil {
 		return nil, AclGateUnknown
 	}
-	return (*source).State(networkId)
+	snapshot, status := (*source).State(networkId)
+	if status == AclGateLoaded && snapshot.Pin.GetVersion() < self.floor.Load() {
+		return nil, AclGateNotLoaded
+	}
+	return snapshot, status
 }
 
 // Asks the engines' source for a load, and does nothing until they give one.
@@ -242,22 +279,57 @@ func (self *storageServiceStates) Changed(networkId Id) {
 	}
 }
 
-// Has the engines' source hold version, waiting up to timeout where it can say when it does.
-func (self *storageServiceStates) await(ctx context.Context, networkId Id, version uint64, timeout time.Duration) error {
+// Whether the engines' source judges by version, or has none to ask.
+func (self *storageServiceStates) holds(networkId Id, version uint64) bool {
 	source := self.source.Load()
 	if source == nil {
-		return nil
+		return true
 	}
-	gate, ok := (*source).(interface {
-		AwaitVersion(ctx context.Context, networkId Id, version uint64) error
+	snapshot, status := (*source).State(networkId)
+	return status == AclGateLoaded && version <= snapshot.Pin.GetVersion()
+}
+
+// Has the engines' source load the log up to version, and waits until it holds that, at most timeout and no longer than
+// ctx. A held store has no api whose events would wake its gate, which by itself would load again only at its poll,
+// minutes later: until then the device that has just filed a repo's RepoCreate, or base 1, would be refused that repo by
+// its own store. False where the source holds less at the end: the entry stands all the same, and the source goes on
+// loading. A source that says nothing of its loads is asked and not waited for. Only the store's holder runs this, over
+// its own disk: a device whose store another one holds waits for the append's answer and for nothing more.
+func (self *storageServiceStates) follow(ctx context.Context, networkId Id, version uint64, clock Clock, timeout time.Duration) bool {
+	source := self.source.Load()
+	if source == nil {
+		return true
+	}
+	installs, ok := (*source).(interface {
+		AddInstallCallback(callback AclGateInstallFunction) (remove func())
 	})
-	if !ok || timeout <= 0 {
+	if !ok {
 		(*source).Changed(networkId)
-		return nil
+		return true
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	return gate.AwaitVersion(waitCtx, networkId, version)
+	installed := make(chan struct{}, 1)
+	remove := installs.AddInstallCallback(func(Id, *AclGateSnapshot) {
+		select {
+		case installed <- struct{}{}:
+		default:
+		}
+	})
+	defer remove()
+	(*source).Changed(networkId)
+	if self.holds(networkId, version) {
+		return true
+	}
+	late := ClockAfterAt(clock, clock.Now().Add(timeout))
+	for !self.holds(networkId, version) {
+		select {
+		case <-installed:
+		case <-late:
+			return self.holds(networkId, version)
+		case <-ctx.Done():
+			return self.holds(networkId, version)
+		}
+	}
+	return true
 }
 
 // One store's service. See the file header.
@@ -283,20 +355,41 @@ type StorageService struct {
 	clockCheck *StorageClockCheck
 	metrics    *StorageMetrics
 	states     *storageServiceStates
+	// the entry whose landing waited for the gate in vain: its answer doesn't wait a second time. The log's writer's,
+	// one at a time (ConfigSequencer)
+	gateBehind uint64
+	// whether the log went on at the hosted store, and when this store last read it there (storage_service_hosted.go)
+	logAtHostedLock sync.Mutex
+	logAtHosted     atomic.Bool
+	hostedHeardAt   atomic.Pointer[time.Time]
+	// which repos are there all the same, nil until that was answered (storage_service_moved.go)
+	hostedRepos func(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
+	movedRepos  atomic.Pointer[map[Id]bool]
+	// woken when it went there while the store is open, and when this device connected
+	hostedWake chan struct{}
+	// closed while the store's storage is merged into the hosted store (storage_merge_gate.go)
+	writes storageWriteGate
+	// closed once every repo moved to the hosted store (storage_service_new_repos.go)
+	newRepos   storageNewRepos
 	classifier *StoragePeerClassifier
 	auth       *StorageAuthenticator
 	sequencer  *ConfigSequencer
 	logRoutes  *ConfigLogRoutes
-	logTicks   *storageLogTicks
-	host       *ServiceHost
-	evs        HttpEngine
-	gkm        HttpEngine
+	logTicks   *StorageLogTicks
+	// the lock-down of a store its holder restored alone (storage_recover_alone.go), nil for none
+	alone *storageAloneLock
+	host  *ServiceHost
+	evs   HttpEngine
+	gkm   HttpEngine
 
 	server   *http.Server
 	listener *storageStreamListener
 	served   chan struct{}
 
 	cap *StorageCap
+
+	// what its keeper's Push asks api through (storage_held_local.go), nil for none
+	wake *StorageWake
 
 	routesLock sync.RWMutex
 	routes     []*storageRoute
@@ -320,6 +413,9 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 	if len(args.GenesisSha256) != 0 && len(args.GenesisSha256) != 32 {
 		return nil, errors.New("storage service: a second store's genesis digest is a SHA-256")
 	}
+	if len(args.GenesisSha256) != 0 && args.PlaceId != (Id{}) {
+		return nil, errors.New("storage service: a second store has its genesis digest's place alone")
+	}
 	settings := args.Settings
 	if settings == nil {
 		settings = DefaultSidecarStorageSettings()
@@ -341,16 +437,19 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 			return nil, errors.New("storage service: no disk and no state directory")
 		}
 		var err error
-		storageFs, err = NewStorageOsFs(args.StateDirectory + "/store")
+		storageFs, err = NewStorageOsFs(args.StateDirectory + "/" + storeTreeName)
 		if err != nil {
 			return nil, err
 		}
 	}
 	clock := clockOrReal(args.Clock)
 	directory := StorageStoreDirectoryName(args.NetworkId, args.GenesisSha256)
+	if args.PlaceId != (Id{}) {
+		directory = storePlaceName(args.NetworkId, args.PlaceId)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	volume, _ := storageFs.(storageIndexerVolume)
-	if volume != nil && (len(args.GenesisSha256) != 0 || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
+	if volume != nil && (len(args.GenesisSha256) != 0 || args.PlaceId != (Id{}) || args.AppHost || !volume.indexerHolds(args.NetworkId)) {
 		cancel()
 		return nil, ErrStorageStoreUnreachable
 	}
@@ -390,6 +489,14 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	var err error
 	self.backend, err = OpenStorageBackend(storageFs, self.directory, self.clock, backendSettings)
+	if err != nil {
+		return err
+	}
+	// before anything reads or serves the store: a half restored one fails the open
+	self.alone, err = openStorageAloneLock(self.ctx, self.backend, self.networkId, self.clock, args.Log)
+	if self.alone != nil {
+		self.alone.ended = args.AloneEnded
+	}
 	if err != nil {
 		return err
 	}
@@ -455,19 +562,21 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	self.classifier = NewStoragePeerClassifier(self.networkId, self.states, self.clock, &StoragePeerClassifierDeps{NetworkStore: args.NetworkStore})
 	self.auth = NewStorageAuthenticator(self.networkId, self.classifier, self.clock, tuning.Auth)
+	self.auth.moved, self.hostedRepos = self.movedReposFor, args.HostedRepos
 	self.host = &ServiceHost{
-		Authenticator:     self.auth,
-		Quota:             self.quota,
-		Metrics:           self.metrics,
-		Tasks:             self.tasks,
-		Redis:             self.memory,
-		Blobs:             self.backend.BlobStore(),
-		ClockCheck:        self.clockCheck.DeletionCheck(),
-		RequestClockCheck: self.clockCheck.RequestCheck(),
-		Push:              self.hints,
-		Clock:             self.clock,
-		Gates:             self.gates,
-		Log:               newStorageEngineLogger(self.log),
+		Authenticator:      self.auth,
+		Quota:              self.quota,
+		Metrics:            self.metrics,
+		Tasks:              self.tasks,
+		Redis:              self.memory,
+		Blobs:              self.backend.BlobStore(),
+		ClockCheck:         self.clockCheck.DeletionCheck(),
+		RequestClockCheck:  self.clockCheck.RequestCheck(),
+		Push:               self.hints,
+		Clock:              self.clock,
+		Gates:              self.gates,
+		Log:                newStorageEngineLogger(self.log),
+		TemporaryDirectory: args.TemporaryDirectory,
 	}
 	evs, gkm, err := args.Engines(self.host)
 	if err != nil {
@@ -504,24 +613,35 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		sequencerSettings.SigningKeyFetcher = func(networkId Id) SigningKeyFetcher { return args.SigningKeys }
 	}
 	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
-		CheckStatement: self.checkStatement, Landed: self.logLanded, Took: self.logLanded,
+		Landed: self.logLanded, Took: self.logLanded,
+		Answered: func(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, base bool) error {
+			return self.awaitGate(ctx, pin.GetVersion())
+		},
+		CheckStatement: self.checkStatement,
+		Hosted:         self.hostedLogAnswer(args.HostedLog),
 	})
-	tickSettings := tuning.LogTick
-	if tickSettings == nil {
-		tickSettings = DefaultStorageLogTickSettings()
+	self.hostedWake = make(chan struct{}, 1)
+	if _, moved, err := self.HostedLogMove(self.ctx); err != nil {
+		return fmt.Errorf("storage service: where the log is: %w", err)
+	} else {
+		self.logAtHosted.Store(moved)
 	}
-	self.logTicks = &storageLogTicks{
-		networkId: self.networkId, sequencer: self.sequencer, tasks: self.tasks, clock: self.clock,
-		logClock: sequencerSettings.Clock, settings: tickSettings, log: self.log,
-	}
-	if err := self.logTicks.start(self.ctx); err != nil {
-		return err
-	}
+	self.logTicks = NewStorageLogTicks(self.ctx, &StorageLogTicksArgs{
+		Sequencer: self.sequencer, NetworkId: self.networkId, Tasks: self.tasks, Clock: self.clock, LogClock: sequencerSettings.Clock,
+		ClientsGone: args.ClientsGone, Activates: self.alone.activates, Log: self.log, Settings: tuning.LogTicks,
+	})
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
 	}
-	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
+	logRouteSettings := DefaultConfigLogRouteSettings()
+	if tuning.LogRoutes != nil {
+		copied := *tuning.LogRoutes
+		logRouteSettings = &copied
+	}
+	logRouteSettings.HolderId = args.HolderId
+	logRouteSettings.HandoffTo = args.HandoffTo
+	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, logRouteSettings)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
 	self.logRoutes.released = args.released
 	evsHandler := evs.Handler()
@@ -541,6 +661,15 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 			return fmt.Errorf("storage service: resuming migrations: %w", err)
 		}
 	}
+	if self.alone.isOn() {
+		// the entry that ended the lock-down landed and a kill kept its record
+		state, err := self.sequencer.State(self.ctx, self.networkId)
+		if err != nil {
+			return fmt.Errorf("storage service: a restored store's log: %w", err)
+		}
+		self.alone.settle(self.ctx, state)
+	}
+	self.logTicks.Start()
 	self.startServer()
 	return nil
 }
@@ -569,19 +698,24 @@ func (self *StorageService) checkStatement(ctx context.Context, networkId Id, st
 	if networkId == self.networkId && 0 < self.namingHolds.Load() && (&sidecarPendingStatement{signed: signed}).namesStore() {
 		return fmt.Errorf("%w: the device that holds the network's storage is taking it back into its own", ErrConfigRule)
 	}
-	return nil
+	if state == nil {
+		return nil
+	}
+	// what takes an Owner's signature (config_owner.go), as api asks it of the logs it keeps
+	return state.CheckOwnerSigned(signed, timeMs)
 }
 
-// The held log's Landed hook: the gate holds the entry before the append answers and before any device hears of it (the
-// file header), and a proposal whose window the entry moved has its timer (storage_log_tick.go).
+// The held log's Landed and Took hook: the gate holds the entry before the append answers and before any device hears of
+// it (the file header), each open window has its timer (storage_log_tick.go), and a lock-down that the entry ends is off.
 func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
-	if err := self.states.await(ctx, networkId, pin.GetVersion(), self.tuning.GateTimeout); err != nil {
-		self.log.Warningf("[storage]the gate does not hold the log at %d yet: %v", pin.GetVersion(), err)
-	}
-	if networkId == self.networkId {
-		self.logTicks.landed(ctx, state, pin.GetVersion())
+	// first, so that whoever a hint wakes is judged with the entry
+	if !self.followGate(ctx, pin.GetVersion()) {
+		self.gateBehind = pin.GetVersion()
+		self.log.Warningf("[storage]the store's gate doesn't hold entry %d of its log yet", pin.GetVersion())
 	}
 	self.hints.LogLanded(ctx, networkId, pin, state, entry)
+	self.logTicks.Landed(ctx, networkId, pin, state, entry)
+	self.alone.settle(ctx, state)
 	if self.landed != nil {
 		self.landed()
 	}
@@ -607,9 +741,54 @@ func (self *StorageService) Push() *StorageHintRouter {
 	return self.hints
 }
 
+// The store's gate did not come to judge by an entry in time. The entry stands.
+var errStorageGateBehind = errors.New("the entry stands, and the store does not judge by it yet")
+
+// Waits until the store's gate holds version: at most GateFollowTimeout, and no longer than the request and the service.
+func (self *StorageService) followGate(ctx context.Context, version uint64) bool {
+	timeout := self.tuning.GateFollowTimeout
+	if timeout <= 0 {
+		timeout = DefaultStorageServiceTuning().GateFollowTimeout
+	}
+	followCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(self.ctx, cancel)()
+	return self.states.follow(followCtx, self.networkId, version, self.clock, timeout)
+}
+
+// What the log's answer for version is: nil once the store's gate judges by it, else errStorageGateBehind. A gate that
+// holds no state lets nobody in, so the entry is confirmed all the same, and the first state the gate gives is taken from
+// version on. It runs at the log's writer, and the gate reads the log's objects, never the sequencer.
+func (self *StorageService) awaitGate(ctx context.Context, version uint64) error {
+	waited := self.gateBehind == version
+	self.gateBehind = 0
+	if self.states.holds(self.networkId, version) || !waited && self.followGate(ctx, version) {
+		return nil
+	}
+	if _, status := self.states.State(self.networkId); status != AclGateLoaded {
+		// one writer at a time (ConfigSequencer), so nothing raises it between
+		self.states.floor.Store(max(version, self.states.floor.Load()))
+		return nil
+	}
+	return errStorageGateBehind
+}
+
 // The log core: the store's sequencer and its routes.
 func (self *StorageService) ConfigSequencer() *ConfigSequencer {
 	return self.sequencer
+}
+
+// Takes the store's log over from the holder that sequences it (ConfigSequencer.TakeOverLog), then gives the hint router
+// and the log's ticks what an opening store's log gives them.
+func (self *StorageService) TakeOverLog(ctx context.Context, args *ConfigLogTakeOverArgs) (*ConfigState, error) {
+	state, err := self.sequencer.TakeOverLog(ctx, self.networkId, args)
+	if err != nil {
+		return nil, err
+	}
+	self.states.Changed(self.networkId)
+	self.hints.HintTeam(state.Pin().GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
+	self.logTicks.Start()
+	return state, nil
 }
 
 // The holder's cap, 0 for none (storage.cap; §11.13.1's cap row), refusing pushes that add payload once the store
@@ -671,6 +850,9 @@ func (self *StorageService) classify(peer *StoragePeer) (*StoragePeer, error) {
 	if !self.indexerCurrent() {
 		return nil, ErrStoragePeerRefused
 	}
+	if !self.alone.serves(peer) {
+		return nil, fmt.Errorf("%w: a restored store serves its holder alone", ErrStoragePeerRefused)
+	}
 	if peer == nil || peer.NetworkId != self.networkId {
 		return nil, fmt.Errorf("%w: another network's client", ErrStoragePeerRefused)
 	}
@@ -713,10 +895,28 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 		http.Error(w, "storage peer refused", http.StatusForbidden)
 		return
 	}
+	if !self.hostedLogServes(peer) {
+		http.Error(w, errStorageHostedLogStale.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	if route.engine != nil && !route.engine.Ready() {
 		http.Error(w, "the engine is not ready", http.StatusServiceUnavailable)
 		return
 	}
+	if self.answerMovedRepo(w, peer, request) {
+		return
+	}
+	leave, ok := self.admitWrite(peer, request)
+	if !ok {
+		http.Error(w, "the store takes no writes while its storage moves", http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
+	request, answered := self.admitNewRepo(w, request)
+	if request == nil {
+		return
+	}
+	defer answered()
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
 	}
@@ -774,6 +974,8 @@ func (self *StorageService) Close() error {
 		self.closed = true
 		self.stateLock.Unlock()
 		self.closeErr = self.closeParts()
+		// after the parts, whose last pushes may still hint
+		self.wake.Close()
 		testHookBarrier("storage_service.close.after", self.directory)
 	})
 	return self.closeErr

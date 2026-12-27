@@ -119,7 +119,8 @@ type ComputeCathedralTemplate struct {
 // Cathedral's adapter's settings (QD-702).
 type CathedralEnclaveProviderSettings struct {
 	// Cathedral's API, an https URL: this deployment's, as the signed policy pins a direct provider's host; empty by
-	// default, which refuses every call before any request.
+	// default, which takes the api_base_url of its section of compute-providers.yml, and refuses every call before any
+	// request where that names none.
 	ApiBaseUrl string
 	// URnetwork's dedicated host, Cathedral's hotel id, and its chip, which every create requires: this deployment's,
 	// empty by default, which refuses every create, as does one the policy's enclaves line does not pin (QD-1698).
@@ -128,6 +129,9 @@ type CathedralEnclaveProviderSettings struct {
 	// The room build of ur-enclave by its digest, per image version B names; none by default, which refuses every
 	// create (ENC-M14-16, ENC-M14-17 publish them), as does a digest the policy's enclaves line does not pin.
 	RoomImages map[string]string
+	// Where rooms are made now and from which images, read again for every create in place of the three above: the newest
+	// signed policy's pins, so the server and a device can't disagree on them. nil: the three as set.
+	Placement func() (*CathedralPlacement, error)
 	// The egress the rooms are made with: internet, the one ur tun can own (EPC-4). Anything else refuses every create.
 	Network string
 	// The shapes and their templates.
@@ -145,6 +149,14 @@ type CathedralEnclaveProviderSettings struct {
 	// The enclave formats' limits, B's among them, which the device that made B reads alike. Nil is
 	// sidecar.DefaultEnclaveFormatSettings.
 	Formats *sidecar.EnclaveFormatSettings
+}
+
+// Where rooms are made now: the policy's host, its chip, and the images by their version, each a manifest's SHA-256 in
+// lowercase hex, which the image_repository of Cathedral's section of compute-providers.yml holds.
+type CathedralPlacement struct {
+	DedicatedHotel string
+	ChipId         string
+	ImageSha256s   map[string]string
 }
 
 // The guide's values: cpu-2 and cpu-4 on sealed-4x8 and sealed-8x16 at $0.02 and $0.04 an hour, and cpu-1 and cpu-2s
@@ -182,11 +194,8 @@ func DefaultCathedralEnclaveProviderSettings() *CathedralEnclaveProviderSettings
 // The settings' checks, which construction runs: an https API where one is named, every bound positive, each template
 // whole.
 func (self *CathedralEnclaveProviderSettings) check() error {
-	if self.ApiBaseUrl != "" {
-		base, err := url.Parse(self.ApiBaseUrl)
-		if err != nil || base.Scheme != "https" || base.Host == "" || base.RawQuery != "" || base.Fragment != "" {
-			return fmt.Errorf("%w: the API is no https url", ErrCathedralRefused)
-		}
+	if err := self.checkApi(); err != nil {
+		return err
 	}
 	if self.MaxSpendDays <= 0 || self.CallTimeout <= 0 || self.AnswerMaxByteCount <= 0 || self.ErrorTextMaxByteCount < 0 {
 		return fmt.Errorf("%w: a bound that is not positive", ErrCathedralRefused)
@@ -196,6 +205,18 @@ func (self *CathedralEnclaveProviderSettings) check() error {
 			template.MemoryByteCount <= 0 || template.DiskGib <= 0 || template.HourNanoUsd <= 0 {
 			return fmt.Errorf("%w: a template that is not whole", ErrCathedralRefused)
 		}
+	}
+	return nil
+}
+
+// An https API where one is named.
+func (self *CathedralEnclaveProviderSettings) checkApi() error {
+	if self.ApiBaseUrl == "" {
+		return nil
+	}
+	base, err := url.Parse(self.ApiBaseUrl)
+	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return fmt.Errorf("%w: the API is no https url", ErrCathedralRefused)
 	}
 	return nil
 }
@@ -248,34 +269,76 @@ func newCathedralEnclaveProvider(args *ComputeProviderArgs, settings *CathedralE
 // Cathedral's section of compute-providers.yml.
 type computeCathedralCredentials struct {
 	ApiKey string `yaml:"api_key"`
+	// The API's https URL, where the settings name none.
+	ApiBaseUrl string `yaml:"api_base_url"`
+	// The repository the pinned room images are pulled from, with no tag or digest.
+	ImageRepository string `yaml:"image_repository"`
 }
 
-// The account key, read at each call; an error naming no value where the section does not read or names none.
-func (self *CathedralEnclaveProvider) apiKey() (string, error) {
+// The section, read at each call; an error naming no value where it does not read or names no key.
+func (self *CathedralEnclaveProvider) credentials() (*computeCathedralCredentials, error) {
 	section, err := self.args.Credentials()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	credentials := &computeCathedralCredentials{}
 	decoder := yaml.NewDecoder(bytes.NewReader(section))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(credentials); err != nil || credentials.ApiKey == "" {
 		// never the error's text, which may quote the key
-		return "", errors.New("cathedral: its section of compute-providers.yml holds no api_key")
+		return nil, errors.New("cathedral: its section of compute-providers.yml holds no api_key")
 	}
 	testHookSecret(computeProviderCredentialsSecretKind, []byte(credentials.ApiKey))
-	return credentials.ApiKey, nil
+	if self.settings.ApiBaseUrl != "" {
+		credentials.ApiBaseUrl = self.settings.ApiBaseUrl
+	}
+	named := CathedralEnclaveProviderSettings{ApiBaseUrl: credentials.ApiBaseUrl}
+	if err := named.checkApi(); err != nil {
+		return nil, err
+	}
+	return credentials, nil
+}
+
+// The settings a create is held to now: with a Placement, the API and the repository the section names and the policy's
+// host, chip and images; else the settings as they are. Never the adapter's own copy, so no caller changes it.
+func (self *CathedralEnclaveProvider) deployment() (*CathedralEnclaveProviderSettings, error) {
+	if self.settings.Placement == nil {
+		return self.settings, nil
+	}
+	credentials, err := self.credentials()
+	if err != nil {
+		return nil, err
+	}
+	placement, err := self.settings.Placement()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCathedralRefused, err)
+	}
+	if placement == nil || credentials.ImageRepository == "" || strings.ContainsAny(credentials.ImageRepository, "@ \t\r\n") {
+		return nil, fmt.Errorf("%w: no placement, or no image_repository in its section of compute-providers.yml", ErrCathedralRefused)
+	}
+	deployment := enclaveDeploymentCopy(self.settings)
+	deployment.ApiBaseUrl = credentials.ApiBaseUrl
+	deployment.DedicatedHotel = placement.DedicatedHotel
+	deployment.ChipId = placement.ChipId
+	deployment.RoomImages = map[string]string{}
+	for version, digest := range placement.ImageSha256s {
+		deployment.RoomImages[version] = credentials.ImageRepository + "@sha256:" + digest
+	}
+	return deployment, nil
 }
 
 // One call of Cathedral's API: method and path under the API, a JSON body or none, an idempotency key or none; the
 // answer's status and its bytes, at most AnswerMaxByteCount. Errors never carry the key.
 func (self *CathedralEnclaveProvider) call(ctx context.Context, method string, path string, body any, idempotencyKey string) (int, []byte, error) {
-	if self.settings.ApiBaseUrl == "" {
+	if self.settings.ApiBaseUrl == "" && self.settings.Placement == nil {
 		return 0, nil, fmt.Errorf("%w: this deployment names no API", ErrCathedralRefused)
 	}
-	apiKey, err := self.apiKey()
+	credentials, err := self.credentials()
 	if err != nil {
 		return 0, nil, err
+	}
+	if credentials.ApiBaseUrl == "" {
+		return 0, nil, fmt.Errorf("%w: this deployment names no API", ErrCathedralRefused)
 	}
 	var reader io.Reader
 	if body != nil {
@@ -287,11 +350,11 @@ func (self *CathedralEnclaveProvider) call(ctx context.Context, method string, p
 	}
 	callCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()
-	request, err := http.NewRequestWithContext(callCtx, method, strings.TrimSuffix(self.settings.ApiBaseUrl, "/")+path, reader)
+	request, err := http.NewRequestWithContext(callCtx, method, strings.TrimSuffix(credentials.ApiBaseUrl, "/")+path, reader)
 	if err != nil {
 		return 0, nil, err
 	}
-	request.Header.Set("Authorization", "Bearer "+apiKey)
+	request.Header.Set("Authorization", "Bearer "+credentials.ApiKey)
 	if body != nil {
 		request.Header.Set("Content-Type", computeCathedralJsonType)
 	}
@@ -418,8 +481,20 @@ type computeCathedralPinnedRoom struct {
 
 // The host, chip and image a room of imageVersion is made on, from the enclaves line of the newest verified policy
 // (QD-1698), read at each call so a newer policy's pins hold from its arrival. ErrCathedralRefused where there is no
-// policy in force, it pins no such room, or this deployment's settings name another host, chip or digest.
+// policy in force, it pins no such room, or this deployment's settings name another host, chip or digest. A Placement is
+// itself read from those pins (cathedralPolicyPlacement), so there is nothing else to hold it to.
 func (self *CathedralEnclaveProvider) pinnedRoom(imageVersion string) (*computeCathedralPinnedRoom, error) {
+	if self.settings.Placement != nil {
+		deployment, err := self.deployment()
+		if err != nil {
+			return nil, err
+		}
+		image := deployment.RoomImages[imageVersion]
+		if image == "" || deployment.DedicatedHotel == "" || deployment.ChipId == "" {
+			return nil, fmt.Errorf("%w: the policy pins no room image of version %q", ErrCathedralRefused, imageVersion)
+		}
+		return &computeCathedralPinnedRoom{dedicatedHost: deployment.DedicatedHotel, chipId: deployment.ChipId, image: image}, nil
+	}
 	var policy *sidecar.ComputePolicy
 	if self.args.Policy != nil {
 		policy = self.args.Policy()
@@ -467,12 +542,17 @@ func (self *CathedralEnclaveProvider) CreateVm(ctx context.Context, spec *Comput
 	case self.settings.Network != computeCathedralNetwork:
 		// a room's egress other than internet would break ur tun (EPC-4)
 		return nil, fmt.Errorf("%w: the egress %q; rooms are made with internet and tun alone", ErrCathedralRefused, self.settings.Network)
-	case self.settings.DedicatedHotel == "" || self.settings.ChipId == "":
-		return nil, fmt.Errorf("%w: no dedicated host or chip is set", ErrCathedralRefused)
 	case slices.ContainsFunc(spec.VmToken, func(b byte) bool { return b <= ' ' || '~' < b }):
 		// the token rides an environment variable as text and the init's bearer header, so it is printable or refused,
 		// never mangled
 		return nil, fmt.Errorf("%w: a token that is not printable text", ErrCathedralRefused)
+	}
+	deployment, err := self.deployment()
+	if err != nil {
+		return nil, err
+	}
+	if deployment.DedicatedHotel == "" || deployment.ChipId == "" {
+		return nil, fmt.Errorf("%w: no dedicated host or chip is set", ErrCathedralRefused)
 	}
 	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(spec.Bootstrap)
 	if !bytes.Equal(bootstrapSha256[:], spec.BootstrapSha256) {

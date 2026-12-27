@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // The daemon's calendar reconcile method (DESIGN-COMPUTE §15.1's ur calendar reconcile, §23.9; D-CORE-13;
-// MAILCAL-M13-07): what `ur calendar reconcile <approval-id> <index> --applied|--send` and a remote-mode app's
+// MAILCAL-M13-07): what `ur calendar reconcile <approval-id> <event> --applied|--send` and a remote-mode app's
 // Calendar().Reconcile call, on desktop legs only, on the call's network's Sidecar:
 //
 //	calendar.reconcile   a Confirm method: the person's answer to an uncertain event of a calendar write

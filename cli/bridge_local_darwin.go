@@ -13,7 +13,7 @@
 // The watch is a routing socket, each address, route or link message a change; a resolver file that changes with no
 // route or address is the tun's LocalPollInterval's to see.
 
-package main
+package cli
 
 import (
 	"context"

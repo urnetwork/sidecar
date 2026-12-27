@@ -4,7 +4,7 @@
 // who runs the job for them, done on this device only (DESIGN-DETAILS 8.2.10's report); and the methods are served
 // only over a target with rekey jobs, the status answering the count.
 
-package main
+package cli
 
 import (
 	"context"

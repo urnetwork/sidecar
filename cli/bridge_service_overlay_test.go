@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -30,8 +30,8 @@ func (self *testUrServiceZone) Answer(host string, qtype uint16) ([]netip.Addr, 
 	return nil, 0, false
 }
 
-// A private name is known by the network's zones alone, before its bridge stands too; only one the bridge's zone gives
-// an address resolves; and nothing is dialed, or stays open, that the bridge does not route.
+// A private name is known by the network's zones alone, before its bridge stands too, but for one the network publishes
+// there; only one the bridge's zone gives an address resolves, a sidecar's where one of this network holds it; and nothing is dialed, or stays open, that the bridge does not route.
 func TestUrServiceOverlayStaysInsideTheNetwork(t *testing.T) {
 	address := netip.MustParseAddr("100.80.1.14")
 	routes := []netip.Prefix{netip.MustParsePrefix("100.80.0.0/16")}
@@ -41,8 +41,15 @@ func TestUrServiceOverlayStaysInsideTheNetwork(t *testing.T) {
 	onDial := func() {}
 	overlay := &urServiceOverlay{
 		zones:     func() []string { return []string{"a7q2m9x4k1.ur.example", ""} },
+		published: func() []string { return []string{"www"} },
 		localZone: func() connect.LocalZone { return zone },
-		routes:    func() []netip.Prefix { return routes },
+		resolve: func(ctx context.Context, held string) (sidecar.Id, error) {
+			if held != address.String() {
+				return sidecar.Id{}, errUrServiceOverlayUnreached
+			}
+			return sidecar.NewId(), nil
+		},
+		routes: func() []netip.Prefix { return routes },
 		dial: func(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
 			dials += 1
 			near, far := net.Pipe()
@@ -54,7 +61,7 @@ func TestUrServiceOverlayStaysInsideTheNetwork(t *testing.T) {
 	}
 	const name = "calendar.a7q2m9x4k1.ur.example"
 	for host, private := range map[string]bool{
-		name: true, "nobody.a7q2m9x4k1.ur.example": true,
+		name: true, "nobody.a7q2m9x4k1.ur.example": true, "www.a7q2m9x4k1.ur.example": false,
 		"a7q2m9x4k1.ur.example": false, "xa7q2m9x4k1.ur.example": false, "calendar.example": false, "": false,
 	} {
 		if overlay.PrivateName(host) != private {

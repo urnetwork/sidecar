@@ -1,4 +1,4 @@
-package main
+package cli
 
 // `ur status`'s index line (D-QUOTA-10; QUOTA-M10-01): under each network, the search index's share of its storage as
 // the Sidecar last read it, apart from content, with what the read could not cover; nothing before a read.

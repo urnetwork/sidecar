@@ -73,12 +73,12 @@ func enclaveAskAgain(ctx context.Context, err error) bool {
 	return enclaveUnanswered(ctx, err) || ctx.Err() == nil && errors.As(err, &refusal) && refusal.Code == "unavailable"
 }
 
-// Asks for the room of request until the broker answers, no longer than settings.EvidencePollTimeout. One effect key is
+// Asks for launch's room until the broker answers, no longer than settings.EvidencePollTimeout. One effect key is
 // one room, however often it is asked for. Any answer is final here, one that the broker is unavailable too: that is
 // what it says while the enclave's last room still stands, and a start is not to wait for that room's end unasked.
-func (self *EnclaveClient) askRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, effectKey string, start bool, clock Clock, settings *EnclaveSettings) (view *protocol.EnclaveView, err error) {
+func (self *EnclaveClient) askRoom(ctx context.Context, launch *enclaveRoomLaunch, clock Clock, settings *EnclaveSettings) (view *protocol.EnclaveView, err error) {
 	err = enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, enclaveUnanswered, func() (err error) {
-		view, err = self.launchRoom(ctx, request, effectKey, start)
+		view, err = self.sendRoom(ctx, launch)
 		return err
 	})
 	return view, err
@@ -273,6 +273,9 @@ func (self *EnclaveClient) endRoom(ctx context.Context, id Id, incarnation uint6
 	return v, nil
 }
 
+// Builds the device's own side of a brokered room (enclave_provision_broker.go); nil on a build that has none.
+var provisionEnclaveRooms func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)
+
 // Initialization happens after all compute components have been made.
 // A read-only request may configure the local adapter, never authorize
 // work, ask for a decision or contact a VM.
@@ -285,22 +288,71 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	if closed {
 		return ErrEnclaveNoProvider
 	}
-	if registered || self.settings == nil || self.settings.Provision == nil {
+	if registered || self.settings == nil {
 		return nil
 	}
-	source, controls, err := self.settings.Provision(device)
-	if err != nil {
-		return err
+	provision, own := self.settings.Provision, false
+	if provision == nil && self.settings.Rooms && device != nil {
+		provision, own = provisionEnclaveRooms, true
 	}
-	if source, err = programImportRoomsAround(device, source); err != nil {
-		return err
+	if provision == nil {
+		return nil
 	}
-	remove, err := device.InstallEnclaveProvisioner(source, controls)
+	var remove func()
+	source, controls, err := provision(device)
+	if err == nil {
+		source, err = programImportRoomsAround(device, source)
+	}
+	if err == nil {
+		remove, err = device.InstallEnclaveProvisioner(source, controls)
+	}
+	if own && errors.Is(err, ErrComputeComponentUnavailable) {
+		// this build or this device has no part a room needs, which leaves it without a provider
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	self.unregister = remove
 	return nil
+}
+
+// Asks a daemon for NoEnclaveProvider of the network's device.
+const DaemonMethodEnclaveProvider = "enclave.provider"
+
+// The params and the answer of DaemonMethodEnclaveProvider.
+type EnclaveProviderParams struct {
+	Network string `json:"network,omitempty"`
+}
+
+// Who provides an enclave, as far as this device can answer.
+type EnclaveProviderAnswer struct {
+	// nobody provides an enclave yet
+	None bool `json:"none"`
+	// the person's own agents' enclave takes templates, whatever None says of imports
+	Templates bool `json:"templates,omitempty"`
+	// a skill or a program can be imported, which no release can yet (ImportsProvided): until one can, None says it
+	Imports bool `json:"imports,omitempty"`
+}
+
+// What an app asks before it offers to install a template or an import (DESIGN-UI D-UI-131).
+func (self *Sidecar) EnclaveProvider() *EnclaveProviderAnswer {
+	return &EnclaveProviderAnswer{None: self.NoEnclaveProvider(), Templates: self.TemplatesProvided(), Imports: self.ImportsProvided()}
+}
+
+// Whether this device can import a skill or a program into an enclave of its own. No release has a provider that fills
+// one yet (programImportProvisionSource).
+func (self *Sidecar) ImportsProvided() bool {
+	return false
+}
+
+// Whether nobody provides an enclave for an import to this device yet: exactly while EnclaveClientSettings.Provision is
+// nil. It runs in an enclave of its own that its provider must also fill, which the device's own rooms (Rooms) don't do,
+// so until then none can be installed, and an app says so in place of the review (DESIGN-UI D-UI-131). A template needs
+// no such provider: see TemplatesProvided. It contacts no one, and says nothing of whether a provider answers.
+func (self *Sidecar) NoEnclaveProvider() bool {
+	return self == nil || self.settings == nil || self.settings.Enclave == nil || self.settings.Enclave.Client == nil ||
+		self.settings.Enclave.Client.Provision == nil
 }
 
 // Disarm the device's launch and effect-lookup registration on close.

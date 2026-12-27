@@ -13,12 +13,18 @@
 //	storage_delete_time  while the account is suspended, the earliest its hosted store, where it holds one, may be
 //	            deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; ComputeStorageDeleteTime), from which a device counts
 //	            the days left and asks an Owner or Billing admin to add credit or move the data to local islands; the
-//	            device shows it where its quota limits name hosted bytes. nil outside a suspension
+//	            device shows it where its quota limits name hosted bytes. nil outside a suspension, and while nobody can
+//	            bring a hosted store home, since it then stays (owner decision 1203)
 //	storage     the hosted store's retention reserve (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	            bytes its last hourly recompute covered and its target then, and whether the balance funded it; nil for
 //	            a network whose hosted store never held bytes on credits. available and balance leave it out, and the
 //	            enclaves' months too (§48.13), whose open interval holds held counts but available leaves to the month
 //	            (model.ComputeAccountBalance.ReserveHeldNanoUsd); GET api/compute/reserve answers the months
+//	period      only where a caller asks for it and may see the network's spend (§9.10): what was used since the day the
+//	            compute plan last renewed, or in the last 30 UTC days without one, and what is set aside of the rest: the
+//	            holds and the reserves together. Used, set aside and available are then all the credit there was to use
+//	            in the period, which the apps' compute bar draws. It costs one row by its key and the day rows of the
+//	            period, by the network and the day, never a read of the charges
 //	expires     the date the free balance lapses, a year after the last credit added, or a lifetime past the
 //	            terms' effective time for credit added before them (DESIGN-SECOND-PASS.md §48.7, D-TIER-39); none
 //	            while the rule is off or the network has no account
@@ -61,12 +67,36 @@ type ComputeBalanceState struct {
 	IndexerDaysLeft  *int64
 	// The months that end within MonthReserveWarning and whose next available can't cover (§48.13).
 	MonthsDue []*ComputeMonthDue
-	// While the account is suspended: the earliest its hosted store may be deleted (§48.11); nil otherwise.
+	// While the account is suspended: the earliest its hosted store may be deleted (§48.11); nil otherwise, and for a
+	// store that stays (compute_storage_suspend.go).
 	StorageDeleteTime *time.Time
 	// The hosted store's retention reserve; nil where the network has none.
 	StorageReserve *ComputeStorageReserveState
 	// When the free balance expires (§48.7); nil while the rule is off or the network has no account.
 	CreditExpireTime *time.Time
+	// The period under way; nil where it was not asked for.
+	Period *ComputePeriodState
+}
+
+// What a network used and set aside in its period under way.
+type ComputePeriodState struct {
+	// The first UTC day counted.
+	StartTime time.Time
+	// The period is the compute plan's; false for the last days without one.
+	Plan bool
+	// The charges counted to its days, net of refunds and with those not booked yet, never below zero.
+	UsedNanoUsd int64
+	// The open holds and what the reserves have left, together: the balance but for what is available.
+	SetAsideNanoUsd int64
+}
+
+// The first UTC day of the period under way at now, and whether it is the plan's: a plan counts from its last renewal
+// while it runs, and everybody else from the dayCount days that end today, as the spend view does.
+func computePeriodStart(tier *model.ComputeTier, now time.Time, dayCount int) (time.Time, bool) {
+	if tier != nil && tier.State != model.ComputeTierStateEnded && !now.Before(tier.PeriodStart) && now.Before(tier.PeriodEnd) {
+		return model.ComputeUtcDay(tier.PeriodStart), true
+	}
+	return model.ComputeUtcDay(now).AddDate(0, 0, 1-max(dayCount, 1)), false
 }
 
 // A network's storage retention reserve as the balance route answers it (§48.11, §48.18): T7's "Reserved for storage
@@ -97,6 +127,34 @@ func computeStorageReserveStateOf(reserve *model.ComputeReserve) *ComputeStorage
 
 // networkId's balance now (see the file header).
 func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (*ComputeBalanceState, error) {
+	return computeBalanceOf(env, ctx, settings, networkId, false)
+}
+
+// networkId's balance now with its period under way, of the same snapshot. For a caller who sees the network's spend.
+func ComputeBalanceWithPeriodOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (*ComputeBalanceState, error) {
+	return computeBalanceOf(env, ctx, settings, networkId, true)
+}
+
+// What a network can spend of balance with heldNanoUsd in open holds: a hold that stands on an enclave's month, which the
+// balance leaves out already, isn't taken away twice.
+func computeAvailableOf(balance *model.ComputeAccountBalance, heldNanoUsd int64) int64 {
+	return balance.BalanceNanoUsd - heldNanoUsd + balance.ReserveHeldNanoUsd
+}
+
+// What networkId can spend in tx, as ComputeBalanceOf answers it.
+func computeAvailableInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id) (int64, error) {
+	balance, err := model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId)
+	if err != nil {
+		return 0, err
+	}
+	held, err := model.ComputeHeldInTx(env, ctx, tx, settings, networkId, nil)
+	if err != nil {
+		return 0, err
+	}
+	return computeAvailableOf(balance, held), nil
+}
+
+func computeBalanceOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, withPeriod bool) (*ComputeBalanceState, error) {
 	clock, err := env.Clock()
 	if err != nil {
 		return nil, err
@@ -134,13 +192,35 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
-		state.AvailableNanoUsd = balance.BalanceNanoUsd - held + balance.ReserveHeldNanoUsd
+		state.AvailableNanoUsd = computeAvailableOf(balance, held)
 		state.PromoNanoUsd = projection.PromoNanoUsd
+		if withPeriod {
+			tier, err := model.ComputeTierGetInTx(env, ctx, tx, networkId, false)
+			if err != nil {
+				return err
+			}
+			start, plan := computePeriodStart(tier, now, settings.SpendRequestMaxDayCount())
+			used, err := model.ComputeUsedSinceInTx(env, ctx, tx, networkId, start)
+			if err != nil {
+				return err
+			}
+			state.Period = &ComputePeriodState{
+				StartTime: start, Plan: plan,
+				UsedNanoUsd:     max(0, used+balance.UnsettledNanoUsd),
+				SetAsideNanoUsd: max(0, balance.SettledNanoUsd-balance.UnsettledNanoUsd-state.AvailableNanoUsd),
+			}
+		}
 		if account := balance.Account; account != nil {
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
-			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
+			if expire := settings.CreditExpireTimeOf(account.CreditExpireTime); expire != nil {
+				closed, err := model.ComputeCreditClosedLastInTx(env, ctx, tx, networkId)
+				if err != nil {
+					return err
+				}
+				state.CreditExpireTime = computeCreditClosedExpire(settings, closed, *expire, now)
+			}
 			if state.StateTime, err = model.ComputeAccountStateTimeInTx(env, ctx, tx, networkId); err != nil {
 				return err
 			}
@@ -154,8 +234,9 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 				return err
 			}
 			if suspended != nil {
-				deleteTime := ComputeStorageDeleteTime(settings, suspended, now)
-				state.StorageDeleteTime = &deleteTime
+				if deleteTime := ComputeStorageDeleteTime(settings, suspended, now); !deleteTime.IsZero() {
+					state.StorageDeleteTime = &deleteTime
+				}
 			}
 		}
 		return nil

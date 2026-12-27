@@ -33,11 +33,23 @@ func SetHarnessVaultTestRouter(factory func() (InferRouter, error)) (func(), err
 	return nil, errors.New("the inference component is not registered")
 }
 
-// Locates the genuine open-run marker for a test that simulates an unclean
-// shutdown while restarting the fixture's Sidecar in process.
-func HarnessVaultTestOpenRunFile(sidecar *Sidecar, runId Id) (SidecarStore, string, error) {
-	store, err := sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
-	return store, harnessOpenRunName(runId), err
+// How many messages of other agents sidecar holds for the runs that are open on it, until each run's next request.
+func HarnessHeldMessageCountForTest(sidecar *Sidecar) (int, error) {
+	harness, err := sidecar.Harness()
+	if err != nil {
+		return 0, err
+	}
+	inbox, ok := harness.untaken.(*agentsHarnessInbox)
+	if !ok {
+		return 0, errors.New("the harness holds no agents' messages")
+	}
+	inbox.stateLock.Lock()
+	defer inbox.stateLock.Unlock()
+	count := 0
+	for _, held := range inbox.held {
+		count += len(held)
+	}
+	return count, nil
 }
 
 // Binds the local fixture's config poster before it registers a native agent.

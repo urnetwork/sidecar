@@ -192,6 +192,20 @@ type indexShardLayout struct {
 	blocks         []indexDictionaryBlock
 }
 
+// What a layout takes in memory: itself with its header's message, at most 1 KiB, then each document's offset and count
+// and each block's key and offsets.
+const (
+	indexShardLayoutFixedByteCount    = 1024
+	indexShardLayoutDocumentByteCount = 4 + 4
+	indexShardLayoutBlockByteCount    = 3 * 8
+)
+
+// The layout's bytes in memory, for a cache that bounds them.
+func (self *indexShardLayout) memoryByteCount() int64 {
+	return indexShardLayoutFixedByteCount + int64(cap(self.documentStarts))*indexShardLayoutDocumentByteCount +
+		int64(cap(self.blocks))*indexShardLayoutBlockByteCount
+}
+
 // Where a key's list is, and what it holds, as its key entry says.
 type indexKeyLocation struct {
 	key          indexDictionaryKey

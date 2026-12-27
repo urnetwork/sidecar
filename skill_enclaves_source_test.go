@@ -3,19 +3,21 @@
 // The enclaves' area skill (DESIGN-COMPUTE §20.9's sidecar-enclaves row, §11, owner decision 817): selected by default
 // and where the settings carry it, while a tier allows it, listed in the core's inventory only then, its rendering its
 // SKILL.md and golden for every profile, and its words §11's rules, naming no enclave control the release does not
-// register.
+// register, but for a browser's.
 
 package sidecar
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
 // The line the core's inventory carries for the area.
-const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` for enclave data, egress, and local Harness controls.\n"
+const testSkillEnclavesInventoryLine = "- Read `sidecar-enclaves` to run something away from this computer.\n"
 
 // The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
 // withhold it.
@@ -133,20 +135,40 @@ func TestEnclaveSkillSource(t *testing.T) {
 		"Leave a stop from a tainted run to the person.",
 		"The network indexer's lifecycle belongs to authorized people.",
 		"The person manages a customer-cloud enclave's lifecycle in their own cloud account.",
+		"`enclave_create` and `enclave_start` ask them to approve the machine and its price.",
+		"A command ends at its timeout, at most 24 hours, and when this device disconnects.",
 	} {
 		if !strings.Contains(prose, rule) {
 			t.Errorf("the enclave skill is missing %q", rule)
 		}
 	}
-	for _, tool := range []string{HarnessToolAgentLaunch, HarnessToolAgentPrompt, HarnessToolAgentWait, HarnessToolAgentStop} {
+	absent := []string{}
+	for _, tool := range []string{
+		HarnessToolAgentLaunch, HarnessToolAgentPrompt, HarnessToolAgentWait, HarnessToolAgentStop,
+		"enclave_list", "enclave_create", "enclave_start", "ssh_exec",
+	} {
 		if !strings.Contains(body, "`"+tool+"`") {
 			t.Errorf("the enclave skill is missing the local Harness tool %q", tool)
 		}
+		if !HarnessToolRegistered(tool) {
+			absent = append(absent, tool)
+		}
 	}
-	for _, unavailable := range []string{
-		"harness_list", "enclave_list", "enclave_status", "enclave_create", "enclave_start", "enclave_stop", "enclave_delete",
-		"enclave_exec", "ssh_exec", "`ur enclave",
-	} {
+	// a Harness in a browser has no enclave of its own to ask for and no SSH: there the skill's reader goes by its rule on
+	// a missing control
+	want := []string{}
+	if runtime.GOOS == "js" {
+		want = []string{"enclave_list", "enclave_create", "enclave_start", "ssh_exec"}
+	}
+	if !slices.Equal(absent, want) {
+		t.Errorf("the Harness does not register %v, which the enclave skill names, want %v", absent, want)
+	}
+	// what the skill's 24 hours are
+	if limit := DefaultHarnessSettings().BashMaxTimeout; limit != 24*time.Hour {
+		t.Errorf("a command's longest timeout is %s, and the enclave skill says 24 hours", limit)
+	}
+	// left to the person, or not registered for every session
+	for _, unavailable := range []string{"harness_list", "enclave_status", "enclave_stop", "enclave_delete", "`ur enclave"} {
 		if strings.Contains(body, unavailable) {
 			t.Errorf("the enclave skill names an unavailable control: %q", unavailable)
 		}

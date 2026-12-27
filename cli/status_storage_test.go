@@ -1,7 +1,7 @@
 // ur status's storage line (status_storage.go): the mode and holder, full and the queue count where they show, and
 // nothing when the daemon answers no storage state.
 
-package main
+package cli
 
 import (
 	"context"
@@ -44,6 +44,8 @@ func TestUrStatusStorageLine(t *testing.T) {
 		"storage:    network on nas\n            report.md in notes was not saved (REPO_DELETED), and this device does not try again: make the change again where it is still needed": {
 			Mode: "network", Holder: "nas", HolderReachable: true, Refused: 1, RefusedRepo: "notes", RefusedPath: "report.md", RefusedCode: "REPO_DELETED",
 		},
+		// while this device changes over to that store, which is no lost connection
+		"storage:    network on indexer\n            Your storage is moving. Try again in a moment.": {Mode: "network", Holder: "indexer", HolderId: &indexerId, Switching: true},
 	} {
 		if got := urStatusStorageLine(state); got != want {
 			t.Errorf("got %q, want %q", got, want)

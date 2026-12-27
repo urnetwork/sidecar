@@ -50,15 +50,11 @@ func TestRemoteCatalogRechecksTEEOnRetainedAnswer(t *testing.T) {
 		}
 	}
 	check(true)
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
 	offer := func(changes *ComputePolicyChangeSet) {
 		t.Helper()
-		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: changes})
-		if err != nil {
-			t.Fatal(err)
-		}
-		signature := testAttestSign(t, world.keys.policy, ComputePolicyNamespace, built.Document)
-		active, err = world.policyStore.Offer(built.Document, signature)
+		document := testAttestVectorNext(t, active, changes, world.clock.Now())
+		signature := testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, document, world.clock.Now())
+		active, err = world.policyStore.Offer(document, signature)
 		if err != nil {
 			t.Fatal(err)
 		}

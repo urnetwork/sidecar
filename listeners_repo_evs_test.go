@@ -109,6 +109,12 @@ func TestListenersRepoOrdinaryWriterRefusesOutsideOwnSlot(t *testing.T) {
 			t.Errorf("%s: %v, %v", test.name, result, err)
 		}
 	}
+	// a caller's versioning is refused, since only the newest list is to exist
+	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: own, Content: bytes.NewReader([]byte("kept")), Options: &EvsWriteOptions{Versioning: EvsVersioningOn}},
+	}}); result != nil || !errors.Is(err, ErrEvsWriteInvalid) {
+		t.Errorf("versioning on: %v, %v", result, err)
+	}
 	writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	if result, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{
 		{Path: own, Content: bytes.NewReader([]byte("versionless control"))},
@@ -223,9 +229,18 @@ func TestListenersRepoReadChecksVerifiedSlotIdentity(t *testing.T) {
 	check := func(id Id) error {
 		return checkListenersRepoReadVersion(writer.world.config, writer.world.repoId, ListenersFilePath(id), verified, aclTestNow)
 	}
-	if err := check(publisherId); err != nil {
-		t.Fatalf("verified own-slot version: %v", err)
+	// either side of the format gate, and no other versioning
+	for versioning, taken := range map[protocol.EvsVersioning]bool{
+		protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS: true,
+		protocol.EvsVersioning_EVS_VERSIONING_KEPT:        true,
+		protocol.EvsVersioning_EVS_VERSIONING_INDEX:       false,
+	} {
+		verified.Entry.Versioning = uint32(versioning)
+		if err := check(publisherId); (err == nil) != taken || (err != nil && !errors.Is(err, ErrEvsVersionIgnored)) {
+			t.Fatalf("own-slot version of %s: %v", versioning, err)
+		}
 	}
+	verified.Entry.Versioning = uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 	if err := check(readerId); !errors.Is(err, ErrEvsVersionIgnored) {
 		t.Fatalf("a version under a different sidecar's slot: %v", err)
 	}

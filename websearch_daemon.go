@@ -10,10 +10,12 @@
 //	caller    the network's runs whose harness process is among the caller's ancestors, the nearest's newest first; a
 //	          caller whose pid or ancestry cannot be read is refused before anything is searched
 //	terminal  no run binds the caller: the search names no agent, charged to the device and counted toward no run; an
-//	          unacknowledged search:parallel answers ask disclosure_required, which ur shows on /dev/tty and the person
+//	          unacknowledged search:<engine> answers ask disclosure_required, which ur shows on /dev/tty and the person
 //	          acknowledges by CTRUST's flow before it asks again; personal data answers ask personal_data, which the
 //	          person may confirm on /dev/tty, honored only on a call ur sent confirmed (D-CORE-13); a network scope's
-//	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that
+//	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that; terms of the
+//	          network's not yet accepted answer ask terms_required, which ur shows on /dev/tty as ur compute terms
+//	          accept does
 //	harness   a harness process is the caller's ancestor, an agent's shell: never an ask; the search is charged to the
 //	          session's agent (its hello's, else the project's .ur default) and counted toward the nearest run, whose
 //	          budget it spends where the Harness runs it, and whose taint the URL rule reads; disclosure_required names `ur disclosures` for the person, and personal data
@@ -23,8 +25,8 @@
 //	served    the daemon makes the exact text ur prints and serves its hash under each of those runs, with the search's
 //	          stub, to the record's served set before it answers (DESIGN-COMPUTE §24.9), so a harness's copy of the
 //	          shell's output, in its transcript or a later request, is stubbed as the MCP tool's results are
-//	output    text: the whitelist the model reads, each line made printable; json: the details, the UI's whitelist of
-//	          the results with the price, transaction and disclosure line
+//	output    text: which engine answered and which were passed over, then the whitelist the model reads, each line made
+//	          printable; json: the details, the UI's whitelist of the results with the engine, the price, transaction and disclosure line
 //
 // Params are read strictly. Queries and results are never logged (I-13). Safe for concurrent use.
 
@@ -46,6 +48,7 @@ const (
 	DaemonWebSearchFormatJson      = "json"
 	DaemonWebSearchAskDisclosure   = WebSearchCodeDisclosureRequired
 	DaemonWebSearchAskPersonalData = "personal_data"
+	DaemonWebSearchAskTerms        = WebSearchCodeTermsRequired
 )
 
 var (
@@ -63,6 +66,8 @@ type DaemonWebSearchParams struct {
 	Objective string   `json:"objective,omitempty"`
 	Queries   []string `json:"queries"`
 	Mode      string   `json:"mode,omitempty"`
+	// The one engine to ask, within the network's rule and the person's choice; empty for both's.
+	Engine string `json:"engine,omitempty"`
 	// text, the default, or json.
 	Format string `json:"format,omitempty"`
 	// The person confirmed the search's personal data on /dev/tty: honored only on a confirmed call from a caller with
@@ -78,6 +83,10 @@ type DaemonWebSearchAsk struct {
 	Summary           string `json:"summary,omitempty"`
 	// The kinds of personal data found, as the person is told them.
 	Kinds []string `json:"kinds,omitempty"`
+	// The engines the search would leave for, by name.
+	Engines []string `json:"engines,omitempty"`
+	// The version of the network's terms for web search that waits for an Owner's or an Admin's yes.
+	TermsVersion int64 `json:"terms_version,omitempty"`
 }
 
 // web_search's answer: an ask, or the output ur prints, exactly.
@@ -106,7 +115,7 @@ type DaemonWebSearchBackends struct {
 // process's runs, the newest first; none for a pid outside every harness. Each file's Tainted is the store's reading
 // now. An error where pid or its ancestry, or the runs, do not read.
 func webSearchAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) ([]*RunFile, error) {
-	ancestors, err := ProcessAncestors(table, pid, ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +138,11 @@ func webSearchAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessT
 		distances[file.RunId] = distance
 		bound = append(bound, file)
 	}
+	if len(bound) == 0 {
+		if err := agentRunUntold(ctx, ancestors); err != nil {
+			return nil, err
+		}
+	}
 	slices.SortFunc(bound, func(a *RunFile, b *RunFile) int {
 		if distances[a.RunId] != distances[b.RunId] {
 			return distances[a.RunId] - distances[b.RunId]
@@ -148,11 +162,18 @@ func daemonWebSearchOutput(answer *WebSearchSurfaceAnswer, format string) (strin
 		}
 		return string(HarnessJsonTerminalSafe(encoded)) + "\n", nil
 	}
-	lines := strings.Split(answer.Body, "\n")
+	lines := strings.Split(answer.EngineText+"\n\n"+answer.Body, "\n")
 	for i, line := range lines {
 		lines[i] = HarnessSanitizeLine(line)
 	}
 	return strings.Join(lines, "\n") + "\n", nil
+}
+
+// A run that the answer reaches, with its own network's record.
+type daemonWebSearchCaller struct {
+	hosted *Sidecar
+	runId  Id
+	served *SessionServedHashes
 }
 
 // The method over backends (see the file header). ur daemon's composition registers it.
@@ -174,7 +195,7 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return webSearchAncestorRunsOn(ctx, runs, SystemProcessTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
+			return webSearchAncestorRunsOn(ctx, runs, call.Sidecar.settings.Ingest.processTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
 		}
 	}
 	taint := backends.Taint
@@ -209,11 +230,26 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrDaemonWebSearchCaller, err)
 			}
-			underHarness := 0 < len(runs)
-			var served *SessionServedHashes
-			if underHarness {
-				// the record must be able to stub what a harness's shell prints before anything leaves (§24.9)
-				if served, err = servedOf(call.Sidecar); err != nil {
+			callers := []*daemonWebSearchCaller{}
+			for _, run := range runs {
+				callers = append(callers, &daemonWebSearchCaller{hosted: call.Sidecar, runId: run.RunId})
+			}
+			tainted := 0 < len(runs) && runs[0].Tainted
+			if call.Hello != nil {
+				// an agent of another network's run is none the less one
+				beside, err := call.Sidecar.callerRunsBeside(ctx, int(call.Hello.PeerPid))
+				if err != nil {
+					return nil, fmt.Errorf("%w: %w", ErrDaemonWebSearchCaller, err)
+				}
+				for _, run := range beside {
+					callers = append(callers, &daemonWebSearchCaller{hosted: run.Hosted, runId: run.RunId})
+					tainted = tainted || run.Runs.Tainted(run.RunId)
+				}
+			}
+			underHarness := 0 < len(callers)
+			for _, caller := range callers {
+				// the record of each run must be able to stub what its harness's shell prints before anything leaves (§24.9)
+				if caller.served, err = servedOf(caller.hosted); err != nil {
 					return nil, fmt.Errorf("%w: the record cannot stub a search now: %w", ErrDaemonWebSearchWithheld, err)
 				}
 			}
@@ -221,18 +257,21 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, webSearchRefusal(WebSearchCodeUnavailable, err, "no web search on this device")
 			}
-			args := &WebSearchSurfaceArgs{Surface: WebSearchSurfaceTerminal, Objective: params.Objective, Queries: params.Queries, Mode: params.Mode}
+			args := &WebSearchSurfaceArgs{Surface: WebSearchSurfaceTerminal, Objective: params.Objective, Queries: params.Queries, Mode: params.Mode, Engine: params.Engine}
 			if underHarness {
 				// an agent's shell: its session's agent, its nearest run
 				if call.Agent != nil && call.Agent.Id != nil {
 					agentId := *call.Agent.Id
 					args.AgentId = &agentId
 				}
-				runId := runs[0].RunId
-				args.RunId, args.Tainted = &runId, runs[0].Tainted
-				for _, run := range runs[1:] {
-					if run.ProcessId == runs[0].ProcessId && run.ProcessStartMillis == runs[0].ProcessStartMillis {
-						args.OtherRunIds = append(args.OtherRunIds, run.RunId)
+				args.Tainted = tainted
+				if 0 < len(runs) {
+					runId := runs[0].RunId
+					args.RunId = &runId
+					for _, run := range runs[1:] {
+						if run.ProcessId == runs[0].ProcessId && run.ProcessStartMillis == runs[0].ProcessStartMillis {
+							args.OtherRunIds = append(args.OtherRunIds, run.RunId)
+						}
 					}
 				}
 			} else {
@@ -253,13 +292,13 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			for _, run := range runs {
+			for _, caller := range callers {
 				// taint before data (D-MCP-16), then the printed text served under the run (§24.9), both before any of it
 				// returns
-				if err := taint(ctx, call.Sidecar, run.RunId); err != nil {
+				if err := taint(ctx, caller.hosted, caller.runId); err != nil {
 					return nil, fmt.Errorf("%w: a run could not be tainted: %w", ErrDaemonWebSearchWithheld, err)
 				}
-				if err := served.Serve(run.RunId, [][]byte{[]byte(output), []byte(strings.TrimRight(output, "\n"))}, stub); err != nil {
+				if err := caller.served.Serve(caller.runId, [][]byte{[]byte(output), []byte(strings.TrimRight(output, "\n"))}, stub); err != nil {
 					return nil, fmt.Errorf("%w: the record could not stub it: %w", ErrDaemonWebSearchWithheld, err)
 				}
 			}
@@ -269,7 +308,7 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 }
 
 // The ask a terminal can answer for err, nil for none: only a caller no harness runs, and only the person's own
-// disclosure (never a network scope's) and personal data no confirmation covered.
+// disclosure (never a network scope's), personal data no confirmation covered, and terms this person may accept.
 func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs) *DaemonWebSearchAsk {
 	if underHarness {
 		return nil
@@ -282,8 +321,22 @@ func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs
 		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskDisclosure, DisclosureId: required.Id, DisclosureVersion: required.Version,
 			Summary: required.Summary}
 	}
+	var terms *WebSearchTermsError
+	if errors.As(err, &terms) {
+		if !terms.Terms.MayAccept {
+			return nil
+		}
+		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskTerms, TermsVersion: terms.Terms.WebSearchClause.Version}
+	}
 	if errors.Is(err, ErrWebSearchQueryPersonal) && !args.PersonalConfirmed {
-		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskPersonalData, Kinds: CheckWebSearchQuery(args.Objective, args.Queries).PersonalKinds()}
+		ask := &DaemonWebSearchAsk{Code: DaemonWebSearchAskPersonalData, Kinds: CheckWebSearchQuery(args.Objective, args.Queries).PersonalKinds()}
+		var refusal *WebSearchError
+		if errors.As(err, &refusal) {
+			for _, engine := range refusal.Engines {
+				ask.Engines = append(ask.Engines, WebSearchEngineName(engine))
+			}
+		}
+		return ask
 	}
 	return nil
 }

@@ -62,9 +62,10 @@ const (
 
 // What became of a raise above the default (§16.3).
 const (
-	GatewayRaiseDone     = ComputeBudgetRaiseDone
-	GatewayRaisePending  = ComputeBudgetRaisePending
-	GatewayRaiseNotFiled = "not_filed"
+	GatewayRaiseDone      = ComputeBudgetRaiseDone
+	GatewayRaisePending   = ComputeBudgetRaisePending
+	GatewayRaiseUncertain = ComputeBudgetRaiseUncertain
+	GatewayRaiseNotFiled  = "not_filed"
 )
 
 var (
@@ -83,12 +84,14 @@ var (
 // A grant: see the file header. Nothing in it is secret.
 type GatewayGrant struct {
 	// Device-only switches. Grant creation cannot supply these.
-	Plans      []string `json:"plans,omitempty"`
-	Container  bool     `json:"container,omitempty"`
-	GrantId    Id       `json:"grant_id"`
-	Harness    string   `json:"harness"`
-	AgentLabel string   `json:"agent_label"`
-	AgentId    Id       `json:"agent_id"`
+	Plans []string `json:"plans,omitempty"`
+	// The person's own provider keys the program may spend from (gateway_key.go).
+	Keys       []*GatewayKeySwitch `json:"keys,omitempty"`
+	Container  bool                `json:"container,omitempty"`
+	GrantId    Id                  `json:"grant_id"`
+	Harness    string              `json:"harness"`
+	AgentLabel string              `json:"agent_label"`
+	AgentId    Id                  `json:"agent_id"`
 	// §16.4's globs; empty for every model the person's models key allows.
 	Models []string `json:"models,omitempty"`
 	// Nil for the agent's default (§16.4).
@@ -120,6 +123,11 @@ type GatewayGrantRaise struct {
 func (self *GatewayGrant) clone() *GatewayGrant {
 	cloned := *self
 	cloned.Plans = slices.Clone(self.Plans)
+	cloned.Keys = nil
+	for _, key := range self.Keys {
+		copied := *key
+		cloned.Keys = append(cloned.Keys, &copied)
+	}
 	cloned.Models = slices.Clone(self.Models)
 	if self.DayNanoUsd != nil {
 		day := *self.DayNanoUsd
@@ -595,7 +603,7 @@ func (self *GatewayGrantStore) Make(ctx context.Context, args *GatewayGrantArgs)
 				grant.GrantId = NewId()
 			}
 			if grant.Container || !grant.standsAt(now) || grant.AgentId != args.AgentId {
-				grant.Plans = nil
+				grant.Plans, grant.Keys = nil, nil
 			}
 		}
 		grant.Harness, grant.AgentLabel, grant.AgentId = args.Harness, args.AgentLabel, args.AgentId
@@ -689,6 +697,10 @@ func (self *GatewayGrantStore) Views(networkId Id) ([]*GatewayGrantView, error) 
 			continue
 		}
 		view := &GatewayGrantView{NetworkId: networkId, Grant: grant.clone(), BindCommand: GatewayTokenCommand(grant.Harness, grant.AgentLabel)}
+		for _, key := range view.Grant.Keys {
+			// a list names the key alone
+			key.RepoId, key.ReaderSha256 = Id{}, ""
+		}
 		view.Grant.Raises = slices.DeleteFunc(view.Grant.Raises, func(raise *GatewayGrantRaise) bool { return raise.UntilMillis <= now.UnixMilli() })
 		for _, record := range self.hashTokens {
 			if record.GrantId != grant.GrantId || record.ExpiresMillis <= now.UnixMilli() {
@@ -1071,10 +1083,7 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 	day, month := params.DayNanoUsd, params.MonthNanoUsd
 	asks := []*raiseAsk{}
 	if day != nil || month != nil {
-		if self.budgetDefaults == nil {
-			return nil, fmt.Errorf("%w: a grant's budget never passes its agent's default, which is not readable yet (CACL's view, §16.4): make the grant with the agent's default", ErrGatewayGrantInvalid)
-		}
-		caps, err := self.budgetDefaults(ctx, network, agentId)
+		caps, err := self.agentBudgetCaps(ctx, network, agentId)
 		if err != nil {
 			return nil, err
 		}
@@ -1122,6 +1131,9 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 			outcome.Outcome, outcome.ApprovalId = GatewayRaisePending, result.ApprovalId
 		case result.Outcome == ComputeBudgetRaiseDone:
 			outcome.Outcome = GatewayRaiseDone
+		case result.Outcome == ComputeBudgetRaiseUncertain:
+			outcome.Outcome, outcome.Reason = GatewayRaiseUncertain, "it isn't known yet whether the limit was raised"
+			continue
 		default:
 			outcome.Outcome, outcome.Reason = GatewayRaiseNotFiled, fmt.Sprintf("the raise answered %q", result.Outcome)
 			continue

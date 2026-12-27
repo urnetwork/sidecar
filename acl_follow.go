@@ -227,11 +227,12 @@ func (self *AclFollower) installWithLock(state *ConfigState) bool {
 	if current := self.args.Engine.State(); current != nil {
 		installedPin := current.Pin()
 		sameLocal := self.installedLocal() == local
+		sameRemoved := configRemovedThrough(current.view) == configRemovedThrough(state)
 		switch {
 		case pin.GetVersion() < installedPin.GetVersion():
 			// a read older than what is installed: the source never goes back, so this is a stale read, never a fork
 			return false
-		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal:
+		case pin.GetVersion() == installedPin.GetVersion() && bytes.Equal(pin.GetChain(), installedPin.GetChain()) && sameLocal && sameRemoved:
 			return true
 		}
 	}
@@ -719,7 +720,7 @@ func (self *SidecarApi) PostAclAck(ctx context.Context, version uint64, timeMs i
 	return reply.Recorded, nil
 }
 
-// POST /acl/ack's body (connect/api/bringyour.yml's AclAckArgs).
+// POST /acl/ack's body (api/sidecar.yml's AclAckArgs).
 type sidecarAclAckWire struct {
 	Version uint64 `json:"version"`
 	TimeMs  int64  `json:"time_ms,omitempty"`

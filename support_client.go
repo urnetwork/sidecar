@@ -7,10 +7,11 @@
 //
 // Send runs §28.6's checks in order, each failing only its call (§28.14):
 //
-//	release     the release's support switch (SupportSettings.ServiceEnabled), off until G-SUP-service passes
+//	release     the release's support switch (SupportSettings.ServiceEnabled)
 //	network     the compute block's support: egress on, persons, auto_only or off; agents and logs
 //	person      the person's support key, {"agents": true, "agent_logs": true}, written only by their own act
-//	disclosure  support:urnetwork acknowledged at its current version, else disclosure_required
+//	disclosure  support:urnetwork acknowledged at its current version, else disclosure_required, or no_host while the
+//	            signed list holds neither the text nor the address
 //	form        16 KiB of UTF-8, control characters dropped, hidden text refused; files at most 3 of 10 MiB, UTF-8
 //	            text, PNG or JPEG
 //	secrets     a match refuses an agent's message, secret_in_message, and warns on a person's
@@ -37,6 +38,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -49,6 +51,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -58,6 +61,10 @@ import (
 
 // What a support surface answers with the release's switch off, or the client gone.
 var ErrSupportUnavailable = errors.New("support is not available in this release: reach support through the app's form")
+
+// The approved message's step from waiting to on its way has no known outcome. It stands in the outbox, whose pass tries
+// the step again under the same approval, so it never goes twice.
+var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the approved message is on its way: look in the outbox before you send it again")
 
 // The scan that keeps secrets and what the person hides out of a message cannot run, on a redaction list that does not
 // read, say: nothing was sent, and no confirmation stands in for it.
@@ -151,8 +158,8 @@ const (
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
 const SupportUpdateFixCheck = "fix_check"
 
-// What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
-// so taking one taints nothing (§28.9, D-SUP-6).
+// What is new of an item that agents wrote to support about, as every notice carries it: enumerated values only, never a
+// reply's text, so taking one taints nothing (§28.9, D-SUP-6).
 type SupportUpdate struct {
 	Product string `json:"product"`
 	Entry   string `json:"entry"`
@@ -222,6 +229,9 @@ type supportHost interface {
 	supportRecords() (RecordWriter, error)
 	// Withdraws a kind-27 request whose message the person discarded (support_outbox_acts.go).
 	supportWithdraw(ctx context.Context, approvalId Id) error
+	// Whether a kind-27 request was taken back because the run that wrote its message was stopped.
+	supportWithdrawn(approvalId Id) bool
+	holdOpen(ctx context.Context) (held context.Context, release func())
 }
 
 // The vault's writer for kind 30, from the Sidecar's record.
@@ -272,8 +282,13 @@ type SupportClient struct {
 	wake       chan struct{}
 	runDone    chan struct{}
 	// the loop's passes, each counted as it begins and ends, so Wake can wait for one that began after it
-	passes    *MonitorValue[supportPasses]
-	closeOnce sync.Once
+	passes *MonitorValue[supportPasses]
+	// somebody turned to support since the last pass read whether the person agreed
+	turned atomic.Bool
+	// closed once the client asks the service for events, from when each generation holds the push topic
+	asking     chan struct{}
+	askingOnce sync.Once
+	closeOnce  sync.Once
 	// kind 27's lookup, removed at Close
 	unregisterLookup func()
 	// ends the notices to the agents' inboxes, set once by the Sidecar's component before the client is published
@@ -365,6 +380,7 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		wake:       make(chan struct{}, 1),
 		runDone:    make(chan struct{}),
 		passes:     NewMonitorValue(supportPasses{}),
+		asking:     make(chan struct{}),
 		sources:    supportClientSources{SupportSources: sources},
 		posting:    map[string]chan struct{}{},
 		listeners:  map[int]func(update *SupportUpdate){},
@@ -414,6 +430,19 @@ func (self *SupportClient) currentSources() supportClientSources {
 	self.sourcesLock.Lock()
 	defer self.sourcesLock.Unlock()
 	return self.sources
+}
+
+// Somebody turned to support. Newer policies are fetched from now on: the line in them opens support and names who
+// reads it. And the next pass reads again whether the person agreed, which they may have done on another device. The loop
+// and the state watch never turn to it, so a device nobody turns to support on fetches nothing for it.
+func (self *SupportClient) turnTo() {
+	if !self.settings.ServiceEnabled {
+		return
+	}
+	self.turned.Store(true)
+	if want := self.currentSources().WantPolicy; want != nil {
+		want()
+	}
 }
 
 // Wakes the run loop.
@@ -506,6 +535,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
 	}
+	self.turnTo()
 	owner, err := self.captureSupportWriteOwner(ctx)
 	if err != nil {
 		return nil, err
@@ -533,10 +563,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	// disclosure, grace 0: only the current version lets a message go
-	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
-	if disclosureVersion == 0 {
-		refusal := supportRefused(SupportRefusalDisclosureRequired)
-		refusal.DisclosureId = SupportDisclosureId
+	disclosureVersion, refusal := sources.approvedDisclosure()
+	if refusal != nil {
 		return nil, self.refuse(args, refusal)
 	}
 
@@ -1042,9 +1070,10 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 	return nil
 }
 
-// Files a kind-27 item's request, or spends its decision: nil once the effect ran, the request's id while a person
-// decides. A decline (supportDeclined) removes the item: the gate refuses each later try of it, so it can never go, and
-// a list would say for its whole window that it still waits for the person who refused it.
+// Files a kind-27 item's request, or spends its decision: nil once the effect is done, the request's id while a person
+// decides, an error for an effect that wasn't done or isn't known to be. A decline (supportDeclined) removes the item: the
+// gate refuses each later try of it, so it can never go, and a list would say for its whole window that it still waits for
+// the person who refused it.
 func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxItem) (*Id, error) {
 	if _, err := self.postScope(item); err != nil {
 		return nil, err
@@ -1079,7 +1108,14 @@ func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxIte
 	case err != nil:
 		return nil, err
 	}
-	return nil, nil
+	// the gate answers nil for whatever became of the use
+	switch outcome := action.Outcome; {
+	case outcome != nil && outcome.State == ApprovalOutcomeDone:
+		return nil, nil
+	case outcome != nil && outcome.State == ApprovalOutcomeNotDone:
+		return nil, cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	}
+	return nil, ErrSupportSendUncertain
 }
 
 // Whether err is the person's no to a kind-27 message, by denying its request or by cancelling it.
@@ -1160,7 +1196,7 @@ func (self *supportOutboxEffect) Run(ctx context.Context, effectKey []byte) ([]b
 }
 
 // Who decided a use from the decisions it spent: the person where one of them is a person's, on another device, by a
-// presence key or at the harness prompt; the classifier otherwise, channel 4's decisions (§27.9) and any that does not
+// presence key, by this computer's unlock or at the harness prompt; the classifier otherwise, channel 4's decisions (§27.9) and any that does not
 // parse, so a person's approval is claimed only where a decision shows one.
 func supportDeciderOf(decisions [][]byte) string {
 	for _, stored := range decisions {
@@ -1170,7 +1206,7 @@ func supportDeciderOf(decisions [][]byte) string {
 		}
 		switch protocol.ApprovalChannel(decision.Decision.GetChannel()) {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE,
-			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS:
+			protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS, ApprovalChannelUnlock:
 			return SupportApprovedPerson
 		}
 	}
@@ -1325,14 +1361,16 @@ func (self *SupportClient) run() {
 }
 
 // Reads the member's events now: wakes the loop and answers once a pass that began after the call has ended, with that
-// pass's read's error, or a later pass's. The app's support wake calls it (the sdk's Support().Wake, for §18.7's
-// payload of class support), holding its OS background window until it answers, so the notifications the read raises
-// reach the app's listeners before the window closes. ErrSupportUnavailable with the release's switch off or once the
-// client has closed, and ctx's error when it ends first.
+// pass's read's error, or a later pass's; nil too where the person never agreed to the notice, so that nothing is asked.
+// The app's support wake calls it (the sdk's Support().Wake, for §18.7's payload of class support), holding its OS
+// background window until it answers, so the notifications the read raises reach the app's listeners before the window
+// closes. ErrSupportUnavailable with the release's switch off or once the client has closed, and ctx's error when it
+// ends first.
 func (self *SupportClient) Wake(ctx context.Context) error {
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}
+	self.turnTo()
 	// a pass begun before this read may have read before the event the wake announces, so the pass after it counts
 	testHookBarrier("support_client.wake.before", "")
 	target := self.passes.Value().begun + 1
@@ -1359,8 +1397,9 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 	}
 }
 
-// One pass of the loop: nil once it read the member's events, else why it did not. Its end marks the state watch, which
-// so reads at each pass what tells the client nothing: a newly verified policy, or the network's block.
+// One pass of the loop: nil once it read the member's events, or where there can be none (asks), else why it did not.
+// Its end marks the state watch, which so reads at each pass what tells the client nothing: a newly verified policy, or
+// the network's block.
 func (self *SupportClient) pass() error {
 	defer self.markState()
 	self.decisionsAsked = false
@@ -1403,8 +1442,9 @@ func (self *SupportClient) pass() error {
 		}
 		switch item.State {
 		case supportOutboxAwaiting:
-			if self.settings.RetryWindow <= now.Sub(item.windowStart()) {
-				// no decision in the window: not sent, and never sent again but by the person (§16.3)
+			stopped := item.ApprovalId != nil && self.host.supportWithdrawn(*item.ApprovalId)
+			if stopped || self.settings.RetryWindow <= now.Sub(item.windowStart()) {
+				// no decision in the window, or its run was stopped: not sent, and never sent again but by the person (§16.3)
 				self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) { stored.State = supportOutboxGivenUp })
 				self.log.Event(SupportLogCodeSupportMessageGivenUp, SupportLogFieldAttempts(int64(item.Attempts)),
 					SupportLogFieldWaited(now.Sub(time.UnixMilli(item.CreatedMillis))), SupportLogFieldEntry([]byte(item.Entry)))
@@ -1437,7 +1477,28 @@ func (self *SupportClient) pass() error {
 			}
 		}
 	}
+	if _, err := supportLine(self.currentSources().Policy); err != nil {
+		return err
+	}
+	if asks, err := self.asks(owner); err != nil || !asks {
+		return err
+	}
 	return self.readEvents(owner)
+}
+
+// Whether this device asks the service for the member's events (§28.9): only where a conversation of theirs can exist.
+// It holds one, or read from the service before, or the person agreed to the notice, without which nothing goes. So the
+// service hears of nobody who never turned to it. From the first yes on each generation holds the push topic.
+func (self *SupportClient) asks(owner supportWriteOwner) (bool, error) {
+	state, err := self.loadStateFor(self.ctx, owner)
+	if err != nil {
+		return false, err
+	}
+	if len(state.Items) == 0 && state.Cursor == "" && !self.currentSources().agreed(self.ctx, self.turned.Swap(false)) {
+		return false, nil
+	}
+	self.askingOnce.Do(func() { close(self.asking) })
+	return true, nil
 }
 
 // Posts one message, its attachments after it, and records what came of it: posted, retried later, or given up. It
@@ -1606,6 +1667,13 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 	if err != nil {
 		return err
 	}
+	ctx := self.ctx
+	if item.Attempts == 0 {
+		// the person watches the first try, and later ones run by themselves
+		held, release := self.host.holdOpen(ctx)
+		defer release()
+		ctx = held
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1632,9 +1700,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		if err := owner.current(self.ctx); err != nil {
 			return err
 		}
-		if err := self.service.postAttachment(self.ctx, host, token, entry, key, contentType, data); err != nil {
+		if err := self.service.postAttachment(ctx, host, token, entry, key, contentType, data); err != nil {
 			return err
 		}
+		workProgressed(ctx)()
 	}
 	return nil
 }

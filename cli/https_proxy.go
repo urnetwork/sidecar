@@ -10,7 +10,7 @@
 // a host it covers: * covers every host, and a name covers itself and the names under it. Every host ur reaches
 // shares the api host's domain, so the api host decides for all of them.
 
-package main
+package cli
 
 import (
 	"errors"

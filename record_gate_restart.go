@@ -6,8 +6,9 @@
 // under the same key. A Reserve is never undone and an uncertain use stays consumed. A file that does not read is
 // reported and spends nothing (D-CORE-15).
 //
-// The host runs Reconcile once before the gate serves, so no retry of the same use races its Outcome. On every leg but
-// the ios_extension legs.
+// A host runs Reconcile for each gate it builds, and it may build one while ur runs, with the gate before it still at an
+// effect. Such a use is passed over, for the call that runs it records its Outcome, and a call that comes while a use is
+// looked at waits (record_gate_flights.go). On every leg but the ios_extension legs.
 
 package sidecar
 
@@ -35,7 +36,10 @@ func (self *ApprovalGate) Reconcile(ctx context.Context) (int, error) {
 			errs = append(errs, fmt.Errorf("approval %s does not read, and nothing spends from it: %w", item.ApprovalId, item.Err))
 			continue
 		}
-		recorded, err := self.reconcileReserve(ctx, item)
+		recorded, err := false, error(nil)
+		self.flights.look(string(item.Reserve.EffectKey), func() {
+			recorded, err = self.reconcileReserve(ctx, item)
+		})
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -53,6 +57,11 @@ func (self *ApprovalGate) reconcileReserve(ctx context.Context, item *ApprovalUn
 	state, err := self.args.Ledger.State(item.ApprovalId)
 	if err != nil {
 		return false, err
+	}
+	// read again: its spend may have ended since the list was made
+	standing := state.Outcome(item.Reserve.ActionId)
+	if standing != nil && standing.State.final() {
+		return false, nil
 	}
 	var request *StoredApprovalRequest
 	if state.Request != nil {
@@ -81,7 +90,7 @@ func (self *ApprovalGate) reconcileReserve(ctx context.Context, item *ApprovalUn
 			}
 		}
 	}
-	if !found.State.final() && item.Uncertain {
+	if !found.State.final() && standing != nil {
 		// its uncertain Outcome stands, for a retry to complete
 		return false, nil
 	}

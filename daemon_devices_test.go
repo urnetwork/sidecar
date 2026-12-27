@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,11 +59,16 @@ type devicesTestWorld struct {
 
 func newDevicesTestWorld(t *testing.T) *devicesTestWorld {
 	t.Helper()
+	// the calls are a person's, whoever runs this test: a shell below an agent's program counts as that agent's
+	withoutTestDaemonRules(t)
 	world := newRevokeTestWorld(t)
 	proposals := &devicesTestAuthority{revokeTestAuthority: world.authority, proposals: map[[sha256.Size]byte]*bridge.ProposalRow{}}
 	t.Cleanup(world.sidecar.InstallAuthority(proposals))
 	daemon := newDispatchTestDaemon(t)
-	if err := daemon.AddSidecar(NewId(), world.sidecar); err != nil {
+	// as every device a daemon hosts: without its network it keeps no runs, and the guard takes each caller for an agent's
+	networkId := world.sidecar.currentIdentity().NetworkId
+	world.sidecar.networkId = &networkId
+	if err := daemon.AddSidecar(networkId, world.sidecar); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range DaemonDevicesMethods(daemon) {
@@ -139,6 +146,39 @@ func (self *devicesTestWorld) propose(targetId Id, proposerId Id, reason bridge.
 		}
 	})
 	return proposalId[:]
+}
+
+// devices.waiting answers what api lists, less this device and each the log names by now, and asks api nothing on a
+// device that is not in itself.
+func TestDevicesWaitingThroughTheDaemon(t *testing.T) {
+	world := newDevicesTestWorld(t)
+	phoneId := NewId()
+	revokedId := NewId()
+	world.admit(revokedId, world.memberId, 9)
+	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	listed := []string{}
+	for _, sidecarId := range []Id{phoneId, world.selfId, world.otherId, revokedId} {
+		listed = append(listed, `{"sidecar_id":"`+sidecarId.String()+`","device_name":"Pocket phone","create_time":"2026-03-04T05:06:07Z"}`)
+	}
+	transport := answerWith(http.StatusOK, `{"devices":[`+strings.Join(listed, ",")+`]}`)
+	world.sidecar.sidecarApi = newTestSidecarApi(t, transport)
+	waiting := &DaemonDevicesWaitingReply{}
+	if rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesWaiting, &DaemonDevicesListParams{}, false, waiting); rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	if len(waiting.Devices) != 1 || waiting.Devices[0].SidecarId != phoneId || waiting.Devices[0].DeviceName != "Pocket phone" ||
+		!waiting.Devices[0].CreateTime.Equal(time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)) {
+		t.Errorf("the devices that wait: %+v", waiting.Devices)
+	}
+	transport.onlyRequest(t)
+
+	// a device that waits itself lets nobody in
+	world.authority.edit(func() { delete(world.authority.sidecars, world.selfId) })
+	waiting = &DaemonDevicesWaitingReply{}
+	if rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesWaiting, &DaemonDevicesListParams{}, false, waiting); rpcErr != nil || len(waiting.Devices) != 0 {
+		t.Errorf("a device that waits itself: %+v %v", waiting.Devices, rpcErr)
+	}
+	transport.onlyRequest(t)
 }
 
 // ur devices and ur devices revoke through the daemon: the list, this device first; the plan of a device named by its
@@ -532,5 +572,83 @@ func TestCosignRevokeProposalRefusals(t *testing.T) {
 	world.deltaApi.stateLock.Unlock()
 	if _, err := world.sidecar.CosignRevokeProposal(ctx, proposalId, SidecarActConfirmed, nil); revokeCode(err) != DeviceRevokeCodeRefused {
 		t.Errorf("a cosign api refuses: %v", err)
+	}
+}
+
+// The ordinary removal of the device that the network's storage still comes from is refused with its own code, beside the
+// reply and never as an error's text.
+func TestDaemonNamesTheRefusalOfAMovingDevice(t *testing.T) {
+	refusal := daemonDeviceRefusal(fmt.Errorf("devices: %w", &DeviceRevokeError{Code: DeviceRevokeCodeMoving}))
+	if refusal == nil || refusal.Code != "REVOKE_MOVING" {
+		t.Errorf("%+v", refusal)
+	}
+}
+
+// devices.refuse asks api only for a device that the log doesn't name, once a person confirmed it, and answers api's
+// refusal as a reply. A device that only reads, or waits itself, refuses nothing.
+func TestDevicesRefuseThroughTheDaemon(t *testing.T) {
+	world := newDevicesTestWorld(t)
+	phoneId, revokedId, pairedId := NewId(), NewId(), NewId()
+	world.admit(revokedId, world.memberId, 9)
+	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	world.admit(pairedId, world.memberId, 9)
+	world.editRow(pairedId, func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+	refuse := func(sidecarId Id, confirmed bool, transport *scriptedApiTransport) (*DaemonDevicesRefuseReply, *DaemonRpcError) {
+		t.Helper()
+		world.sidecar.sidecarApi = newTestSidecarApi(t, transport)
+		reply := &DaemonDevicesRefuseReply{}
+		rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesRefuse, &DaemonDevicesRefuseParams{SidecarId: sidecarId}, confirmed, reply)
+		return reply, rpcErr
+	}
+	for _, c := range []struct {
+		name      string
+		sidecarId Id
+		confirmed bool
+		code      string
+	}{
+		{name: "unconfirmed", sidecarId: phoneId},
+		{name: "this device", sidecarId: world.selfId, confirmed: true},
+		{name: "no id", confirmed: true},
+		{name: "a device that is in", sidecarId: world.otherId, confirmed: true, code: SidecarRefuseSettled},
+		{name: "one that was taken out", sidecarId: revokedId, confirmed: true, code: SidecarRefuseSettled},
+		{name: "one paired in another way", sidecarId: pairedId, confirmed: true, code: SidecarRefuseSettled},
+	} {
+		transport := answerWith(http.StatusOK, `{}`)
+		reply, rpcErr := refuse(c.sidecarId, c.confirmed, transport)
+		if c.code == "" && rpcErr == nil || c.code != "" && (rpcErr != nil || reply.Refusal == nil || reply.Refusal.Code != c.code) {
+			t.Errorf("%s: %+v %v", c.name, reply, rpcErr)
+		}
+		if count := transport.requestCount(); count != 0 {
+			t.Errorf("%s: %d requests", c.name, count)
+		}
+	}
+	transport := answerWith(http.StatusOK, `{}`)
+	if reply, rpcErr := refuse(phoneId, true, transport); rpcErr != nil || reply.Refusal != nil {
+		t.Errorf("a device that waits: %+v %v", reply, rpcErr)
+	}
+	transport.onlyRequest(t)
+	if reply, rpcErr := refuse(phoneId, true, answerWith(http.StatusOK, `{"error":{"message":"No.","code":"forbidden"}}`)); rpcErr != nil ||
+		reply.Refusal == nil || reply.Refusal.Code != SidecarRefuseForbidden {
+		t.Errorf("another's: %+v %v", reply, rpcErr)
+	}
+	if _, rpcErr := refuse(phoneId, true, answerWith(http.StatusServiceUnavailable, `later`)); rpcErr == nil {
+		t.Error("an api that doesn't answer refused a device")
+	}
+
+	for name, edit := range map[string]func(){
+		"one that only reads": func() {
+			world.editRow(world.selfId, func(row *bridge.SidecarRow) {
+				row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+			})
+		},
+		"one that waits itself": func() {
+			world.authority.edit(func() { delete(world.authority.sidecars, world.selfId) })
+		},
+	} {
+		edit()
+		transport := answerWith(http.StatusOK, `{}`)
+		if reply, rpcErr := refuse(phoneId, true, transport); rpcErr == nil || transport.requestCount() != 0 {
+			t.Errorf("%s: %+v after %d requests", name, reply, transport.requestCount())
+		}
 	}
 }

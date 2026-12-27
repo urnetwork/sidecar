@@ -184,9 +184,8 @@ func (self *RecordEvsStreams) StreamRefId(ctx context.Context, repoId Id, stream
 	mergeRefId, ok := func() (Id, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		for ref, key := range self.refMergeStreams {
-			if ref.repoId == repoId && key.migrationId != (Id{}) && key.vouchedSidecarId == (Id{}) &&
-				RecordMergeStreamId(key.writerSidecarId, key.migrationId) == streamId {
+		for ref, name := range self.refMergeStreams {
+			if ref.repoId == repoId && RecordMergeStreamId(name.ingesterSidecarId, name.migrationId) == streamId {
 				return ref.refId, true
 			}
 		}

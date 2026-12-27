@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
-	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -38,12 +38,25 @@ type testBridgeShareServer struct {
 	endErr error
 	// run as a completion arrives, before it is stored
 	onComplete func()
+	// run once a look was answered, before the claim that follows it
+	onLook func()
+	// answers every delete and list with an error, as an api out of reach does
+	unreachable bool
+	// how many looks were answered, and claims taken
+	looks  int
+	claims int
+	// what a list says of a share beside its row
+	paused  map[Id]BridgeSharePause
+	granted map[Id]map[Id]int64
 	// held across a side's call, which sets caller (testBridgeShareSide)
 	callLock sync.Mutex
 }
 
 func newTestBridgeShareServer(caller Id) *testBridgeShareServer {
-	return &testBridgeShareServer{caller: caller, rows: map[Id]*BridgeShareRow{}, codes: map[[sha256.Size]byte]Id{}}
+	return &testBridgeShareServer{
+		caller: caller, rows: map[Id]*BridgeShareRow{}, codes: map[[sha256.Size]byte]Id{},
+		paused: map[Id]BridgeSharePause{}, granted: map[Id]map[Id]int64{},
+	}
 }
 
 // One network's sidecar calling a server two networks' filers share: each call runs as that network's.
@@ -71,8 +84,23 @@ func (self *testBridgeShareSide) InviteBridgeShare(ctx context.Context, args *Br
 	return
 }
 
-func (self *testBridgeShareSide) ClaimBridgeShare(ctx context.Context, codeHash []byte) (row *BridgeShareRow, err error) {
-	self.as(func() { row, err = self.server.ClaimBridgeShare(ctx, codeHash) })
+func (self *testBridgeShareSide) LookBridgeShare(ctx context.Context, codeHash []byte) (look *BridgeShareInviteLook, err error) {
+	self.as(func() { look, err = self.server.LookBridgeShare(ctx, codeHash) })
+	return
+}
+
+func (self *testBridgeShareSide) ClaimBridgeShare(ctx context.Context, codeHash []byte, targetTableSha256 []byte) (row *BridgeShareRow, err error) {
+	self.as(func() { row, err = self.server.ClaimBridgeShare(ctx, codeHash, targetTableSha256) })
+	return
+}
+
+func (self *testBridgeShareSide) DeleteBridgeShare(ctx context.Context, shareId Id) (err error) {
+	self.as(func() { err = self.server.DeleteBridgeShare(ctx, shareId) })
+	return
+}
+
+func (self *testBridgeShareSide) ListBridgeShares(ctx context.Context) (listing *BridgeShareListing, err error) {
+	self.as(func() { listing, err = self.server.ListBridgeShares(ctx) })
 	return
 }
 
@@ -87,11 +115,6 @@ func (self *testBridgeShareSide) GetBridgeShare(ctx context.Context, shareId Id)
 	if err == nil && row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller {
 		return nil, errors.New("404: no such share")
 	}
-	return
-}
-
-func (self *testBridgeShareSide) EndBridgeShare(ctx context.Context, shareId Id) (err error) {
-	self.as(func() { err = self.server.EndBridgeShare(ctx, shareId) })
 	return
 }
 
@@ -118,19 +141,92 @@ func (self *testBridgeShareServer) InviteBridgeShare(ctx context.Context, args *
 	return &BridgeShareInviteReply{ShareId: self.invite(self.caller, args.CodeHash, args.TargetTable), UseCount: args.UseCount}, nil
 }
 
-func (self *testBridgeShareServer) ClaimBridgeShare(ctx context.Context, codeHash []byte) (*BridgeShareRow, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	shareId, ok := self.codes[[sha256.Size]byte(codeHash)]
-	if !ok {
+// The open invite of the code, or the share this caller claimed by it: a code unknown, spent or withdrawn is one 404.
+func (self *testBridgeShareServer) coded(codeHash []byte) (*BridgeShareRow, error) {
+	row := self.rows[self.codes[[sha256.Size]byte(codeHash)]]
+	if row == nil || row.AcceptingNetworkId != (Id{}) && row.AcceptingNetworkId != self.caller {
 		return nil, errors.New("404: no such invite")
 	}
-	row := self.rows[shareId]
-	if row.AcceptingNetworkId != (Id{}) && row.AcceptingNetworkId != self.caller {
-		return nil, errors.New("409: the invite is used")
+	return row, nil
+}
+
+func (self *testBridgeShareServer) LookBridgeShare(ctx context.Context, codeHash []byte) (*BridgeShareInviteLook, error) {
+	look, err := func() (*BridgeShareInviteLook, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		row, err := self.coded(codeHash)
+		if err != nil {
+			return nil, err
+		}
+		self.looks += 1
+		return &BridgeShareInviteLook{
+			SharingNetworkId: row.SharingNetworkId, SharingNetworkName: "the other network's name",
+			TargetTable: bytes.Clone(row.TargetTable), TargetTableVersion: row.TargetTableVersion, ExpireTime: time.UnixMilli(1),
+		}, nil
+	}()
+	if err == nil && self.onLook != nil {
+		self.onLook()
 	}
+	return look, err
+}
+
+func (self *testBridgeShareServer) ClaimBridgeShare(ctx context.Context, codeHash []byte, targetTableSha256 []byte) (*BridgeShareRow, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	row, err := self.coded(codeHash)
+	if err != nil {
+		return nil, err
+	}
+	if tableSha256 := sha256.Sum256(row.TargetTable); !bytes.Equal(tableSha256[:], targetTableSha256) {
+		return nil, errors.New("409: the table is another")
+	}
+	self.claims += 1
 	row.AcceptingNetworkId = self.caller
 	return testBridgeShareRowCopy(row), nil
+}
+
+func (self *testBridgeShareServer) DeleteBridgeShare(ctx context.Context, shareId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.endErr; err != nil {
+		self.endErr = nil
+		return err
+	}
+	row := self.rows[shareId]
+	switch {
+	case self.unreachable:
+		return errors.New("the api is out of reach")
+	case row == nil || row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller:
+		return &SidecarApiError{Status: 404}
+	}
+	delete(self.rows, shareId)
+	return nil
+}
+
+func (self *testBridgeShareServer) ListBridgeShares(ctx context.Context) (*BridgeShareListing, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unreachable {
+		return nil, errors.New("the api is out of reach")
+	}
+	listing := &BridgeShareListing{}
+	for shareId, row := range self.rows {
+		if row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller {
+			continue
+		}
+		listed := &BridgeShareListed{
+			ShareId: shareId, SharingNetworkId: row.SharingNetworkId, AcceptingNetworkId: row.AcceptingNetworkId, AcceptStatus: row.AcceptStatus,
+			TargetTableVersion: row.TargetTableVersion, AliasTableVersion: row.AliasTableVersion, Paused: self.paused[shareId],
+		}
+		if row.SharingNetworkId == self.caller && row.AcceptingNetworkId == (Id{}) {
+			listed.InviteExpireTime = time.UnixMilli(1)
+		}
+		if row.AcceptingNetworkId == self.caller {
+			listed.GrantedHosts = self.granted[shareId]
+		}
+		listing.Shares = append(listing.Shares, listed)
+	}
+	return listing, nil
 }
 
 func (self *testBridgeShareServer) CompleteBridgeShare(ctx context.Context, shareId Id, aliasTable []byte, version uint64, status BridgeShareAcceptStatus) (*BridgeShareRow, error) {
@@ -163,21 +259,6 @@ func (self *testBridgeShareServer) GetBridgeShare(ctx context.Context, shareId I
 		return nil, errors.New("404: no such share")
 	}
 	return testBridgeShareRowCopy(row), nil
-}
-
-func (self *testBridgeShareServer) EndBridgeShare(ctx context.Context, shareId Id) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if err := self.endErr; err != nil {
-		self.endErr = nil
-		return err
-	}
-	row := self.rows[shareId]
-	if row == nil || row.SharingNetworkId != self.caller && row.AcceptingNetworkId != self.caller {
-		return &SidecarApiError{Route: "DELETE /network/bridge/share/<share_id>", Status: http.StatusNotFound}
-	}
-	delete(self.rows, shareId)
-	return nil
 }
 
 func (self *testBridgeShareServer) row(shareId Id) *BridgeShareRow {
@@ -268,6 +349,15 @@ func (self *testBridgeShareWorld) competitor(hostBits uint32, length uint32) {
 	self.net.mustPost(self.net.owner, bridge.SignedType_SIGNED_BRIDGE_ALIAS, self.net.bridgeAliasAt(body, 1))
 }
 
+// The accept a person makes: the look, and the yes to what it showed.
+func testBridgeShareAccept(ctx context.Context, filer *BridgeFiler, origin *BridgeFileOrigin, code []byte) (*BridgeShareAccepted, error) {
+	look, err := filer.LookInvite(ctx, origin, code)
+	if err != nil {
+		return nil, err
+	}
+	return filer.AcceptInvite(ctx, origin, code, look.Digest)
+}
+
 // The share's aliases the world's ledger holds in force, by target index.
 func (self *testBridgeShareWorld) aliases(shareId Id) map[uint32]*BridgeLedgerAlias {
 	return bridgeShareAliasesHeld(self.ledger(), shareId)
@@ -284,7 +374,7 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 	code, seal, shareId := world.invited(targets)
 	inForceAtCompletion := -1
 	world.server.onComplete = func() { inForceAtCompletion = len(world.aliases(shareId)) }
-	accepted, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+	accepted, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +430,7 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 	}
 	// a second accept of the completed share files nothing and answers what stands
 	posts := world.api.postCount()
-	again, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+	again, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
 	if err != nil || again.Status != BridgeShareAcceptStatusActive || !bytes.Equal(again.SharePublicKey, sharePublicKey) || world.api.postCount() != posts {
 		t.Fatalf("a second accept: %+v, %v", again, err)
 	}
@@ -356,17 +446,17 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 }
 
 // On ur daemon, which runs no general config writer, a person accepts and activates a share through the writer for
-// confirmed saves alone (QD-1205), and the accepting device renews the share's signer through it.
+// confirmed saves alone (QD-1205), and the accepting device holds what the share's signer is renewed with.
 func TestShareSavesThroughTheConfirmedWriter(t *testing.T) {
 	ctx := context.Background()
 	accepting := newTestBridgeShareWorld(t, true)
 	accepting.filer.args.HeadWriter = func() BridgeHeadWriter { return nil }
 	code, _, shareId := accepting.invited(testBridgeShareTargets(32))
-	if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) || accepting.api.postCount() != 0 {
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) || accepting.api.postCount() != 0 {
 		t.Fatalf("an accept with no writer: %v", err)
 	}
 	accepting.filer.args.ConfirmedHeadWriter = func() BridgeHeadWriter { return accepting.heads }
-	if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), code); err != nil {
+	if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), code); err != nil {
 		t.Fatal(err)
 	}
 	head, _ := accepting.heads.savedHead()
@@ -374,12 +464,10 @@ func TestShareSavesThroughTheConfirmedWriter(t *testing.T) {
 	if err != nil || first == nil {
 		t.Fatalf("the share's first signer: %v, %v", first, err)
 	}
-	renewer, err := accepting.filer.ShareSignerRenewer(nil)
+	// it renews through the log client's own confirmed writer, which can publish a renewal alone
+	renewer, err := accepting.filer.shareRenewer(&ConfigClient{})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if renewer.args.HeadWriter() != BridgeHeadWriter(accepting.heads) {
-		t.Fatal("the renewer writes through another writer than the accept")
 	}
 	if shares, err := renewer.args.Keyring.Shares(ctx); err != nil || len(shares) != 1 || shares[0] != shareId {
 		t.Fatalf("the renewer holds the keys of %v: %v", shares, err)
@@ -416,13 +504,13 @@ func TestAcceptRefusesWhoMayNotAccept(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	ctx := context.Background()
 	code, _, shareId := world.invited(testBridgeShareTargets(32))
-	if _, err := world.filer.AcceptInvite(ctx, world.mcp(), code); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.mcp(), code); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("an agent's accept: %v", err)
 	}
-	if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), code[:16]); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code[:16]); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("a short code: %v", err)
 	}
-	if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), bytes.Repeat([]byte{0x01}, bridgeShareCodeByteCount)); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), bytes.Repeat([]byte{0x01}, bridgeShareCodeByteCount)); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("another code: %v", err)
 	}
 	// a code of this share's hash that derives another key opens nothing: the server's row under a forged table
@@ -432,13 +520,13 @@ func TestAcceptRefusesWhoMayNotAccept(t *testing.T) {
 	codeHash := sha256.Sum256(code)
 	forged.invite(world.other, codeHash[:], sealed)
 	world.filer.args.Share.Api = forged
-	if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), code); !errors.Is(err, ErrBridgeShareSeal) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code); !errors.Is(err, ErrBridgeShareSeal) {
 		t.Errorf("a table the code does not open: %v", err)
 	}
 	world.filer.args.Share.Api = world.server
 	// no keyring
 	world.filer.args.Share.Keys = nil
-	if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("no keyring: %v", err)
 	}
 	if world.api.postCount() != 0 || world.server.row(shareId).AcceptingNetworkId != (Id{}) || len(world.server.completions) != 0 {
@@ -446,7 +534,7 @@ func TestAcceptRefusesWhoMayNotAccept(t *testing.T) {
 	}
 	member := newTestBridgeShareWorld(t, false)
 	memberCode, _, _ := member.invited(testBridgeShareTargets(32))
-	if _, err := member.filer.AcceptInvite(ctx, member.confirmed(), memberCode); !errors.Is(err, ErrBridgeFileRefused) {
+	if _, err := testBridgeShareAccept(ctx, member.filer, member.confirmed(), memberCode); !errors.Is(err, ErrBridgeFileRefused) {
 		t.Errorf("a member's accept: %v", err)
 	}
 	if member.api.postCount() != 0 {
@@ -471,7 +559,7 @@ func TestAcceptPostsItsRefusalWithItsShortfall(t *testing.T) {
 		{name: "two /17s", targets: testBridgeShareTargets(17, 17), status: BridgeShareAcceptStatusRefusedNoSpace, reason: ErrBridgeShareNoSpace, index: 1},
 	} {
 		code, seal, shareId := world.invited(c.targets)
-		_, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+		_, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
 		refusal := (*BridgeShareRefusal)(nil)
 		if !errors.Is(err, ErrBridgeFileRefused) || !errors.As(err, &refusal) || !errors.Is(err, c.reason) {
 			t.Fatalf("%s: %v", c.name, err)
@@ -488,7 +576,7 @@ func TestAcceptPostsItsRefusalWithItsShortfall(t *testing.T) {
 			t.Errorf("%s: a refused share made a key: %v", c.name, err)
 		}
 		// a refusal is final
-		if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) {
+		if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) {
 			t.Errorf("%s: a second accept: %v", c.name, err)
 		}
 	}
@@ -541,7 +629,7 @@ func TestARefusedShareShowsItsReasonToTheSharingNetwork(t *testing.T) {
 		}
 
 		postCount := accepting.api.postCount()
-		_, err = accepting.filer.AcceptInvite(ctx, accepting.confirmed(), invite.Code)
+		_, err = testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), invite.Code)
 		refusal := (*BridgeShareRefusal)(nil)
 		if !errors.Is(err, ErrBridgeFileRefused) || !errors.As(err, &refusal) || !errors.Is(err, c.reason) {
 			t.Fatalf("%s: the accept: %v", c.name, err)
@@ -574,7 +662,7 @@ func TestARefusedShareShowsItsReasonToTheSharingNetwork(t *testing.T) {
 			t.Errorf("%s: the refused share's activation filed or wrote a head", c.name)
 		}
 		// the refusal is final for the accepting network too
-		if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), invite.Code); !errors.Is(err, ErrBridgeFileRefused) {
+		if _, err := testBridgeShareAccept(ctx, accepting.filer, accepting.confirmed(), invite.Code); !errors.Is(err, ErrBridgeFileRefused) {
 			t.Errorf("%s: a second accept: %v", c.name, err)
 		}
 	}
@@ -586,11 +674,20 @@ func TestAcceptPlansAgainWhenItsAliasIsVoid(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	ctx := context.Background()
 	code, seal, shareId := world.invited(testBridgeShareTargets(24, 24))
-	// lands after the accept read its state and before it files: the first /24 of the upper half
-	world.heads.beforeRead = []func(){func() { world.competitor(0x8000, 24) }}
-	accepted, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+	look, err := world.filer.LookInvite(ctx, world.confirmed(), code)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// lands after the accept read its state and before it files: the first /24 of the upper half
+	world.heads.beforeRead = []func(){func() { world.competitor(0x8000, 24) }}
+	posts := world.api.postCount()
+	accepted, err := world.filer.AcceptInvite(ctx, world.confirmed(), code, look.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// two aliases, the release of the one that landed, and two again
+	if filed := world.api.postCount() - posts; filed != 5 {
+		t.Fatalf("the accept filed %d statements", filed)
 	}
 	if accepted.Status != BridgeShareAcceptStatusActive || len(accepted.Aliases) != 2 {
 		t.Fatalf("the accept: %+v", accepted)
@@ -618,6 +715,10 @@ func TestAcceptRefusesNoSpaceAfterThreePlans(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	ctx := context.Background()
 	code, seal, shareId := world.invited(testBridgeShareTargets(24, 24))
+	look, err := world.filer.LookInvite(ctx, world.confirmed(), code)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// each view the accept takes is followed by another accept's alias at the block it will plan first
 	next := uint32(0x8000)
 	take := func() {
@@ -628,7 +729,7 @@ func TestAcceptRefusesNoSpaceAfterThreePlans(t *testing.T) {
 	world.server.onComplete = nil
 	hooked := &testBridgeShareVoidingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}, world: world, take: take}
 	world.filer.args.Config = hooked
-	_, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+	_, err = world.filer.AcceptInvite(ctx, world.confirmed(), code, look.Digest)
 	refusal := (*BridgeShareRefusal)(nil)
 	if !errors.As(err, &refusal) || !errors.Is(err, ErrBridgeShareNoSpace) {
 		t.Fatalf("an accept that lost three plans: %v", err)
@@ -673,7 +774,7 @@ func TestAcceptPostsTheSameCompletionAfterAKill(t *testing.T) {
 	ctx := context.Background()
 	code, _, shareId := world.invited(testBridgeShareTargets(32, 26))
 	world.server.completeErr = errors.New("the answer was lost")
-	if _, err := world.filer.AcceptInvite(ctx, world.confirmed(), code); !errors.Is(err, ErrBridgeFileUncertain) {
+	if _, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code); !errors.Is(err, ErrBridgeFileUncertain) {
 		t.Fatalf("an unanswered completion: %v", err)
 	}
 	if names, _ := world.filer.recordNames(bridgeFileShareAcceptPrefix); len(names) != 1 {
@@ -681,7 +782,7 @@ func TestAcceptPostsTheSameCompletionAfterAKill(t *testing.T) {
 	}
 	posts := world.api.postCount()
 	_, saves := world.heads.savedHead()
-	accepted, err := world.filer.AcceptInvite(ctx, world.confirmed(), code)
+	accepted, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
 	if err != nil || accepted.Status != BridgeShareAcceptStatusActive {
 		t.Fatalf("the accept run again: %+v, %v", accepted, err)
 	}

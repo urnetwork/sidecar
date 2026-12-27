@@ -4,7 +4,7 @@
 // desktop's loopback. Until a release names the OAuth client and the images (CloudGcpSettings), the sign-in and
 // create answer CLOUD_NOT_OFFERED.
 
-package main
+package cli
 
 import (
 	"github.com/urnetwork/sidecar"

@@ -169,7 +169,7 @@ func newTestSenderWorld(t *testing.T, options *testSenderOptions) *testSenderWor
 	self.faults = sidecartest.NewFaultQueue()
 	self.mailbox = sidecartest.NewFakeSmtpMailbox(self.faults)
 	self.pins = sidecar.NewSmtpPinStore(tls.store.Root(), self.settings, tls.clock, nil)
-	mtaSts := sidecar.NewSmtpMtaSts(tls.zone, tls.world.MtaStsTransport(), tls.store.Root(), self.settings, tls.clock)
+	mtaSts := sidecar.NewSmtpMtaSts(tls.zone, tls.mtaStsWay, tls.store.Root(), self.settings, tls.clock)
 	dane := sidecar.NewSmtpDane(tls.anchors, tls.clock, nil)
 	allowances := sidecar.NewSmtpTlsAllowanceStore(tls.store.Root(), self.settings, tls.clock)
 	policy := sidecar.NewSmtpTlsPolicy(dane, mtaSts, self.pins, allowances, tls.gate, tls.zone, tls.pki.roots, self.settings, tls.clock)
@@ -472,10 +472,6 @@ type testScriptedEdgeStream struct {
 	net.Conn
 	stateLock sync.Mutex
 	aborted   bool
-}
-
-func (self *testScriptedEdgeStream) ProofChannel(sendId []byte) sidecar.SmtpProofChannel {
-	return nil
 }
 
 func (self *testScriptedEdgeStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {

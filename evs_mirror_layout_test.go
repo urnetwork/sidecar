@@ -417,7 +417,7 @@ func TestEvsLocalStateNames(t *testing.T) {
 	for _, key := range []EvsLocalKey{
 		{Family: EvsLocalRefs, RefId: refId}, {Family: EvsLocalHeld, RefId: refId}, {Family: EvsLocalBorn, RefId: refId},
 		{Family: EvsLocalJournals, RefId: refId}, {Family: EvsLocalTips, RefId: refId, Page: 7},
-		{Family: EvsLocalTipIndex, OidByte: 0xa5}, {Family: EvsLocalImports, ImportId: importId},
+		{Family: EvsLocalTipIndex, OidByte: 0xa5}, {Family: EvsLocalImports, ImportId: importId}, {Family: EvsLocalTrims, RefId: refId},
 	} {
 		name, err := key.Name()
 		if err != nil {

@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,8 +68,10 @@ const (
 	smtpQuotaReasonMemoryHalt   = "halt"
 	smtpQuotaReasonMemoryLabel  = "label_halt"
 	smtpQuotaReasonFallbackFull = "fallback_full"
-	// the script's word for the per-message recipient cap, which the fail-open path answers too
+	smtpQuotaReasonProofBytes   = "proof_bytes_per_day"
+	// the script's words for the per-message caps, which the fail-open path answers too
 	smtpQuotaReasonRecipientsPerMessage = "recipients_per_message"
+	smtpQuotaReasonMessageBytes         = "message_bytes"
 )
 
 // {smq_<networkId>}, the network's one key (§19.7's tag list).
@@ -89,6 +92,8 @@ type SmtpQuotaRequest struct {
 	Limits *sidecar.QuotaLimits
 	// SmtpGateDecision.Community: the fleet's counters run too.
 	Community bool
+	// Whether a bigger plan has higher limits than these.
+	Upgrade bool
 }
 
 // What Reserve answered.
@@ -98,6 +103,8 @@ type SmtpQuotaDecision struct {
 	RetryAfter time.Duration
 	// Which check answered, a word from the scripts' closed set and the quota's own.
 	Reason string
+	// On QUOTA at a limit of the plan: which, and how much of it is used. nil for any other answer.
+	Refusal *sidecar.QuotaRefusal
 	// On OK.
 	Reservation *SmtpQuotaReservation
 }
@@ -113,6 +120,8 @@ type SmtpQuotaReservation struct {
 	member string
 	// Passed while Redis did not answer: debited only on this process's day count.
 	failOpen bool
+	// The proof octets its network's day includes, -1 for no limit.
+	proofByteLimit int64
 
 	stateLock sync.Mutex
 	debited   bool
@@ -124,6 +133,7 @@ type smtpQuotaFallbackDay struct {
 	day         int64
 	connections int64
 	recipients  int64
+	proofBytes  int64
 }
 
 // A halt held in memory.
@@ -210,6 +220,26 @@ func (self *SmtpQuota) refuse(code protocol.SmtpPreambleCode, retryAfter time.Du
 	return &SmtpQuotaDecision{Code: code, RetryAfter: retryAfter, Reason: reason}
 }
 
+// The plan's limit that each of the script's words for a QUOTA names.
+var smtpQuotaReasonLimitKeys = map[string]string{
+	"connections_per_day":               SmtpLimitConnectionsPerDay,
+	"recipients_per_day":                SmtpLimitRecipientsPerDay,
+	"bytes_per_day":                     SmtpLimitBytesPerDay,
+	"burst":                             SmtpLimitBurst,
+	"concurrent_connections":            SmtpLimitConcurrentConnections,
+	smtpQuotaReasonRecipientsPerMessage: SmtpLimitRecipientsPerMessage,
+	smtpQuotaReasonMessageBytes:         SmtpLimitMessageBytes,
+}
+
+// A QUOTA at the plan's limit limitKey, of which used is used.
+func (self *SmtpQuota) refuseLimit(request *SmtpQuotaRequest, retryAfter time.Duration, reason string, limitKey string, used int64) *SmtpQuotaDecision {
+	decision := self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, retryAfter, reason)
+	if limitKey != "" {
+		decision.Refusal = &sidecar.QuotaRefusal{LimitKey: limitKey, Limit: max(0, smtpLimit(request.Limits, limitKey)), Used: max(0, used), Upgrade: request.Upgrade}
+	}
+	return decision
+}
+
 // The memory's halt on the network or the label, and its end.
 func (self *SmtpQuota) memoryHalt(networkId sidecar.Id, label string, now time.Time) (time.Time, string) {
 	self.stateLock.Lock()
@@ -271,7 +301,7 @@ func (self *SmtpQuota) Reserve(ctx context.Context, request *SmtpQuotaRequest) (
 		}
 		return self.reserveFailOpen(request, member, now)
 	}
-	code, retryMs, day, reason, err := parseSmtpQuotaReserveReply(reply)
+	code, retryMs, day, reason, used, err := parseSmtpQuotaReserveReply(reply)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +313,7 @@ func (self *SmtpQuota) Reserve(ctx context.Context, request *SmtpQuotaRequest) (
 		if retryAfter <= 0 {
 			retryAfter = self.settings.QuotaRetryTimeout
 		}
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, retryAfter, reason), nil
+		return self.refuseLimit(request, retryAfter, reason, smtpQuotaReasonLimitKeys[reason], used), nil
 	case smtpQuotaScriptOk:
 	default:
 		return nil, fmt.Errorf("smtp quota: the script answered code %d", code)
@@ -293,6 +323,7 @@ func (self *SmtpQuota) Reserve(ctx context.Context, request *SmtpQuotaRequest) (
 		RecipientCount: request.RecipientCount,
 		Day:            day,
 		member:         member,
+		proofByteLimit: self.proofByteLimit(limits),
 	}
 	if request.Community {
 		if decision := self.countFleet(ctx, request, now); decision != nil {
@@ -320,6 +351,29 @@ func (self *SmtpQuota) countFleet(ctx context.Context, request *SmtpQuotaRequest
 	return nil
 }
 
+// This process's count of a network's day, or nil with no room left to count a new network. A connection from the day
+// before counts on the day already begun, which it must not start over.
+func (self *SmtpQuota) fallbackDayWithLock(networkId sidecar.Id, day int64) *smtpQuotaFallbackDay {
+	fallback, ok := self.networkIdFallbacks[networkId]
+	if ok && day <= fallback.day {
+		return fallback
+	}
+	if !ok && self.settings.QuotaFallbackNetworkMaxCount <= len(self.networkIdFallbacks) {
+		// forget other days' counts before refusing for want of room
+		for otherNetworkId, other := range self.networkIdFallbacks {
+			if other.day != day {
+				delete(self.networkIdFallbacks, otherNetworkId)
+			}
+		}
+		if self.settings.QuotaFallbackNetworkMaxCount <= len(self.networkIdFallbacks) {
+			return nil
+		}
+	}
+	fallback = &smtpQuotaFallbackDay{day: day}
+	self.networkIdFallbacks[networkId] = fallback
+	return fallback
+}
+
 // A pass while Redis does not answer, on this process's count of the network's day, which holds the
 // network to one day's connections and recipients; past it, or with no room left to count a new network
 // in memory, QUOTA.
@@ -330,31 +384,26 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 	recipientLimit := smtpLimit(request.Limits, SmtpLimitRecipientsPerDay)
 	recipientMessageLimit := smtpLimit(request.Limits, SmtpLimitRecipientsPerMessage)
 	if recipientMessageLimit != -1 && recipientMessageLimit < int64(request.RecipientCount) {
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, self.settings.QuotaRetryTimeout, smtpQuotaReasonRecipientsPerMessage), nil
+		return self.refuseLimit(request, self.settings.QuotaRetryTimeout, smtpQuotaReasonRecipientsPerMessage, SmtpLimitRecipientsPerMessage, int64(request.RecipientCount)), nil
 	}
+	messageByteLimit := smtpLimit(request.Limits, SmtpLimitMessageBytes)
+	if messageByteLimit != -1 && uint64(messageByteLimit) < request.MessageByteCount {
+		return self.refuseLimit(request, self.settings.QuotaRetryTimeout, smtpQuotaReasonMessageBytes, SmtpLimitMessageBytes, int64(min(request.MessageByteCount, math.MaxInt64))), nil
+	}
+	limitKey, used := "", int64(0)
 	refusal := func() string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		fallback, ok := self.networkIdFallbacks[request.NetworkId]
-		if !ok || fallback.day != day {
-			if !ok && self.settings.QuotaFallbackNetworkMaxCount <= len(self.networkIdFallbacks) {
-				// forget other days' counts before refusing for want of room
-				for networkId, other := range self.networkIdFallbacks {
-					if other.day != day {
-						delete(self.networkIdFallbacks, networkId)
-					}
-				}
-				if self.settings.QuotaFallbackNetworkMaxCount <= len(self.networkIdFallbacks) {
-					return smtpQuotaReasonFallbackFull
-				}
-			}
-			fallback = &smtpQuotaFallbackDay{day: day}
-			self.networkIdFallbacks[request.NetworkId] = fallback
+		fallback := self.fallbackDayWithLock(request.NetworkId, day)
+		if fallback == nil {
+			return smtpQuotaReasonFallbackFull
 		}
 		if connectionLimit != -1 && connectionLimit < fallback.connections+1 {
+			limitKey, used = SmtpLimitConnectionsPerDay, fallback.connections
 			return smtpQuotaReasonFailOpenDay
 		}
 		if recipientLimit != -1 && recipientLimit < fallback.recipients+int64(request.RecipientCount) {
+			limitKey, used = SmtpLimitRecipientsPerDay, fallback.recipients
 			return smtpQuotaReasonFailOpenDay
 		}
 		fallback.connections += 1
@@ -362,7 +411,7 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 		return ""
 	}()
 	if refusal != "" {
-		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA, untilTomorrow, refusal), nil
+		return self.refuseLimit(request, untilTomorrow, refusal, limitKey, used), nil
 	}
 	self.failOpenCount.Add(1)
 	return &SmtpQuotaDecision{
@@ -373,21 +422,26 @@ func (self *SmtpQuota) reserveFailOpen(request *SmtpQuotaRequest, member string,
 			Day:            day,
 			member:         member,
 			failOpen:       true,
+			proofByteLimit: self.proofByteLimit(request.Limits),
 		},
 	}, nil
 }
 
-// {code, retry ms, day, reason, burst field}.
-func parseSmtpQuotaReserveReply(reply *sidecar.RedisReply) (code int64, retryMs int64, day int64, reason string, err error) {
+// {code, retry ms, day, reason, and on a quota's refusal what of the limit is used, 0 where the script gave no number}.
+func parseSmtpQuotaReserveReply(reply *sidecar.RedisReply) (code int64, retryMs int64, day int64, reason string, used int64, err error) {
 	if reply == nil || reply.Kind != sidecar.RedisReplyArray || len(reply.Replies) != 5 {
-		return 0, 0, 0, "", errors.New("smtp quota: a reply not of the script's shape")
+		return 0, 0, 0, "", 0, errors.New("smtp quota: a reply not of the script's shape")
 	}
 	for i := range 3 {
 		if reply.Replies[i].Kind != sidecar.RedisReplyInteger {
-			return 0, 0, 0, "", errors.New("smtp quota: a reply not of the script's shape")
+			return 0, 0, 0, "", 0, errors.New("smtp quota: a reply not of the script's shape")
 		}
 	}
-	return reply.Replies[0].Integer, reply.Replies[1].Integer, reply.Replies[2].Integer, string(reply.Replies[3].Bulk), nil
+	if reply.Replies[0].Integer == smtpQuotaScriptQuota {
+		// an answer without the number still refuses
+		used, _ = strconv.ParseInt(string(reply.Replies[4].Bulk), 10, 64)
+	}
+	return reply.Replies[0].Integer, reply.Replies[1].Integer, reply.Replies[2].Integer, string(reply.Replies[3].Bulk), used, nil
 }
 
 // Debits the connection and its recipients, once its MAIL record has been forwarded (§14.7). A second
@@ -415,6 +469,63 @@ func (self *SmtpQuota) DebitMail(ctx context.Context, reservation *SmtpQuotaRese
 		strconv.FormatInt(self.settings.QuotaKeyTimeout.Milliseconds(), 10),
 	})
 	return err
+}
+
+// The proof octets a network's day includes: ProofConnectionByteCount for each connection its plan includes.
+func (self *SmtpQuota) proofByteLimit(limits *sidecar.QuotaLimits) int64 {
+	connectionLimit := smtpLimit(limits, SmtpLimitConnectionsPerDay)
+	if connectionLimit < 0 {
+		return -1
+	}
+	return min(connectionLimit, math.MaxInt64/int64(self.settings.ProofConnectionByteCount)) * int64(self.settings.ProofConnectionByteCount)
+}
+
+// Charges the octets of one proof to the network's day, before any of them is read (proof_stream.go): false, and
+// when to try again, once the day has no room for them. They are given back for nothing, so a proof that fails
+// costs its network what one that holds does. While Redis does not answer they count in this process's memory,
+// under the same limit, as a preamble does.
+func (self *SmtpQuota) ChargeProof(ctx context.Context, reservation *SmtpQuotaReservation, byteCount int64) (charged bool, retryAfter time.Duration) {
+	if !reservation.failOpen {
+		reply, err := func() (*sidecar.RedisReply, error) {
+			callCtx, done := self.callContext(ctx)
+			defer done()
+			return self.redis.RunScript(callCtx, SmtpQuotaProofScript, []string{smtpQuotaKey(reservation.NetworkId)}, []string{
+				strconv.FormatInt(reservation.Day, 10),
+				strconv.FormatInt(byteCount, 10),
+				strconv.FormatInt(reservation.proofByteLimit, 10),
+				strconv.FormatInt(self.settings.QuotaKeyTimeout.Milliseconds(), 10),
+			})
+		}()
+		if err == nil && reply != nil && reply.Kind == sidecar.RedisReplyArray && len(reply.Replies) == 2 {
+			if reply.Replies[0].Integer == smtpQuotaScriptOk {
+				return true, 0
+			}
+			self.refusals.Add(1, smtpQuotaReasonProofBytes)
+			return false, time.Duration(reply.Replies[1].Integer) * time.Millisecond
+		}
+		if ctx.Err() != nil {
+			return false, 0
+		}
+	}
+	now := self.clock.Now()
+	refusal := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		fallback := self.fallbackDayWithLock(reservation.NetworkId, reservation.Day)
+		if fallback == nil {
+			return smtpQuotaReasonFallbackFull
+		}
+		if reservation.proofByteLimit != -1 && reservation.proofByteLimit < fallback.proofBytes+byteCount {
+			return smtpQuotaReasonProofBytes
+		}
+		fallback.proofBytes += byteCount
+		return ""
+	}()
+	if refusal != "" {
+		self.refusals.Add(1, refusal)
+		return false, time.UnixMilli((SmtpSendDay(now) + 1) * 24 * 60 * 60 * 1000).Sub(now)
+	}
+	return true, 0
 }
 
 // Keeps a live connection's member from lapsing: SMTP-M9-13 calls it each QuotaMemberRenewInterval.

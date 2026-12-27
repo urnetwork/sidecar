@@ -49,7 +49,7 @@ func TestSchedulerEndsWhatARestartCutOff(t *testing.T) {
 	if result := r.at(time.Hour + time.Minute); result.Outcome != "" || r.calls.Load() != 1 {
 		t.Fatalf("the cut-off occurrence came to %+v after %d runs", result, r.calls.Load())
 	}
-	if got := programOutcomes(r.world.schedules(r.schedule)); got != " running stopped" {
+	if got := programOutcomes(r.world.schedules(r.schedule)); got != " running interrupted" {
 		t.Fatalf("the restart left %q", got)
 	}
 	if result := r.at(2 * time.Hour); result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 2 {
@@ -89,7 +89,7 @@ func TestTemplateRunCutOffKeepsItsPullRequest(t *testing.T) {
 		t.Fatalf("the next Run came to %+v, %v", result, err)
 	}
 	entries := run.entries()
-	if cut := entries[len(entries)-3]; cut.GetLastOutcome() != sidecar.ProgramScheduleStopped || cut.GetLastTimeMillis() != time0 ||
+	if cut := entries[len(entries)-3]; cut.GetLastOutcome() != sidecar.ProgramScheduleInterrupted || cut.GetLastTimeMillis() != time0 ||
 		!strings.Contains(string(cut.GetLastResultJson()), `"words":"Guardrails: its enclave stopped before the run ended"`) {
 		t.Fatalf("the cut-off run reads %q, %s", cut.GetLastOutcome(), cut.GetLastResultJson())
 	}

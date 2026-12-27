@@ -92,7 +92,7 @@ func storageLeftKindOf(kind EvsQueueKind) StorageLeftKind {
 func storageLeftItemOf(record *evsQueueRecord, names map[string]string) *StorageLeftItem {
 	item := &StorageLeftItem{
 		Kind: storageLeftKindOf(record.Kind), RepoId: record.RepoId, Repo: names[record.RepoId.String()], Count: 1, MadeMs: record.MadeMs,
-		Imported: record.Kept != nil,
+		Imported: record.Aside != nil,
 	}
 	if record.Kind == EvsQueueKindGit {
 		item.Names = []string{string(evsQueueRefName(record.RefName))}

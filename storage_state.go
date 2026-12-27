@@ -1,8 +1,10 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
 // cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
-// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
-// cannot change the store after a restart.
+// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode).
+// The confirmed store in use is kept separately so a tier change cannot change the store after a restart. So is the mark of
+// this device's own store's merge into the hosted store (storage_merge_home.go), which says whether the store may take
+// writes.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
 // nothing is written over it, and the component holds no store on it, so a fault cannot drop a person's cap.
@@ -66,6 +68,10 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// What this device did and saw of its own store's merge into the hosted store (storage_merge_home.go), nil for none.
+	StoreMerge *storageMergeMark `json:"store_merge,omitempty"`
+	// The Genesis of this device's own store that takes no new repo any more (storage_service_new_repos.go).
+	NewReposAtHosted []byte `json:"new_repos_at_hosted,omitempty"`
 	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
 	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
 	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
@@ -285,6 +291,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 			LeftHeld: own.LeftHeld,
 		})
 	}
+	if self.StoreMerge != nil {
+		record.StoreMerge = self.StoreMerge.clone()
+	}
+	record.NewReposAtHosted = bytes.Clone(self.NewReposAtHosted)
 	return &record
 }
 
@@ -368,7 +378,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) ||
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreMerge != nil && !record.StoreMerge.valid()) ||
+		(len(record.NewReposAtHosted) != 0 && len(record.NewReposAtHosted) != sha256.Size) ||
 		(record.StoreFollowed != nil && !record.StoreFollowed.valid()) || (record.StoreFollowOver != nil && !record.StoreFollowOver.valid()) ||
 		(record.StoreMovedUp != nil && !record.StoreMovedUp.Store.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
 		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) ||
@@ -478,6 +489,15 @@ func (self *Sidecar) forgetStorageStateRecord() {
 	self.storage.stateLock.Lock()
 	self.storage.record = storageStateCache{}
 	self.storage.stateLock.Unlock()
+}
+
+// The cache cap in force on this device now: the person's, else settings'. 0 is unbounded.
+func (self *Sidecar) storageCacheCap() (int64, error) {
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return 0, err
+	}
+	return record.cacheByteCount(self.storageSettings()), nil
 }
 
 // The phone's backup switch: the person's, else settings'.

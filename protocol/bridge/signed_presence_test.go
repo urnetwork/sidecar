@@ -1,12 +1,13 @@
 // VerifyPresenceCountersign's refusals, an act's tree against RFC 9162, and where the countersigned bytes' domain ends.
 // As in signed_test.go, each refusal asserts why and spoils one input of a countersignature that verifies, so a test
-// cannot pass on an unrelated failure. Both §16.6 profiles run every rule they share, and keys are fixed synthetic
-// values.
+// cannot pass on an unrelated failure. Every §16.6 profile runs every rule they share, and keys are fixed synthetic
+// values, but for webauthn-rs256's, a fresh one each run (signed_presence_rsa_test.go).
 
 package bridge
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -101,10 +102,10 @@ func testGoodCountersignAssertion(t testing.TB, countersignedBytes []byte) *test
 	}
 }
 
-// webauthn-es256's check, with mutate spoiling one input of the assertion before it is signed.
+// A WebAuthn profile's check by key, P-256 or RSA, with mutate spoiling one input of the assertion before it is signed.
 func testWebAuthnPresenceCheck(
 	t testing.TB,
-	key *ecdsa.PrivateKey,
+	key crypto.Signer,
 	mutate func(assertion *testWebAuthnAssertion),
 ) testPresenceCheck {
 	return func(countersignedBytes []byte) *WebAuthnEvidence {
@@ -119,7 +120,7 @@ func testWebAuthnPresenceCheck(
 	}
 }
 
-// One §16.6 profile, for the rules both share.
+// One §16.6 profile, for the rules they share.
 type testPresenceProfile struct {
 	name      string
 	alg       SignedKeyAlg
@@ -136,8 +137,19 @@ func (self *testPresenceProfile) refusesOtherBytes(err error) bool {
 	return errors.Is(err, ErrSignedEvidence) && strings.Contains(err.Error(), "challenge")
 }
 
-// Both profiles over the fixed P-256 key.
+// Every profile: the two over the fixed P-256 key, and webauthn-rs256.
 func testPresenceProfiles(t testing.TB) []*testPresenceProfile {
+	key, publicKey := testRsaKey(t)
+	return append(testP256PresenceProfiles(t), &testPresenceProfile{
+		name:      "webauthn-rs256",
+		alg:       SignedKeyAlgWebAuthnRs256,
+		publicKey: publicKey,
+		check:     testWebAuthnPresenceCheck(t, key, nil),
+	})
+}
+
+// Both profiles over the fixed P-256 key, whose signatures are the same bytes every run.
+func testP256PresenceProfiles(t testing.TB) []*testPresenceProfile {
 	key, publicKey := testP256Key(t)
 	return []*testPresenceProfile{
 		{
@@ -586,7 +598,7 @@ func TestVerifyPresenceCountersignRefusesAnotherKey(t *testing.T) {
 	}
 }
 
-// Every bit of the signature and of each path hash is covered, on both profiles, and for webauthn-es256 every bit of
+// Every bit of the signature and of each path hash is covered, on every profile, and for the WebAuthn ones every bit of
 // the signed evidence. The walk runs before the signature, so a flip in a path reaches another root.
 func TestVerifyPresenceCountersignRefusesEveryBitFlip(t *testing.T) {
 	origins := testFixtureOrigins(t)
@@ -624,7 +636,7 @@ func TestVerifyPresenceCountersignRefusesEveryBitFlip(t *testing.T) {
 				func(signed *Signed) []byte { return signed.Webauthn.ActPath[hashIndex] },
 			)
 		}
-		if profile.alg == SignedKeyAlgWebAuthnEs256 {
+		if profile.alg != SignedKeyAlgEcdsaP256 {
 			refuseFlips("authenticator data", func(signed *Signed) []byte { return signed.Webauthn.AuthenticatorData })
 			refuseFlips("client data", func(signed *Signed) []byte { return signed.Webauthn.ClientDataJson })
 		}
@@ -881,13 +893,101 @@ func TestVerifyPresenceCountersignWebAuthnProfile(t *testing.T) {
 			want: ErrSignedSignature,
 		},
 	}
-	key, publicKey := testP256Key(t)
-	for _, c := range cases {
-		signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, c.mutate))[0]
-		err := verifyPresenceCountersign(signed, statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey, origins)
-		if !errors.Is(err, c.want) || (c.reason != "" && !strings.Contains(err.Error(), c.reason)) {
-			t.Errorf("%s: got %v, want %v for %q", c.name, err, c.want, c.reason)
+	for _, webAuthnKey := range testWebAuthnKeys(t) {
+		for _, c := range cases {
+			signed := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, webAuthnKey.key, c.mutate))[0]
+			err := verifyPresenceCountersign(signed, statement.purpose, webAuthnKey.alg, webAuthnKey.publicKey, origins)
+			if !errors.Is(err, c.want) || (c.reason != "" && !strings.Contains(err.Error(), c.reason)) {
+				t.Errorf("alg %d %s: got %v, want %v for %q", webAuthnKey.alg, c.name, err, c.want, c.reason)
+			}
 		}
+	}
+}
+
+// The certificates that sign the app's published builds (QD-073), written here a second time, so an edit of the release
+// table alone fails.
+var testReleaseCertificates = []string{
+	"4B:B1:1E:A6:5A:B6:A6:84:D4:F0:F7:6B:A2:85:26:69:65:D6:36:2B:62:33:F8:58:A4:63:F9:03:EB:4E:B1:7C",
+	"14:40:32:06:53:BE:D2:EE:65:A4:8D:84:A5:58:FA:78:DE:65:C1:12:DA:F0:BC:E8:4D:3D:75:00:1A:32:27:F9",
+	"12:8F:C9:CF:48:CF:C3:38:25:5D:B7:0A:5F:8E:0D:75:99:44:DC:14:F1:77:51:24:8E:86:94:28:4A:5E:56:8B",
+	"77:78:38:77:01:94:47:C1:F1:6C:EA:6F:AF:D8:27:46:DF:57:F4:F4:82:30:4E:08:0F:9C:C6:08:CF:B2:E0:97",
+	"BD:F9:03:A2:71:80:2A:E8:50:14:03:C5:AA:E2:0E:D4:A9:77:39:F7:AF:B9:A4:AD:76:56:53:25:DC:A5:14:2A",
+}
+
+// Certificates near the release that no published build is signed with: three that assetlinks.json lists and count as
+// debug keys, and Ethos's, which ships no build now.
+var testUnreleasedCertificates = []string{
+	"9D:A6:E7:F8:F4:40:7C:79:3E:01:20:4C:1F:5A:EF:47:F9:8B:FD:10:CC:E1:99:2E:F0:42:E3:A2:BF:5B:25:CC",
+	"73:05:27:8D:84:FC:D7:A9:2D:F3:4A:A1:84:FB:4F:6C:81:58:33:6F:91:7D:D5:37:C7:57:E1:27:06:C4:0C:A2",
+	"79:3A:02:98:19:EC:AB:94:E6:40:59:86:D2:A8:BC:0D:D2:E5:D0:38:AD:59:6A:C4:1F:8D:AC:C8:20:9B:32:98",
+	"2F:D8:AF:11:AA:B1:A9:78:D6:5A:1F:3E:6F:9A:A0:2C:DA:68:77:B1:74:6A:73:3C:95:2C:E9:9C:59:09:33:D4",
+}
+
+// The first bytes of the certificate Play takes uploads with, which Google replaces before a phone sees a build.
+const testPlayUploadCertificatePrefix = "11B9537D"
+
+func testCertificateOrigin(t testing.TB, fingerprint string) string {
+	hash := testFromHex(t, strings.ReplaceAll(fingerprint, ":", ""))
+	if len(hash) != sha256.Size {
+		t.Fatalf("a fingerprint of %d bytes", len(hash))
+	}
+	return "android:apk-key-hash:" + base64.RawURLEncoding.EncodeToString(hash)
+}
+
+// The release table is the web origin and the five certificates' origins, and nothing else: no debug certificate's, no
+// upload key's and no spelling near a listed one.
+func TestReleaseOriginsAreTheReleaseCertificates(t *testing.T) {
+	want := []string{}
+	for _, fingerprint := range testReleaseCertificates {
+		want = append(want, testCertificateOrigin(t, fingerprint))
+	}
+	if !slices.Equal(WebAuthnAndroidOrigins(), want) {
+		t.Errorf("Android origins: %q, want %q", WebAuthnAndroidOrigins(), want)
+	}
+	if webAuthnWebOrigin != "https://"+webAuthnRpId {
+		t.Errorf("the web origin %q is not https on the passkeys' own domain", webAuthnWebOrigin)
+	}
+	if !slices.Equal(webAuthnOrigins, append([]string{webAuthnWebOrigin}, want...)) {
+		t.Errorf("the release table: %q", webAuthnOrigins)
+	}
+	for i, origin := range webAuthnOrigins {
+		if !WebAuthnOriginAllowed(origin) || slices.Contains(webAuthnOrigins[:i], origin) {
+			t.Errorf("listed origin %d is refused or listed twice", i)
+		}
+		for _, near := range []string{origin + "/", origin + "=", " " + origin, strings.ToUpper(origin), origin[:len(origin)-1]} {
+			if WebAuthnOriginAllowed(near) {
+				t.Errorf("%q is taken for a listed origin", near)
+			}
+		}
+	}
+	for _, fingerprint := range testUnreleasedCertificates {
+		if WebAuthnOriginAllowed(testCertificateOrigin(t, fingerprint)) {
+			t.Errorf("the certificate %s is allowed", fingerprint[:11])
+		}
+	}
+	for _, certificate := range androidReleaseCertificates {
+		if strings.HasPrefix(strings.ReplaceAll(certificate.sha256, ":", ""), testPlayUploadCertificatePrefix) {
+			t.Error("Play's upload certificate is listed")
+		}
+	}
+	for _, origin := range append(testFixtureOrigins(t), testDebugBuildOrigin(), "", webAuthnAndroidOriginPrefix, "http://"+webAuthnRpId) {
+		if WebAuthnOriginAllowed(origin) {
+			t.Errorf("%q is allowed", origin)
+		}
+	}
+}
+
+// A fingerprint typed wrong adds no origin, and an empty list leaves the web's alone.
+func TestReleaseOriginsRefuseAMistypedCertificate(t *testing.T) {
+	whole := testReleaseCertificates[0]
+	for _, fingerprint := range []string{"", whole[:len(whole)-3], whole + ":00", "ZZ" + whole[2:], strings.ReplaceAll(whole, ":", " ")} {
+		origins := webAuthnOriginsOf([]androidReleaseCertificate{{sha256: fingerprint}})
+		if !slices.Equal(origins, []string{webAuthnWebOrigin}) {
+			t.Errorf("%q gives %q", fingerprint, origins)
+		}
+	}
+	if origins := webAuthnOriginsOf(nil); !slices.Equal(origins, []string{webAuthnWebOrigin}) {
+		t.Errorf("no certificate gives %q", origins)
 	}
 }
 
@@ -934,6 +1034,104 @@ func TestVerifiersReadTheReleaseOriginTable(t *testing.T) {
 	}
 }
 
+// Owner decision 1437: ur.io's key origin countersigns, in ur.io's page or in a window of its own, and proves no new
+// key. Under any other page it is refused, and so is every other origin with a page of another one above it. Each
+// assertion is validly signed, so only where it was asked can refuse it.
+func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
+	statements := testActStatements(1)
+	statement := statements[0]
+	key, publicKey := testP256Key(t)
+	place := func(assertion *testWebAuthnAssertion, origin string, rest string) {
+		assertion.clientDataJson = fmt.Appendf(nil, `{"type":%q,"challenge":%q,"origin":%q%s}`,
+			assertion.clientType, assertion.challenge, origin, rest)
+	}
+	const keyOrigin, page = webAuthnKeyOrigin, webAuthnWebOrigin
+	plain := func(origin string) string { return "http" + strings.TrimPrefix(origin, "https") }
+	under := func(origin string) string { return strings.Replace(origin, "://", "://preview.", 1) }
+	android := webAuthnOrigins[1]
+	for _, c := range []struct {
+		origin       string
+		rest         string
+		countersigns bool
+		proves       bool
+	}{
+		// the frame in ur.io's page, as Chromium and Firefox write it, and as Safari does
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`, countersigns: true},
+		{origin: keyOrigin, rest: `,"crossOrigin":true`, countersigns: true},
+		// its own window
+		{origin: keyOrigin, rest: `,"crossOrigin":false`, countersigns: true},
+		{origin: keyOrigin, countersigns: true},
+		// under another page, or saying two things
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `.phish.example"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + under(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + plain(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":false,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin, rest: `,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":"true"`},
+		{origin: plain(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin + ".phish.example", rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: under(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		// every other origin asks as the page itself
+		{origin: page, countersigns: true, proves: true},
+		{origin: page, rest: `,"crossOrigin":false`, countersigns: true, proves: true},
+		{origin: page, rest: `,"crossOrigin":true`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
+		{origin: page, rest: `,"topOrigin":"` + page + `"`},
+		{origin: android, countersigns: true, proves: true},
+		{origin: android, rest: `,"crossOrigin":true`},
+	} {
+		check := testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, c.origin, c.rest) })
+		countersigned := testCountersignedAct(t, statements, check)[0]
+		proof := testGoodWebAuthnAssertion(t, testProofPurpose, testProofType, testBody)
+		place(proof, c.origin, c.rest)
+		for name, answer := range map[string]struct {
+			err    error
+			passes bool
+		}{
+			"countersignature": {passes: c.countersigns, err: VerifyPresenceCountersign(countersigned, statement.purpose,
+				SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a new key's proof": {passes: c.proves, err: VerifySigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
+				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			// what counts for a browser: every place above that is the key origin's, and no other
+			"a browser's countersignature": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginCountersign(countersigned,
+				statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key's proof": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginSigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
+				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key": {passes: c.countersigns && c.origin == keyOrigin, err: CheckKeyOriginRegistrationClientData(
+				fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, c.origin, c.rest))},
+		} {
+			if answer.passes != (answer.err == nil) || !answer.passes && !errors.Is(answer.err, ErrSignedEvidence) {
+				t.Errorf("%s from %s with %q: %v", name, c.origin, c.rest, answer.err)
+			}
+		}
+	}
+	// an answer to a get makes no key, and a key that doesn't say where it was asked is none of a browser's
+	if err := CheckKeyOriginRegistrationClientData(fmt.Appendf(nil, `{"type":"webauthn.get","challenge":"AA","origin":%q}`, keyOrigin)); !errors.Is(err, ErrSignedEvidence) {
+		t.Errorf("a get as a create: %v", err)
+	}
+	good := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, keyOrigin, "") }))[0]
+	if err := VerifyKeyOriginCountersign(good, statement.purpose, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's countersignature: %v", err)
+	}
+	if err := VerifyKeyOriginSigned(&Signed{}, testProofPurpose, testProofType, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's proof: %v", err)
+	}
+	// and no app's key is made there
+	for _, rest := range []string{"", `,"crossOrigin":true,"topOrigin":"` + page + `"`} {
+		made := fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, keyOrigin, rest)
+		if err := CheckWebAuthnRegistrationClientData(made); !errors.Is(err, ErrSignedEvidence) {
+			t.Errorf("a key made in the frame with %q: %v", rest, err)
+		}
+	}
+	if WebAuthnOriginAllowed(keyOrigin) {
+		t.Error("a host may ask for a new key at the key origin")
+	}
+}
+
 // The same floor as a per-use assertion's, sizes written here and each assertion validly signed, so only the size can
 // refuse it.
 func TestVerifyPresenceCountersignAuthenticatorDataFloor(t *testing.T) {
@@ -964,7 +1162,7 @@ func TestVerifyPresenceCountersignAuthenticatorDataFloor(t *testing.T) {
 }
 
 // The key record fixes the algorithm, never the message: a countersignature of one profile refuses under the other, and
-// nothing but a P-256 presence profile countersigns (§16.6).
+// nothing but a presence profile countersigns (§16.6). webauthn-rs256's cases are signed_presence_rsa_test.go's.
 func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 	origins := testFixtureOrigins(t)
 	statements := testActStatements(3)
@@ -1032,7 +1230,7 @@ func TestVerifyPresenceCountersignEvidenceMustFit(t *testing.T) {
 		{
 			name:      "an algorithm past the last",
 			signed:    ecdsaSigned,
-			alg:       SignedKeyAlgWebAuthnEs256 + 1,
+			alg:       SignedKeyAlgWebAuthnRs256 + 1,
 			publicKey: publicKey,
 			want:      ErrSignedKey,
 		},
@@ -1497,7 +1695,7 @@ func TestRegistrationClientDataNeedsCreateAndAListedOrigin(t *testing.T) {
 		}
 	}
 	for _, origin := range append(origins, "https://phish.example", "") {
-		if slices.Contains(webAuthnOrigins[:], origin) {
+		if slices.Contains(webAuthnOrigins, origin) {
 			continue
 		}
 		err := CheckWebAuthnRegistrationClientData(clientData(webAuthnClientDataTypeCreate, origin))

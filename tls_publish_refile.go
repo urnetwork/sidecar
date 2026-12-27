@@ -22,12 +22,17 @@
 //     still the one it named; a publication unpublished meanwhile retired its predecessor, so the log refused the
 //     entry, which comes back as the use's not_done. The front reads its grant per request, so it serves on the
 //     successor from the next request on.
+//     A person answers the re-file itself where an app gave the name and where the change comes from another device of
+//     theirs (tlsNames.asking): no grant that stands, no scheduled run and no classifier answers it for them, and the
+//     decision is spent only while the program on the port is the one its request named. With another one there the
+//     request is taken back, whether or not it was answered, and the change is asked again for that program.
 //  4. Off: where the re-file turns visitors' paying off from ask or required, the front's binds are fenced
 //     (TlsFront.FenceChargeBinds), and the result says the endpoint's charges are to end. The caller, who holds the
 //     network's credential, which this device's client token is not, makes POST /oauth/endpoint-charges-end for each
 //     of the publication's server names and its port, calling again until it answers, and then TlsChargesEnded; only
-//     then is Off effective (QD-1868). Until then the publication keeps saying so, and the same SetSignIn asked again
-//     answers the same.
+//     then is Off effective (QD-1868). Until then the publication keeps saying so, here and in the network's sign-in
+//     state (TlsSignInEndpoint.ChargesPending), and the same SetSignIn asked again answers the same. Paying turned on
+//     again leaves nothing to end.
 //
 // Nothing here logs a name, a grant or an address (I-7, I-13). Safe for concurrent use.
 
@@ -50,6 +55,9 @@ import (
 // (the file header's step 1), or a requests rule that no longer takes the re-file as it stands.
 var ErrTlsRefileRefused = errors.New("tls re-file refused")
 
+// With ErrTlsRefileRefused: the publication ended or was made anew once the re-file's grant stood, which may stand on.
+var ErrTlsRefileChanged = errors.New("the publication changed while the re-file ran")
+
 // One re-file as SetSignIn asks it: the name, by host and port, and the sign-in fields it asks.
 type TlsRefileSettings struct {
 	// <host> and --port as the publish named them; 0 takes 443.
@@ -64,6 +72,14 @@ type TlsRefileSettings struct {
 	OpenRoutes bool
 	// The re-file's ApprovalDecision, when the caller holds one. nil lets the gate find a recorded decision.
 	Decision *bridge.Signed
+
+	// It came from another device of the person's over a management link, where they confirmed the link as it was opened
+	// and not this change (answerNames).
+	linked bool
+	// As TlsPublishSettings.asksPerson.
+	asksPerson bool
+	// What the request says beside its action; nil says nothing.
+	said *approvalName
 }
 
 // What a re-file came to.
@@ -161,7 +177,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		copied := *publish.result
-		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: publish.chargesToEnd}
+		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: copied.ChargesToEnd}
 	}()
 	current := result.Publish
 	if current.AppMode != TlsPublishAppModeHttp || len(current.GrantId) == 0 {
@@ -235,16 +251,40 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	}
 	action.Detail = detail
 	action.Effect = self.backend.grantEffect(stored)
-	if err := self.backend.authorize(ctx, action, settings.Decision); err != nil {
-		// pending, with the request's id, or refused
-		return nil, err
+	action.asksPerson = settings.asksPerson
+	if settings.said != nil {
+		action.Summary = settings.said.summary()
+	}
+	var successor []byte
+	if settings.asksPerson {
+		// asked again after its answer was lost: the grant is their own decision's on this very action, and nobody is
+		// asked the same twice
+		if grantId, stands := self.backend.priorGrant(stored, detail, nil, nil, now); stands {
+			successor = grantId
+		}
+	}
+	if len(successor) == 0 {
+		if settings.said != nil {
+			asked := self.refileAsked(publish, key)
+			if asked.service != "" && asked.service != settings.said.service {
+				if err := self.backend.withdraw(ctx, asked.approvalId); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := self.backend.authorize(ctx, action, settings.Decision); err != nil {
+			// pending, with the request's id, or refused
+			if pending := (*ApprovalPendingError)(nil); settings.said != nil && errors.As(err, &pending) {
+				self.refileSaid(publish, key, tlsRefileAsked{approvalId: pending.ApprovalId, service: settings.said.service})
+			}
+			return nil, err
+		}
+		if err := tlsPublishOutcomeError(action.Outcome); err != nil {
+			return nil, err
+		}
 	}
 
 	// step 3
-	if err := tlsPublishOutcomeError(action.Outcome); err != nil {
-		return nil, err
-	}
-	var successor []byte
 	if action.Outcome != nil {
 		successor = slices.Clone(action.Outcome.EffectRef)
 	}
@@ -261,16 +301,17 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.publishes[name] != publish || !bytes.Equal(publish.result.GrantId, current.GrantId) {
-			return nil, fmt.Errorf("%w: the publication changed while the re-file ran", ErrTlsRefileRefused)
+			return nil, fmt.Errorf("%w: %w", ErrTlsRefileRefused, ErrTlsRefileChanged)
 		}
 		publish.result.GrantId = successor
 		publish.result.Audience = tlsPublishAudienceWord(audience)
 		publish.result.VisitorPays = aclVisitorPaysWord(visitorPays)
 		publish.result.OpenRoutes = settings.OpenRoutes
-		publish.result.Expires = time.UnixMilli(stored.Action.GetExpiresMillis()).UTC()
-		publish.chargesToEnd = publish.chargesToEnd || off
+		publish.result.Expires = tlsPublishExpires(stored.Action.GetExpiresMillis())
+		// turned on again, visitors pay as they agreed, and nothing is left to end
+		publish.result.ChargesToEnd = (publish.result.ChargesToEnd || off) && !tlsRefileVisitorsPay(visitorPays)
 		copied := *publish.result
-		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: publish.chargesToEnd}, nil
+		return &TlsRefileResult{Publish: &copied, Port: port, ChargesToEnd: copied.ChargesToEnd}, nil
 	}()
 	if err != nil {
 		return nil, err
@@ -280,6 +321,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	if endpoint, ok := publish.endpoint.(*sidecarTlsPublishEndpoint); ok {
 		endpoint.refreshVisitorGrant()
 	}
+	self.relink(name)
 
 	// step 4
 	if off {
@@ -288,6 +330,32 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		}
 	}
 	return result, nil
+}
+
+// The newest request of a re-file and the program that it named, empty where it could name none, which binds nothing.
+type tlsRefileAsked struct {
+	approvalId Id
+	service    string
+}
+
+// What the newest request of a re-file named, empty for none.
+func (self *tlsPublisher) refileAsked(publish *tlsPublish, key tlsRefileActionKey) tlsRefileAsked {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return publish.refileRequests[key]
+}
+
+// Keeps what a request named as it was filed. The same request found again says what it said.
+func (self *tlsPublisher) refileSaid(publish *tlsPublish, key tlsRefileActionKey, asked tlsRefileAsked) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if publish.refileRequests[key].approvalId == asked.approvalId {
+		return
+	}
+	if publish.refileRequests == nil {
+		publish.refileRequests = map[tlsRefileActionKey]tlsRefileAsked{}
+	}
+	publish.refileRequests[key] = asked
 }
 
 // Records that api ended the charges of host on port, 0 for 443, under the publication's grant grantId (the file
@@ -308,7 +376,7 @@ func (self *tlsPublisher) chargesEnded(host string, port int, grantId []byte) er
 		return ErrTlsPublishAbsent
 	}
 	if bytes.Equal(publish.result.GrantId, grantId) {
-		publish.chargesToEnd = false
+		publish.result.ChargesToEnd = false
 	}
 	return nil
 }
@@ -335,7 +403,11 @@ func (self *Sidecar) RefileTls(ctx context.Context, settings *TlsRefileSettings)
 	if err != nil {
 		return nil, err
 	}
-	return publisher.refile(ctx, settings)
+	asked, err := self.tlsComponent().given.asking(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	return publisher.refile(ctx, asked)
 }
 
 // Records that api ended the visitors' charges at this device's publish of host on port under grantId, once POST

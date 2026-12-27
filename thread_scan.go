@@ -17,6 +17,7 @@
 //	worktrees    every linked worktree git lists, one under a temporary folder marked at risk, and a detached HEAD
 //	             holding commits no ref holds
 //	stashes      each entry of the stash's reflog
+//	changes      in a jj repository, each change no remote ref holds, and each workspace's files (thread_jj_scan.go)
 //	pushed       judged by the host's own heads where the person's connection reads them (§36.8's hosts), a head the
 //	             repository has not fetched by its remote-tracking ref; with no connection by those refs as they
 //	             stand, whose age the thread carries (RefsReadMillis)
@@ -52,6 +53,8 @@ import (
 type ThreadScanSettings struct {
 	// The bundled git's readers' bounds.
 	Git *GitSettings
+	// What the walk of a commit's change may take: a push's limits.
+	Tree *EvsGitTreeSettings
 	// A `.git` file's and a commondir file's most bytes: 4 KiB.
 	GitDirFileByteCount int64
 	// The most commits one walk visits before the scan files the repository unverified: 200,000.
@@ -67,12 +70,20 @@ type ThreadScanSettings struct {
 	DeltaChainCount int
 	// The most packs a repository may hold: 1,000.
 	PackCount int
+	// The most object directories a repository may borrow from, directly or through one another: 16.
+	AlternateCount int
 	// The resolved packed objects a scan keeps for the deltas that follow: 64 MiB.
 	PackCacheByteCount int64
 	// The most stashes, linked worktrees and local branches one repository's scan reads: 1,000, 256 and 2,000.
 	StashCount    int
 	WorktreeCount int
 	BranchCount   int
+	// A jj state file's most bytes, the view of every bookmark and the record of a workspace's files among them: 64 MiB.
+	JjFileByteCount int64
+	// The most operations a jj repository's log may end in, one for each command run beside another: 64.
+	JjHeadCount int
+	// The most jj changes listed one by one, newest first; the rest are one finding with their number: 200.
+	JjChangeCount int
 	// The folders a worktree under is at risk, beside the system's temporary folder: /tmp and macOS's /var/folders.
 	TempFolders []string
 	// Folders a repository search never enters: dependency and build folders.
@@ -97,6 +108,7 @@ type ThreadScanSettings struct {
 func DefaultThreadScanSettings() *ThreadScanSettings {
 	return &ThreadScanSettings{
 		Git:                 DefaultGitSettings(),
+		Tree:                DefaultEvsGitTreeSettings(),
 		GitDirFileByteCount: 4 * 1024,
 		CommitWalkCount:     200000,
 		WalkSlopCount:       5,
@@ -104,10 +116,14 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 		PatchBlobByteCount:  1024 * 1024,
 		DeltaChainCount:     10000,
 		PackCount:           1000,
+		AlternateCount:      16,
 		PackCacheByteCount:  64 * 1024 * 1024,
 		StashCount:          1000,
 		WorktreeCount:       256,
 		BranchCount:         2000,
+		JjFileByteCount:     64 * 1024 * 1024,
+		JjHeadCount:         64,
+		JjChangeCount:       200,
 		TempFolders:         []string{"/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders"},
 		SkipFolderNames:     []string{"node_modules", "vendor", "target", "build", "dist", "Pods", "__pycache__", "venv"},
 		ContainerSkipFolders: []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/run", "/sbin", "/sys", "/tmp",
@@ -191,6 +207,9 @@ type ThreadScanArgs struct {
 	// Cuts a pull request's title, a stash's message and the like for a finding, as HarnessThreads.Words does; nil only
 	// cuts them.
 	Words func(text string, maxCharCount int) string
+	// For a repository whose folder is about to go: when that folder was made, in unix seconds, 0 where that isn't known.
+	// It asks for ThreadScanResult.AloneCount.
+	AloneSince *int64
 }
 
 // How a tip stands now.
@@ -201,6 +220,8 @@ type ThreadTipState struct {
 	InDefault bool
 	// some ref, a branch, a tag or a remote's, reaches it
 	Referenced bool
+	// a remote's ref reaches it, read in a jj repository alone
+	Pushed bool
 	// no ref reaches it, and the default branch holds its changes under other commits (§36.7's (c) and (d))
 	Merged *ThreadClose
 }
@@ -239,10 +260,17 @@ type ThreadScanResult struct {
 	closedHeads map[string]*threadClosedHead
 	// The stash entries.
 	Stashes map[EvsGitOid]bool
-	// The worktrees read, by folder, and whether each held nothing open.
+	// The jj changes that no remote ref holds, by the id their threads carry; nil where there is no jj repository or its
+	// state did not read.
+	Changes map[string]bool
+	// The worktrees and jj workspaces read, by folder, and whether each held nothing open.
 	Worktrees map[string]bool
 	// How each of ThreadScanArgs.Tips stands.
 	Tips map[EvsGitOid]ThreadTipState
+	// How many commits go with the repository's folder (ThreadScanArgs.AloneSince; threadScan.alone). Findings leaves
+	// some of them out: a repository without a remote has nothing to push, a branch with a history of its own is no
+	// thread, and a tag names what stands on no branch. What is merged into another branch counts by that one.
+	AloneCount int
 	// The repository could not be read: Findings holds one unreadable thread and nothing closes on this scan.
 	Unverified error
 }
@@ -264,37 +292,51 @@ type threadScan struct {
 	fileSystem *threadGitFileSystem
 	objects    *GitObjectStore
 	refs       *GitRefs
-	commits    map[EvsGitOid]*threadCommit
-	patchIds   map[EvsGitOid][]byte
-	visited    int
+	// nil where the repository is not jj's
+	jj       *threadJj
+	commits  map[EvsGitOid]*threadCommit
+	patchIds map[EvsGitOid][]byte
+	visited  int
 	// each branch's upstream, by the branch's name
 	upstreams map[string]*gitConfigUpstream
+}
+
+// A scan of the repository in fileSystem that has read nothing. Its texts are only cut (ThreadScanArgs.Words).
+func newThreadScan(ctx context.Context, settings *ThreadSettings, fileSystem *threadGitFileSystem) *threadScan {
+	return &threadScan{
+		ctx: ctx, words: threadTextCut, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
+		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
+		commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
+	}
 }
 
 // Scans the repository whose worktree is at args.Path. An error is returned only for a context ended or a path that
 // holds no repository; anything else the scan cannot read comes back as Unverified with its thread.
 func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadScanResult, error) {
 	settings := threadSettingsOr(args.Settings)
-	fileSystem, err := openThreadGitFileSystem(args.Path, settings.Scan)
+	jj, jjErr := openThreadJj(args.Path, settings.Scan)
+	fileSystem, err := openThreadRepository(args.Path, jj, settings.Scan)
 	if err != nil {
+		if jj != nil || jjErr != nil {
+			return threadScanJjUnreadable(args.Path, args.Path, errors.Join(jjErr, err), settings), nil
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrGitNoRepository, args.Path)
 		}
 		return threadScanUnreadable(args.Path, args.Path, err, settings), nil
 	}
 	defer fileSystem.Close()
-	words := args.Words
-	if words == nil {
-		words = threadTextCut
-	}
-	self := &threadScan{
-		ctx: ctx, words: words, settings: settings, scan: settings.Scan, fileSystem: fileSystem,
-		objects: newGitObjectStore(fileSystem, settings.Scan.Git), refs: newGitRefs(fileSystem, settings.Scan.Git),
-		commits: map[EvsGitOid]*threadCommit{}, patchIds: map[EvsGitOid][]byte{},
+	self := newThreadScan(ctx, settings, fileSystem)
+	self.jj = jj
+	if args.Words != nil {
+		self.words = args.Words
 	}
 	repository := fileSystem.commonPath
 	if filepath.Base(repository) == ".git" {
 		repository = filepath.Dir(repository)
+	}
+	if jj != nil {
+		repository = jj.mainPath
 	}
 	if args.Remote == nil && args.Evs != nil {
 		request := *args
@@ -327,9 +369,28 @@ func ThreadScanRepository(ctx context.Context, args *ThreadScanArgs) (*ThreadSca
 		return nil, ctx.Err()
 	}
 	if err != nil {
+		if errors.Is(err, ErrThreadJjFormat) {
+			return threadScanJjUnreadable(repository, args.Path, err, settings), nil
+		}
 		return threadScanUnreadable(repository, args.Path, err, settings), nil
 	}
+	if jjErr != nil {
+		// git beside it reads, and what only jj knows does not
+		result.Findings = append(result.Findings, threadJjUnreadable(repository, args.Path, settings))
+	}
 	return result, nil
+}
+
+// Opens the files of the repository at worktreePath: git's own there, or a jj repository's over the git directory it
+// keeps.
+func openThreadRepository(worktreePath string, jj *threadJj, settings *ThreadScanSettings) (*threadGitFileSystem, error) {
+	switch {
+	case jj == nil:
+		return openThreadGitFileSystem(worktreePath, settings)
+	case jj.colocated():
+		return openThreadGitFileSystem(jj.mainPath, settings)
+	}
+	return openThreadGitFileSystemOver(jj.mainPath, jj.gitPath, settings)
 }
 
 // The result of a repository the scan could not read: one unverified thread naming it.
@@ -343,6 +404,13 @@ func threadScanUnreadable(repository string, worktree string, cause error, setti
 		Unverified: true,
 	}
 	return &ThreadScanResult{Repository: repository, Findings: []*Thread{thread}, Unverified: cause}
+}
+
+// The result of a jj repository the scan could not read, with no git beside it to read instead.
+func threadScanJjUnreadable(repository string, worktree string, cause error, settings *ThreadSettings) *ThreadScanResult {
+	return &ThreadScanResult{
+		Repository: repository, Findings: []*Thread{threadJjUnreadable(repository, worktree, settings)}, Unverified: cause,
+	}
 }
 
 // The whole scan, failing as one where a part the result rests on does not read.
@@ -367,6 +435,11 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	if err != nil {
 		return nil, err
 	}
+	remoteTags := []EvsGitOid{}
+	if self.jj != nil && !self.jj.colocated() {
+		// jj writes no git refs of its own accord there, and its view has them all
+		branches, remotes, remoteTags = self.jj.view.branches(), self.jj.view.remotes, self.jj.view.tags
+	}
 	named := args.DefaultBranch
 	// whether a remote-tracking ref is judged by, so its age counts
 	tracked := args.Remote == nil && 0 < len(remotes)
@@ -375,6 +448,8 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			named = snapshot.DefaultBranch
 		}
 		result.hostRepository = snapshot.Repository
+		// a connected scan replaces stale tracking refs in memory only
+		remoteTags = nil
 		var stale bool
 		remotes, stale, err = self.freshRemotes(snapshot, remotes)
 		if err != nil {
@@ -386,10 +461,11 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	if err != nil {
 		return nil, err
 	}
+	own := slices.Clone(branches)
 	for _, branch := range branches {
 		result.Branches[strings.TrimPrefix(branch.Name, GitBranchPrefix)] = branch.Oid
 	}
-	remoteTips := []EvsGitOid{}
+	remoteTips := remoteTags
 	for _, remote := range remotes {
 		remoteTips = append(remoteTips, remote.Oid)
 	}
@@ -404,8 +480,20 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	if tracked {
 		refsReadMillis = self.refsReadMillis()
 	}
+	hasRemote := args.Remote != nil || 0 < len(remotes)
 	defaultName, defaultTips := self.defaultBranch(named, branches, remotes)
 	result.DefaultBranch = defaultName
+	if err := self.openUrJj(repository); err != nil {
+		if self.ctx.Err() != nil {
+			return nil, self.ctx.Err()
+		}
+		result.Findings = append(result.Findings, threadJjUnreadable(repository, repository, self.settings))
+	}
+	if self.jj != nil {
+		if err := self.addJj(result, repository, remoteTips, defaultTips, hasRemote); err != nil {
+			return nil, err
+		}
+	}
 	tagTips, err := self.peelAll(threadRefOids(tags))
 	if err != nil {
 		return nil, err
@@ -424,6 +512,9 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		}
 	}
 	for _, worktree := range worktrees {
+		if self.jj != nil && self.jj.workspaceAt(worktree.path) != nil {
+			continue
+		}
 		findings, err := self.worktreeFindings(repository, worktree, allTips)
 		if err != nil {
 			return nil, err
@@ -501,10 +592,13 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			return nil, err
 		}
 		name := strings.TrimPrefix(branch.Name, GitBranchPrefix)
-		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, args.Remote != nil || 0 < len(remotes),
-			self.goneUpstream(name, remotes))
+		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, hasRemote, self.goneUpstream(name, remotes))
 		if err != nil {
 			return nil, err
+		}
+		if self.jj != nil && finding != nil && finding.What == ThreadWhatUnpushed {
+			// its commits are among the changes
+			finding = nil
 		}
 		if args.Remote != nil && (merged == nil || merged.Evidence != ThreadEvidenceReachable) {
 			for _, pull := range args.Remote.PullRequests {
@@ -543,6 +637,18 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			finding.Where.AtRisk = worktree.atRisk
 		}
 		result.Findings = append(result.Findings, finding)
+	}
+
+	if args.AloneSince != nil {
+		alone := []EvsGitOid{}
+		for _, branch := range own {
+			if result.Merged[strings.TrimPrefix(branch.Name, GitBranchPrefix)] == nil {
+				alone = append(alone, branch.Oid)
+			}
+		}
+		if result.AloneCount, err = self.alone(alone, tags, remoteTips, hasRemote, *args.AloneSince); err != nil {
+			return nil, err
+		}
 	}
 
 	// the pull requests whose branch is only on the host
@@ -585,6 +691,12 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				return nil, err
 			}
 			state.Referenced = len(outside) == 0
+			if self.jj != nil && hasRemote {
+				if outside, _, err = self.revList([]EvsGitOid{tip}, remoteTips); err != nil {
+					return nil, err
+				}
+				state.Pushed = len(outside) == 0
+			}
 			if !state.InDefault && !state.Referenced && 0 < len(defaultTips) {
 				own, hasBase, err := self.revList([]EvsGitOid{tip}, defaultTips)
 				if err != nil {
@@ -628,7 +740,8 @@ func (self *threadScan) checkConfig() error {
 	}
 	for _, extension := range read.extensions {
 		switch strings.ToLower(extension) {
-		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects":
+		// a linked worktree may name its repository by a relative path, which is read as an absolute one is
+		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects", "extensions.relativeworktrees":
 		default:
 			return fmt.Errorf("%w: %s", ErrGitRepositoryFormat, extension)
 		}
@@ -1458,22 +1571,25 @@ func (self *threadScan) commitPatchId(oid EvsGitOid) ([]byte, error) {
 func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, error) {
 	hash := sha256.New()
 	changed := false
+	tally := &evsGitTreeTally{settings: self.scan.Tree}
+	read := func(oid EvsGitOid) ([]EvsGitRawEntry, error) { return self.objects.ReadTree(self.ctx, oid) }
 	var walk func(prefix string, one *EvsGitOid, two *EvsGitOid) error
 	walk = func(prefix string, one *EvsGitOid, two *EvsGitOid) error {
 		if one != nil && two != nil && *one == *two {
 			return nil
 		}
+		if err := self.ctx.Err(); err != nil {
+			return err
+		}
+		sides, err := tally.openTrees(len(prefix), read, one, two)
+		if err != nil {
+			return err
+		}
+		defer tally.leave()
 		entries := map[string][2]*EvsGitRawEntry{}
-		for side, tree := range []*EvsGitOid{one, two} {
-			if tree == nil {
-				continue
-			}
-			read, err := self.objects.ReadTree(self.ctx, *tree)
-			if err != nil {
-				return err
-			}
-			for at := range read {
-				entry := &read[at]
+		for side, tree := range sides {
+			for at := range tree {
+				entry := &tree[at]
 				pair := entries[string(entry.Name)]
 				pair[side] = entry
 				entries[string(entry.Name)] = pair
@@ -1514,6 +1630,9 @@ func (self *threadScan) treePatchId(from *EvsGitOid, to EvsGitOid) ([]byte, erro
 				continue
 			}
 			changed = true
+			if err := tally.file(len(full)); err != nil {
+				return err
+			}
 			if err := self.filePatch(hash, full, pair[0], pair[1]); err != nil {
 				return err
 			}
@@ -1628,7 +1747,7 @@ func (self *threadScan) stashes() ([]threadStash, error) {
 }
 
 // The repositories in folder, depth folders down at most, past hidden folders, SkipFolderNames and SkipFolders: each
-// folder holding `.git`, whose own folders are not searched further. Links are never followed.
+// folder holding `.git` or `.jj`, whose own folders are not searched further. Links are never followed.
 func ThreadFindRepositories(ctx context.Context, folder string, depth int, settings *ThreadScanSettings) ([]string, error) {
 	found := []string{}
 	var walk func(directory string, level int) error
@@ -1636,7 +1755,7 @@ func ThreadFindRepositories(ctx context.Context, folder string, depth int, setti
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
+		if held, _ := threadHoldsRepository(directory); held {
 			found = append(found, directory)
 			return nil
 		}

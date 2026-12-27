@@ -58,18 +58,6 @@ func (self *Sidecar) holdsOwnIsland() bool {
 	return identity != nil && *holderId == identity.SidecarId
 }
 
-// Whether this device may make a network's Genesis at first use (§7.9's Bootstrap). At api the network owner's first
-// device may, an app's sidecar among them (START-1), and api checks whose it is; a race's loser is admitted like any
-// device. On its own island it is that device: the local row has each untagged member device make its own, and no other
-// could. A device client's child never makes one in a store another device holds, nor before it knows which store it is.
-func (self *Sidecar) firstUseMakesGenesis() bool {
-	if !self.Paired() || self.StorageIslandFirstUse() {
-		return true
-	}
-	mode, _, _ := self.knownStorageModeAndHolder()
-	return mode == StorageModeHosted
-}
-
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
 // hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
 // anything else is refused: a Community Genesis never goes to api. A mode not known yet is refused too, though

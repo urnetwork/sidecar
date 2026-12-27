@@ -101,16 +101,15 @@ func (self *enclaveNspawnRuntime) nspawnArgs(plan *EnclaveContainerPlan) []strin
 		"--machine=" + plan.MachineName,
 		"--directory=" + plan.RootPath,
 		fmt.Sprintf("--private-users=%d:%d", plan.UidBase, plan.UidCount),
-		// the root's owners on disk map to the container's range through an idmapped mount, so the edit container
-		// sees the agents' files owned as the agents do
-		"--private-users-ownership=map",
+		// the root has the range's owners already: its layers are mapped, since an overlay takes no ID-mapped mount
+		// (enclave_container_root_linux.go)
+		"--private-users-ownership=off",
 		// its own network namespace, owned by its user namespace, joined to the host by a veth, or for a setup by nothing
 		enclaveNspawnNetworkArg(plan),
 		"--resolv-conf=off",
 		"--link-journal=no",
 		"--console=passive",
 		"--kill-signal=" + enclaveContainerKillSignal,
-		fmt.Sprintf("--oom-score-adjust=%d", plan.OomScoreAdjust),
 		"--system-call-filter=~" + strings.Join(plan.DeniedSystemCalls, " "),
 	}
 	for _, mount := range plan.Mounts {
@@ -141,6 +140,9 @@ func enclaveNspawnNetworkArg(plan *EnclaveContainerPlan) string {
 // systemd-run's scope around systemd-nspawn, whose first process is the shim and then the init.
 func (self *enclaveNspawnRuntime) StartCommand(plan *EnclaveContainerPlan) (*EnclaveContainerCommand, error) {
 	argv := enclaveContainerScopeArgv(self.settings, plan)
+	// set before nspawn: its own --oom-score-adjust writes from inside the user namespace, where /proc is no longer the
+	// container's to write (EACCES). Set here by a privileged process, it's also the least that the container can choose.
+	argv = append(argv, self.settings.ChoomPath, "--adjust", strconv.Itoa(plan.OomScoreAdjust), "--")
 	argv = append(argv, self.settings.NspawnPath)
 	argv = append(argv, self.nspawnArgs(plan)...)
 	// nspawn runs what follows as the container's first process: the shim, then the init (enclave_container_linux.go)
@@ -183,6 +185,7 @@ func (self *enclaveNspawnRuntime) ExecCommand(plan *EnclaveContainerPlan, leader
 		Env:        env,
 		CgroupPath: plan.ExecCgroupPath,
 		CgroupLeaf: true,
+		Limits:     plan.ExecLimits,
 		Stdin:      spec.Stdin,
 		Stdout:     spec.Stdout,
 		Stderr:     spec.Stderr,
@@ -394,19 +397,19 @@ func enclaveContainerNspawnFile(plan *EnclaveContainerPlan) []byte {
 		lines = append(lines, "#   "+property)
 	}
 	lines = append(lines,
+		fmt.Sprintf("# and choom gives it the OOM score %d from outside.", plan.OomScoreAdjust),
 		"",
 		"[Exec]",
 		"Boot=no",
 		"Parameters="+strings.Join(plan.InitArgv, " "),
 		fmt.Sprintf("PrivateUsers=%d:%d", plan.UidBase, plan.UidCount),
 		"KillSignal="+enclaveContainerKillSignal,
-		fmt.Sprintf("OOMScoreAdjust=%d", plan.OomScoreAdjust),
 		"SystemCallFilter=~"+strings.Join(plan.DeniedSystemCalls, " "),
 		"LinkJournal=no",
 		"ResolvConf=off",
 		"",
 		"[Files]",
-		"PrivateUsersOwnership=map",
+		"PrivateUsersOwnership=off",
 	)
 	for _, mount := range plan.Mounts {
 		key := "Bind="

@@ -381,3 +381,23 @@ func TestDirectoryHostAsksTheMemberAnewOnceARequestEnded(t *testing.T) {
 		}
 	}
 }
+
+// A team's first directory is filed by its owner's device, once api puts the network in the team tier: not before, and
+// not by another member's device.
+func TestHostedDirectoryFilesATeamsFirstDirectory(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, member := net.consentedMember("a teammate")
+	owner := newTestTeamRepoDevice(t, net, net.owner, newEvsTestStore(t))
+	wait := owner.filer.settings.TeamRepoTierWait
+	owner.tierErr = errors.New("a synthetic api that does not answer")
+	owner.requirePass(t, "before api answered", "", wait, nil, nil)
+	owner.tier, owner.tierErr = "personal", nil
+	owner.clock.Advance(wait)
+	owner.requirePass(t, "a personal network", "personal", 0, nil, nil)
+	another := newTestTeamRepoDevice(t, net, member, newEvsTestStore(t))
+	another.requirePass(t, "a member's device", quotaTierTeam, 0, nil, nil)
+	owner.requirePass(t, "a team", quotaTierTeam, 0, testTeamRepoKinds, testTeamRepoKinds)
+	if owner.filed[0] != protocol.RepoKind_REPO_KIND_DIRECTORY {
+		t.Errorf("filed %v first", owner.filed[0])
+	}
+}

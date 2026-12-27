@@ -1,6 +1,6 @@
 ---
 name: sidecar-publish
-description: Read when a task needs a web service on this device reachable over HTTPS at a host name of the network, such as app.<net>.ur.network, covering who may open it, its sign-in switch, and what publishing asks.
+description: Read before you start when the person wants friends, customers or anyone else to open a page or app from this computer in an ordinary browser, at a secure web address, wants to choose who may visit and for how long, or wants it taken offline. Not for building files for another web host.
 ---
 
 Publishing serves a port on 127.0.0.1 of this device at `https://<host>.<net>.ur.network`, for example

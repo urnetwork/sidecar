@@ -207,6 +207,12 @@ func (self *mailImapSession) searchTermWithLock(ctx context.Context, request *Se
 			for _, exclusion := range progress.Excluded {
 				found.excluded[exclusion.RepoId] = true
 			}
+			for _, coverage := range progress.Coverage {
+				if coverage.LeftOut != nil {
+					// searched by its entries alone, and maybe not all of them, which the folder has already
+					found.excluded[coverage.RepoId] = true
+				}
+			}
 			return found, nil
 		}
 	}

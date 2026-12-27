@@ -11,7 +11,7 @@ import (
 
 // DefaultSidecarSettings with every url a host sets, so what a test changes is all that is wrong.
 func validSidecarSettings() *SidecarSettings {
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.ApiUrl = "https://api.example"
 	settings.PlatformUrl = "wss://connect.example"
 	settings.AuthUrl = "https://auth.example"
@@ -281,11 +281,15 @@ func TestEveryNumberMustBePositive(t *testing.T) {
 	want := []string{
 		"settings.ProtocolSettings.UnhintedRefetchInterval",
 		"settings.KeychainSettings.AutoLockTimeout",
+		"settings.LocalSettings.AppGroupLookInterval",
 		"settings.LocalSettings.IdleExitTimeout",
+		"settings.LocalSettings.UnfinishedEnclaveHold",
 		"settings.LocalSettings.FirstPort",
 		"settings.Search.CacheByteCount",
 		"settings.Search.AllCacheByteCount",
 		"settings.Search.UnusedAllAge",
+		"settings.Evs.ReadShareByteCount",
+		"settings.Evs.ReadShareValueByteCount",
 		"settings.Search.RemoteOpenedSearchCount",
 		"settings.Evs.CacheByteCount",
 		"settings.Evs.NamesCacheByteCount",

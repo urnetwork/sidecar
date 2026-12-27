@@ -2,7 +2,7 @@
 // computer's links, or leaves them, has the proxy's registrations judged again as the gatherer reports it, and a report
 // that moves no name does not.
 
-package main
+package cli
 
 import (
 	"context"

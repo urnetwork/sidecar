@@ -3,7 +3,7 @@
 // An import's enclave (DESIGN-COMPUTE 43.7): its daemon hosts the import's room in the place of the agents' Harness.
 // Nothing of the pack runs before the person's own device sets it up or restores it, and the container the import then
 // runs in is the enclave's one, with the same socket, Harness and limits as any other's.
-package main
+package cli
 
 import (
 	"context"

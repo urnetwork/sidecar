@@ -14,8 +14,8 @@
 //	              instance asked, relayed byte for byte under chutes-e2e-v1. The broker verifies none of it (§5.6)
 //	Usage         through the deployment's authenticated read by invocation. Absent that read the provider
 //	              refuses. Settlement separately authenticates the pre-dispatch binding and exact billed units.
-//	Catalog       its public list of confidential models with their prices, and its count of each one's instances
-//	              (provider_chutes_catalog.go), refused until a capture confirms the names it needs
+//	Catalog       the pinned chutes of Chutes' public model list, at its prices, and Chutes' count of each one's
+//	              instances once a capture confirms its names (provider_chutes_catalog.go)
 //  Payment       SN64 gamma at the configured triple after a live services.json check at each gate.
 //                Only the explicit K-112 fallback uses the prepaid API key instead.
 //  Balance       gamma's account in nano-USD, read under K_P (CO-97).
@@ -63,8 +63,6 @@ type ComputeChutesProviderSettings struct {
 	// Bounds on the SN64 service and payment reads, independent of model responses.
 	PaymentMaxByteCount int64
 	PaymentTimeout      time.Duration
-	// The hourly catalog read, whose unconfirmed names keep it refused by default.
-	Catalog *ComputeChutesCatalogSettings
 	// The adapter's bounds and Chutes' documented facts, its unconfirmed invocation id header among them.
 	Tee *ComputeChutesTeeSettings
 	// The broker's TEE bounds the provider's reads take: the instance list's limits, and the prepare and invoke
@@ -73,6 +71,11 @@ type ComputeChutesProviderSettings struct {
 	// Chutes' evidence format, which the device reads too (attest_chutes.go): the longest answer, the longest instance
 	// id and how long a read may take, at the device's defaults, so both ends hold one bound.
 	Attest *sidecar.AttestSettings
+	// Chutes' public model list, asked without a key, and the longest answer read (provider_chutes_catalog.go).
+	ModelsUrl           string
+	CatalogMaxByteCount int
+	// Chutes' count of each model's instances, asked without a key once a capture confirms its names.
+	Instances *ComputeChutesInstancesSettings
 }
 
 // The defaults, the only place one is set.
@@ -80,15 +83,18 @@ func DefaultComputeChutesProviderSettings() *ComputeChutesProviderSettings {
 	return &ComputeChutesProviderSettings{
 		PaymentMaxByteCount: 64 * 1024,
 		PaymentTimeout:      10 * time.Second,
-		Catalog:             DefaultComputeChutesCatalogSettings(),
 		Tee:                 DefaultComputeChutesTeeSettings(),
 		Broker:              DefaultComputeTeeBrokerSettings(),
 		Attest:              sidecar.DefaultAttestSettings(),
+		ModelsUrl:           computeChutesModelsUrl,
+		CatalogMaxByteCount: 8 * 1024 * 1024,
+		Instances:           DefaultComputeChutesInstancesSettings(),
 	}
 }
 
 // An error for settings no provider could call Chutes under: the adapter's (an unconfirmed invocation id header
-// among them), the broker's, or an evidence bound or timeout that is not positive.
+// among them), the broker's, or an evidence bound or timeout that is not positive, or
+// no model list to read.
 func (self *ComputeChutesProviderSettings) Validate() error {
 	if self == nil || self.Tee == nil || self.Broker == nil || self.Attest == nil {
 		return errors.New("chutes: no settings")
@@ -102,7 +108,7 @@ func (self *ComputeChutesProviderSettings) Validate() error {
 			return errors.New("chutes: gamma requires its SN64 triple with fallback off")
 		}
 	}
-	if err := self.Catalog.Validate(); err != nil {
+	if err := self.Instances.Validate(); err != nil {
 		return err
 	}
 	if err := self.Tee.Validate(); err != nil {
@@ -115,7 +121,7 @@ func (self *ComputeChutesProviderSettings) Validate() error {
 		self.Attest.ChutesEvidenceTimeout <= 0 {
 		return errors.New("chutes: every evidence bound and its timeout must be positive")
 	}
-	return nil
+	return self.validateCatalog()
 }
 
 // Registers Chutes' adapter, which refuses to build on the defaults (the file header).
@@ -245,9 +251,11 @@ func (self *chutesProvider) teeAdapter(route computeTeeRoute) (*computeChutesTee
 		route:     route,
 		apiKey:    self.apiKey,
 		authorize: self.authorizeGammaRequest(payment),
+		permit:    self.permitGammaSpend(payment),
 		canInvoke: self.canInvoke,
 		transport: transport,
 		now:       self.args.Clock.Now,
+		log:       self.args.Log,
 	})
 }
 

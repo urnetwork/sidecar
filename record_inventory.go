@@ -4,6 +4,9 @@
 // a UTC day it ran anything, naming each agent it ran, its harnesses, models, repos and projects, its runs and when
 // it was first and last seen. In a personal network the entry is the vault's; in team mode it is T's (record_team.go).
 //
+//	runs      a run is noted as its context entry is written (section 4.3), at its start, as it is taken up again and at
+//	          each prompt; sidecar's own harness writes none at a later prompt, and notes the run then all the same. It
+//	          is named as that entry names it, so an inventory tells T nothing that T's context entries don't
 //	day       days since 1970-01-01 UTC on this sidecar's clock. Runs are noted into the component's file
 //	          inventory/day as they start; the first note or Tend of a later day writes the earlier day's entry and
 //	          starts the file again, so a day with no run writes nothing
@@ -360,4 +363,46 @@ func (self *RecordInventory) NoteRun(run *RecordInventoryRun) error {
 		agent.Projects = self.addName(agent.Projects, run.Project, self.settings.ProjectCount)
 	}
 	return self.store(document)
+}
+
+// Has every run that writer records from now on noted in the day's inventory, which the record's loop then closes each
+// day, and the inventory name the delegation this sidecar was admitted under. Called before the record is shared.
+func (self *SidecarRecord) keepInventory(delegationId func() []byte) {
+	inventory := self.Inventory()
+	inventory.SetCredentialRef(delegationId)
+	self.writer.contextWritten = func(draft *RecordDraft) {
+		run := recordInventoryRunOf(draft)
+		if run == nil {
+			return
+		}
+		if err := inventory.NoteRun(run); err != nil {
+			// the run goes on: a later entry of its day notes it
+			self.writer.log.Warningf("[record]a run is not in the day's inventory yet: %s", err)
+		}
+	}
+}
+
+// The run a context entry is about, nil for an entry that says nothing of its agent: one of no run, and an attached
+// task's, whose run its own entries name.
+func recordInventoryRunOf(draft *RecordDraft) *RecordInventoryRun {
+	body, ok := draft.Body.(*protocol.ContextBody)
+	if !ok || draft.RunId == nil || body.GetRun() != nil {
+		return nil
+	}
+	run := &RecordInventoryRun{RunId: *draft.RunId, AgentLabel: body.GetAgentLabel(), Harness: body.GetHarness(), Model: body.GetModel(),
+		Project: body.GetProject()}
+	if draft.AgentId != nil {
+		agentId := *draft.AgentId
+		run.AgentId, run.AgentSource = &agentId, draft.AgentSource
+		if run.AgentSource == RecordAgentSourceNone {
+			run.AgentSource = RecordAgentSourceAsserted
+		}
+	}
+	if run.Harness != "" && body.GetHarnessVersion() != "" {
+		run.Harness += "/" + body.GetHarnessVersion()
+	}
+	if repoId, err := IdFromBytes(body.GetRepoId()); err == nil && repoId != (Id{}) {
+		run.RepoId = &repoId
+	}
+	return run
 }

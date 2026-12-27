@@ -140,7 +140,7 @@ func (self *sshDeviceIdentity) appSshAuthorized(target Id, route *AppSshRoute) b
 	member, _ := acl.harnessAttachMember(destination, at)
 	now := time.UnixMilli(at)
 	return member != (Id{}) && bytes.Equal(member.Bytes(), route.Link.GetTargetMemberId()) &&
-		(acl.AllowsDeviceHarnessAttach(source, destination, "agent", now) || acl.requestedHarnessGrant(source, destination, now, nil) != nil) &&
+		(acl.AllowsDeviceHarnessAttach(source, destination, "agent", now) || acl.requestedManagement(source, destination, now, nil) != nil) &&
 		sshKeyConfigState(self.registry.client) == state
 }
 

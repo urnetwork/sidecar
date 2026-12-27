@@ -404,10 +404,15 @@ func TestDnsSetWaitsThenWritesOnce(t *testing.T) {
 	}
 	approvalId := env.approve(pending)
 
-	written := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments))
+	response := env.callTool(conn, "2025-06-18", "dns_set", arguments)
+	written := testDnsWriteOf(t, response)
 	if written.Status != "written" || written.Version != 8 || written.ApprovalId != "" {
 		t.Fatalf("once approved: %+v", written)
 	}
+	if before := testEnvelopeOf(t, response).DoneBefore; before != "" {
+		t.Fatalf("the write itself says that it was done before, at %s", before)
+	}
+	writtenTime := env.net.Clock().Now()
 	writes := env.block.writes()
 	if len(writes) != 1 {
 		t.Fatalf("%d writes", len(writes))
@@ -438,9 +443,13 @@ func TestDnsSetWaitsThenWritesOnce(t *testing.T) {
 		t.Errorf("the Idempotency-Key %q is not the use's effect key", got)
 	}
 
-	again := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments))
+	response = env.callTool(conn, "2025-06-18", "dns_set", arguments)
+	again := testDnsWriteOf(t, response)
 	if again.Status != "written" || again.Version != written.Version || len(env.block.writes()) != 1 {
 		t.Errorf("a call again: %+v, %d writes", again, len(env.block.writes()))
+	}
+	if before := testEnvelopeOf(t, response).DoneBefore; before != writtenTime.UTC().Format(time.RFC3339) {
+		t.Errorf("a call again says that it was done before at %q, not %s", before, writtenTime)
 	}
 	// another value is another action: its own approval, and no write on this one's
 	other := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", map[string]any{"name": "www.acme.example.test", "type": "A", "value": "192.0.2.99"}))

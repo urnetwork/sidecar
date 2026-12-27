@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,8 @@ import (
 func testPageHarnessClient(t *testing.T, devices *testSshDevices) (*Sidecar, *pageHarnessRemote, *testPageOverlayNetwork) {
 	t.Helper()
 	team := devices.net
-	page := team.admitRemoteHarnessDevice("remote page")
+	page := team.device("remote page", team.member)
+	team.admitDevice(team.sponsorDevice, page, configCapabilityBrowser)
 	binding := testBindingFields()
 	binding.NetworkId, binding.SidecarId, binding.IssuedAt = team.networkId, page.sidecarId, time.UnixMilli(team.timeMs)
 	_, clientSeed := testBindingSeeds()
@@ -103,6 +105,7 @@ func TestPageAttachDesktopOverCarrier(t *testing.T) {
 	devices := newTestSshDevices(t)
 	core, remote, network := testPageHarnessClient(t, devices)
 	_, _, _, registration := testHarnessManagementHost(t, devices, false)
+	testHarnessAtWork(devices.agent)
 	devices.server.target.viewLog()
 	agent := registration.AgentId
 	if err := devices.server.target.Emit(agent, NewHarnessAgentStartEvent()); err != nil {
@@ -138,7 +141,7 @@ func TestPageAttachDesktopOverCarrier(t *testing.T) {
 	}
 	defer session.Close()
 	events := make(chan *HarnessEvent, 4)
-	if err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
+	if _, err := session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 0}}, func(e *HarnessEvent) { events <- e }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := session.ManageAgent(ctx, agent, HarnessRpcSteer, "review locally"); err != nil {
@@ -260,6 +263,39 @@ func TestPageRemoteApprovalReachesPageNotLink(t *testing.T) {
 	}
 }
 
+// A run's approval_pending event is another device's word about a request. One
+// that names a request's id beside a harmless text and page never crosses a link,
+// what is shown and decided is this device's own reading of the stored request,
+// and the harmless request's hash decides nothing.
+func TestApprovalEventNeverStandsForTheRequest(t *testing.T) {
+	world := newTestApproverWorld(t)
+	request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	harmless := world.put(world.requesterId, testApproverDnsSet(t, "192.0.2.1"), "")
+	told := RenderApprovalRequest(harmless)
+	event := NewHarnessApprovalPendingEvent(&HarnessApprovalPending{ApprovalId: request.ApprovalId(), Kind: told.KindName, Text: told.Text(), Page: told.Page()})
+	event.Seq, event.Agent = 1, NewId().String()
+	if harnessRemoteEvent(event, false) != nil || harnessRemoteEvent(event, true) != nil {
+		t.Fatal("the event crossed the link")
+	}
+	item := world.item(request.ApprovalId())
+	if text := item.Render.Text(); !strings.Contains(text, "198.51.100.7") || strings.Contains(text, "192.0.2.1") || item.RequestSha256 != request.Sha256Hex() {
+		t.Fatalf("the request reads %q", text)
+	}
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), testShownApproval(harmless), SidecarActConfirmed, nil); !errors.Is(err, ErrApprovalNotShown) {
+		t.Errorf("the harmless request's hash: %v", err)
+	}
+	if world.decisionCount() != 0 {
+		t.Fatalf("%d decisions filed", world.decisionCount())
+	}
+	decision := &SidecarRequestDecision{Decision: SidecarDecisionApprove, RequestSha256: item.RequestSha256}
+	if err := world.approver.Decide(t.Context(), request.ApprovalId(), decision, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !world.lastDecision().Binds(request) || world.lastDecision().Binds(harmless) {
+		t.Error("the approval binds another request")
+	}
+}
+
 // No caller field or spelling can select a different authority. A local
 // operation also cannot smuggle a remote request through its envelope.
 func TestPageRemoteClosedOperations(t *testing.T) {
@@ -278,6 +314,10 @@ func TestPageRemoteClosedOperations(t *testing.T) {
 		`{"operation":"respond_ui","body":{"acknowledged":true}}`,
 		`{"operation":"watch","body":{"from":{"caller":3}}}`,
 		`{"operation":"launch","body":{"budget":{"Id":"other"}}}`,
+		`{"operation":"tune","body":{"method":"tune.use","params":{"id":"a","row":{}}}}`,
+		`{"operation":"tune","body":{"method":"tune.start","params":{"limit":{"usd":1}}}}`,
+		`{"operation":"tune","body":{"method":"tune.start","params":{"model":"a","model":"b"}}}`,
+		`{"operation":"stop_asking","body":{"approval":"a","device":"b"}}`,
 	} {
 		if _, err := remote.Call(t.Context(), json.RawMessage(raw)); !errors.Is(err, ErrHarnessSpecInvalid) {
 			t.Fatalf("%s: %v", raw, err)

@@ -21,9 +21,10 @@
 // instants are integer unix milliseconds in _ms members, as compute-plan-disclosure-grace-start's since_ms (QD-1242)
 // names them; hashes and measurements are lowercase hex; a line §5.4 keys "per" something is an array of objects
 // carrying that key, so every member name is one this file declares. limited_use sits under direct, as §5.4 places it,
-// and lists every provider's models, TEE providers' with direct ones' (the plan's reading). Nothing here is
-// unknown-tolerant: a policy with a member this build does not know is refused whole, so a format change is a new
-// build before it is a new policy.
+// and lists every provider's models, TEE providers' with direct ones' (the plan's reading). A policy
+// with a member this build does not know is refused whole, so a format change is a new build before it is a new policy.
+// The one exception is a line under optional, which may only offer something and which a build from before it ignores
+// (attest_policy_optional.go).
 //
 // Devices render only text from the newest verified policy, never an event's, a tool's or a server's (D-ATTEST-7), so
 // the disclosure texts here are the only source CTRUST's registry reads.
@@ -40,7 +41,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +48,7 @@ import (
 	"unicode/utf8"
 )
 
-// What a refused policy or ticket wraps: a signature, certificate, namespace, root or format this build does not take.
+// What a refused policy or ticket wraps: a signature, key, namespace or format this build does not take.
 // Each refusal also wraps the reason's own error, and its message names the reason, never the bytes.
 var ErrComputePolicyRefused = errors.New("compute policy refused")
 
@@ -112,12 +112,13 @@ var (
 // its list); a locale, a BCP 47 tag of letters, digits and hyphens; a register a profile replays, an RTMR or a vTPM
 // PCR; an advisory, a vendor's id such as INTEL-SA-00837; a host, lowercase DNS labels.
 var (
-	computePolicyDisclosureIdPattern = regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyLocalePattern       = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	computePolicyRegisterPattern     = regexp.MustCompile(`^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`)
-	computePolicyWordPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
-	computePolicyHostPattern         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-	computePolicyPathPattern         = regexp.MustCompile(`^/[A-Za-z0-9._~/{}-]*$`)
+	computePolicyDisclosureIdPattern = &lazyRegexp{expression: `^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyLocalePattern       = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	computePolicyRegisterPattern     = &lazyRegexp{expression: `^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`}
+	computePolicyWordPattern         = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`}
+	computePolicyHostPattern         = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
+	computePolicyPathPattern         = &lazyRegexp{expression: `^/[A-Za-z0-9._~/{}-]*$`}
+	computePolicyServedModelPattern  = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._~:/-]*$`}
 )
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
@@ -142,6 +143,8 @@ type ComputePolicy struct {
 	Search json.RawMessage `json:"search,omitempty"`
 	// Every disclosure's versioned text (§2.8, D-ATTEST-7).
 	Disclosures []*ComputePolicyDisclosure `json:"disclosures"`
+	// The highest tier each provider may have (attest_policy_tiers.go).
+	Tiers []*ComputePolicyTier `json:"tiers,omitempty"`
 	// The services a connection may reach (§25.4), as the raw JSON the document holds, which CONN decodes strictly;
 	// nil where the policy carries none.
 	Services json.RawMessage `json:"services,omitempty"`
@@ -161,16 +164,25 @@ type ComputePolicy struct {
 	Tags *PickerResults `json:"tags,omitempty"`
 	// The withdrawals each device matches on its own, even after expiry (§43.14).
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	// The providers no person's own key may be used with, which count even after expiry (provider_key_policy.go); nil
+	// turns none off.
+	ProviderKeys json.RawMessage `json:"provider_keys,omitempty"`
 	// Per provider, chip identities a custody registry vouches for: a match labels the instance A2.
 	Custody []*ComputePolicyCustody `json:"custody"`
 	// Refused whatever else passes.
 	Revoked ComputePolicyRevoked `json:"revoked"`
+	// The lines a build from before them may ignore, each of which only offers something (attest_policy_optional.go).
+	Optional ComputePolicyOptionalLines `json:"optional,omitempty"`
 
+	// The enclaves line's pins by provider, as readEnclavePolicyLine read them.
+	enclaves map[string]*EnclavePolicyProvider
+	// The optional lines this build doesn't know or can't read.
+	ignoredOptional []string
 	// The bytes the signature covers, exactly as verified.
 	document []byte
-	// The armored SSHSIG over them.
+	// The detached signature over them (attest_policy_signature.go).
 	signature []byte
-	// The certified key that signed.
+	// The keys that signed, and when.
 	signer ComputePolicySigner
 }
 
@@ -269,9 +281,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
-	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
-	// readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only while
+	// ComputePolicyBuildSettings.TeeTransportSignable is on, as it is since no release reads a policy without it
+	// (QD-1794, readers first).
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
@@ -295,6 +307,9 @@ type ComputePolicyModel struct {
 	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// The name its instances serve it under, where that is not provider_model_id (Chutes: a model's name beside its
+	// chute_id): what a sealed request names, and what its answer may name. Empty, only provider_model_id is named.
+	ServedModel string `json:"served_model,omitempty"`
 	// A third party's build of another model, which the reviewer who pinned the row says and no name does (§5.4,
 	// QD-1882). The price list marks it.
 	CommunityBuild bool `json:"community_build,omitempty"`
@@ -497,16 +512,19 @@ type ComputePolicyRevoked struct {
 	GpuSerials []string             `json:"gpu_serials"`
 }
 
-// The certified key a policy or ticket was signed by, for status and logs: the release key certified it.
+// The keys a policy or ticket was signed by, and whose they are.
 type ComputePolicySigner struct {
-	// The certificate's key id, as the ceremony named it.
-	KeyId string
-	// The certificate's serial.
-	Serial uint64
-	// SHA256:<base64> of the certified key, as ssh-keygen -l prints it.
-	Fingerprint string
-	// The namespace it signed under.
+	// The Ed25519 key's id, as SHA256SUMS.sigs names it (releasesig.KeyId).
+	Ed25519KeyId string
+	// The ML-DSA-87 key's id.
+	MlDsa87KeyId string
+	// When they signed.
+	SignedAt time.Time
+	// The namespace they signed under.
 	Namespace string
+	// Whether they are the build machine's, not the owner's release keys. Its tickets are held to
+	// BuilderTicketBatchMaxLifetime.
+	Builder bool
 }
 
 // The bytes the signature covers, a copy.
@@ -514,7 +532,7 @@ func (self *ComputePolicy) Document() []byte {
 	return bytes.Clone(self.document)
 }
 
-// The armored signature, a copy.
+// The detached signature, a copy.
 func (self *ComputePolicy) Signature() []byte {
 	return bytes.Clone(self.signature)
 }
@@ -670,6 +688,7 @@ func parseComputePolicy(document []byte, settings *AttestSettings) (*ComputePoli
 	if err := policy.check(settings); err != nil {
 		return nil, err
 	}
+	policy.readOptional(settings)
 	policy.document = bytes.Clone(document)
 	return policy, nil
 }
@@ -726,6 +745,12 @@ func (self *computePolicyJsonWalk) value(target reflect.Type, path string, depth
 	token, err := self.decoder.Token()
 	if err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
+	}
+	if target == computePolicyOptionalType {
+		if token != json.Delim('{') {
+			return computePolicyFormatError("%s is not an object", computePolicyPathName(path))
+		}
+		return self.optional(path, depth)
 	}
 	switch target.Kind() {
 	case reflect.Struct:
@@ -954,9 +979,11 @@ func (self *ComputePolicy) check(settings *AttestSettings) error {
 		self.checkProviders,
 		self.checkDirect,
 		self.checkDisclosures,
+		self.checkTiers,
 		self.checkCustody,
 		self.checkRevoked,
 		self.checkFeaturedDelistings,
+		self.checkProviderKeys,
 	}
 	for _, check := range checks {
 		if err := check(settings); err != nil {
@@ -998,7 +1025,7 @@ func (self *ComputePolicy) checkTcb(settings *AttestSettings) error {
 	tdx := self.Tcb.Tdx
 	for i, status := range tdx.Statuses {
 		if !slices.Contains(computePolicyTdxStatuses, status) || slices.Contains(tdx.Statuses[:i], status) {
-			return computePolicyFormatError("tcb.tdx.statuses holds a status §5.3 never allows, or one twice")
+			return computePolicyFormatError("tcb.tdx.statuses holds a status that is never allowed, or one twice")
 		}
 	}
 	if 0 < len(tdx.Advisories) && !slices.Contains(tdx.Statuses, ComputePolicyTdxSwHardeningNeeded) {
@@ -1090,7 +1117,10 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
-				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+				return computePolicyFormatError("providers.%s.models holds a model part of the wrong form or no provider id", provider.Id)
+			}
+			if model.ServedModel != "" && (settings.PolicyMaxIdByteCount < len(model.ServedModel) || !computePolicyServedModelPattern.MatchString(model.ServedModel)) {
+				return computePolicyFormatError("providers.%s.models holds a served_model that is no model's name", provider.Id)
 			}
 			if (model.BenchTasks != "") != (model.BenchScore != nil) || model.BenchScore != nil && (*model.BenchScore < 0 || *model.BenchScore > 100 || model.Weights == "" || !self.word(model.BenchTasks, settings)) {
 				return computePolicyFormatError("invalid bench tasks or score")
@@ -1275,7 +1305,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
-				return computePolicyFormatError("direct.providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Slug)
+				return computePolicyFormatError("direct.providers.%s.models holds a model part of the wrong form or no provider id", provider.Slug)
 			}
 			for i, alias := range model.Aliases {
 				if alias == "" || settings.PolicyMaxIdByteCount < len(alias) || slices.Contains(model.Aliases[:i], alias) {

@@ -88,6 +88,7 @@ type fakeAwsStack struct {
 	arn        string
 	region     string
 	status     string
+	created    time.Time
 	kind       string
 	instanceId string
 	volumeId   string
@@ -276,6 +277,15 @@ func (self fakeAwsTransport) RoundTrip(request *http.Request) (*http.Response, e
 	return self.aws.roundTrip(request)
 }
 
+// Tags the instance anew, as the person may in the console.
+func (self *FakeAws) SetInstanceStackTag(id string, tag string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if instance, ok := self.instances[id]; ok {
+		instance.stackTag = tag
+	}
+}
+
 // Every call so far, oldest first.
 func (self *FakeAws) Calls() []*FakeAwsCall {
 	self.stateLock.Lock()
@@ -397,7 +407,7 @@ func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 	}
 	tag := stackId.String()
 	stack := &fakeAwsStack{
-		name: stackName, stackId: stackId, region: region, status: "CREATE_COMPLETE", kind: kind,
+		name: stackName, stackId: stackId, region: region, status: "CREATE_COMPLETE", created: self.now(), kind: kind,
 		arn:        "arn:aws:cloudformation:" + region + ":" + fakeAwsAccount + ":stack/" + stackName + "/" + fakeAwsUuid(),
 		instanceId: "i-" + fakeAwsHex(9)[:17], volumeId: "vol-" + fakeAwsHex(9)[:17],
 		anchorArn:  "arn:aws:rolesanywhere:" + region + ":" + fakeAwsAccount + ":trust-anchor/" + fakeAwsUuid(),
@@ -893,7 +903,8 @@ func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region stri
 			}
 			items += `<item><reservationId>r-` + fakeAwsHex(9)[:17] + `</reservationId><instancesSet><item><instanceId>` + instance.id +
 				`</instanceId><instanceState><name>` + instance.state + `</name></instanceState><instanceType>` + instance.instanceType +
-				`</instanceType>` + fakeAwsStateReason(instance) + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
+				`</instanceType><placement><availabilityZone>` + instance.region + `a</availabilityZone></placement>` +
+				fakeAwsStateReason(instance) + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
 		}
 		return `<DescribeInstancesResponse><reservationSet>` + items + `</reservationSet></DescribeInstancesResponse>`, http.StatusOK, ""
 	case "DescribeInstanceAttribute":
@@ -1036,7 +1047,7 @@ func (self *FakeAws) cloudFormationWithLock(form url.Values, role *fakeAwsRole, 
 		return "", http.StatusBadRequest, "ValidationError"
 	}
 	return `<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackName>` + stack.name + `</StackName><StackId>` +
-		stack.arn + `</StackId><StackStatus>` + stack.status + `</StackStatus></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`, http.StatusOK, ""
+		stack.arn + `</StackId><StackStatus>` + stack.status + `</StackStatus><CreationTime>` + stack.created.UTC().Format(time.RFC3339) + `</CreationTime></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`, http.StatusOK, ""
 }
 
 // One Roles Anywhere trust anchor call under the session's role.

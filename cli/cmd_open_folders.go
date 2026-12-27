@@ -1,6 +1,6 @@
 // A desktop may also offer replayable native notifications. Other
 // platforms use the daemon's ordinary file watcher and repair scans.
-package main
+package cli
 
 import "github.com/urnetwork/sidecar"
 

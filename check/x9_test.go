@@ -137,8 +137,8 @@ var x9Rows = []x9Row{
 	{id: "C10", disposition: x9Rejected, task: "held out by REPO-M0-04: owner decision 17, X8 (b) needs none"},
 	{
 		id: "C11", disposition: x9Lands, milestone: 1, task: "connect-m1, then each route's own task (QD-284)",
-		marker: "api/bringyour.yml", markerKind: x9MarkerDocument, markerText: "/sidecar/bind",
-		defaultOffNotNeeded: "a route's entry in the spec changes no client",
+		marker: "api/bringyour.yml", markerKind: x9MarkerDocument, markerText: "sidecar/api/sidecar.yml",
+		defaultOffNotNeeded: "where a route is documented changes no client",
 	},
 	{
 		id: "C12", disposition: x9Lands, milestone: 1, task: "connect-m1; consumed by PROTO-M1-03",

@@ -257,7 +257,7 @@ sealed_messages:
   TlsEdgeLogin: "a members-device login's statement, from a member's app or extension through the visitor's browser to the publishing device's front alone, posted inside TLS, which tlsedge carries as records it cannot read (§13.7, X1)"
   AgentCert: "an agent subkey's certificate, riding only inside the sealed provenance it vouches for, RECORD.md 5.3's AgentSignedBody and a push's sealed metadata, never a statement or record a server reads (QD-159, D-CORE-6)"
   AttestationResult: "the device's own verdict, carried only in the record's model_call and enclave entries, each a sealed file in its writer's stream, and in the device's own events; no server writes or reads one (DESIGN-COMPUTE §5.8, §6.8, §11.12; ATTEST-M11-01)"
-  ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the ticket host's release step reads only its own batch's times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
+  ComputePolicyTicketFile: "URnetwork's own signed freshness ticket, the same bytes for every device and naming none, which apt.ur.io serves as a static file at compute/policy/v1/tickets/<day>.bin and only devices decode; the release Mac and the build machine, which sign and publish it, read only its version and times (DESIGN-COMPUTE §5.4; compute-plan-ticket-distribution, QD-1379; ATTEST-M12-01, ATTEST-M12-02)"
   ComputePolicyTicket: "inside ComputePolicyTicketFile, URnetwork's own signed file naming no user, network or device (DESIGN-COMPUTE §5.4)"
   ComputePolicyTicketBatch: "inside ComputePolicyTicket (DESIGN-COMPUTE §5.4)"
   # protocol/enclave.proto (ENC-M14-01): what only devices and an enclave's incarnation decode; the broker's create and
@@ -370,7 +370,9 @@ fields:
   SmtpProof.last: smtp-2
   SmtpProof.server_record_count: smtp-2
   SmtpProof.records: smtp-2
+  SmtpProof.proof_byte_count: smtp-2
   SmtpProofResult.code: smtp-2
+  SmtpProofResult.retry_after_ms: smtp-2
   # smtp-2 sees "the self-reported SmtpOutcome", whole
   SmtpOutcome.send_id: smtp-2
   SmtpOutcome.tls_level: smtp-2
@@ -501,6 +503,7 @@ fields:
   EvsMoved.migration_id: evs-29
   EvsMoved.source_genesis_sha256: evs-29
   EvsMoved.auth: evs-29
+  EvsMoved.refs_proof: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12
@@ -585,6 +588,8 @@ fields:
   WebAuthnEvidence.act_size: api-7
   WebAuthnEvidence.act_index: api-7
   WebAuthnEvidence.act_path: api-7
+  # whether a browser founds the network (owner decision 1436); the Genesis's other fields still wait below
+  Genesis.owner_capabilities: api-7
   # protocol/bridge/auth.proto and protocol/config.proto: testdata/config/metadata_rows.yml
   # protocol/acl.proto
   AclRows.has_document: api-7
@@ -787,6 +792,8 @@ unset:
   CanonicalAction.restore_paths: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.restore_preview_id: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.alias_group: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
+  CanonicalAction.category_site: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
+  CanonicalAction.follows_label: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.versioning: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   # Answered (QD-799): egress_change's mode, which no GrantActivate or gate carries, its kind taking no server path;
   # CanonicalAction.egress_mode now maps in testdata/approval_compute/metadata_rows.yml, kind 19's create at the broker
@@ -918,8 +925,6 @@ values:
   "metrics by route template and logs with opaque ids": ops-1
   "the sidecar dump and the main dumps": ops-2
   "the rdb bundles of existing Redis families": ops-3
-  # a prover host's fetch of its pinned key set from ur.io, smtpproof's setup_fetch.go (DESIGN-DETAILS 3.2.7)
-  "the key set's id and the names of the files fetched": smtp-7
   # what certs' ACME order hands a CA, the CSR's names from TlsIdentifierSet, and the logs then publish
   # (certsservice's order.go and acme.go)
   "every SAN, that is <net>.<root>, *.<net>.<root>, live aliases and Team scope labels": cert-2
@@ -928,7 +933,13 @@ values:
   "URnetwork's authoritative queries, from the site, for a custom domain's mail names": ext-16
   "the signed template URnetwork mail and its values": ext-16
   # The public artifact request identifies the file, architecture and system (§4.10, DESIGN-COMPUTE §45.11).
-  "the client's address and time and the file's name, which names the release, the system and the architecture": ext-17
+  "the client's address and time, which say that the address runs `ur`": ext-17
+  "the file's name, which names the release, the system and the architecture": ext-17
+  # git's own words over SSH to a host the person listed (git_host_transport.go, DESIGN-COMPUTE.md §57)
+  "the public half of the person's SSH key, so whose account it is": ext-18
+  "the repository's path and whether it was read or pushed": ext-18
+  # the public files of apt.ur.io, which a device reads before any remote work (DESIGN-COMPUTE.md §5.4)
+  "which policy version and which day's ticket it asks for": ext-19
 
 not_keys:
   "urnetwork/evs-merge-activation-witnesses/v1<>": "the hash domain for a merge activation's signed ref witness inventory (§11.13.1)"
@@ -943,6 +954,7 @@ not_keys:
   "paygo/<>/<>": "the first nonterminal pay-as-you-go invoice failure notice outside Team, hashed with the recipient and template into the outbox message key as monthly/ is (DESIGN-COMPUTE §9.8, §48.9, QD-2221)"
   "off/<>": "the previous setup id marked disabled in Stripe Checkout metadata so an older checkout cannot restore metered billing (DESIGN-COMPUTE §48.9)"
   "closed/<>": "a compute billing notice's key, closed/<network>, a deleted network's closure notice, hashed into the outbox's message key as state/'s is (DESIGN-COMPUTE §9.12; BAL-M12-14): no stored key"
+  "record/": "the folder of a batch's records inside a held/<repo>/<removal>/ key of the held copies (evsservice/held.go), whose family is held/: no key of its own"
   "btauth/1": "btauth/1's protocol line, the first of the eight lines K_P signs for a direct call (DESIGN-COMPUTE §6.6; INFER-M12-04's computeBtauthMessage): no stored key"
 
 rows:
@@ -1017,8 +1029,8 @@ rows:
   # (CTEST-M12-04, whose computetest.ComputePrivacy holds the broker's live stores to compute-1 to compute-11, D-CSRV-2)
   compute-5: {planned: M14}
   compute-8: {planned: M12}
-  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decision 795; QD-1409): the api's model mirror, which the model
-  # routes and compute_model_mirror bring at M11 (CSRV-M11-01, CSRV-M11-02)
+  # DESIGN-COMPUTE.md §14.6's compute-12 (owner decisions 795 and 1278): the model files config holds, which the
+  # model routes bring at M11 (CSRV-M11-01)
   compute-12: {planned: M11}
   # DESIGN-COMPUTE.md §28.15's rows (owner decisions 783, 784): what FB's feedback service, URnetwork's own to build,
   # holds of the sidecar's support client, each until M13b's support skill posts to it (DESIGN-COMPUTE §28.21)

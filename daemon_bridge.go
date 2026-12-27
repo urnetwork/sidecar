@@ -66,6 +66,8 @@ type DaemonForwardingWitnessReply struct {
 	Pin       []byte `json:"pin"`
 	Witnessed bool   `json:"witnessed"`
 	Fork      bool   `json:"fork"`
+	// The bridge.AuthPin of the base the daemon's sidecar refused, encoded; absent for any other fork.
+	Refused []byte `json:"refused,omitempty"`
 	// A ForwardingSetupReason, empty when no setup is due.
 	SetupDue string `json:"setup_due,omitempty"`
 	// The zones the component's names answer under (§12.9), empty before the network's label is known.
@@ -137,7 +139,15 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool, communityHand d
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonForwardingWitnessReply{Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue), NameZones: witness.NameZones}, nil
+				reply := &DaemonForwardingWitnessReply{
+					Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue), NameZones: witness.NameZones,
+				}
+				if witness.Refused != nil {
+					if reply.Refused, err = proto.Marshal(witness.Refused); err != nil {
+						return nil, err
+					}
+				}
+				return reply, nil
 			},
 		},
 		{

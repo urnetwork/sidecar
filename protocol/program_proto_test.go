@@ -22,6 +22,8 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &CanonicalAction{}, name: "visitor_pays", number: 121},
 		{message: &CanonicalAction{}, name: "predecessor_grant_id", number: 122},
 		{message: &CanonicalAction{}, name: "publish_generation", number: 123},
+		{message: &CanonicalAction{}, name: "category_site", number: 124},
+		{message: &CanonicalAction{}, name: "follows_label", number: 125},
 		{message: &ApprovalDecision{}, name: "basis", number: 17},
 		{message: &SessionEntryBody{}, name: "program_id", number: 13},
 		{message: &SessionEntryBody{}, name: "schedule_id", number: 14},

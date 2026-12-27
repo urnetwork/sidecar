@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The label an enclave in the person's own cloud carries on its plan and its card (DESIGN-COMPUTE §4.3, §11.3's Label
 // row; DESIGN-UI's CL5 and CL10): A1 on Google Cloud's TDX, AP on SEV-SNP on either cloud. The newest verified policy

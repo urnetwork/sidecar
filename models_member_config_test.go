@@ -17,6 +17,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,18 +32,32 @@ type testMemberConfigVersion struct {
 	signer  Id
 	removed bool
 	data    []byte
+	// the authorization pin it was signed at, 0 for one nobody can tell
+	authVersion uint64
+	time        time.Time
 }
 
-// A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first and
-// whole, ReadHead by version, WritePaths held to its base version.
+// A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first, a
+// round with evs for each version, as far as its caller's bound and on from the last one, ReadHead by version, WritePaths
+// held to its base version.
 type testMemberConfigVault struct {
 	versions []*testMemberConfigVersion
+	// the pin the next versions are signed at, and when
+	authVersion uint64
+	now         time.Time
+	// the rounds History and ReadHead took; reads of a walk come side by side
+	roundLock  sync.Mutex
+	roundCount int
+	// what a read of a version answers in place of its bytes
+	gone map[uint64]error
 	// the sidecar each write is signed by
 	writer Id
 	// runs once, before the next write lands: another device's write in between
 	beforeWrite func()
 	writeCount  int
 	historyErr  error
+	// History says nothing below the version asked from
+	isBelowUnknown bool
 	// the versions History gave and the contents ReadHead was asked for, each a round or more of evs
 	versionReads atomic.Int64
 	contentReads atomic.Int64
@@ -61,6 +76,7 @@ func (self *testMemberConfigVault) put(signer Id, data []byte) uint64 {
 	version := self.newest() + 1
 	self.versions = append(self.versions, &testMemberConfigVersion{
 		version: version, pushId: testConfigId(fmt.Sprintf("push %d", version)), signer: signer, removed: data == nil, data: bytes.Clone(data),
+		authVersion: self.authVersion, time: self.now,
 	})
 	return version
 }
@@ -76,19 +92,41 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 	if len(self.versions) == 0 {
 		return nil, ErrEvsPathAbsent
 	}
-	history := &EvsHistory{Path: args.Path, HeadVersion: self.newest(), Whole: true}
-	for i := len(self.versions) - 1; 0 <= i; i -= 1 {
-		version := self.versions[i]
-		history.Versions = append(history.Versions, &EvsHistoryVersion{
-			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
-		})
-		self.versionReads.Add(1)
-		if args.VersionCount == len(history.Versions) {
-			history.Whole = i == 0
-			break
-		}
+	if self.isBelowUnknown && args.After != nil {
+		return &EvsHistory{Path: args.Path, HeadVersion: self.newest(), BelowUnknown: true}, nil
 	}
+	versions := []*EvsHistoryVersion{}
+	for _, version := range self.versions {
+		versions = append(versions, &EvsHistoryVersion{
+			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
+			AuthVersion: version.authVersion, Time: version.time,
+		})
+	}
+	history := testVaultHistory(versions, args)
+	self.roundCount += len(history.Versions)
+	self.versionReads.Add(int64(len(history.Versions)))
 	return history, nil
+}
+
+// The history an EvsRepo answers args with over a path's versions, oldest first and numbered from 1 with none missing.
+func testVaultHistory(versions []*EvsHistoryVersion, args *EvsReadArgs) *EvsHistory {
+	history := &EvsHistory{Path: args.Path, HeadVersion: uint64(len(versions))}
+	next := len(versions)
+	switch {
+	case args.After != nil:
+		next = int(args.After.next.version)
+	case args.Version != 0:
+		next = min(next, int(args.Version))
+	}
+	for ; 0 < next; next -= 1 {
+		if 0 < args.VersionCount && args.VersionCount <= len(history.Versions) {
+			history.next = &evsHistoryStep{version: uint64(next), newer: history.Versions[len(history.Versions)-1]}
+			return history
+		}
+		history.Versions = append(history.Versions, versions[next-1])
+	}
+	history.Whole = true
+	return history
 }
 
 // One version's content.
@@ -96,6 +134,12 @@ func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadAr
 	self.contentReads.Add(1)
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
+			self.roundLock.Lock()
+			self.roundCount += 1
+			self.roundLock.Unlock()
+			if err := self.gone[version.version]; err != nil {
+				return nil, err
+			}
 			if _, err := out.Write(version.data); err != nil {
 				return nil, err
 			}
@@ -135,10 +179,48 @@ type testMemberConfigAuthority struct {
 	approvalCapable map[Id]bool
 	enclaves        map[Id]bool
 	vaults          map[Id]Id
+	// where each was admitted; none where no test asks
+	admittedAt map[Id]uint64
 	// the log position each device since removed was revoked at
 	removedAt map[Id]uint64
 	// the devices their member has yet to consent to
 	unconsented map[Id]bool
+	// the browsers, the presence keys and the network, where a test asks
+	browsers     map[Id]bool
+	presenceKeys []*bridge.KeyRow
+	networkId    Id
+}
+
+func (self *testMemberConfigAuthority) Browser(sidecarId Id) bool {
+	return self.browsers[sidecarId]
+}
+
+func (self *testMemberConfigAuthority) PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow {
+	for _, key := range self.presenceKeys {
+		if bytes.Equal(key.GetKeyId(), keyId) && bytes.Equal(key.GetSigner(), sidecarId.Bytes()) && bytes.Equal(key.GetMemberId(), memberId.Bytes()) &&
+			key.GetRevokedAt() == 0 && at.UnixMilli() < key.GetNotAfter() {
+			return key
+		}
+	}
+	return nil
+}
+
+func (self *testMemberConfigAuthority) NetworkId() Id {
+	return self.networkId
+}
+
+// The earliest admission among memberId's devices whose versions count, 0 where one's is not known.
+func (self *testMemberConfigAuthority) ConfigWritersSince(memberId Id) uint64 {
+	since := uint64(0)
+	for sidecarId := range self.members {
+		if self.ConfigWriter(sidecarId, memberId) && (since == 0 || self.admittedAt[sidecarId] < since) {
+			since = self.admittedAt[sidecarId]
+			if since == 0 {
+				return 0
+			}
+		}
+	}
+	return since
 }
 
 func (self *testMemberConfigAuthority) Member(sidecarId Id) (Id, bool) {
@@ -154,6 +236,12 @@ func (self *testMemberConfigAuthority) Vault(memberId Id) (Id, bool) {
 func (self *testMemberConfigAuthority) ConfigWriter(sidecarId Id, memberId Id) bool {
 	owner, found := self.members[sidecarId]
 	return found && owner == memberId && self.consented[sidecarId] && !self.enclaves[sidecarId]
+}
+
+// Whether or not it still counts.
+func (self *testMemberConfigAuthority) OwnDevice(sidecarId Id, memberId Id) bool {
+	owner, found := self.members[sidecarId]
+	return found && owner == memberId && !self.enclaves[sidecarId]
 }
 
 // Whether the device wrote the member's config until after authPosition.
@@ -193,10 +281,33 @@ type testMemberConfigWorld struct {
 	settings  *ModelsKeySettings
 	infer     *InferSettings
 	alarms    []*RecordAlarm
+	// who confirms what the stores save, nil where the build asks nobody
+	person *Sidecar
+}
+
+// A Sidecar whose person confirms every save with their key, for the builds that save in a browser. The key and its
+// member are another test network's: a store asks its device for the answer alone. Nil elsewhere: an app and ur have the
+// person confirm a save before it reaches the store.
+func newTestMemberConfigPerson(t *testing.T) *Sidecar {
+	t.Helper()
+	if !harnessSavesInBrowser {
+		return nil
+	}
+	world := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
+	world.saver(t)
+	return world.core
 }
 
 func newTestMemberConfigWorld(t *testing.T) *testMemberConfigWorld {
+	t.Helper()
+	return newTestMemberConfigWorldOf(t, newTestMemberConfigPerson(t))
+}
+
+// A world whose saves person confirms, for a test that makes many of them.
+func newTestMemberConfigWorldOf(t *testing.T, person *Sidecar) *testMemberConfigWorld {
+	t.Helper()
 	world := &testMemberConfigWorld{
+		person:   person,
 		member:   testConfigId("harness member"),
 		vaultId:  testConfigId("harness vault"),
 		phone:    testConfigId("harness phone"),
@@ -232,6 +343,7 @@ func (self *testMemberConfigWorld) storeOf(t *testing.T, sidecarId Id) *MemberHa
 		},
 		Alarm:    func(alarm *RecordAlarm) { self.alarms = append(self.alarms, alarm) },
 		Settings: self.settings,
+		Saver:    self.person,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +353,9 @@ func (self *testMemberConfigWorld) storeOf(t *testing.T, sidecarId Id) *MemberHa
 
 // The person's act on the phone.
 var testMemberConfigConfirmed = &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+
+// The same act with what it saves declared, which a browser refuses to write without.
+var testMemberConfigDeclared = testMemberConfigConfirmed.of(&harnessSaving{save: HarnessSaveModels})
 
 func TestHarnessConfigUnknownKeysKept(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
@@ -253,7 +368,7 @@ func TestHarnessConfigUnknownKeysKept(t *testing.T) {
 		"}\n"
 	world.vault.put(world.laptop, []byte(original))
 
-	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.TeeOnly = true
 		key.Default = "local-gemma-4-e4b-off"
 		return nil
@@ -419,8 +534,9 @@ func TestHarnessConfigUnreadableGap(t *testing.T) {
 		`{"version": 1, "models": {"allow": ["Chutes-*"]}}`,
 		`{"version": 1, "models": []}`,
 	}
+	person := newTestMemberConfigPerson(t)
 	for i, file := range files {
-		world := newTestMemberConfigWorld(t)
+		world := newTestMemberConfigWorldOf(t, person)
 		world.vault.put(world.laptop, []byte(file))
 		read, err := ReadHarnessModelsKey(t.Context(), world.store, world.settings, world.infer)
 		if err != nil {
@@ -437,7 +553,7 @@ func TestHarnessConfigUnreadableGap(t *testing.T) {
 			t.Errorf("file %d: the gate answers %v", i, err)
 		}
 		// whose bytes a write never goes over, unless only the models key is what does not read
-		_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+		_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 			key.TeeOnly = true
 			return nil
 		})
@@ -466,7 +582,7 @@ func TestHarnessConfigOversizeRefused(t *testing.T) {
 	}
 	// a change that would pass the cap is refused, nothing written
 	world.vault.put(world.laptop, []byte(`{"version":1}`))
-	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.Allow = []string{"local-*", "chutes-*", "saygm-*", "engy-*", "targon-*", "lium-*", "hippius-*", "cathedral-*"}
 		return nil
 	})
@@ -493,9 +609,9 @@ func TestHarnessConfigWriteRefusedToOtherOrigins(t *testing.T) {
 		{label: "unconfirmed", store: world.store, args: &MemberHarnessConfigUpdateArgs{Origin: SidecarActUnconfirmed}},
 		{label: "no args", store: world.store, args: nil},
 		{label: "harness ancestor", store: world.store, args: &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, HarnessAncestor: true}},
-		{label: "read-only device", store: world.storeOf(t, world.readOnly), args: testMemberConfigConfirmed},
-		{label: "tagged sidecar", store: world.storeOf(t, world.tagged), args: testMemberConfigConfirmed},
-		{label: "enclave", store: world.storeOf(t, world.enclave), args: testMemberConfigConfirmed},
+		{label: "read-only device", store: world.storeOf(t, world.readOnly), args: testMemberConfigDeclared},
+		{label: "tagged sidecar", store: world.storeOf(t, world.tagged), args: testMemberConfigDeclared},
+		{label: "enclave", store: world.storeOf(t, world.enclave), args: testMemberConfigDeclared},
 	}
 	for _, c := range refused {
 		if _, err := SetHarnessModelsKey(t.Context(), c.store, world.settings, world.infer, c.args, change); !errors.Is(err, ErrHarnessConfigRefused) {
@@ -506,7 +622,7 @@ func TestHarnessConfigWriteRefusedToOtherOrigins(t *testing.T) {
 		t.Fatalf("%d writes", world.vault.writeCount)
 	}
 	// and the person's act writes
-	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, change); err != nil || world.vault.writeCount != 1 {
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, change); err != nil || world.vault.writeCount != 1 {
 		t.Fatalf("the person's act: %v, %d writes", err, world.vault.writeCount)
 	}
 }
@@ -541,7 +657,7 @@ func TestHarnessConfigTaggedWriterIgnored(t *testing.T) {
 		t.Fatalf("alarms named %v", writers)
 	}
 	// a write goes on the newest version, the enclave's, with the content taken from the laptop's
-	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.SignInMail = HarnessSignInMailAllow
 		return nil
 	}); err != nil {
@@ -569,8 +685,13 @@ func TestHarnessConfigPassesOverAtMostItsBound(t *testing.T) {
 		world.vault.put(world.tagged, []byte(`{"version":1}`))
 	}
 	read, err := world.store.Read(t.Context())
-	if err != nil || read.Source != MemberHarnessConfigSourceUnreadable || read.Gap != MemberHarnessConfigGapUnreadable {
+	if err != nil || read.Source != MemberHarnessConfigSourceNotReadToEnd || read.OlderBelow != 2 || read.Bytes() != nil {
 		t.Fatalf("past the bound: %+v, %v", read, err)
+	}
+	// the next read goes on below them
+	read, err = world.store.Read(t.Context())
+	if err != nil || read.Source != MemberHarnessConfigSourceFile || read.Version != 1 || read.OlderBelow != 0 {
+		t.Fatalf("the next read: %+v, %v", read, err)
 	}
 	// nothing at all from a member's device: the defaults
 	only := newTestMemberConfigWorld(t)
@@ -589,7 +710,7 @@ func TestHarnessConfigConflictReapplies(t *testing.T) {
 		world.vault.put(world.laptop, []byte(`{"version":1,"approvals":{"mode":"ask"}}`))
 	}
 	changeCount := 0
-	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		changeCount += 1
 		key.TeeOnly = true
 		return nil
@@ -614,7 +735,7 @@ func TestHarnessConfigConflictReapplies(t *testing.T) {
 	}
 	world.vault.beforeWrite = keepMoving
 	writeCount := world.vault.writeCount
-	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.TeeOnly = false
 		return nil
 	})
@@ -800,9 +921,11 @@ func TestHarnessConfigReadsOnlyWhatMoved(t *testing.T) {
 	world.vault.put(world.phone, text("newer"))
 	check("a new version", 41, "newer", nil, 1, 1)
 	world.vault.put(world.enclave, text("forged"))
-	check("a version of an enclave's above it", 41, "newer", []uint64{42}, 1+42, 0)
+	// the walk goes on where the last read ended, so of the older versions the next one alone is asked for
+	check("a version of an enclave's above it", 41, "newer", []uint64{42}, 1+1, 0)
 	world.authority.consented[world.phone] = false
-	check("its writer revoked", 40, "model-40", []uint64{42, 41}, 1+42, 1)
+	// what the revoked device's version says still limits the settings, so its bytes are read beside the taken one's
+	check("its writer revoked", 40, "model-40", []uint64{42, 41}, 1+1, 2)
 	world.vault.put(world.laptop, nil)
 	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceMissing || read.Version != 43 {
 		t.Fatalf("a removed file: %+v, %v", read, err)

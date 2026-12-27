@@ -2,7 +2,7 @@
 // the member's active shares on their share hosts (sidecar's program_share_serve.go), on the desktop and server legs
 // the daemon runs on, never a phone's or ur.io's. It registers nothing until a vault holds an active share, and the
 // Sidecar's close ends it.
-package main
+package cli
 
 import (
 	"context"

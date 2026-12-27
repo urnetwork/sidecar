@@ -4,14 +4,16 @@
 // confirmed on a yes, nothing on a no, and unconfirmed where no terminal answers, for the daemon to decide; inbox and ls
 // withhold untrusted text off a terminal and ask for it on one; the text printed is safe.
 
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -21,6 +23,8 @@ import (
 type testUrAgentsDaemon struct {
 	stateLock sync.Mutex
 	calls     []testUrAgentsCall
+	// fix was stopped
+	isStopped atomic.Bool
 }
 
 type testUrAgentsCall struct {
@@ -56,7 +60,11 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 		{Name: sidecar.DaemonMethodAgentsSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsSend, call)
 			return &sidecar.DaemonAgentsSendReply{AgentSendToolResult: &sidecar.AgentSendToolResult{
-				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle"}, Person: call.Confirmed}, nil
+				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle", RecipientStopped: self.isStopped.Load()}, Person: call.Confirmed}, nil
+		}},
+		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			record(sidecar.DaemonMethodAgentsRevoke, call)
+			return &sidecar.AgentEnd{Name: "fix", Stopped: 1}, nil
 		}},
 		{Name: sidecar.DaemonMethodAgentsInbox, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsInbox, call)
@@ -64,10 +72,6 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 				{Thread: "11", Seq: 1, Kind: "message", From: "person", Trust: "person", To: "fix", Body: "How close?"},
 				{Thread: "11", Seq: 2, Kind: "reply", From: "fix", Trust: "untrusted", To: "me", Body: testUrAgentsUntrusted},
 			}}}}, nil
-		}},
-		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			record(sidecar.DaemonMethodAgentsRevoke, call)
-			return &sidecar.DaemonAgentsRevokeReply{Agent: "fix", AgentId: "33"}, nil
 		}},
 	}
 	for _, method := range methods {
@@ -162,6 +166,22 @@ func TestAgentsLsWithholdsOffATerminal(t *testing.T) {
 	}
 }
 
+// Who writes to an agent that was stopped hears that no turn starts on it.
+func TestAgentsSendSaysThatTheAgentWasStopped(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, false)
+	for _, isStopped := range []bool{false, true} {
+		fake.isStopped.Store(isStopped)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		stdout.Reset()
+		if code := testUrRun(cli, "agents", "send", "fix", "How close?"); code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if out := stdout.String(); strings.Contains(out, "fix is idle") == isStopped || strings.Contains(out, "fix was stopped, and reads it at its next prompt") != isStopped {
+			t.Fatalf("stopped %t: %q", isStopped, out)
+		}
+	}
+}
+
 func TestAgentsSendConfirmsOnTheTerminal(t *testing.T) {
 	fake, cli, stdout, stderr := testUrAgentsWorld(t, false)
 	tty := &testTty{lines: []string{"y"}}
@@ -230,6 +250,37 @@ func TestAgentsInboxPrintsSafeText(t *testing.T) {
 	}
 }
 
+// Ending an agent asks the person on the terminal: without one, or on a no, nothing reaches the daemon.
+func TestAgentsRevokeAsksThePerson(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, true)
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk {
+		t.Fatal("an agent ended with nobody asked")
+	}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"no"}}, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk {
+		t.Fatal("an agent ended on a no")
+	}
+	if calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke); len(calls) != 0 {
+		t.Fatalf("the daemon was called: %+v", calls)
+	}
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke)
+	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"name":"fix"`) {
+		t.Fatalf("the daemon's calls: %+v", calls)
+	}
+	if !strings.Contains(tty.written.String(), "End the agent fix on this device for good?") {
+		t.Fatalf("the question: %q", tty.written.String())
+	}
+	if !strings.Contains(stdout.String(), "fix has ended, and what it was doing is stopped; it leaves your list when") {
+		t.Fatalf("the answer: %q", stdout.String())
+	}
+}
+
 // ur agents revoke asks on the terminal first, sends a yes confirmed, and nothing on a no or with no terminal.
 func TestAgentsRevokeAsksFirst(t *testing.T) {
 	fake, cli, stdout, stderr := testUrAgentsWorld(t, true)
@@ -248,8 +299,8 @@ func TestAgentsRevokeAsksFirst(t *testing.T) {
 		t.Fatalf("a yes: exit %d: %s", code, stderr.String())
 	}
 	calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke)
-	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"agent":"fix"`) ||
-		!strings.Contains(stdout.String(), "ended the registration of fix on this device") {
+	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"name":"fix"`) ||
+		!strings.Contains(stdout.String(), "fix has ended") {
 		t.Fatalf("the revocation: %+v, printed %q", calls, stdout.String())
 	}
 	// the word alone is no task to search for

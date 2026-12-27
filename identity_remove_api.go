@@ -521,8 +521,74 @@ func (self *SidecarSettings) replacedRemoveTimeout() time.Duration {
 func (self *Sidecar) retryPendingRemoves() {
 	self.apiRemovalRetry.start(self, self.settings.pendingRemoveRetryInterval(), func(ctx context.Context) (bool, error) {
 		left, err := self.postPendingRemoves(ctx)
-		return left != 0, err
+		return 0 < left, err
 	})
+}
+
+// Runs post after each wait until it leaves nothing and fails at nothing, the device has no identity, or the Sidecar's
+// context ends: one loop of state at a time, as sidecarRetryLoop.start, but wait is given how many rounds went since the
+// loop was last asked for. On the Sidecar's clock, so a test moves it.
+func (self *Sidecar) retryUntilNoneStays(state *sidecarRetryLoop, wait func(round int) time.Duration, post func(ctx context.Context) (bool, error)) {
+	ctx := self.ctx
+	if ctx == nil {
+		return
+	}
+	state.stateLock.Lock()
+	if state.running != nil {
+		state.again = true
+		state.stateLock.Unlock()
+		return
+	}
+	running := make(chan struct{})
+	state.running = running
+	state.again = false
+	state.stateLock.Unlock()
+	// Ends the loop, or answers that it was asked for since its last round and so goes round once more. The check and
+	// the end are one hold of the lock, so a call never finds the loop running once the loop has decided to end, and a
+	// record that call left is never stranded.
+	end := func(force bool) bool {
+		state.stateLock.Lock()
+		defer state.stateLock.Unlock()
+		if !force && state.again {
+			state.again = false
+			return false
+		}
+		state.running = nil
+		state.again = false
+		close(running)
+		return true
+	}
+	// Whether the loop was asked for since the last call.
+	takeAsked := func() bool {
+		state.stateLock.Lock()
+		defer state.stateLock.Unlock()
+		asked := state.again
+		state.again = false
+		return asked
+	}
+	go func() {
+		for round := 0; ; round += 1 {
+			select {
+			case <-ctx.Done():
+				end(true)
+				return
+			case <-self.clock.After(wait(round)):
+			}
+			left, err := post(ctx)
+			if errors.Is(err, ErrSidecarNoIdentity) {
+				end(true)
+				return
+			}
+			if !left && err == nil {
+				if end(false) {
+					return
+				}
+				round = -1
+			} else if takeAsked() {
+				round = -1
+			}
+		}
+	}()
 }
 
 // Takes back the records of removes an act kept and then failed, so none goes to api.

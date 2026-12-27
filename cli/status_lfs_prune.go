@@ -3,7 +3,7 @@
 // next is due, and each repo that keeps some and has no mount here (sidecar.LfsPruneStatusLines). The lines carry ids,
 // counts and reasons only (I-13). A network with neither prints nothing.
 
-package main
+package cli
 
 import (
 	"context"

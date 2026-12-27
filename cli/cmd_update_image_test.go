@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -20,7 +20,7 @@ func TestUpdateNamesEachCloudImagesOwnWay(t *testing.T) {
 		"":                                move,
 	} {
 		world := newTestUpdateWorld(t, testUpdateOld)
-		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+		world.release(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		if err := os.MkdirAll(filepath.Dir(world.settings.ImageMarkerPath), 0o755); err != nil {
 			t.Fatal(err)
 		}

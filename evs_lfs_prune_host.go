@@ -12,9 +12,8 @@
 //	once     a run that ended writes its day to the evs component's sealed store, lfs-prunes/<repo_id>, so neither a
 //	         restart nor a second round runs that day again; a run cut short wrote nothing and runs anew. A device whose
 //	         day another device's prune served finds nothing to remove
-//	refuse   nothing is removed while storage format 2 is not known to stand, or for any reason Refuse gives: the
-//	         prune's own refusals are evs_lfs_prune.go's. A refused or failed run is tried again after RetryMinWait,
-//	         doubling to RetryMaxWait, and its day stays open
+//	refuse   nothing is removed for any reason Refuse gives: the prune's own refusals are evs_lfs_prune.go's. A refused
+//	         or failed run is tried again after RetryMinWait, doubling to RetryMaxWait, and its day stays open
 //	report   each run's end is logged and kept in the record for `ur status`: ids, counts, bytes and reasons, never a
 //	         path (I-13). `ur status` also names each repo that keeps git-lfs objects and has no mount here (Unmounted)
 //
@@ -38,9 +37,6 @@ import (
 
 // Where the host's records sit in the evs component's store, each under its repo's id.
 const evsLfsPruneRecordPrefix = "lfs-prunes/"
-
-// Storage format 2, which alone keeps git-lfs objects versionless, does not stand on the network: a prune removes
-// nothing.
 
 // What the newest verified state makes of this device's prunes.
 type EvsLfsPruneHostPlan struct {

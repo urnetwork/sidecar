@@ -103,6 +103,11 @@ func (self *testSearchSignerWorld) Seal(payTo sidecar.WebSearchAddress, nonce []
 	return self.seal(payTo, nonce, amount)
 }
 
+// The device's seal on engine (see sealOn).
+func (self *testSearchSignerWorld) SealOn(engine string, payTo sidecar.WebSearchAddress, nonce []byte, amount uint64) ([]byte, *sidecar.WebSearchAnswerKey) {
+	return self.sealOn(engine, payTo, nonce, amount)
+}
+
 // A sign that must sign (see mustSign).
 func (self *testSearchSignerWorld) MustSign(ticket []byte, amount uint64, sealed []byte, key *sidecar.WebSearchAnswerKey) *protocol.ComputeSearchAuthorization {
 	_, authorization := self.mustSign(ticket, amount, sealed, key)
@@ -167,6 +172,13 @@ func (self *memorySearchSignerStore) Cursor() (uint64, bool) {
 		return 0, false
 	}
 	return cursor.blockNumber, true
+}
+
+// Makes one of the store's calls fail, by its name, or none for "".
+func (self *memorySearchSignerStore) FailCall(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failingCall = name
 }
 
 // The stop's reason as search_signer_cursor holds it, zero where none.

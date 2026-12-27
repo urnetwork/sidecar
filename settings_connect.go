@@ -35,20 +35,23 @@ type SidecarConnectSettings struct {
 	CloseReportTimeout time.Duration
 	// SmtpSender's schedule and limits (§14.4, §14.5).
 	SmtpSender *SmtpSenderSettings
-	// The prover a desktop build injects from the nested module smtpproof, which the root never
-	// requires (D-SMTP-11). Nil, the default and every phone's: this host queues its internet mail
-	// to the member's outbox for a prover host, and never sends it itself (D-SMTP-18).
+	// The prover, from the nested module smtpproof, which the root never requires (D-SMTP-11): ur, each
+	// app and ur.io's page set it (owner decision 1214). Nil, the default and an ephemeral host's: this
+	// host queues its internet mail to the member's outbox for a prover host, and never sends it itself.
 	SmtpProver SmtpProver
 	// How a client generation reaches the platform. Nil, the default: connect's own, an
 	// ApiOutOfBandControl and a PlatformTransport (sidecar_new_connect.go). sidecartest's Net sets
 	// its in-process exchange.
 	Platform SidecarPlatform
-	// The engines a held store serves (§5.4's storage component, D-CORE-21): cli's urStorageEngines on a daemon, an
-	// app host's own; nil runs no storage service, so this device holds no store, though the storage component still
+	// The engines a held store serves (§5.4's storage component, D-CORE-21): storageengines.New, on a daemon as on
+	// a phone; nil runs no storage service, so this device holds no store, though the storage component still
 	// learns the limits and the storage mode (QD-1887).
 	StorageEngines SidecarStorageEngines
 	// The disk a held store lives on: nil, the default, is this system's under <state>/store/.
 	StorageFs StorageFs
+	// What keeps this device's stores in the place of StorageEngines, for a host whose program has none: ur.io's page
+	// (storage_held.go). Nil, the default, is this program.
+	StorageKeeper StorageKeeper
 }
 
 // A fresh value each call, as DefaultSidecarSettings's is. ApplySidecarClientSettings (rpc_subprotocol.go)

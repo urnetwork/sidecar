@@ -33,6 +33,9 @@ type ProgramTemplateRow struct {
 	Installs  []string `json:"installs"`
 	Trigger   string   `json:"trigger"`
 	Task      string   `json:"task"`
+	// Whether a model can draft changes with it and write a first skill for a library: the evals template's, where drafts
+	// run (ProgramSettings.EvalDrafts). Without it no surface offers the choice.
+	Drafts bool `json:"drafts,omitempty"`
 	// The models the bench measured this template with, none where it measured none.
 	Tests []ProgramTemplateTests `json:"tests,omitempty"`
 }
@@ -85,11 +88,12 @@ func releaseTemplate(id string) *Program {
 
 // Returns the release's display order and versioned contents for all surfaces.
 func ProgramTemplates() []ProgramTemplateRow {
+	drafts := DefaultProgramSettings().EvalDrafts
 	rows := []ProgramTemplateRow{}
 	for _, program := range readTemplateRelease(templateReleaseFiles()) {
 		template := program.Template
 		row := ProgramTemplateRow{Id: template.Id, Version: template.Version, Sha256: template.Sha256, Name: program.Name, Summary: program.Description, Trigger: template.Trigger, Task: template.Task,
-			Tests: templateReleaseTests(template.Id, template.Sha256)}
+			Drafts: drafts && template.Id == "evals", Tests: templateReleaseTests(template.Id, template.Sha256)}
 		for _, check := range template.Checks {
 			if !slices.Contains(row.Languages, check.Language) {
 				row.Languages = append(row.Languages, check.Language)
@@ -169,6 +173,9 @@ type ProgramTemplateUpdate struct {
 	Version          string `json:"version"`
 	Repository       string `json:"repository"`
 	Proposal         bool   `json:"proposal"`
+	// What the eval suite teaches and the model that writes it, which an update keeps. "" for none.
+	Library    string `json:"library,omitempty"`
+	DraftModel string `json:"draft_model,omitempty"`
 }
 
 // Compare dotted decimal versions without integer overflow. An unrecognized
@@ -210,8 +217,12 @@ func (self *Program) templateUpdate(entryId Id) *ProgramTemplateUpdate {
 	if latest == nil || !templateNewer(latest.Template.Version, selected.Version) {
 		return nil
 	}
-	return &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
+	update := &ProgramTemplateUpdate{EntryId: entryId, InstalledVersion: selected.Version, Template: selected.Id, Version: latest.Template.Version, Repository: selected.Selection.Repository,
 		Proposal: !self.Trusted || self.Source != "" || !self.matchesTemplateOrigin()}
+	if selected.Selection.Library != "" {
+		update.Library, update.DraftModel = selected.Selection.Library, selected.Selection.DraftModel
+	}
+	return update
 }
 
 // An older, authenticated install matches its own saved digest, even though

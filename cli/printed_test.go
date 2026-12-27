@@ -1,7 +1,7 @@
 // Every line ur prints for a person goes through the one writer that leaves a terminal's controls out (urCli.printed), and
 // a name that holds one can still be confirmed, as it is shown.
 
-package main
+package cli
 
 import (
 	"context"

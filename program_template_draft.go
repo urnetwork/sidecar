@@ -11,7 +11,7 @@ import (
 
 // Resolve the exact per-run amount from the selected repository's private
 // plan. The quote includes every extra arm, even if no draft later helps.
-func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, template, model string) (*ProgramTemplateDraftQuote, error) {
+func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, template, model, library string) (*ProgramTemplateDraftQuote, error) {
 	if model == "" {
 		return nil, nil
 	}
@@ -25,6 +25,20 @@ func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, te
 	quote, err := snapshot.DraftQuote(model)
 	if err != nil {
 		return nil, err
+	}
+	if library != "" {
+		// no arm of a rule is drafted, only the one skill
+		if snapshot.TeachOffer == nil {
+			return nil, ErrProgramTemplateUnavailable
+		}
+		offer, err := snapshot.TeachOffer(library)
+		if err != nil {
+			return nil, err
+		}
+		if offer.Library != library {
+			return nil, ErrProgramTemplateUnavailable
+		}
+		quote.ExtraNanoUsd = offer.DraftNanoUsd
 	}
 	if quote.check(template, model, &self.actions) != nil {
 		return nil, ErrProgramStandingNotCovered
@@ -85,7 +99,7 @@ func (self *ProgramStanding) currentDrafts(ctx context.Context, program *Program
 	if err != nil {
 		return nil, err
 	}
-	return self.quoteDrafts(snapshot, template.Id, selected.DraftModel)
+	return self.quoteDrafts(snapshot, template.Id, selected.DraftModel, selected.Library)
 }
 
 // A changed selection or bill changes the preview and the whole signed

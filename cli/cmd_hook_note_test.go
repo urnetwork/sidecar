@@ -1,4 +1,4 @@
-package main
+package cli
 
 // The note ur hook leaves of an event that no daemon took (mcp's hook_note.go; DESIGN.md 16.7): written within the
 // hook's own time, before a daemon is started, and only where the event is not the daemon's.

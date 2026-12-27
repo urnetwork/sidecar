@@ -1,4 +1,4 @@
-package main
+package cli
 
 // Copilot CLI through ur's own commands (mcp's hook_copilot.go and harness_install_copilot.go, the design's reading,
 // dark in this release): `ur install copilot` is refused as not in this release, naming why, before a daemon or the

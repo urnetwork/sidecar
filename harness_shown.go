@@ -82,14 +82,15 @@ func (self *Harness) shownEvent(event *HarnessEvent) *HarnessEvent {
 
 // Masks what the views kept, then has every open agent's views draw it again.
 func (self *Harness) redrawViews() {
-	// no event is stamped between the two, so none kept as it was written follows
-	func() {
-		self.emitLock.Lock()
-		defer self.emitLock.Unlock()
-		if view := self.view.Load(); view != nil {
-			view.mask(self.shownEvent)
+	if view := self.view.Load(); view != nil {
+		for _, agentId := range self.stamper.agentIds() {
+			// an event that read the list before the redaction is kept by now, and each later one reads the list after it
+			func() {
+				defer self.stamper.lockAgent(agentId)()
+				view.mask(agentId, self.shownEvent)
+			}()
 		}
-	}()
+	}
 	for _, agentId := range self.openAgentIds() {
 		self.Emit(agentId, NewHarnessRedactionEvent())
 	}
@@ -144,12 +145,12 @@ func (self *RedactionList) redactsShown() (bool, error) {
 	return self.historyRedacted, nil
 }
 
-// Masks every kept event as shown has it. An answer's deltas go: a value can lie across two of them, and the answer's
+// Masks every kept event of the agent as shown has it. An answer's deltas go: a value can lie across two of them, and the answer's
 // end holds the whole of it.
-func (self *harnessViewLog) mask(shown func(*HarnessEvent) *HarnessEvent) {
+func (self *harnessViewLog) mask(agentId Id, shown func(*HarnessEvent) *HarnessEvent) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for _, ring := range self.agentRings {
+	if ring, ok := self.agentRings[agentId]; ok {
 		ring.journal.rewrite(func(encoded json.RawMessage) json.RawMessage {
 			event := &HarnessEvent{}
 			if err := json.Unmarshal(encoded, event); err != nil || event.Type == HarnessEventMessageUpdate {
@@ -165,6 +166,7 @@ func (self *harnessViewLog) mask(shown func(*HarnessEvent) *HarnessEvent) {
 			}
 			return clean
 		})
+		self.countWithLock(ring)
+		self.notifyWithLock(ring)
 	}
-	self.notifyWithLock()
 }

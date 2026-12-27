@@ -5,7 +5,7 @@
 // code; control characters and bidi controls dropped from text and escaped in json; every flag mapped to its argument,
 // the unbuilt ones refused; jsonl's pages on one session; status and sync; and a fuzz of the flags.
 
-package main
+package cli
 
 import (
 	"context"
@@ -302,8 +302,14 @@ func TestUrSearchExitCodes(t *testing.T) {
 	broad.Status.TooBroad = true
 	gap := testUrSearchResult()
 	gap.Coverage = append(gap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-d", State: sidecar.SearchExcludedUnbuilt})
+	mailGap := testUrSearchResult()
+	mailGap.Coverage = append(mailGap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-e", State: sidecar.SearchExcludedUnbuilt, Mail: true})
+	if line := urSearchCoverageLine(mailGap); !strings.Contains(line, "your mail is not in it (ur mail search searches it)") || strings.Contains(line, "a coverage gap") {
+		t.Errorf("mail that a search left out: %q", line)
+	}
 	behind := testUrSearchResult()
-	behind.Coverage[0].Uncovered = 1
+	behindCount := 1
+	behind.Coverage[0].Uncovered = &behindCount
 	away := testUrSearchResult()
 	away.Status.StoreAway = true
 	cases := []struct {
@@ -318,6 +324,7 @@ func TestUrSearchExitCodes(t *testing.T) {
 		{result: waited, code: urSearchExitPartial},
 		{result: broad, code: urSearchExitPartial},
 		{result: gap, code: urSearchExitPartial},
+		{result: mailGap, code: urSearchExitPartial},
 		{result: behind, code: urSearchExitPartial},
 	}
 	for _, c := range cases {
@@ -330,7 +337,7 @@ func TestUrSearchExitCodes(t *testing.T) {
 	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 1 recent change not yet searchable") {
 		t.Errorf("a search behind the ref ends %q", line)
 	}
-	behind.Coverage[0].Uncovered = 12
+	behindCount = 12
 	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 12 recent changes not yet searchable") {
 		t.Errorf("a search far behind the ref ends %q", line)
 	}
@@ -441,9 +448,54 @@ func TestUrAgents(t *testing.T) {
 	}
 	// an index that could not be looked in whole is no answer that nobody works on it
 	gap, gapCli, gapStdout, _ := testUrSearchWorld(t, false)
-	gap.agents = &sidecar.SearchAgentsToolResult{Complete: true, Coverage: []*sidecar.SearchToolCoverage{{RepoId: "repo-a", RefId: "ref-a", State: "searched", Uncovered: 1}}}
+	one := 1
+	gap.agents = &sidecar.SearchAgentsToolResult{Complete: true, Coverage: []*sidecar.SearchToolCoverage{{RepoId: "repo-a", RefId: "ref-a", State: "searched", Uncovered: &one}}}
 	if code := testUrRun(gapCli, "agents", "task"); code != urSearchExitPartial || !strings.Contains(gapStdout.String(), "partial: 1 recent change not yet searchable") {
 		t.Errorf("no group beside a gap: exit %d, %q", code, gapStdout.String())
+	}
+}
+
+// A search that ended says complete only where the changes not yet searchable were counted and are none; where nobody
+// counted them, the coverage line and the status say so and give no 0. A search behind its ref ends partial.
+func TestUrSearchSaysWhatNobodyCounted(t *testing.T) {
+	none, two := 0, 2
+	for _, c := range []struct {
+		name      string
+		uncovered *int
+		search    string
+		status    string
+		code      int
+	}{
+		{name: "not counted", search: "; not known whether every file is in the index", status: "  not known whether every file is in the index"},
+		{name: "counted, none", uncovered: &none, search: "; complete", status: "  0 changes not yet searchable"},
+		{name: "counted, two", uncovered: &two, search: "; partial: 2 recent changes not yet searchable", status: "  2 changes not yet searchable", code: urSearchExitPartial},
+	} {
+		fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+		fake.results[0].Coverage[0].Uncovered = c.uncovered
+		fake.status.Repos[0].Uncovered = c.uncovered
+		if code := testUrRun(cli, "search", "rotate keys"); code != c.code {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if !strings.HasSuffix(stdout.String(), c.search+"\n") {
+			t.Errorf("%s: the coverage line of %q", c.name, stdout.String())
+		}
+		stdout.Reset()
+		if code := testUrRun(cli, "search", "status"); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "0 B missing"+c.status+"\n") {
+			t.Errorf("%s: the status %q", c.name, stdout.String())
+		}
+	}
+	// one ref that nobody counted leaves the whole search not counted
+	fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+	fake.results[0].Coverage[0].Uncovered = &none
+	fake.results[0].Coverage = append(fake.results[0].Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-b", RefId: "ref-b", State: "searched"})
+	if code := testUrRun(cli, "search", "rotate keys"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.HasSuffix(stdout.String(), "; not known whether every file is in the index\n") {
+		t.Errorf("a ref not counted beside one that is: %q", stdout.String())
 	}
 }
 

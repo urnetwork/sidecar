@@ -392,7 +392,7 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 		Community: true,
 	}
 	fixture.authState.admit(community)
-	dayMax, refusal := broker.engine.SearchAdmission().checkCaller(fixture.ctx, community, fixture.clock.Now())
+	dayMax, refusal := broker.engine.SearchAdmission().checkCaller(fixture.ctx, community, []string{sidecar.WebSearchEngineParallel}, fixture.clock.Now())
 	if dayMax != 0 || refusal != nil {
 		t.Fatalf("the Community caller's state: day max %d, %+v", dayMax, refusal)
 	}

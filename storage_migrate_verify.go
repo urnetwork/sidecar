@@ -204,12 +204,11 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 			}
 			return err
 		}
-		digest, err := self.fileMoved(ctx, repo.RepoId)
+		filed, err := self.fileMoved(ctx, repo.RepoId)
 		if err != nil {
 			return err
 		}
-		repo.BoundaryFiled = true
-		repo.ActivationDigest = digest[:]
+		filed.keep(repo)
 		if err := self.save(); err != nil {
 			return err
 		}
@@ -226,14 +225,19 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 	if key != "" {
 		return self.migrateMismatch(ctx, repo, key)
 	}
-	digest, err := self.fileMoved(ctx, repo.RepoId)
+	filed, err := self.fileMoved(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(digest[:], repo.ActivationDigest) {
+	if !bytes.Equal(filed.activation[:], repo.ActivationDigest) {
 		return self.migrateMismatch(ctx, repo, "activation")
 	}
-	return destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+	err = destination.callMergeActivation(ctx, http.MethodPost, migration.MigrationId, repo.ActivationDigest)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING) {
+		// the destination opens nothing before it reads in the network's log that the source was given over
+		return errors.Join(errStorageMigrateActivationChanged, err)
+	}
+	return err
 }
 
 // Lists, once for a merge, the sidecars only its source admits.
@@ -251,44 +255,45 @@ func (self *storageMigrationRun) prepareReadmit(ctx context.Context) error {
 }
 
 // Signs the stopped source's exact refs once their heads agree with the verified mirror, then binds their
-// inventory and the selected destination GroupForm into the activation expectation.
-func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha256.Size]byte, error) {
+// inventory and the selected destination GroupForm into the activation expectation. The destination checks the copy
+// against it and holds it: from then on it opens as this and nothing else.
+func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) (*storageMigrateFiled, error) {
 	keys, ok := self.mergeAccess.Keys.(storageMigrateActivationKeys)
 	if !ok {
-		return [sha256.Size]byte{}, fmt.Errorf("%w: the merge provider has no GroupForm proof", ErrStorageMigrationIncomplete)
+		return nil, fmt.Errorf("%w: the merge provider has no GroupForm proof", ErrStorageMigrationIncomplete)
 	}
 	migration := self.migration
 	if len(migration.Source.GenesisSha256) != sha256.Size {
-		return [sha256.Size]byte{}, ErrStorageMigrationIncomplete
+		return nil, ErrStorageMigrationIncomplete
 	}
 	group, err := keys.MigrationGroupFormDigest(migration.MigrationId, repoId)
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	mirror, err := self.mirror(repoId)
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	refs, err := mirror.checkMigrationSourceRefs(ctx)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		// A verified record from before ordered inventories can rebuild them from the still-fenced source.
 		// An older ordinary mirror may contain refs from another source incarnation.
 		if _, err := mirror.syncMigration(ctx); err != nil {
-			return [sha256.Size]byte{}, err
+			return nil, err
 		}
 		refs, err = mirror.checkMigrationSourceRefs(ctx)
 	}
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	destination := self.destination.Repo(repoId)
 	auth, err := destination.movedFilingPin()
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	args := &EvsMovedFileArgs{MigrationId: migration.MigrationId, SourceGenesisSha256: migration.Source.GenesisSha256}
 	err = mirror.store.visitMigrationRefsErasureFirst(ctx, evsMigrationCopiedRefs, func(ref EvsMirrorRef) error {
-		entry, err := destination.signMovedRef(args, auth, &ref)
+		entry, err := destination.signMovedRef(args, auth, refs, &ref)
 		if err != nil {
 			return err
 		}
@@ -298,12 +303,39 @@ func (self *storageMigrationRun) fileMoved(ctx context.Context, repoId Id) ([sha
 		return nil
 	})
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	if err := self.fileImported(ctx, mirror, destination); err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
-	return EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), refs, group), nil
+	filed := &storageMigrateFiled{refsSha256: refs.Digest(), groupFormSha256: group}
+	filed.activation = EvsMergeActivationDigest(repoId, migration.MigrationId, [sha256.Size]byte(migration.Source.GenesisSha256), filed.refsSha256, group)
+	return filed, destination.holdMergeActivation(ctx, migration.MigrationId, filed.activation[:])
+}
+
+// What fileMoved filed of a repo's copy: its refs, the form that carries its keys, and the digest that binds both.
+type storageMigrateFiled struct {
+	refsSha256      [sha256.Size]byte
+	groupFormSha256 [sha256.Size]byte
+	activation      [sha256.Size]byte
+}
+
+// Writes it down on the repo's record.
+func (self *storageMigrateFiled) keep(repo *SidecarMigrationRepo) {
+	repo.BoundaryFiled = true
+	repo.ActivationDigest, repo.RefsSha256, repo.GroupFormSha256 = self.activation[:], self.refsSha256[:], self.groupFormSha256[:]
+}
+
+// What the record holds of the repo's filed copy, false where its two digests aren't the ones that ActivationDigest binds.
+func (self *SidecarMigrationRepo) brought(arrivalId Id, sourceGenesisSha256 []byte) (ConfigHostedMergeRepo, bool) {
+	if len(self.RefsSha256) != sha256.Size || len(self.GroupFormSha256) != sha256.Size || len(sourceGenesisSha256) != sha256.Size {
+		return ConfigHostedMergeRepo{}, false
+	}
+	brought := ConfigHostedMergeRepo{
+		RepoId: self.RepoId, RefsSha256: [sha256.Size]byte(self.RefsSha256), GroupFormSha256: [sha256.Size]byte(self.GroupFormSha256),
+	}
+	digest := EvsMergeActivationDigest(self.RepoId, arrivalId, [sha256.Size]byte(sourceGenesisSha256), brought.RefsSha256, brought.GroupFormSha256)
+	return brought, bytes.Equal(digest[:], self.ActivationDigest)
 }
 
 // An import's statement that its repo ends where the export did (evs_imported.go), filed before the repo is activated,
@@ -337,13 +369,13 @@ func (self *storageMigrationRun) fileImported(ctx context.Context, mirror *EvsMi
 }
 
 // Compares the fresh source and verified mirror inventories in ID order before signing any witness.
-func (self *EvsMirror) checkMigrationSourceRefs(ctx context.Context) ([sha256.Size]byte, error) {
+func (self *EvsMirror) checkMigrationSourceRefs(ctx context.Context) (*EvsMovedRefs, error) {
 	reader, err := self.store.store.Open(evsMigrationCopiedRefs)
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	defer reader.Close()
-	fold := NewEvsMigrationRefsFold(self.repoId)
+	refs := NewEvsMovedRefs(self.repoId)
 	matched := 0
 	err = self.visitMigrationRefs(ctx, func(ref EvsMirrorRef) error {
 		copied, ok, err := readEvsMigrationRef(reader)
@@ -360,26 +392,26 @@ func (self *EvsMirror) checkMigrationSourceRefs(ctx context.Context) ([sha256.Si
 		if !ok || held.Version != ref.Version || held.Chain != ref.Chain {
 			return fmt.Errorf("%w: ref %s differs from the verified source mirror", ErrStorageMigrateCopy, ref.RefId)
 		}
-		fold.Add(ref.RefId, ref.Version, ref.Chain)
+		refs.Add(ref.RefId, ref.Version, ref.Chain)
 		matched++
 		return nil
 	})
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	if _, more, err := readEvsMigrationRef(reader); err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	} else if more {
-		return [sha256.Size]byte{}, fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
+		return nil, fmt.Errorf("%w: the mirror holds refs the source did not serve", ErrStorageMigrateCopy)
 	}
 	localCount, err := self.countMigrationRefs(ctx)
 	if err != nil {
-		return [sha256.Size]byte{}, err
+		return nil, err
 	}
 	if matched != localCount {
-		return [sha256.Size]byte{}, fmt.Errorf("%w: source accounted for %d of %d mirrored refs", ErrStorageMigrateCopy, matched, localCount)
+		return nil, fmt.Errorf("%w: source accounted for %d of %d mirrored refs", ErrStorageMigrateCopy, matched, localCount)
 	}
-	return fold.Digest(), nil
+	return refs, nil
 }
 
 // The source's repo/ to moved naming the destination's mode, which frees its objects.

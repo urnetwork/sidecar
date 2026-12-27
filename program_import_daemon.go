@@ -18,8 +18,8 @@
 //	program.instructions   {program, version, agent?, instructions}: the person's act; saves their own text for one
 //	                       agent over that version (ProgramInstructionsResult), which voids a schedule's approval
 //
-// Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as program.*
-// acts are (ErrProgramPersonAct, §29.6).
+// Each is refused to a caller with a harness process among its ancestors, as program.* acts are (program_daemon.go;
+// ErrProgramPersonAct, §29.6).
 
 package sidecar
 

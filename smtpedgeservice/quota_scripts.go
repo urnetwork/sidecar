@@ -8,6 +8,7 @@
 //
 //	c:<day> r:<day> b:<day>    connections and recipients debited at MAIL, bytes observed at close, on a
 //	                           UTC day counted from the epoch; 48 h
+//	v:<day>                    octets of proofs taken for a check that day, charged before it; 48 h
 //	t:<window>                 burst tokens taken in one smtp_burst_window, counted from the epoch; two
 //	                           windows
 //	cc:<member>                one live connection: "<day>:<recipients>:<debited>", its reservation of
@@ -38,8 +39,8 @@ const (
 // the limits smtp_connections_per_day, smtp_recipients_per_day, smtp_recipients_per_message,
 // smtp_message_bytes, smtp_bytes_per_day, smtp_burst, smtp_burst_window in ms and
 // smtp_concurrent_connections (-1 none, 0 not included), then the member's ttl and the key's ttl in ms.
-// Answers {code, retry ms, day, reason, burst field}: 1 a reservation made, 2 halted, 3 quota. One
-// preamble runs this once (§22.5).
+// Answers {code, retry ms, day, reason, burst field}: 1 a reservation made, 2 halted, 3 quota, whose last
+// value is what of the limit is used, as digits. One preamble runs this once (§22.5).
 var SmtpQuotaReserveScript = &sidecar.RedisScript{
 	Name: "smtp_quota_reserve",
 	Source: `
@@ -61,10 +62,10 @@ if ARGV[2] ~= '' then
 end
 local recipients = tonumber(ARGV[3])
 if over(tonumber(ARGV[7]), recipients) then
-  return {3, 0, day, 'recipients_per_message', ''}
+  return {3, 0, day, 'recipients_per_message', string.format('%.0f', recipients)}
 end
 if over(tonumber(ARGV[8]), tonumber(ARGV[4])) then
-  return {3, 0, day, 'message_bytes', ''}
+  return {3, 0, day, 'message_bytes', string.format('%.0f', tonumber(ARGV[4]))}
 end
 local members = 0
 local reservedConnections = 0
@@ -81,21 +82,21 @@ for i = 1, #fields, 2 do
   end
 end
 if over(tonumber(ARGV[12]), members + 1) then
-  return {3, 0, day, 'concurrent_connections', ''}
+  return {3, 0, day, 'concurrent_connections', string.format('%.0f', members)}
 end
 local untilTomorrow = (day + 1) * 86400000 - now
 local connections = tonumber(redis.call('HGET', KEYS[1], 'c:' .. day) or '0')
 if over(tonumber(ARGV[5]), connections + reservedConnections + 1) then
-  return {3, untilTomorrow, day, 'connections_per_day', ''}
+  return {3, untilTomorrow, day, 'connections_per_day', string.format('%.0f', connections + reservedConnections)}
 end
 local debitedRecipients = tonumber(redis.call('HGET', KEYS[1], 'r:' .. day) or '0')
 if over(tonumber(ARGV[6]), debitedRecipients + reservedRecipients + recipients) then
-  return {3, untilTomorrow, day, 'recipients_per_day', ''}
+  return {3, untilTomorrow, day, 'recipients_per_day', string.format('%.0f', debitedRecipients + reservedRecipients)}
 end
 local bytesLimit = tonumber(ARGV[9])
 local bytes = tonumber(redis.call('HGET', KEYS[1], 'b:' .. day) or '0')
 if bytesLimit ~= -1 and bytesLimit <= bytes then
-  return {3, untilTomorrow, day, 'bytes_per_day', ''}
+  return {3, untilTomorrow, day, 'bytes_per_day', string.format('%.0f', bytes)}
 end
 local burstField = ''
 local burst = tonumber(ARGV[10])
@@ -105,7 +106,7 @@ if burst ~= -1 then
   burstField = 't:' .. index
   local used = tonumber(redis.call('HGET', KEYS[1], burstField) or '0')
   if burst < used + 1 then
-    return {3, (index + 1) * window - now, day, 'burst', ''}
+    return {3, (index + 1) * window - now, day, 'burst', string.format('%.0f', used)}
   end
   redis.call('HINCRBY', KEYS[1], burstField, 1)
   redis.call('HPEXPIRE', KEYS[1], 2 * window, 'FIELDS', 1, burstField)
@@ -157,6 +158,28 @@ if 0 < bytes then
   redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
 end
 return 1
+`,
+}
+
+// KEYS[1] {smq_<networkId>}. ARGV: the connection's day, the octets of one proof, the day's limit (-1 none) and the
+// key's ttl in ms. Adds the octets to that day's unless they pass the limit: {1, 0} added, {3, ms until tomorrow}
+// refused, adding nothing.
+var SmtpQuotaProofScript = &sidecar.RedisScript{
+	Name: "smtp_quota_proof",
+	Source: `
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local field = 'v:' .. ARGV[1]
+local bytes = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local used = tonumber(redis.call('HGET', KEYS[1], field) or '0')
+if limit ~= -1 and limit < used + bytes then
+  return {3, (math.floor(now / 86400000) + 1) * 86400000 - now}
+end
+redis.call('HINCRBY', KEYS[1], field, bytes)
+redis.call('HPEXPIRE', KEYS[1], tonumber(ARGV[4]), 'FIELDS', 1, field)
+redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[4]))
+return {1, 0}
 `,
 }
 

@@ -150,13 +150,10 @@ func (self *MemberPendingApprovals) readAuthority() {
 	itemIds := map[Id]bool{}
 	identity := scope.owner.identity
 	actor := scope.state.Sidecar(identity.SidecarId)
-	for _, item := range record.Items {
-		if item == nil {
-			return
-		}
-		if item.Decided {
-			continue
-		}
+	if slices.Contains(record.Items, nil) {
+		return
+	}
+	for _, item := range scope.host.openApprovals(scope.authority, record) {
 		kind := sidecarApprovalKinds[item.Kind]
 		if kind == nil || item.ItemId == (Id{}) || itemIds[item.ItemId] {
 			return
@@ -167,7 +164,9 @@ func (self *MemberPendingApprovals) readAuthority() {
 			if item.MemberId == nil {
 				return
 			}
-			if *item.MemberId != actor.MemberId {
+			// another member's new device is this one's to decide only where its signature counts (owner decision 110)
+			if *item.MemberId != actor.MemberId && !(item.Kind == SidecarApprovalAdmission &&
+				(item.signed || scope.host.admissionSigning(scope.authority, item).Counts)) {
 				continue
 			}
 		}
@@ -184,7 +183,6 @@ func (self *MemberPendingApprovals) readAuthority() {
 			Position:   item.Position,
 			Refused:    item.Refused,
 			RaisedAt:   time.UnixMilli(item.RaisedAtMs),
-			JoinsAs:    memberInviteRoleWord(item.JoinsAs),
 			Proposal:   scope.host.proposalStanding(scope.authority, item),
 		}
 		switch item.Kind {
@@ -195,7 +193,9 @@ func (self *MemberPendingApprovals) readAuthority() {
 			// The stock eligibility reads this same alarm record again. Use its captured AdminSet here.
 			row.Decisions = []string{SidecarDecisionApprove}
 			if (item.SidecarId == nil || *item.SidecarId != identity.SidecarId) && slices.Contains(record.AdminMemberIds, actor.MemberId) {
-				row.Decisions = append(row.Decisions, SidecarDecisionDeny)
+				if takes, _ := scope.host.recoveryVeto(item.ProposalId); takes {
+					row.Decisions = append(row.Decisions, SidecarDecisionDeny)
+				}
 			}
 		default:
 			row.Decisions = kind.eligible(scope.host, scope.authority, item)
@@ -210,6 +210,11 @@ func (self *MemberPendingApprovals) readAuthority() {
 			if !canReview {
 				row.Decisions = slices.DeleteFunc(row.Decisions, func(decision string) bool { return decision == SidecarDecisionRevoke })
 			}
+		}
+		scope.host.setApprovalRecovery(scope.authority, item, row)
+		if item.Kind == SidecarApprovalAdmission {
+			row.SignatureCount = item.signatureCount
+			row.SignaturesNeeded = scope.host.admissionSigning(scope.authority, item).SignaturesNeeded
 		}
 		if item.Kind == SidecarApprovalAdmission || item.Kind == SidecarApprovalAdmissionAlarm {
 			if checkedAnchor != nil {

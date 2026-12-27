@@ -89,6 +89,8 @@ type socketPageEntry struct {
 	// The registration with §9.5's defaults applied, for an allowed entry.
 	stored *sidecar.SocketRegistration
 	status sidecar.SocketRegistrationStatus
+	// The plan's limit that refused the entry, nil for any other refusal.
+	quotaRefusal *sidecar.QuotaRefusal
 	// An ok entry's lease ticket_key, as the store kept it (D-SOCK-23).
 	ticketKey []byte
 }
@@ -121,6 +123,7 @@ func (self *SocketsService) serveRegistrations(w http.ResponseWriter, r *http.Re
 		}
 		result.Statuses = nil
 		result.LeaseTicketKeys = nil
+		result.QuotaRefusals = nil
 		result.Error = refusal.socketError()
 		self.countRegistrationCall(socketRegistrationResultOf(refusal.code))
 	default:
@@ -334,6 +337,12 @@ func (self *SocketsService) registrations(r *http.Request) (*sidecar.SocketRegis
 		if entry.status == sidecar.SocketRegistrationStatusOk && len(entry.ticketKey) == sidecar.SocketTicketKeyByteCount {
 			answer.LeaseTicketKeys[index] = bytes.Clone(entry.ticketKey)
 		}
+		if entry.status == sidecar.SocketRegistrationStatusDenied && entry.quotaRefusal != nil {
+			if answer.QuotaRefusals == nil {
+				answer.QuotaRefusals = make([]*sidecar.QuotaRefusal, len(entries))
+			}
+			answer.QuotaRefusals[index] = entry.quotaRefusal
+		}
 	}
 	return answer, nil
 }
@@ -468,6 +477,9 @@ func (self *SocketsService) judgeEntry(
 		})
 		switch {
 		case errors.Is(err, ErrSocketListenRefused):
+			if limited := (*SocketListenLimitError)(nil); errors.As(err, &limited) {
+				entry.quotaRefusal = limited.Refusal
+			}
 			return entry
 		case err != nil:
 			return nil

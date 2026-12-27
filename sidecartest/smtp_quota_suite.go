@@ -28,9 +28,10 @@ type SmtpQuotaScriptTarget struct {
 
 // One reserve script answer.
 type smtpQuotaSuiteReserve struct {
-	code       int64
-	retryMs    int64
-	reason     string
+	code    int64
+	retryMs int64
+	reason  string
+	// a pass's burst field; of a quota's refusal what is used
 	burstField string
 }
 
@@ -178,8 +179,8 @@ var smtpQuotaSuiteCases = []struct {
 		if _, err := c.expect("m1", "", 1, 1, limits, 1, ""); err != nil {
 			return err
 		}
-		if _, err := c.expect("m2", "", 1, 1, limits, 3, "concurrent_connections"); err != nil {
-			return err
+		if got, err := c.expect("m2", "", 1, 1, limits, 3, "concurrent_connections"); err != nil || got.burstField != "1" {
+			return fmt.Errorf("in use %+v, %v", got, err)
 		}
 		if err := c.close("m1", 0); err != nil {
 			return err
@@ -226,8 +227,8 @@ var smtpQuotaSuiteCases = []struct {
 		if err != nil {
 			return err
 		}
-		if got.retryMs <= 0 || 24*60*60*1000 < got.retryMs {
-			return fmt.Errorf("retry %d ms, not until tomorrow", got.retryMs)
+		if got.retryMs <= 0 || 24*60*60*1000 < got.retryMs || got.burstField != "2" {
+			return fmt.Errorf("retry %d ms, not until tomorrow, or %q used", got.retryMs, got.burstField)
 		}
 		// a reservation returned unused frees its unit
 		if err := c.close("m2", 0); err != nil {
@@ -242,8 +243,8 @@ var smtpQuotaSuiteCases = []struct {
 		if _, err := c.expect("m1", "", 6, 1, limits, 1, ""); err != nil {
 			return err
 		}
-		if _, err := c.expect("m2", "", 5, 1, limits, 3, "recipients_per_day"); err != nil {
-			return err
+		if got, err := c.expect("m2", "", 5, 1, limits, 3, "recipients_per_day"); err != nil || got.burstField != "6" {
+			return fmt.Errorf("used %+v, %v", got, err)
 		}
 		_, err := c.expect("m3", "", 4, 1, limits, 1, "")
 		return err
@@ -260,8 +261,47 @@ var smtpQuotaSuiteCases = []struct {
 		if bytes, err := c.field("b:" + c.day()); err != nil || bytes != "1500" {
 			return fmt.Errorf("bytes %q, %v", bytes, err)
 		}
-		_, err := c.expect("m2", "", 1, 1, limits, 3, "bytes_per_day")
-		return err
+		if got, err := c.expect("m2", "", 1, 1, limits, 3, "bytes_per_day"); err != nil || got.burstField != "1500" {
+			return fmt.Errorf("used %+v, %v", got, err)
+		}
+		return nil
+	}},
+	{name: "the day's proof octets count before the check and refuse past the limit", run: func(c *smtpQuotaSuiteCase) error {
+		charge := func(bytes string, limit string, want int64) error {
+			reply, err := c.target.Redis.RunScript(c.ctx, smtpedgeservice.SmtpQuotaProofScript, []string{c.key},
+				[]string{c.day(), bytes, limit, strconv.FormatInt((48 * time.Hour).Milliseconds(), 10)})
+			if err != nil {
+				return err
+			}
+			if reply.Kind != sidecar.RedisReplyArray || len(reply.Replies) != 2 || reply.Replies[0].Integer != want {
+				return fmt.Errorf("a charge of %s answered %+v, want %d", bytes, reply, want)
+			}
+			if retryMs := reply.Replies[1].Integer; want == 3 && (retryMs <= 0 || 24*60*60*1000 < retryMs) {
+				return fmt.Errorf("retry %d ms, not until tomorrow", retryMs)
+			}
+			return nil
+		}
+		for _, step := range []struct {
+			bytes string
+			limit string
+			want  int64
+			total string
+		}{
+			{"600", "1000", 1, "600"},
+			{"401", "1000", 3, "600"},
+			{"400", "1000", 1, "1000"},
+			{"1", "1000", 3, "1000"},
+			{"5000", "-1", 1, "6000"},
+			{"1", "0", 3, "6000"},
+		} {
+			if err := charge(step.bytes, step.limit, step.want); err != nil {
+				return err
+			}
+			if total, err := c.field("v:" + c.day()); err != nil || total != step.total {
+				return fmt.Errorf("after %s the day holds %q, %v, want %s", step.bytes, total, err, step.total)
+			}
+		}
+		return nil
 	}},
 	{name: "the burst refuses past its window's tokens", run: func(c *smtpQuotaSuiteCase) error {
 		limits := defaultSmtpQuotaSuiteLimits()
@@ -275,8 +315,8 @@ var smtpQuotaSuiteCases = []struct {
 		if err != nil {
 			return err
 		}
-		if got.retryMs <= 0 || limits.burstWindowMs < got.retryMs {
-			return fmt.Errorf("retry %d ms, past the window", got.retryMs)
+		if got.retryMs <= 0 || limits.burstWindowMs < got.retryMs || got.burstField != "2" {
+			return fmt.Errorf("retry %d ms, past the window, or %q used", got.retryMs, got.burstField)
 		}
 		return nil
 	}},

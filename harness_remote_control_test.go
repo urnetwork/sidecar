@@ -18,10 +18,17 @@ import (
 // signed roster. No operating system socket or external provider.
 func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func()) {
 	t.Helper()
+	core, devices, name, count, detach, _ := testHarnessRemoteControlNet(t)
+	return core, devices, name, count, detach
+}
+
+// testHarnessRemoteControl with the network that the calling device reads its own config of.
+func testHarnessRemoteControlNet(t *testing.T) (*Sidecar, *testSshDevices, string, *atomic.Int32, func(), *testEnclaveNet) {
+	t.Helper()
 	core, network := testRemoteHarnessController(t)
 	devices := newTestSshDevices(t)
 	testHarnessManagementHost(t, devices, false)
-	core.settings = DefaultSidecarSettings()
+	core.settings = testDefaultSettings()
 	core.networkId = &network.networkId
 	devices.roster = network
 	desktop := network.admitRemoteHarnessDevice("desktop")
@@ -54,7 +61,7 @@ func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, 
 		t.Fatal(err)
 	}
 	t.Cleanup(detach)
-	return core, devices, "device:" + desktop.sidecarId.String(), count, detach
+	return core, devices, "device:" + desktop.sidecarId.String(), count, detach, network
 }
 
 // Two verified callers each get an independent lease. Closing one
@@ -160,10 +167,47 @@ func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
 	}
 }
 
+// Gives core the settings of the person's running enclave name, which no provider attests, with its disclosure's registry
+// and an installed policy that has every tier on. The answer sets the network's tiers, nil for every one.
+func testHarnessRemoteEnclaveSettings(t *testing.T, core *Sidecar, network *testEnclaveNet, name string) (setTiers func(tiers []ModelTier)) {
+	t.Helper()
+	deviceId := core.Identity().SidecarId
+	member := newTestEnclaveStoreWorld()
+	member.authority.members[deviceId], member.authority.consented[deviceId] = network.member, true
+	member.authority.vaults[network.member] = member.vaultId
+	enclaves, directory := testEnclaveDirectoryStore(t, member, deviceId)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	file.Name, file.Provider, file.Label = name, EnclaveProviderCathedral, ""
+	data, err := MarshalEnclaveSettingsFile(file, enclaves.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.save(t, deviceId, file.EnclaveId, name)
+	directory.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
+	disclosures := newTestDisclosureAckWorld(t)
+	testAddComputeEntries(core,
+		testAreasEntry(sidecarModelsComponentName, &sidecarModels{
+			sidecar: core, settings: DefaultModelsKeySettings(), infer: DefaultInferSettings(), store: disclosures.config.store, enclaves: enclaves,
+		}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}))
+	engine := NewAclEngine(deviceId, nil, nil, nil)
+	core.ConfigFollower().aclEngine = engine
+	setTiers = func(tiers []ModelTier) {
+		t.Helper()
+		if err := engine.Install(testConsentReplayAcl(t, network.log.State()), &AclLocalPolicy{Compute: &AclComputeBlock{Tiers: tiers}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTiers(nil)
+	return setTiers
+}
+
 // A person's launch on an enclave makes the member's agents repo first, which no enclave makes: with the repo refused
-// nothing is launched, and on their own device, which makes the repo itself, nothing is made here.
+// nothing is launched, and on their own device, which makes the repo itself, nothing is made here. An enclave whose tier
+// is off takes no launch, and no repo is made for it.
 func TestHarnessRemoteControlLaunchOpensTheRepoForAnEnclave(t *testing.T) {
-	core, devices, name, _, _ := testHarnessRemoteControl(t)
+	core, devices, name, _, _, network := testHarnessRemoteControlNet(t)
+	setTiers := testHarnessRemoteEnclaveSettings(t, core, network, "build")
 	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
 	devices.server.target = host.harness
 	cards := newTestAgentCardsWorld(t)
@@ -181,6 +225,12 @@ func TestHarnessRemoteControlLaunchOpensTheRepoForAnEnclave(t *testing.T) {
 		t.Fatalf("a launch on a device: %v, %d repos made", err, len(cards.created))
 	}
 	view.host.name = "enclave:build"
+	setTiers([]ModelTier{ModelTierLight})
+	tierOff := (*ComputeModelRefusedError)(nil)
+	if err := launch(); !errors.As(err, &tierOff) || tierOff.Rule != ComputeModelRuleTier || len(cards.created) != 0 || len(host.harness.Agents()) != 1 {
+		t.Fatalf("a launch on an enclave whose tier is off: %v, %d repos made, %d agents on the host", err, len(cards.created), len(host.harness.Agents()))
+	}
+	setTiers(nil)
 	refused := errors.New("no room for a repo")
 	cards.createRefusals = map[Id]error{cards.laptop: refused}
 	if err := launch(); !errors.Is(err, refused) || len(host.harness.Agents()) != 1 {
@@ -569,6 +619,20 @@ func TestHarnessRemoteRootCommand(t *testing.T) {
 	}
 	if spec, err := harnessPersonLaunch(cmd); err != nil || spec.Name != "editor" {
 		t.Fatal(err)
+	}
+	// the person's git repositories come with it, each in its one form
+	for _, repositories := range [][]string{{"code.example/acme/app"}, {}, {"git@code.example:acme/app.git"}} {
+		chosen := NewHarnessRpcCommand(cmd.Id, HarnessRpcLaunchAgent)
+		chosen.Origin = HarnessPersonOrigin()
+		for name, value := range map[string]any{"name": "editor", "model": "local-gemma", "instructions": "review notes", "git_repositories": repositories} {
+			if err := chosen.SetField(name, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		spec, err := harnessPersonLaunch(chosen)
+		if held := len(repositories) == 1 && repositories[0] == "code.example/acme/app"; held != (err == nil) || held && !slices.Equal(spec.GitHostRepositories, repositories) {
+			t.Errorf("%q: %+v, %v", repositories, spec, err)
+		}
 	}
 	cmd.Origin = HarnessRunOrigin(NewId(), NewId(), false)
 	if _, err := harnessPersonLaunch(cmd); err == nil {

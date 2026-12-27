@@ -9,7 +9,7 @@
 // nowhere there, refused at once; and the daemon refuses a platform with no tun, a network with no bridge, a second
 // network and an app's held block. Every wait is on a channel, bounded by urTestTimeout.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -1193,7 +1193,7 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	chosen := netip.MustParseAddr("100.70.1.9")
 	claimed, err := urTunIp(ctx, bridges, networkId, nil, chosen.String())
 	if err != nil || claimed.Claimed != chosen.String() || !slices.Equal(claimer.claims, []netip.Addr{chosen}) ||
-		!slices.Equal(claimer.origins, []sidecar.SidecarActOrigin{sidecar.SidecarActUnconfirmed}) {
+		!slices.Equal(claimer.origins, []sidecar.SidecarActOrigin{sidecar.SidecarActConfirmed}) {
 		t.Fatalf("a claim: %+v %v", claimed, err)
 	}
 	// still checked against the block before the filer sees it
@@ -1237,7 +1237,7 @@ func TestTunIpClaimRefusesHarness(t *testing.T) {
 		for _, method := range urTunDaemonMethods(bridges) {
 			if method.Name == urMethodTunIp {
 				return method.Handler(context.Background(), &sidecar.DaemonCall{
-					Hello: &sidecar.DaemonHello{Mode: mode}, NetworkId: networkId, Params: params,
+					Hello: &sidecar.DaemonHello{Mode: mode}, NetworkId: networkId, Params: params, Confirmed: true,
 				})
 			}
 		}

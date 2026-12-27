@@ -30,7 +30,7 @@ func gitWorldPorcelain(t *testing.T, device *evsgit.Device) *gitPorcelain {
 		t: t, dir: dir, fileSystem: fileSystem, settings: settings,
 		committer: &sidecar.GitCommitter{ClientId: device.ClientId, Name: device.Label},
 		connect: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
-			return &sidecar.GitEvsArgs{Evs: device.Client, Taint: func(ctx context.Context) error { return nil }}, nil
+			return &sidecar.GitEvsArgs{Evs: device.Client, Directory: dir, Taint: func(ctx context.Context) error { return nil }}, nil
 		},
 	}
 }
@@ -132,5 +132,36 @@ func TestStaleTipFetchMergePush(t *testing.T) {
 	// up to date: a pull with nothing new merges nothing
 	if again := porcelain.run("pull"); !strings.Contains(again.Stdout, "Already up to date.") {
 		t.Fatalf("a pull with nothing new said %q", again.Stdout)
+	}
+}
+
+// A branch that is named goes to its own name, as git pushes it: without an upstream, and beside one of another name.
+func TestPushNamesItsBranch(t *testing.T) {
+	world, writer, bundled := newGitWorld(t)
+	dir := writer.Clone()
+	writer.Commit(dir, "first", map[string]*string{"a.txt": evsgit.Text("a\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the writer's push: %s", out)
+	}
+	porcelain := gitWorldPorcelain(t, bundled)
+	porcelain.run("clone", gitWorldUrl(world))
+	for _, step := range []struct {
+		branch string
+		// a push before, which sets what the branch tracks
+		tracks []string
+	}{{branch: "side"}, {branch: "topic", tracks: []string{"push", "-u", "origin", "topic:main"}}} {
+		porcelain.run("switch", "-c", step.branch)
+		for at, args := range [][]string{step.tracks, {"push", "origin", step.branch}} {
+			if args == nil {
+				continue
+			}
+			porcelain.write(step.branch+".txt", strings.Repeat("a line\n", at+1))
+			porcelain.run("add", "-A")
+			porcelain.run("commit", "-m", step.branch)
+			pushed := porcelain.run(args...)
+			if named := " * [new branch]      " + step.branch + " -> " + step.branch; at == 1 && !strings.Contains(pushed.Stderr, named) {
+				t.Errorf("the push of %s said %q", step.branch, pushed.Stderr)
+			}
+		}
 	}
 }

@@ -4,25 +4,28 @@
 //
 //	models       the person sets models once, in the models key (§16.4): each of the harness's tiers takes the
 //	             canonical name models.harness maps it to. Where the key maps none, the install asks on /dev/tty,
-//	             offering the catalog's models this device may use that the key's allow and tee_only admit and that
+//	             offering the catalog's models this device may use that the key's allow and privacy tiers admit and that
 //	             call tools, and writes the answer into models.harness through the daemon's Confirm method, as ur models
 //	             set does; without a terminal it stops, naming ur models set. A name the catalog lacks is never written
-//	disclosures  once, on /dev/tty, for each model it writes and for search:parallel where the policy carries it, since
+//	page         where the policy has the page of the privacy tiers, that page once for all of them, in place of what
+//	             follows (cmd_models_tiers.go)
+//	disclosures  once, on /dev/tty, for each model it writes and for each search engine the policy carries, since
 //	             the harness searches through MCP's web_search (§21.7), so neither a first call nor a first search fails;
 //	             on a tagged or cloud sidecar it asks no one and names each disclosure the network has not
 //	             acknowledged, for an Owner or Admin (urAskDisclosureOnTty). A disclosure left unacknowledged is said,
 //	             and the gateway answers disclosure_required until it is
 //	grant        the harness's grant for its agent label on the call's network (§8.6), made at the agent's default
 //	             budget where none stands, which also chooses the gateway's port and holds it; a grant this install made
-//	             is revoked again where the person declines the files
-//	unit         the daemon's unit, installed where absent (installDaemonUnitIfAbsent), so the port stays held across
-//	             restarts while the grant stands (§8.4)
+//	             is revoked again where the person declines the files. It is on disk before the daemon makes it
+//	             (mcp.RecordHarnessGatewayGrant), so ur uninstall revokes the one a stopped install left
 //	files        mcp's plan (harness_install_gateway.go), shown as a diff and written once the person confirms, sealed
 //	             with the plain install's entries
+//	unit         the daemon's unit, installed after the files where absent (installDaemonUnitIfAbsent), so the port
+//	             stays held across restarts while the grant stands (§8.4)
 //
 // Every step goes through the instance's daemon, which it starts where none runs, as every control call does.
 
-package main
+package cli
 
 import (
 	"context"
@@ -37,9 +40,6 @@ import (
 	"github.com/urnetwork/sidecar/mcp"
 )
 
-// The search disclosure a harness set to the gateway needs, since it searches through MCP's web_search (§21.7).
-const urGatewaySearchDisclosureId = "search:parallel"
-
 // What the gateway's part of an install did beside the harness's files: the grant, whether it made it, and what to
 // say once the files are written.
 type urGatewayInstall struct {
@@ -47,6 +47,10 @@ type urGatewayInstall struct {
 	grant   *sidecar.GatewayGrant
 	made    bool
 	notes   []string
+	// Drops the grant from the install's record on disk (mcp.RecordHarnessGatewayGrant), nil where none was made.
+	forget func() error
+	// Whether the daemon's unit is still to be installed, once the files are written.
+	unit bool
 }
 
 // The gateway's inputs for an install of harness by args, and what was done for them: see the file header.
@@ -84,6 +88,10 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	listing := &sidecar.InferModelsListing{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodModelsList, &sidecar.DaemonModelsListParams{Network: network}, false, listing); err != nil {
 		return nil, nil, fmt.Errorf("the catalog: %w", err)
+	}
+	keys := &urProviderKeys{cli: cli, network: network}
+	if err := urGatewayKeyRows(harness, listing, func() ([]*sidecar.ProviderKeyView, error) { return keys.list(ctx) }); err != nil {
+		return nil, nil, err
 	}
 	for _, tier := range mcp.HarnessGatewayTiers(harness) {
 		if settings.Harness[harness][tier] != "" {
@@ -147,7 +155,15 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 	} else {
 		install.notes = append(install.notes, urGatewayAskDisclosures(ctx, cli, network, disclosureIds)...)
 	}
-	view, made, err := urGatewayGrant(ctx, cli, network, harness, args.Agent)
+	// on disk before the daemon makes it, so that a stopped install leaves no grant nobody knows of
+	view, made, err := urGatewayGrant(ctx, cli, network, harness, args.Agent, func(agent string, standing []sidecar.Id) error {
+		gateway := &mcp.HarnessUnfinishedGateway{Network: network, Harness: harness, Agent: agent, Standing: standing}
+		if err := mcp.RecordHarnessGatewayGrant(args.StateDirectory, gateway, cli.ingest); err != nil {
+			return err
+		}
+		install.forget = func() error { return mcp.ForgetHarnessGatewayGrant(args.StateDirectory, harness, cli.ingest) }
+		return nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,12 +183,28 @@ func urPrepareInstallGateway(ctx context.Context, cli *urCli, args *mcp.HarnessI
 		return nil, nil, fmt.Errorf("the daemon chose no gateway port: %s", sidecar.HarnessSanitizeLine(status.Reason))
 	}
 	gateway.Port = status.Port
-	if installed, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
-		install.notes = append(install.notes, fmt.Sprintf("the daemon's unit was not installed, so the gateway's port is held only while the daemon runs: %s", err))
-	} else if installed {
-		install.notes = append(install.notes, "installed the daemon's unit, which holds the gateway's port across restarts while the grant stands")
-	}
+	install.unit = true
 	return gateway, install, nil
+}
+
+// The install's files are written: its grant is no longer a stopped install's, and the daemon's unit goes in. A stop
+// before the unit leaves an install that ur install completes.
+func (self *urGatewayInstall) stand(ctx context.Context, cli *urCli) {
+	if self.forget != nil {
+		if err := self.forget(); err != nil {
+			self.notes = append(self.notes, fmt.Sprintf("the record of this install's grant stays, so ur uninstall would revoke it: %s", sidecar.HarnessSanitizeLine(err.Error())))
+		}
+		self.forget = nil
+	}
+	if !self.unit {
+		return
+	}
+	self.unit = false
+	if installed, err := installDaemonUnitIfAbsent(ctx, cli); err != nil {
+		self.notes = append(self.notes, fmt.Sprintf("the daemon's unit was not installed, so the gateway's port is held only while the daemon runs: %s", err))
+	} else if installed {
+		self.notes = append(self.notes, "installed the daemon's unit, which holds the gateway's port across restarts while the grant stands")
+	}
 }
 
 // Revokes the grant the install made, where the person declined the files: nothing for a grant that stood already.
@@ -184,7 +216,12 @@ func (self *urGatewayInstall) undo(ctx context.Context, cli *urCli) {
 	reply := &sidecar.GatewayGrantsReply{}
 	params := &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionRevoke, GrantId: &grantId}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, params, false, reply); err != nil {
+		// its record stays, so ur uninstall and ur doctor go on naming it
 		fmt.Fprintf(cli.stderr, "the grant this install made, %s, was not revoked: ur gateway grants revoke %s (%s)\n", grantId, grantId, err)
+	} else if self.forget != nil {
+		if err := self.forget(); err != nil {
+			fmt.Fprintf(cli.stderr, "the grant is revoked, and its record stays: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+		}
 	}
 	self.made = false
 }
@@ -232,8 +269,8 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 		}
 		entry := urGatewayCatalogEntry(listing, name)
 		if entry == nil || (harness == sidecar.HarnessModelsClaudeCode && !slices.Contains(choices, name)) {
-			return nil, nil, nil, fmt.Errorf("the models key maps %s's %s tier to %s, which this device's catalog does not offer now: ur models set --harness=%s --tier=%s <name> names another",
-				harness, tier, sidecar.HarnessSanitizeLine(name), harness, tier)
+			return nil, nil, nil, fmt.Errorf("the models key maps %s's %s tier to %s, which this device's catalog does not offer now: ur models set --harness=%s --tier=%s <name> names another.%s",
+				harness, tier, sidecar.HarnessSanitizeLine(name), harness, tier, urGatewayKeyHint(harness, name))
 		}
 		tiers[tier] = name
 		entries[name] = entry
@@ -253,6 +290,49 @@ func urGatewayModels(harness string, settings *sidecar.InferModelsSettings, list
 		}
 	}
 	return tiers, models, disclosureIds, nil
+}
+
+// Leaves in listing, of the person's own provider keys, the models of those that harness on this computer was turned on
+// for (ur provider-key gateway): the gateway answers it for no other. list is asked only where listing has such models.
+func urGatewayKeyRows(harness string, listing *sidecar.InferModelsListing, list func() ([]*sidecar.ProviderKeyView, error)) error {
+	isKey := func(entry *sidecar.InferModelsEntry) bool {
+		return entry != nil && entry.Kind == sidecar.InferCatalogKindKey
+	}
+	if !slices.ContainsFunc(listing.Entries, isKey) {
+		return nil
+	}
+	views, err := list()
+	if err != nil {
+		return fmt.Errorf("the provider keys: %w", err)
+	}
+	isOn := func(entry *sidecar.InferModelsEntry) bool {
+		return slices.ContainsFunc(views, func(view *sidecar.ProviderKeyView) bool {
+			return view.Slug == entry.Provider && !view.NoLimit && slices.ContainsFunc(view.Apps, func(app *sidecar.ProviderKeyAppView) bool {
+				return app.Here && app.Allowed && app.Harness == harness
+			})
+		})
+	}
+	kept := []*sidecar.InferModelsEntry{}
+	for _, entry := range listing.Entries {
+		if !isKey(entry) || isOn(entry) {
+			kept = append(kept, entry)
+		}
+	}
+	listing.Entries = kept
+	return nil
+}
+
+// What to do about a model of name that harness isn't offered: " " and the command where name is one of the person's own
+// provider key, empty for any other.
+func urGatewayKeyHint(harness string, name string) string {
+	slug, _, _ := strings.Cut(name, "-")
+	if !sidecar.ProviderKeySlug(slug) {
+		return ""
+	}
+	if _, err := sidecar.ProviderKeyGatewayWarning(slug, harness); err != nil {
+		return fmt.Sprintf(" %s can't use your own provider keys.", sidecar.HarnessSanitizeLine(harness))
+	}
+	return fmt.Sprintf(" To let %s use your own key for it: ur provider-key gateway %s --harness=%s on", harness, slug, harness)
 }
 
 // The entry of listing that answers name, nil for none this device may use.
@@ -282,7 +362,7 @@ func urGatewayModel(name string, entry *sidecar.InferModelsEntry) *mcp.HarnessGa
 }
 
 // The canonical names a tier may take: each of the catalog's models this device may use that calls tools and that the
-// models key admits, by its allow globs and its tee_only floor, every effort of it, in the catalog's order.
+// models key admits, by its allow globs and its privacy tiers, every effort of it, in the catalog's order.
 func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar.InferModelsSettings) []string {
 	if settings.Allow != nil && len(settings.Allow) == 0 {
 		return nil
@@ -293,7 +373,7 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
-		if settings.TeeOnly && entry.Kind != sidecar.InferCatalogKindLocal && !entry.Label.Tee() {
+		if settings.Tiers != nil && !slices.Contains(settings.Tiers, entry.Tier) {
 			continue
 		}
 		for _, name := range entry.Names {
@@ -357,10 +437,24 @@ func urGatewayAskDisclosures(ctx context.Context, cli *urCli, network string, id
 	if err != nil {
 		return []string{fmt.Sprintf("disclosures: not asked (%s): the gateway answers disclosure_required for a model whose disclosure is not acknowledged, naming ur disclosures ack <id>", err)}
 	}
-	if urDisclosureView(list, urGatewaySearchDisclosureId) != nil && !slices.Contains(ids, urGatewaySearchDisclosureId) {
-		ids = append(ids, urGatewaySearchDisclosureId)
+	// a harness set to the gateway searches through MCP's web_search (§21.7), which may ask either engine
+	for _, engine := range sidecar.WebSearchEngines {
+		if id := sidecar.WebSearchDisclosureId(engine); urDisclosureView(list, id) != nil && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
 	notes := []string{}
+	// what waits for the page of the privacy tiers waits for it once, however many models are written
+	onPage := func(id string) bool {
+		view := urDisclosureView(list, id)
+		return view != nil && view.OnPage && !view.Covered
+	}
+	if slices.ContainsFunc(ids, onPage) {
+		if err := urAcceptModelTiers(ctx, cli, network); err != nil {
+			notes = append(notes, fmt.Sprintf("privacy tiers: %s", sidecar.HarnessSanitizeLine(err.Error())))
+		}
+		ids = slices.DeleteFunc(slices.Clone(ids), onPage)
+	}
 	for _, id := range ids {
 		if err := urAskDisclosureOnTty(ctx, cli, network, id); err != nil {
 			notes = append(notes, fmt.Sprintf("disclosure: %s is not acknowledged here: %s", sidecar.HarnessSanitizeLine(id), err))
@@ -370,8 +464,9 @@ func urGatewayAskDisclosures(ctx context.Context, cli *urCli, network string, id
 }
 
 // The standing grant of harness and agent on network, made at the agent's default budget where none stands, with the
-// network it stands on; made says whether this call made it.
-func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness string, agent string) (*sidecar.GatewayGrantView, bool, error) {
+// network it stands on; made says whether this call made it. making runs before the daemon makes one, with the grant's
+// agent label and the grants of both that are there already, and its error stops it; nil runs nothing.
+func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness string, agent string, making func(agent string, standing []sidecar.Id) error) (*sidecar.GatewayGrantView, bool, error) {
 	label := agent
 	if label == "" {
 		label = harness
@@ -381,10 +476,20 @@ func urGatewayGrant(ctx context.Context, cli *urCli, network string, harness str
 		return nil, false, fmt.Errorf("the gateway's grants: %w", err)
 	}
 	now := time.Now().UnixMilli()
+	standing := []sidecar.Id{}
 	for _, view := range listed.Grants {
 		grant := view.Grant
-		if grant != nil && grant.Harness == harness && grant.AgentLabel == label && (grant.ExpiresMillis == 0 || now < grant.ExpiresMillis) {
+		if grant == nil || grant.Harness != harness || grant.AgentLabel != label {
+			continue
+		}
+		if grant.ExpiresMillis == 0 || now < grant.ExpiresMillis {
 			return view, false, nil
+		}
+		standing = append(standing, grant.GrantId)
+	}
+	if making != nil {
+		if err := making(label, standing); err != nil {
+			return nil, false, err
 		}
 	}
 	made := &sidecar.GatewayGrantsReply{}

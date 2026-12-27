@@ -1,6 +1,6 @@
 // The person's controlling terminal selects a verified agent, or starts one (cmd_harness_attach_start.go).
 // One live daemon connection owns that view for the entire session.
-package main
+package cli
 
 import (
 	"context"
@@ -71,19 +71,24 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 	var none sidecar.HarnessManageAgent
 	seen := map[sidecar.Id]bool{}
 	if len(agents) == 0 {
-		return none, errors.New("this remote Harness has no available agents")
+		return none, errors.New("no session is open in this remote Harness")
 	}
 	for _, row := range agents {
 		if row.Id == (sidecar.Id{}) || row.Run == (sidecar.Id{}) || seen[row.Id] {
 			return none, sidecar.ErrHarnessRpcRefused
 		}
 		seen[row.Id] = true
-		fmt.Fprintf(tty, "Agent %s  %s  model %s  run %s\n", row.Id.String(), fmt.Sprintf("%+q", row.Name), fmt.Sprintf("%+q", row.Model), row.Run.String())
+		// an agent that another started works within that one's session
+		kind := "Session"
+		if row.Parent != nil {
+			kind = "Agent"
+		}
+		fmt.Fprintf(tty, "%s %s  %s  model %s  run %s\n", kind, row.Id.String(), fmt.Sprintf("%+q", row.Name), fmt.Sprintf("%+q", row.Model), row.Run.String())
 	}
 	if len(agents) == 1 {
 		return agents[0], nil
 	}
-	fmt.Fprint(tty, "Enter the agent id to attach to: ")
+	fmt.Fprint(tty, "Enter the id to attach to: ")
 	id, err := tty.readLine()
 	if err != nil {
 		return none, err
@@ -93,7 +98,7 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 			return row, nil
 		}
 	}
-	return none, errors.New("choose an agent id from this remote Harness")
+	return none, errors.New("choose an id from this remote Harness")
 }
 
 // Verify the person's terminal before asking the daemon for any data.
@@ -121,9 +126,9 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 	defer tty.Close()
 	if device == "" {
 		if wanted == "" {
-			fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
+			fmt.Fprintf(tty, "Attach to an existing session on enclave %+q, network %+q? [y/N] ", name, network)
 		} else {
-			fmt.Fprintf(tty, "Attach to agent %+q on enclave %+q, network %+q? [y/N] ", wanted, name, network)
+			fmt.Fprintf(tty, "Attach to session %+q on enclave %+q, network %+q? [y/N] ", wanted, name, network)
 		}
 		yes, err := tty.readLine()
 		if err != nil {

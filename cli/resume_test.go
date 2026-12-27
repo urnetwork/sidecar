@@ -5,7 +5,7 @@
 // the daemon's clock, alone, the bridges capping their own waits; the daemon's forwards' check joins them; and a
 // daemon's args take the bridges' own interval.
 
-package main
+package cli
 
 import (
 	"context"

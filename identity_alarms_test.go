@@ -107,6 +107,34 @@ func alarmTestSigner(sidecarId Id) ConfigSigner {
 	return ConfigSigner{Kind: ConfigSignerSidecar, SidecarId: sidecarId}
 }
 
+// An authority whose log is read while the device signs out.
+type alarmTestSignOutAuthority struct {
+	*testActAuthority
+	signOut func()
+}
+
+func (self *alarmTestSignOutAuthority) Admission(sidecarId Id) *AclSidecar {
+	admission := self.testActAuthority.Admission(sidecarId)
+	self.signOut()
+	return admission
+}
+
+// A sign-out while an entry is looked at ends the identity between two looks at the log.
+func TestTheLogIsReadWhileTheDeviceSignsOut(t *testing.T) {
+	world := newAlarmTestWorld(t)
+	authority := &alarmTestSignOutAuthority{testActAuthority: world.authority, signOut: func() {
+		world.sidecar.stateLock.Lock()
+		defer world.sidecar.stateLock.Unlock()
+		world.sidecar.identity = nil
+	}}
+	if !world.sidecar.letInBy(authority) {
+		t.Error("the log let the device in")
+	}
+	if world.sidecar.letInBy(authority) {
+		t.Error("a device that signed out is let in")
+	}
+}
+
 // §5.6's alarm row: an admission under this device's member that none of its devices signed, an admin's included,
 // raises admission_alarm, and approval_pending beside it while the member has not consented; one its other device
 // signed raises neither; an admission under another member is not this device's.

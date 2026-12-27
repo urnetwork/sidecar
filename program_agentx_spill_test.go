@@ -357,7 +357,7 @@ func TestAgentxBoundedWriteKeepsFailuresPrivateAndDisposes(t *testing.T) {
 func testAgentxEnrolledHost(t *testing.T, memoryByteCount int64) (*testAgentxStageBackend, *Sidecar) {
 	t.Helper()
 	backend, store := testAgentxStageStore(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Program.ArchiveMemoryMaxByteCount = memoryByteCount
 	network := testNetworkId
 	host := &Sidecar{

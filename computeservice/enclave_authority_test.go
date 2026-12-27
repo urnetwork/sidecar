@@ -25,17 +25,24 @@ type testEnclaveAuthorityWorld struct {
 	member    sidecar.Id
 	device    sidecar.Id
 	reader    sidecar.Id
+	role      protocol.EnclaveRole
 }
 
 func newTestEnclaveAuthorityWorld(t *testing.T) *testEnclaveAuthorityWorld {
 	t.Helper()
+	return newTestEnclaveAuthorityWorldOf(t, sidecar.NewId())
+}
+
+func newTestEnclaveAuthorityWorldOf(t *testing.T, networkId sidecar.Id) *testEnclaveAuthorityWorld {
+	t.Helper()
 	view := sidecartest.NewFakeAclView()
-	self := &testEnclaveAuthorityWorld{t: t, member: view.AddMember(bridge.MemberRole_MEMBER_ROLE_OWNER)}
+	self := &testEnclaveAuthorityWorld{t: t, member: view.AddMember(bridge.MemberRole_MEMBER_ROLE_OWNER),
+		role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS}
 	self.device, self.reader = view.AddDevice(self.member), view.AddDevice(self.member)
 	invited := view.Sidecar(self.device).Row
 	invited.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
 	invited.AdmissionSigners = [][]byte{testComputeId("admitting-device").Bytes()}
-	self.ref = EnclaveIncarnation{NetworkId: sidecar.NewId(), EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	self.ref = EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
 	gate := newTestComputeGate()
 	gate.install(t, self.ref.NetworkId, &protocol.AclRows{}, view)
 	self.snapshot = gate.snapshots[self.ref.NetworkId]
@@ -54,7 +61,7 @@ func (self *testEnclaveAuthorityWorld) caller(device sidecar.Id) *ComputeCaller 
 // The launch of incarnation, by the device, under an approval change edits first.
 func (self *testEnclaveAuthorityWorld) approved(incarnation uint64, change func(*protocol.EnclaveFields)) EnclaveBrokerCheck {
 	self.t.Helper()
-	ref, role := self.ref, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
+	ref, role := self.ref, self.role
 	ref.Incarnation = incarnation
 	spec := testEnclaveLaunchSpec(self.t, ref, self.device, role, sidecar.DefaultEnclaveFormatSettings())
 	fields := &protocol.EnclaveFields{EnclaveId: ref.EnclaveId.Bytes(), Incarnation: incarnation,
@@ -141,8 +148,8 @@ func TestEnclaveAuthorityHoldsAnApprovalToItsLaunch(t *testing.T) {
 	world.refuses("no bootstrap", caller, other)
 }
 
-// A person's own start needs its key over exactly its B and the terms its enclave ran on. A keeper's is refused: no
-// verified record names a keeper here.
+// A person's own start needs its key over exactly its B and the terms its enclave ran on. An agents' enclave's keeper is
+// refused: no verified record names one here.
 func TestEnclaveAuthorityTakesAPersonsStartAndNoKeepers(t *testing.T) {
 	world := newTestEnclaveAuthorityWorld(t)
 	caller := world.caller(world.device)
@@ -182,6 +189,12 @@ func TestEnclaveAuthorityKeepsRoomsToTheirNetwork(t *testing.T) {
 	elsewhere := *row
 	elsewhere.Ref.NetworkId = sidecar.NewId()
 	world.refuses("another network's room", caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: &elsewhere})
+	// what ends a room outlasts the network's plan and its configuration here
+	community := *caller
+	community.Community, community.Snapshot = true, nil
+	if err := world.authority.AuthorizeEnclave(t.Context(), &community, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop, Current: row}); err != nil {
+		t.Fatalf("a stop of the own room by a network that keeps its own storage now: %v", err)
+	}
 	world.refuses("no room", caller, EnclaveBrokerCheck{Route: ComputeRouteEnclaveStop})
 	if !world.authority.RefusedEnclaveEvidence(t.Context(), caller, row) {
 		t.Fatal("the sponsor's stop while it verified the room did not refuse its evidence")

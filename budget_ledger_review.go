@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The two local delivery checks share the worker's ceilings. Each check can
 // spend only its own reservation, once, through the ordinary budget gate.
@@ -193,7 +193,7 @@ func (self *reviewBudgetInvocation) verify(ctx context.Context, call *InferCall,
 func (self *BudgetLedger) checkReviewHold(ctx context.Context, invocation *reviewBudgetInvocation) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if ctx.Err() != nil || invocation.charge.budget.closed.Load() || invocation.charge.epoch.Load() != invocation.epoch || self.runBudgetRetired || self.runBudgetNeedsCommit || len(invocation.limits) == 0 {
+	if ctx.Err() != nil || invocation.charge.budget.closed.Load() || invocation.charge.epoch.Load() != invocation.epoch || self.runBudgetRetired || self.runBudgetNeedsCommit || len(invocation.limits) == 0 || self.refreshWithLock() != nil {
 		return ErrBudgetExceeded
 	}
 	now := self.clock.Now()

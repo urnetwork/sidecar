@@ -243,7 +243,7 @@ type approvalNoticeRequest struct {
 	approved bool
 }
 
-// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerCloses): a log holds
+// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerStops): a log holds
 // whatever its writers file, and one that closes nothing leaves the request its pending notice, which wakes the phones.
 func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
 	defer self.dropCopies()
@@ -256,7 +256,7 @@ func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
 		return
 	}
 	for _, answer := range self.closings {
-		if !recordAnswerCloses(auth, request, answer) {
+		if !recordAnswerStops(auth, request, answer) {
 			continue
 		}
 		if answer.Kind() == RecordKindApprovalCancel {
@@ -321,7 +321,7 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 			stored[approvalId] = entry.Body
 		}
 	}
-	for _, entry := range entries {
+	for _, entry := range log.shownWithLock() {
 		approvalNoticeTakeAnswer(requests, entry)
 	}
 	for approvalId, request := range requests {
@@ -377,7 +377,7 @@ func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *Rec
 		request.approved = true
 		return
 	}
-	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body)})
+	request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body), Right: entry.Right})
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.

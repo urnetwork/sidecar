@@ -131,6 +131,18 @@ func (self *Harness) switchMentor(ctx context.Context, name, model string) {
 	}
 }
 
+// Whether one page explains who reads a model's work (§59.4): naming a mentor is then the person's word for it, and no
+// pairing asks for another.
+func (self *Harness) tiersPage() bool {
+	network, ok := self.network.(*harnessSidecarNetwork)
+	return ok && network.sidecar != nil && network.sidecar.inferCurrentPolicy().tiersPage() != nil
+}
+
+// Whether mentor reads the work under another label or tier than worker: a default never pairs them.
+func harnessMentorElsewhere(mentor *InferCatalogResolution, worker *InferCatalogResolution) bool {
+	return mentor.Entry.Label != worker.Entry.Label || mentor.Entry.modelTier() != worker.Entry.modelTier()
+}
+
 // A per-agent declaration keeps the tool out of the registry used by unpaired
 // workers, including agents created through agent_launch and tools_load.
 func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, worker *InferCatalogResolution, set *harnessToolSet, skill string) error {
@@ -141,7 +153,7 @@ func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, work
 	if err != nil {
 		return err
 	}
-	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !spec.MentorLabelAcknowledged) {
+	if mentor.Name == worker.Name || (harnessMentorElsewhere(mentor, worker) && !spec.MentorLabelAcknowledged && !self.tiersPage()) {
 		return fmt.Errorf("%w: choose a different mentor and acknowledge any change of label", ErrHarnessSpecInvalid)
 	}
 	return self.addMentorTool(worker, set, skill)
@@ -218,7 +230,7 @@ func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !self.mentorLabelAccepted(mentor)) {
+	if mentor.Name == worker.Name || (harnessMentorElsewhere(mentor, worker) && !self.mentorLabelAccepted(mentor) && !self.harness.tiersPage()) {
 		return nil, errors.New("the mentor pairing no longer matches the selected model")
 	}
 	if !delivery && self.spec.Budget != nil && self.spec.Budget.RunNanoUsd != 0 && harnessRunBudgetBinds(mentor.Entry) {

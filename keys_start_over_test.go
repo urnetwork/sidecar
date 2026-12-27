@@ -21,7 +21,7 @@ func TestConfirmNewNetworkDeviceRetainsOnlyThatNetwork(t *testing.T) {
 	if err := reopened.Unlock(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.ConfirmNewNetworkDevice(testNetworkId); err != nil {
+	if err := reopened.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err != nil {
 		t.Fatal(err)
 	}
 	if networks := reopened.Networks(); len(networks) != 1 || networks[0].NetworkId != otherTestNetworkId {

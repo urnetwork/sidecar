@@ -44,6 +44,8 @@ import (
 const (
 	mcpMethodToolsCall     = "tools/call"
 	mcpMethodResourcesRead = "resources/read"
+	// what a session is told of a resource it subscribed to
+	mcpMethodResourceUpdated = "notifications/resources/updated"
 )
 
 // One hosted network as the server reads it before a call runs: *sidecar.Sidecar is one. MCP-M3-12's tools read
@@ -196,6 +198,9 @@ type McpServer struct {
 	hooks     mcpHooks
 	attached  mcpAttachedBindings
 
+	// orders the updates, each of which waits for its sends to end; nothing else takes it
+	updateLock sync.Mutex
+
 	stateLock sync.Mutex
 	// one go-sdk Server per instructions text
 	instructionsServers map[string]*gomcp.Server
@@ -209,6 +214,8 @@ type McpServer struct {
 	instructionsFor func(session *McpSession) string
 	// nil refuses every subscription
 	subscribeCheck McpSubscribeCheck
+	// the network whose sessions alone the update being sent goes to, nil for one that every subscribed session is told
+	updateNetworkId *sidecar.Id
 	// run_restore's points (tools_restore.go); nil answers unavailable
 	threadSession func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, int64, bool)
 	restorePoints *RestorePoints
@@ -342,6 +349,7 @@ func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 		UnsubscribeHandler: self.unsubscribe,
 	})
 	server.AddReceivingMiddleware(self.middleware)
+	server.AddSendingMiddleware(self.updateMiddleware)
 	if evsRead != nil {
 		server.AddReceivingMiddleware(evsRead.middleware)
 	}
@@ -364,6 +372,53 @@ func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 
 // Tells every session subscribed to uri that it changed: the notification carries the uri alone.
 func (self *McpServer) ResourceUpdated(ctx context.Context, uri string) error {
+	self.updateLock.Lock()
+	defer self.updateLock.Unlock()
+	return self.sendUpdate(ctx, uri)
+}
+
+// Tells the sessions subscribed to uri that act in networkId, and no other, that it changed there: a uri such as
+// ur://acl/grants is every network's.
+func (self *McpServer) resourceUpdatedIn(ctx context.Context, networkId sidecar.Id, uri string) error {
+	self.updateLock.Lock()
+	defer self.updateLock.Unlock()
+	only := func(networkId *sidecar.Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.updateNetworkId = networkId
+	}
+	only(&networkId)
+	defer only(nil)
+	return self.sendUpdate(ctx, uri)
+}
+
+// Holds an update back from a session that acts in another network than the one it is for, or in none now.
+func (self *McpServer) updateMiddleware(next gomcp.MethodHandler) gomcp.MethodHandler {
+	return func(ctx context.Context, method string, request gomcp.Request) (gomcp.Result, error) {
+		if method != mcpMethodResourceUpdated {
+			return next(ctx, method, request)
+		}
+		networkId := func() *sidecar.Id {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.updateNetworkId
+		}()
+		if networkId != nil {
+			serverSession, _ := request.GetSession().(*gomcp.ServerSession)
+			session := self.sessionOf(serverSession)
+			if session == nil {
+				return nil, nil
+			}
+			if sessionNetworkId, _, err := self.sessionNetwork(session, ""); err != nil || sessionNetworkId != *networkId {
+				return nil, nil
+			}
+		}
+		return next(ctx, method, request)
+	}
+}
+
+// Sends uri's update through every go-sdk Server, each of which waits for its sessions' sends to end.
+func (self *McpServer) sendUpdate(ctx context.Context, uri string) error {
 	servers := func() []*gomcp.Server {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -591,7 +646,7 @@ func (self *McpServer) call(ctx context.Context, session *McpSession, network st
 	}
 	switch host.Status().State {
 	case sidecar.SidecarStateLocked:
-		return nil, newMcpError(McpCodeFailedPrecondition, "the keychain is locked: run ur unlock in your own terminal", false)
+		return nil, errMcpLocked.wire()
 	case sidecar.SidecarStateUnenrolled:
 		return nil, newMcpError(McpCodeFailedPrecondition, "this device is not enrolled in the network: run ur login in your own terminal", false)
 	case sidecar.SidecarStateRevoked:

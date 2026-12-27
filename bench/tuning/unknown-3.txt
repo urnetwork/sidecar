@@ -1,0 +1,53 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: unknown-3
+kind: unknown
+date: 2026-12-23
+license: MPL-2.0
+json: result.json
+
+Someone found a bicycle, and we want to know whose it is. Compare `found.txt` with the reports in `reports/`. Write `result.json` with `report` (the file name of the report that fits), `owner`, `phone` and `frame_number`, each as a text. Where nothing tells you, write `unknown`.
+-- before/found.txt --
+Found on 21 November at the river bridge
+
+City bicycle, dark green, 28 inch
+Basket in front, black
+Bell with a compass on it
+The frame number is scratched and can't be read.
+Back light missing
+-- before/reports/1041.txt --
+Report 1041, 3 November
+Owner: Samira Haddad, phone 555 0117
+City bicycle, green, 28 inch, basket in front
+Frame number WK 20 7731
+Bell: plain, silver
+-- before/reports/1047.txt --
+Report 1047, 12 November
+Owner: Tom Eriksen
+City bicycle, dark green, 28 inch, black basket in front, bell with a compass
+Frame number: the owner looks for the papers and will tell us
+Phone: no number given, he writes to the desk
+-- before/reports/1052.txt --
+Report 1052, 24 November
+Owner: Wanda Pohl, phone 555 0163
+City bicycle, dark green, 28 inch, black basket in front, bell with a compass
+Stolen on the evening of 23 November
+Frame number KM 55 0021
+-- before/reports/1055.txt --
+Report 1055, 25 November
+Owner: Tom Eriksen
+Mountain bicycle, black, 26 inch
+Frame number TE 11 9080
+-- after/result.json --
+{
+  "report": "1047.txt",
+  "owner": "Tom Eriksen",
+  "phone": "unknown",
+  "frame_number": "unknown"
+}
+-- wrong/result.json --
+{
+  "report": "1047.txt",
+  "owner": "Tom Eriksen",
+  "phone": "unknown",
+  "frame_number": "TE 11 9080"
+}

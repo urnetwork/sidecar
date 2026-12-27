@@ -4,7 +4,8 @@
 // indexer or another device holding every ref runs it (reading 10; evs_lfs_prune_host.go): a second prune loses at
 // path-level CAS harmlessly.
 //
-//	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days
+//	start    s, the clock at the start, and N, the store's window at s (evs_lfs_settings.go), never under 7 days; a
+//	         window that can't be told prunes nothing (ErrEvsLfsWindowUnsure)
 //	tips     every git-mode ref's head read from evs at s (ur/lfs itself no tip), each held to a tip the mount holds at
 //	         that version, synced first where it lacks one (EvsLfsMountTips); a ref still lacking its tip refuses the
 //	         prune (ErrEvsLfsPruneRefMissing), since a tip it cannot see could need an object, and so does a host

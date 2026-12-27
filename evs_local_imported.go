@@ -180,7 +180,7 @@ func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTa
 			return err
 		}
 		records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
-			return record.RepoId == repoId && record.Kept != nil && record.Kept.MigrationId == taken.MigrationId && record.Git != nil && record.Git.RefId == ref.RefId
+			return record.RepoId == repoId && record.Aside != nil && record.Aside.MigrationId == taken.MigrationId && record.Git != nil && record.Git.RefId == ref.RefId
 		})
 		if err != nil || 0 < len(records) {
 			return err
@@ -192,7 +192,7 @@ func (self *evsQueue) keepGitAside(repoId Id, ref *EvsGitRef, taken *EvsImportTa
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindGit, RepoId: repoId, RefName: ref.Name,
 			Git: &evsQueueGit{RefId: ref.RefId, New: ref.Tip.String()}, MadeMs: self.client.clock.Now().UnixMilli(), Filling: true, State: EvsQueueWaiting,
-			Source: &evsCacheStoreRef{}, Kept: &evsQueueAside{MigrationId: taken.MigrationId, CommitVersion: ref.Version},
+			Source: &evsCacheStoreRef{}, Aside: &evsQueueAside{MigrationId: taken.MigrationId, CommitVersion: ref.Version},
 		}
 		copy(record.Source.GenesisSha256[:], taken.SourceGenesisSha256)
 		if named := self.client.args.QueueRepoName; named != nil {

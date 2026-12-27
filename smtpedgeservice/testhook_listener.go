@@ -2,15 +2,13 @@
 
 // What a test in another module hands the engine its streams and calls through, for server's T3 of §14 (SMTP-M9-31):
 // S6's and FS-123's rows run there on the smtpedge block's host over server's stores and Redis, where no sockets layer
-// makes the streams. Serve's ur/smtpedge listener needs platform clients on an exchange, and those clients' dispatchers
-// are what call SMTP_PROOF's and SMTP_HANDSHAKE's handlers, so a test stands in for both: Deliver serves a stream as
-// the listener serves one admitted on a ticket, its dialer read from the ticket alone (QD-989), and Call runs the
-// handler Serve registers for a type as a client's dispatcher calls it for a request from a source.
+// makes the streams. Serve's ur/smtpedge listener needs platform clients on an exchange, so a test stands in for it:
+// Deliver serves a stream as the listener serves one admitted on a ticket, its dialer read from the ticket alone
+// (QD-989).
 //
-// What it stands in for is §9.6's admission and §6's dispatch alone: the ticket is one the test made, which
-// admission's step 3 would have verified, and a call skips the dispatcher's own rules (its Hello, its idempotency
-// cache). Everything from the ticket on, the preamble, the gate, the quota, the splice, the parts' checks and the
-// send log, is the engine's own path.
+// What it stands in for is §9.6's admission alone: the ticket is one the test made, which admission's step 3 would
+// have verified. Everything from the ticket on, the preamble, the gate, the quota, the splice, the parts on the
+// stream, their checks and the send log, is the engine's own path.
 //
 // The waits let a test step the engine's clock without sleeping: AwaitStarted for what a preamble needs loaded first,
 // and ProbeCount with AwaitProbes for a halt reload.
@@ -22,7 +20,6 @@ package smtpedgeservice
 
 import (
 	"context"
-	"errors"
 	"io"
 
 	"google.golang.org/protobuf/proto"
@@ -31,10 +28,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A message type the engine registers no handler for.
-var errSmtpEdgeTestListenerType = errors.New("smtpedge test listener: no handler for that type")
-
-// The listener and dispatcher a test stands in for, for one engine.
+// The listener a test stands in for, for one engine.
 type SmtpEdgeTestListener struct {
 	service *SmtpEdgeService
 }
@@ -64,19 +58,6 @@ func (self *SmtpEdgeTestListener) Deliver(conn io.ReadWriteCloser, ticket *proto
 	}
 	defer self.service.streams.Done()
 	self.service.serveSocket(&smtpTestAdmittedConn{ReadWriteCloser: conn, ticket: proto.CloneOf(ticket)})
-}
-
-// Runs the handler Serve registers for messageType, SMTP_PROOF or SMTP_HANDSHAKE, on body as a client's dispatcher
-// runs it for a request from sourceId, and returns its answer.
-func (self *SmtpEdgeTestListener) Call(ctx context.Context, sourceId sidecar.Id, messageType protocol.MessageType, body []byte) ([]byte, error) {
-	request := &sidecar.SubprotocolRequest{SourceId: sourceId, MessageType: messageType, Body: body}
-	switch messageType {
-	case protocol.MessageType_SMTP_PROOF:
-		return self.service.handleProof(ctx, request)
-	case protocol.MessageType_SMTP_HANDSHAKE:
-		return self.service.handleHandshake(ctx, request)
-	}
-	return nil, errSmtpEdgeTestListenerType
 }
 
 // Waits until monitor counts at least count, or ctx ends.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An own-cloud enclave's settings (DESIGN-COMPUTE §11.4, §11.7's steps 7 to 9 there). An agents' enclave's are
 // enclaves/<id>.json in its member's vault, as a broker's enclave's are: the enclave reads that file before it serves an

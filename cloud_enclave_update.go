@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The image update of an enclave in the person's own cloud (DESIGN-COMPUTE §11.3's D-ENC-22, §11.10, §11.11's own-cloud
 // row; owner decision 817): a planned move, make before break. A package changed in place would leave the measured
@@ -120,6 +120,9 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
+	}
+	if err := self.checkEnclaveRelease(ctx, record, bootstrap); err != nil {
+		return nil, err
 	}
 	next := nextCloudIncarnation(record, bootstrap, nonce)
 	if !record.updating() {

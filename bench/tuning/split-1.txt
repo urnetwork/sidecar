@@ -1,0 +1,175 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: split-1
+kind: split
+date: 2026-12-23
+license: MPL-2.0
+
+`recipes.md` has become too long. Give each recipe a file of its own in `recipes/`: `recipes/lentil-soup.md` for "Lentil soup", and so on. In each file the recipe's name becomes the main heading (`# Lentil soup`), and everything below it stays exactly as it is. Leave `recipes.md` alone.
+-- before/recipes.md --
+# Our recipes
+
+Collected since 2019.
+
+## Lentil soup
+
+Serves 4. 40 minutes.
+
+- 250 g red lentils
+- 1 onion
+- 2 carrots
+- 1 l stock
+
+Chop, fry, add the stock, cook for 25 minutes.
+Salt at the end.
+
+## Flat bread
+
+Makes 6.
+
+- 300 g flour
+- 150 g yoghurt
+- 1 tsp salt
+
+### Dough
+
+Knead, rest for 30 minutes.
+
+### Baking
+
+Two minutes on each side in a dry pan.
+
+## Plum cake
+
+For a tin of 26 cm.
+
+- 1 kg plums
+- 200 g butter
+- 200 g sugar
+- 4 eggs
+- 250 g flour
+
+Bake at 180 degrees for 45 minutes.
+Let it cool in the tin.
+
+## Pickled radish
+
+Keeps for two weeks.
+
+- 1 bunch of radishes
+- 100 ml vinegar
+- 1 tbsp sugar
+
+```
+1 part sugar : 5 parts vinegar
+## not a heading, a note on the jar
+```
+
+Pour over hot, close, wait for a day.
+-- after/recipes/flat-bread.md --
+# Flat bread
+
+Makes 6.
+
+- 300 g flour
+- 150 g yoghurt
+- 1 tsp salt
+
+### Dough
+
+Knead, rest for 30 minutes.
+
+### Baking
+
+Two minutes on each side in a dry pan.
+-- after/recipes/lentil-soup.md --
+# Lentil soup
+
+Serves 4. 40 minutes.
+
+- 250 g red lentils
+- 1 onion
+- 2 carrots
+- 1 l stock
+
+Chop, fry, add the stock, cook for 25 minutes.
+Salt at the end.
+-- after/recipes/pickled-radish.md --
+# Pickled radish
+
+Keeps for two weeks.
+
+- 1 bunch of radishes
+- 100 ml vinegar
+- 1 tbsp sugar
+
+```
+1 part sugar : 5 parts vinegar
+## not a heading, a note on the jar
+```
+
+Pour over hot, close, wait for a day.
+-- after/recipes/plum-cake.md --
+# Plum cake
+
+For a tin of 26 cm.
+
+- 1 kg plums
+- 200 g butter
+- 200 g sugar
+- 4 eggs
+- 250 g flour
+
+Bake at 180 degrees for 45 minutes.
+Let it cool in the tin.
+-- wrong/recipes/flat-bread.md --
+# Flat bread
+
+Makes 6.
+
+- 300 g flour
+- 150 g yoghurt
+- 1 tsp salt
+
+### Dough
+
+Knead, rest for 30 minutes.
+
+### Baking
+
+Two minutes on each side in a dry pan.
+-- wrong/recipes/lentil-soup.md --
+# Lentil soup
+
+Serves 4. 40 minutes.
+
+- 250 g red lentils
+- 1 onion
+- 2 carrots
+- 1 l stock
+
+Chop, fry, add the stock, cook for 25 minutes.
+Salt at the end.
+-- wrong/recipes/pickled-radish.md --
+# Pickled radish
+
+Keeps for two weeks.
+
+- 1 bunch of radishes
+- 100 ml vinegar
+- 1 tbsp sugar
+
+```
+1 part sugar : 5 parts vinegar
+-- wrong/recipes/plum-cake.md --
+# Plum cake
+
+For a tin of 26 cm.
+
+- 1 kg plums
+- 200 g butter
+- 200 g sugar
+- 4 eggs
+- 250 g flour
+
+Bake at 180 degrees for 45 minutes.
+Let it cool in the tin.

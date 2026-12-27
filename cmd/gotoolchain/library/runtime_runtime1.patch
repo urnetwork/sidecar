@@ -1,0 +1,12 @@
+--- a/runtime/runtime1.go
++++ b/runtime/runtime1.go
+@@ -597,7 +597,8 @@
+ 	}
+ 	// when C owns the process, simply exit'ing the process on fatal errors
+ 	// and panics is surprising. Be louder and abort instead.
+-	if islibrary || isarchive {
++	// sidecar: a Go app's host owns no process that C could mistake for its own, and reads the exit code
++	if (islibrary || isarchive) && GOOS != "wasip1" {
+ 		t |= tracebackCrash
+ 	}
+ 

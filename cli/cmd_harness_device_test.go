@@ -1,11 +1,13 @@
 // Exercise all three device selectors through the real terminal parser
 // and local daemon socket. The remote operations stay on this fake host.
-package main
+package cli
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,19 +21,37 @@ type testUrDeviceReview struct {
 	reads   atomic.Int32
 	actions atomic.Int32
 	decline bool
+	// a confirmed operation's refusal, nil for the plain one
+	refusal error
+	// how often the terminal was ready to ask for the person's password, and whether it is now
+	terminals atomic.Int32
+	terminal  atomic.Bool
 }
 
 // Keep the daemon method, selector and confirmation state independent.
 func (self *testUrDeviceReview) serve(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 	var params sidecar.HarnessRemoteParams
 	var request sidecar.HarnessDeviceRequest
+	if err := decodeUrParams(call, &params); err == nil && !call.Confirmed && params.Network == "example" &&
+		params.Operation == sidecar.HarnessDeviceRoster && len(params.Body) == 0 {
+		self.reads.Add(1)
+		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
+			RemoteHarnessView: sidecar.RemoteHarnessView{Id: "device:" + self.review.Target.Device.String(), Kind: "device", Name: self.review.Target.Name},
+		}}}, nil
+	}
 	if decodeUrParams(call, &params) != nil || params.Network != "example" || json.Unmarshal(params.Body, &request) != nil || request.Selector != "desk" {
 		return nil, sidecar.ErrHarnessRpcRefused
 	}
 	review := self.review
 	target := review.Target
 	if call.Confirmed {
+		if !self.terminal.Load() {
+			return nil, errors.New("nothing on the terminal could ask for the password")
+		}
 		self.actions.Add(1)
+		if self.refusal != nil {
+			return nil, self.refusal
+		}
 		if !self.decline && params.Operation == sidecar.HarnessDeviceContinue && request.Review != nil && *request.Review == review {
 			return &sidecar.SessionContinued{Plan: &review.Plan, AgentId: sidecar.NewId(), NewRunId: sidecar.NewId(), Name: "writer"}, nil
 		}
@@ -71,6 +91,16 @@ func testUrHarnessDevice(t *testing.T, decline bool) (*testUrDeviceReview, *test
 			}
 		}
 	})
+	unlockOnTerminal := urHarnessUnlockOnTerminal
+	t.Cleanup(func() { urHarnessUnlockOnTerminal = unlockOnTerminal })
+	urHarnessUnlockOnTerminal = func(_ context.Context, pid int) func() {
+		if pid != os.Getpid() {
+			t.Errorf("the terminal asks for process %d", pid)
+		}
+		host.terminals.Add(1)
+		host.terminal.Store(true)
+		return func() { host.terminal.Store(false) }
+	}
 	return host, daemon
 }
 
@@ -83,12 +113,40 @@ func TestUrHarnessDeviceFlag(t *testing.T) {
 		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), `"live":true`) {
 		t.Fatal("list", code, stdout.String(), stderr.String())
 	}
+	cli, stdout, stderr = newTestUrCli(d.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--network=example"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), "local view") {
+		t.Fatal("list of all", code, stdout.String(), stderr.String())
+	}
 	cli, _, stderr = newTestUrCli(d.socketPath)
 	tty := &testTty{lines: []string{"n"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(t.Context(), []string{"ur", "harness", "--device", "desk", "--network=example", "--plain"}); code == urExitOk ||
-		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 2 || host.actions.Load() != 0 {
+		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 3 || host.actions.Load() != 0 {
 		t.Fatal("declined attach", code, tty.written.String(), stderr.String())
+	}
+}
+
+// A person who said yes hears why ur opened no link, in words.
+func TestUrHarnessDeviceSaysWhyNoLink(t *testing.T) {
+	for reason, words := range map[string]string{
+		sidecar.RemoteHarnessDeniedByFeature:         "has not turned on enclaves",
+		sidecar.RemoteHarnessDeniedByPolicy:          "access rules keep your devices apart",
+		sidecar.RemoteHarnessDeniedByDevice:          "suspended, removed or not let in",
+		sidecar.HarnessLinkUnlockUnsupported:         "can't ask for this computer's unlock",
+		sidecar.HarnessLinkUnlockChanged:             "changed while you were asked",
+		sidecar.HarnessLinkUnlockPrefix + "declined": "you did not unlock",
+		sidecar.HarnessLinkUnlockPrefix + "later":    "was not unlocked",
+	} {
+		host, d := testUrHarnessDevice(t, true)
+		host.refusal = &sidecar.HarnessLinkRefusal{Reason: reason}
+		cli, _, stderr := newTestUrCli(d.socketPath)
+		tty := &testTty{lines: []string{"y"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "harness", "--device", "desk", "--network=example", "--plain"}); code == urExitOk ||
+			host.actions.Load() != 1 || !strings.Contains(stderr.String(), words) {
+			t.Errorf("%s: exit %d after %d calls, %q", reason, code, host.actions.Load(), stderr.String())
+		}
 	}
 }
 
@@ -108,6 +166,9 @@ func TestUrHarnessDeviceContinuation(t *testing.T) {
 		args := []string{"ur", "harness", "continue", host.review.Plan.RunId.String(), "--device=desk", "--network=example"}
 		if code := cli.main(t.Context(), args); (code != urExitOk) != sample.fail || host.reads.Load() != 1 || host.actions.Load() != sample.actions {
 			t.Fatalf("%+v exit %d reads %d actions %d %s", sample, code, host.reads.Load(), host.actions.Load(), stderr.String())
+		}
+		if host.terminals.Load() != sample.actions || host.terminal.Load() {
+			t.Errorf("%+v: %d askings on the terminal, open still: %t", sample, host.terminals.Load(), host.terminal.Load())
 		}
 		for _, text := range []string{"taint", "private mark", "1 untrusted", host.review.Target.Device.String(), host.review.Target.Caller.String(), host.review.Plan.NodeId.String()} {
 			if !strings.Contains(tty.written.String(), text) {

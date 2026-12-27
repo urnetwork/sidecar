@@ -79,23 +79,51 @@ func TestAclTlsEndpointsTable(t *testing.T) {
 	}
 }
 
-// A custom host's unit pays for the endpoint it maps to, so that endpoint takes none of its own, active or asked for.
-// Another endpoint still takes one.
+// Under a standing's cap a page and the network's own host that leads to it are one, in either order, and a page beside
+// another's host is a second (owner decision 1544).
+func TestAclTlsEndpointsWithOwnHosts(t *testing.T) {
+	const nowMs = int64(1_800_000_000_000)
+	page := testingRowsState(testingPublishRule(0, "tls/443/shop"))
+	for _, c := range []struct {
+		name      string
+		state     *AclState
+		ask       *AclGrantAsk
+		limit     int64
+		hostNames []string
+		refused   bool
+		used      int64
+	}{
+		{name: "the page that the host leads to", state: testingRowsState(), ask: testingPublishAsk("tls/443/shop"), limit: 1, hostNames: []string{"tls/443/shop"}},
+		{name: "a page that it doesn't lead to", state: testingRowsState(), ask: testingPublishAsk("tls/443/blog"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "a second page beside a page with its host", state: page, ask: testingPublishAsk("tls/443/blog"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "another port of the page with its host", state: page, ask: testingPublishAsk("tls/8443/shop"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "two hosts that lead to two names, one of them this page", state: testingRowsState(), ask: testingPublishAsk("tls/443/shop"), limit: 1, hostNames: []string{"tls/443/shop", "tls/443/blog"}, refused: true, used: 2},
+		{name: "a page and its host and a second page under a cap of two", state: page, ask: testingPublishAsk("tls/443/blog"), limit: 2, hostNames: []string{"tls/443/shop"}},
+		{name: "a page that is active already", state: page, ask: testingPublishAsk("tls/443/shop"), limit: 0, hostNames: []string{"tls/443/shop"}},
+	} {
+		refusal := AclCheckTlsEndpoints(c.state, c.ask, nowMs, c.limit, false, c.hostNames...)
+		if (refusal != nil) != c.refused || refusal != nil && (refusal.Limit != c.limit || refusal.Used != c.used) {
+			t.Errorf("%s: refusal %+v", c.name, refusal)
+		}
+	}
+}
+
+// The endpoint that a custom host maps to takes the host's one unit and no second one, published or not, and its owner's
+// other ports and names take their own.
 func TestAclTlsEndpointsLeaveOutACustomHostsOwner(t *testing.T) {
 	const nowMs = int64(1_800_000_000_000)
 	const web, other = "tls/443/web", "tls/443/other"
-	// the caller has taken the custom host's unit from the limit of 1
-	if refusal := AclCheckTlsEndpoints(testingRowsState(), testingPublishAsk(web), nowMs, 0, true, web); refusal != nil {
+	if refusal := AclCheckTlsEndpoints(testingRowsState(), testingPublishAsk(web), nowMs, 1, true, web); refusal != nil {
 		t.Errorf("the owner of a custom host: refusal %+v", refusal)
 	}
 	active := testingRowsState(testingPublishRule(0, web))
-	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 1, true, web); refusal != nil {
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 2, true, web); refusal != nil {
 		t.Errorf("another endpoint within the limit: refusal %+v", refusal)
 	}
-	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 0, true, web); refusal == nil || refusal.Used != 0 {
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 1, true, web); refusal == nil || refusal.Used != 1 {
 		t.Errorf("another endpoint past the limit: refusal %+v", refusal)
 	}
-	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk("tls/8443/web"), nowMs, 0, true, web); refusal == nil {
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk("tls/8443/web"), nowMs, 1, true, web); refusal == nil {
 		t.Error("another port of the owner took no unit")
 	}
 }
@@ -117,8 +145,9 @@ func TestAclCheckGrantActivateQuotaReadsTheWritersLimits(t *testing.T) {
 
 // The writer applies tls_endpoints only while its limits' enforced is true (owner decision 520): enforced, a
 // Community network's second endpoint is refused as api's verifier refuses it; dark, the writer signs what the
-// verifier then passes, a key a dark answer lacks refusing nothing either. No answer at all refuses, and an
-// activation whose action does not read is an error, whatever the switch.
+// verifier then passes, a key a dark answer lacks refusing nothing either. No answer at all, or an enforced one
+// without the key, refuses nothing here, since the verifier counts (owner decision 1496), and an activation whose
+// action does not read is an error, whatever the switch.
 func TestAclCheckGrantActivateQuotaFollowsEnforced(t *testing.T) {
 	state := testingRowsState(testingPublishRule(0, "tls/443/a.example"))
 	activate := newAclTestGrant(t, NewId().Bytes(), NewId(), []string{"sock:tls/443/b.example"}, []string{"publish"}, 0).activate()
@@ -135,8 +164,15 @@ func TestAclCheckGrantActivateQuotaFollowsEnforced(t *testing.T) {
 	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, &QuotaLimits{Tier: "team", Limits: map[string]int64{}}); err != nil || refusal != nil {
 		t.Errorf("dark with no tls_endpoints key: refusal %+v, %v", refusal, err)
 	}
-	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, nil); err != nil || refusal == nil || refusal.Limit != 0 || !refusal.Upgrade {
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, nil); err != nil || refusal != nil {
 		t.Errorf("no answer: refusal %+v, %v", refusal, err)
+	}
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, &QuotaLimits{Tier: "free", Limits: map[string]int64{}, Enforced: true}); err != nil || refusal != nil {
+		t.Errorf("enforced with no tls_endpoints key: refusal %+v, %v", refusal, err)
+	}
+	none := &QuotaLimits{Tier: "free", Limits: map[string]int64{AclTlsEndpointsLimitKey: 0}, Enforced: true}
+	if refusal, err := AclCheckGrantActivateQuota(state, activate, nowMs, none); err != nil || refusal == nil || refusal.Limit != 0 {
+		t.Errorf("a plan with none: refusal %+v, %v", refusal, err)
 	}
 	for _, limits := range []*QuotaLimits{nil, community, {Tier: "free", Limits: map[string]int64{}, Enforced: true}} {
 		if _, err := AclCheckGrantActivateQuota(state, &protocol.GrantActivate{}, nowMs, limits); err == nil {

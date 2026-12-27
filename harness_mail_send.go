@@ -111,7 +111,7 @@ func harnessMailDraft(args []byte) (*MailSendArgs, error) {
 // Check decoded values, including escapes, immediately before either
 // reviewer admission or delivery. Loss of the credential matcher blocks.
 func harnessMailPublicDraft(draft *MailSendArgs, matches func([]byte) bool) bool {
-	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.Uses != 0 ||
+	if draft == nil || matches == nil || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses != 0 ||
 		matches([]byte(draft.From)) || matches([]byte(draft.Subject)) || matches([]byte(draft.Text)) {
 		return false
 	}
@@ -297,6 +297,15 @@ func (self *harnessSendDraft) authorizeMail(ctx context.Context, call *HarnessCa
 	if outcome == nil || outcome.Err != nil || outcome.State != ApprovalOutcomeDone || ctx.Err() != nil {
 		return nil, errHarnessMailSend
 	}
+	if at, before := outcome.DoneBefore(); before {
+		// this same mail was sent before: its receipt names the send, and Execute says that nothing was sent now
+		sendId, err := IdFromBytes(outcome.EffectRef)
+		if err != nil || sendId == (Id{}) {
+			return nil, ErrMailSendUncertain
+		}
+		call.mailResult = &MailSendResult{SendId: sendId, SentBefore: at, replayed: true}
+		return outcome, nil
+	}
 	result := effect.answer()
 	if result == nil && len(outcome.effectKey) == mailEffectKeyByteCount {
 		result, err = effect.client.priorSend(ctx, plan, effect.content, outcome.effectKey)
@@ -320,6 +329,10 @@ func (self *harnessSendDraft) Execute(ctx context.Context, callId string, args [
 		return nil, err
 	}
 	result := call.mailResult
+	if !result.SentBefore.IsZero() {
+		// the loop's note before it says when (HarnessCall.usedBeforeNote)
+		return &HarnessToolResult{Text: "Sent or queued then. How it went for each recipient isn't in this record.", Trust: HarnessToolTrusted}, nil
+	}
 	if len(result.Recipients) != len(draft.To) {
 		return nil, ErrMailSendUncertain
 	}

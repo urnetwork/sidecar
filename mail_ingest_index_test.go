@@ -701,6 +701,56 @@ func testMailIndexFirstBuildOfOldMail(t *testing.T, kind protocol.RepoKind) {
 	}
 }
 
+// The build that a device makes by itself (mail_component_index.go): mail from before the index brings one whole build,
+// and mail after it, which carries its own entries, none. What ur evs index rebuild calls reads the mail itself, and
+// builds no index but main's.
+func TestMailIndexBuildOnceBuildsForOldMailAndNotAgain(t *testing.T) {
+	world := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+	ctx := t.Context()
+	repo := world.writer.repo
+	// a build of before the index
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat1
+	ingest := func(subject string) {
+		t.Helper()
+		world.deposit(testMailIngestMessage(subject, "turnips counted in the spring"))
+		if pass := world.ingest(); pass.Ingested != 1 {
+			t.Fatalf("%s: pass %+v", subject, pass)
+		}
+	}
+	owed := func(when string, want int) {
+		t.Helper()
+		built, err := MailIndexBuildOnce(ctx, &MailIndexBuildArgs{Repo: repo})
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if want == 0 && built != nil || want != 0 && (built == nil || built.Version == 0 || built.EntryCount != want) {
+			t.Fatalf("%s: built %+v, want %d entries", when, built, want)
+		}
+	}
+	ingest("Old ledger")
+	ingest("Older ledger")
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat2
+	owed("mail from before the index", 2)
+	owed("once built", 0)
+	ingest("New ledger")
+	owed("mail with its own entry", 0)
+
+	if err := repo.IndexRebuilds(nil); err != nil {
+		t.Fatalf("a mailbox's rebuild: %v", err)
+	}
+	if rebuilt, err := repo.IndexRebuild(ctx, nil); err != nil || rebuilt.Version == 0 || rebuilt.EntryCount != 3 {
+		t.Fatalf("the person's rebuild: %+v, %v", rebuilt, err)
+	}
+	for _, args := range []*EvsIndexRebuildArgs{{Companion: true}, {RefName: []byte("notes")}} {
+		if err := repo.IndexRebuilds(args); !errors.Is(err, ErrEvsIndexNoText) {
+			t.Errorf("%+v: %v", args, err)
+		}
+		if _, err := repo.IndexRebuild(ctx, args); !errors.Is(err, ErrEvsIndexNoText) {
+			t.Errorf("the rebuild of %+v: %v", args, err)
+		}
+	}
+}
+
 // QD-1702 and QD-2016 on the actual ingest push. Mailboxes and group inboxes both commit only masked postings
 // under the new root, while ordinary text and the message's independently sealed source remain available.
 func TestMailIngestIndexMasksSignInBeforeCommit(t *testing.T) {

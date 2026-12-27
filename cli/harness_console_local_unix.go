@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Admits the command's foreground controlling terminal to the Harness Console transport.
-package main
+package cli
 
 import (
 	"context"

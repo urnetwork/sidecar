@@ -104,7 +104,7 @@ func (self *GitRepository) rgRuledOut(ctx context.Context, query *SearchQuery, p
 	if err != nil {
 		return nil, err
 	}
-	table := self.promisorTable()
+	table := self.promises
 	refIds := []Id{}
 	refPaths := map[Id][]string{}
 	for _, name := range paths {

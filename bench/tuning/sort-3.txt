@@ -1,0 +1,44 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: sort-3
+kind: sort
+date: 2026-12-23
+license: MPL-2.0
+csv: table.csv
+
+Work out the final table of our league from `games.txt` and write it to `table.csv` with the columns `place,team,games,points,goals`. Goals are written like `7:4`, scored first. The rules are in `rules.txt`.
+-- before/games.txt --
+Reds   - Greens  1:3
+Greens - Blacks  0:3
+Reds   - Whites  3:4
+Blues  - Greens  0:4
+Greens - Whites  0:0
+Blues  - Whites  2:4
+Reds   - Blues   0:2
+Golds  - Blacks  1:4
+Reds   - Golds   2:0
+Whites - Blacks  3:1
+Reds   - Blacks  3:4
+Blues  - Blacks  4:3
+Greens - Golds   3:1
+Blues  - Golds   3:4   (cancelled at half-time, not counted)
+Golds  - Whites  1:0
+-- before/rules.txt --
+A win is three points, a draw one.
+Teams are ordered by points, then by the difference between goals scored and goals taken, then by goals scored, then by name.
+Every team gets a place of its own.
+-- after/table.csv --
+place,team,games,points,goals
+1,Greens,5,10,10:5
+2,Whites,5,10,11:7
+3,Blacks,5,9,15:11
+4,Blues,4,6,8:11
+5,Reds,5,3,9:13
+6,Golds,4,3,3:9
+-- wrong/table.csv --
+place,team,games,points,goals
+1,Greens,5,10,10:5
+2,Whites,5,10,11:7
+3,Blacks,5,9,15:11
+4,Blues,5,6,11:15
+5,Golds,5,6,7:12
+6,Reds,5,3,9:13

@@ -16,6 +16,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -713,6 +714,49 @@ func TestIndexerStoreDesignation(t *testing.T) {
 	if store, ok := net.log.State().StoreIndexer(); ok {
 		t.Errorf("past the retirement: %+v", store)
 	}
+}
+
+// A store designation by a device under an Owner's name that its Owner never agreed to: a log without the team_roles
+// feature keeps it, since older readers took it, and only its own device and api refuse to make another; from the feature
+// on every reader refuses one (config_owner.go).
+func TestIndexerStoreAsksTheOwnersConsentOnlyFromTheFeatureOn(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("store")
+	planted := net.device("planted", net.ownerMemberId)
+	net.admitDevice(admin, planted, 0)
+	set := bridge.SignedType_SIGNED_INDEXER_SET
+
+	designation := net.storeIndexerSet(planted)
+	if err := net.log.State().CheckOwnerSigned(net.sign(planted, set, designation), net.timeMs); !errors.Is(err, ErrConfigNeedsOwner) {
+		t.Errorf("api asks nothing of one that no Owner agreed to: %v", err)
+	}
+	if err := net.log.State().CheckOwnerSigned(net.sign(net.owner, set, net.storeIndexerSet(planted)), net.timeMs); err != nil {
+		t.Errorf("api refuses an Owner's own designation: %v", err)
+	}
+	// an old log's entry stands, in a base's tail and past it
+	at := net.mustPost(planted, set, designation).Pin.GetVersion()
+	if verdict := net.fold(net.owner, at-1, net.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("a base with the designation in its tail: %v", verdict.Refusal)
+	}
+	net.foldPast(at)
+	restored, gate := net.startedReaders()
+	for _, reader := range []*ConfigLog{net.log, restored, gate} {
+		if store, ok := reader.State().StoreIndexer(); reader.Fork() != nil || !ok || store.At != at || store.Signer != planted.sidecarId {
+			t.Errorf("an old log's designation: %+v, %v, %v", store, ok, reader.Fork())
+		}
+	}
+
+	configVersion := net.log.State().Base().GetConfigVersion() + 1
+	net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureTeamRoles)}
+	if verdict := net.fold(net.owner, net.n, configVersion); !verdict.Accepted() || !net.log.State().AuthFeatureOn(AuthFeatureTeamRoles) {
+		t.Fatalf("the base that turns the feature on: %v", verdict.Refusal)
+	}
+	net.mustRefuse(planted, set, net.storeIndexerSet(planted), ErrConfigNeedsOwner)
+	if store, ok := net.log.State().StoreIndexer(); !ok || store.At != at {
+		t.Errorf("the feature took the old designation: %+v, %v", store, ok)
+	}
+	net.mustPost(net.owner, set, net.storeIndexerSet(planted))
+	net.everyVerifierAgrees()
 }
 
 // A revocation ends the store indexer's service and leaves the store on its disk, until another device's designation

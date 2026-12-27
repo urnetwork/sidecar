@@ -91,6 +91,9 @@ type PebbleSettings struct {
 	// a recursive resolver is asked: a test's own. Empty starts Pebble's own beside it, which certs
 	// writes to through Dns.
 	DnsAddress string
+	// The port Pebble's validation authority reaches a host at for its TLS-ALPN-01 challenge, on the addresses DNS gives
+	// the host. 0 validates none, as nothing listens there.
+	TlsAlpnPort int
 	// Whether newOrder lists the order's authorizations in its names' sorted order, the order Pebble makes
 	// them in, rather than shuffled as Pebble lists them (RFC 8555 §7.4 lets a server list them in any
 	// order), so a test knows which one acmez takes first.
@@ -185,6 +188,7 @@ func StartPebble(t testing.TB, settings *PebbleSettings) *Pebble {
 		"AuthzRetryAfter":       0 <= settings.AuthzRetryAfter,
 		"OrderRetryAfter":       0 <= settings.OrderRetryAfter,
 		"DnsTxtTtl":             0 <= settings.DnsTxtTtl,
+		"TlsAlpnPort":           0 <= settings.TlsAlpnPort && settings.TlsAlpnPort < 1<<16,
 		"StartTimeout":          0 < settings.StartTimeout,
 		"ValidationWaitTimeout": 0 < settings.ValidationWaitTimeout,
 		"CloseTimeout":          0 < settings.CloseTimeout,
@@ -223,7 +227,7 @@ func StartPebble(t testing.TB, settings *PebbleSettings) *Pebble {
 		"default":              {Description: "Pebble's default"},
 	})
 	// the validation authority's log is read for each challenge it finishes
-	validator := va.New(log.New(pebble.validations, "", 0), 0, 0, false, dnsAddress, pebble.memoryStore)
+	validator := va.New(log.New(pebble.validations, "", 0), 0, settings.TlsAlpnPort, false, dnsAddress, pebble.memoryStore)
 	for keyId, macKey := range settings.EabKeys {
 		if err := pebble.memoryStore.AddExternalAccountKeyByID(keyId, macKey); err != nil {
 			t.Fatal(err)

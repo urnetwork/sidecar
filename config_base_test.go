@@ -1264,7 +1264,9 @@ func TestReapplyFoldsAGrantWhereItsCheckWouldRefuse(t *testing.T) {
 	if !bytes.Equal(testConfigMarshal(t, state.aclRows), activated) {
 		t.Error("the re-applied grant folds other rows than its activation did")
 	}
-	net.everyReaderAgreesUnder(testConfigSpendingLogSettings(), testConfigLogSettings())
+	unspending := testConfigLogSettings()
+	unspending.AclSpendCheck = nil
+	net.everyReaderAgreesUnder(testConfigSpendingLogSettings(), unspending)
 }
 
 // DESIGN-DETAILS 5.6's TestAFoldHoldsItsBaseRecords: a reader's head check needs the BASE entries among a fold's
@@ -1445,6 +1447,43 @@ func TestConfigReplayRetainedBytesStayPrivate(t *testing.T) {
 			if !bytes.Equal(rows, after.Rows[digest]) || sha256.Sum256(after.Rows[digest]) != digest {
 				t.Fatalf("caller rewrote retained rows, rows-only %t", rowsOnly)
 			}
+		}
+	}
+}
+
+// Whoever keeps the log takes no base from an admin's device while it or its person is suspended, and takes one again
+// once that is lifted. The device signs none meanwhile either, and what readers ask of a base's signer stays the same.
+func TestASuspendedAdminsDeviceSignsNoBase(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("suspended")
+	check := func() error {
+		t.Helper()
+		state := net.log.State()
+		return net.apiAtTip().CheckBase(net.baseParts(net.makeBase(admin, state.Rows(), net.n, state.Base().GetConfigVersion(), state.threshold)))
+	}
+	// an Admin's device is suspended by k of n, one here, and so by a proposal (§8.8)
+	signed := func(signedType bridge.SignedType, body proto.Message) {
+		t.Helper()
+		if verdict, _ := net.propose(net.owner, signedType, body); !verdict.Completed() {
+			t.Fatalf("%s: %v", signedType, verdict.Refusal)
+		}
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, subjectId := range []Id{admin.sidecarId, admin.memberId} {
+		suspendId := aclTestSuspendId(subjectId.String())
+		signed(bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		if err := check(); !errors.Is(err, ErrConfigAuthority) {
+			t.Errorf("a base while %s is suspended: %v", subjectId, err)
+		}
+		state := net.log.State()
+		if err := configCheckBaseWriter(state, admin.sidecarId); !errors.Is(err, ErrConfigHeadMismatch) || !state.IsConfigWriter(admin.sidecarId) {
+			t.Errorf("the device while %s is suspended: %v, a writer to readers %t", subjectId, err, state.IsConfigWriter(admin.sidecarId))
+		}
+		signed(bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		if err := check(); err != nil || configCheckBaseWriter(net.log.State(), admin.sidecarId) != nil {
+			t.Errorf("a base once %s is no longer suspended: %v", subjectId, err)
 		}
 	}
 }

@@ -478,6 +478,11 @@ func TestGkmApiDepositTokenReadsTheNewestGenRotates(t *testing.T) {
 	if code != http.StatusOK || len(generations) != 1 || !proto.Equal(generations[0], rotate2) {
 		t.Errorf("the drop key after generation 1: %d, %d generations", code, len(generations))
 	}
+	// in order, for a depositor that reads the ladder a page at a time
+	code, generations = read("0&until=1")
+	if code != http.StatusOK || len(generations) != 1 || !proto.Equal(generations[0], world.rotate1) {
+		t.Errorf("the drop key up to generation 1: %d, %d generations", code, len(generations))
+	}
 	entry := fixture.serviceLog.last()
 	if entry.Route != gkmDropKeyPattern || entry.GroupId == nil || *entry.GroupId != world.groupId || entry.ClientId != testId("client-api") {
 		t.Errorf("gkm-9's line for api's read: %+v", entry)

@@ -18,6 +18,7 @@ import (
 	"go/build/constraint"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -190,6 +191,7 @@ type testProgramPageSharer struct {
 	shared    []string
 	unshared  []string
 	unshareOf []Id
+	narrowed  []string
 }
 
 // A sheet naming the args' program.
@@ -219,6 +221,15 @@ func (self *testProgramPageSharer) Unshare(ctx context.Context, shareId string, 
 func (self *testProgramPageSharer) UnshareAll(ctx context.Context, programId Id, confirmed bool) (*ProgramUnshareResult, error) {
 	self.unshareOf = append(self.unshareOf, programId)
 	return &ProgramUnshareResult{Revoked: []string{}}, nil
+}
+
+// The share narrowed.
+func (self *testProgramPageSharer) Narrow(ctx context.Context, shareId string, confirmed bool) (*ProgramShareNarrowResult, error) {
+	if !confirmed {
+		return nil, ErrProgramConfirmationRequired
+	}
+	self.narrowed = append(self.narrowed, shareId)
+	return &ProgramShareNarrowResult{ShareId: shareId, Narrowed: true}, nil
 }
 
 // ur.io serves no share (§29.11). Kind 28 is filed from the page as from any device: the review, its filing (pending
@@ -254,6 +265,16 @@ func TestProgramsPageServesNoShare(t *testing.T) {
 		[]byte(`{"id":"h4","op":"program_unshare_all","program":"`+programId.String()+`"}`))); !reply.Ok || len(sharer.unshareOf) != 1 ||
 		sharer.unshareOf[0] != programId {
 		t.Fatalf("unshare all: %+v", reply)
+	}
+	if reply := testProgramPageDecode(t, host.HandleJson(context.Background(), []byte(`{"id":"h5","op":"program_share_narrow","share":"share1"}`))); !reply.Ok ||
+		!slices.Equal(sharer.narrowed, []string{"share1"}) {
+		t.Fatalf("narrow: %+v", reply)
+	}
+	// the audience the person picks reaches the review as it is, and none stays none
+	testProgramPageDecode(t, host.HandleJson(context.Background(),
+		[]byte(`{"id":"h6","op":"program_share_review","program":"`+programId.String()+`","audience":"anyone"}`)))
+	if len(sharer.reviewed) != 2 || sharer.reviewed[0].Audience != "" || sharer.reviewed[1].Audience != ProgramShareAudienceNameAnyone {
+		t.Fatalf("the reviews' audiences: %+v", sharer.reviewed)
 	}
 
 	for _, op := range []string{"program_share_serve", "program_serve", "program_share_page", "program_share_graph", "share_serve"} {

@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -242,6 +243,7 @@ func TestPreviewNeverDrops(t *testing.T) {
 	repo.preview = func(args *sidecar.EvsDropPreviewArgs) (*sidecar.EvsDropPreview, error) {
 		return &sidecar.EvsDropPreview{
 			PreviewId: previewId.Bytes(), VersionCount: 12, FreedBytes: 4096, SharedBytes: 512, InlineBytes: 64, YoungBytes: 128,
+			FullCopies: sidecar.EvsDropFullCopies,
 		}, nil
 	}
 	conn := env.conn("2025-11-25")
@@ -254,7 +256,8 @@ func TestPreviewNeverDrops(t *testing.T) {
 	preview := &mcpEvsDropPreviewOut{}
 	envelope := testViewData(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", arguments), preview)
 	if preview.PreviewId != hex.EncodeToString(previewId.Bytes()) || preview.Versions != 12 || preview.FreesBytes != 4096 || preview.SharedBytes != 512 ||
-		preview.InlineBytes != 64 || preview.Young != 128 || !preview.ListMatch || envelope.Source != "evs:"+env.general.String() {
+		preview.InlineBytes != 64 || preview.Young != 128 || !preview.ListMatch ||
+		!slices.Equal(preview.Stays, []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices, sidecar.EvsDropRestorePoints}) || envelope.Source != "evs:"+env.general.String() {
 		t.Fatalf("the dry run: %+v %+v", preview, envelope)
 	}
 	if len(repo.previews) != 1 || len(repo.previews[0].Paths) != 1 || repo.previews[0].Paths[0] != "notes.md" || repo.previews[0].Follow ||

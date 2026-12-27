@@ -195,7 +195,7 @@ assert D['D-SDK-6'].startswith('Browser sidecars phase per 18.8') and D['D-SDK-1
 D['D-SDK-6'] = ("Browser sidecars phase per 18.8: member devices, the page Worker read-only until M13a, the quick burner a "
                 "wrapped reader.")
 D['D-SDK-19'] = ("The page Worker builds `-tags sidecar_http`, no connect, its `Id` a twin; ur.io's builds `sidecar_page` "
-                 "from M13a.")
+                 "from M13a, with package sdk's view controllers.")
 assert Q['Q-CTX-2'][1].startswith("The extension's sidecar.wasm") and Q['Q-REPO-2'][1].startswith("(b) §4.6's"), 'Q rows moved'
 Q['Q-CTX-2'] = (Q['Q-CTX-2'][0], "The extension's sidecar.wasm in a page Worker, read-only until M13a, labeled as served code.")
 Q['Q-REPO-2'] = (Q['Q-REPO-2'][0], "(b) §4.6's dispositions, amended by owner decisions 85, 86 and 794 (C4 at M13a).")
@@ -286,8 +286,9 @@ D['D-ACL-28'] = ("Two islands of one network hold a restricted session: the list
                  "nothing else.")
 D['D-SOCK-17'] = ("Holders serve `evs/store`, a plaintext name marked network or island; dials name the holder, which admits "
                   "by its own log.")
-D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store; other browser "
-                  "dials stay Later.")
+D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store, and "
+                  "`ur/smtpedge` for the mail it sends; other browser dials stay Later. It receives mail while its page is "
+                  "open and no other device of a hosted network does (owner decisions 1150 and 1440).")
 D['D-SOCK-19'] = ("On Community `ValidateListen` counts live `tls/` registrations per (host, port) against `tls_endpoints`; "
                   "edge Finds pass any live registration.")
 D['D-KEYS-28'] = ("Community gkm objects live in local stores, holders serving gkm's routes by socket identity; islands key "
@@ -498,7 +499,7 @@ D['D-BRIDGE-29'] = ("Community addresses derive from ids within the network's bl
 D['D-BRIDGE-30'] = ("SHA-256 derives the block and addresses; claims checked; meets settled by the greater id moving; no "
                     "block cycling; downgrades re-derive.")
 D['D-SDK-40'] = ("`Storage().Pairings()`: candidates, start, confirm, unpair, list; apps pair while open, browsers never; "
-                 "Pro, Team and network stores refuse.")
+                 "hosted and network stores refuse.")
 D['D-SDK-41'] = ("`SidecarMail` on Community: remote mail when paired, `MAIL_ON_RECEIVER` when not; `GetMailPlace` says "
                  "which; acts never queue offline.")
 D['D-PHASE-15'] = ("Pairing bits reserved at M2; listeners list and pairing at M5; remote mail M7; app pairing M8; paired "

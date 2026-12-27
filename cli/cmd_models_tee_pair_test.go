@@ -3,7 +3,7 @@
 // The client half of TestInferCatalogTeeDaemonForUr. The companion test serves the registered
 // models.list on a private Unix socket and changes the signed policy between two sets of reads.
 
-package main
+package cli
 
 import (
 	"context"

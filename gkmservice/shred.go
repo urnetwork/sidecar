@@ -7,7 +7,8 @@
 //
 // Safe to repeat: a key already gone is no error, and a write in flight at step 3, which gkm issued before it reread
 // repo/ as shredding, lands within the store's request deadline, which step 6's ten minutes outlast (§10.6's checks
-// row).
+// row). A moved repo can turn arriving again, so where the caller's context carries a check of repo/ each delete asks it
+// first (sidecar.EvsRemovalDeleteContext), and the shred ends at the first that no longer allows one.
 //
 // Every delete is §11.13's P0 of kind shred, issued at once on the cluster it deletes from, never queued or refused
 // (owner decision 186; budget.go), so host needs a write budget.
@@ -129,7 +130,11 @@ func ShredGroup(ctx context.Context, host *sidecar.ServiceHost, cluster sidecar.
 		if err := local.walkGroup(ctx, groupId, settings.ListPageCount, found, true); err != nil {
 			return err
 		}
-		if err := host.Redis.Delete(ctx, []string{GkmAckRedisKey(groupId)}); err != nil {
+		deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
+		if err != nil {
+			return err
+		}
+		if err := host.Redis.Delete(deleteCtx, []string{GkmAckRedisKey(groupId)}); err != nil {
 			return err
 		}
 	}
@@ -162,8 +167,12 @@ type gkmShredDeletes struct {
 	byteCount int64
 }
 
-// Deletes key, P0 at once. A key already gone is no error.
+// Deletes key, P0 at once, where the caller's check still allows it. A key already gone is no error.
 func (self *gkmShredDeletes) delete(ctx context.Context, key string) error {
+	ctx, err := sidecar.EvsRemovalDeleteContext(ctx)
+	if err != nil {
+		return err
+	}
 	ctx = self.budget.IssueP0(ctx, self.cluster.ClusterId(), sidecar.WriteP0KindShred, self.byteCount)
 	return deleteGkmObject(ctx, self.cluster, key)
 }

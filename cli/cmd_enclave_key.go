@@ -9,7 +9,7 @@
 // The admin token and its DPoP key never leave this process. A launch nobody stands by for is refused before anyone is
 // asked to approve a room.
 
-package main
+package cli
 
 import (
 	"bytes"

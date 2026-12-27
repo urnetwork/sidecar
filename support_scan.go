@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -269,10 +268,10 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 // code and the phrase after it: " is your ", " as my Example ", whose words before the phrase are its group. The verbs are
 // those of the languages SupportSettings.SignInCodeWords has phrases of, and Chinese, Japanese and Korean set no space.
 var (
-	supportCodeAfterPattern = regexp.MustCompile(`^["'\\` + "`" + `*)\]」』】]*(?:(?:\s+(?:for|to)(?:\s+[\pL\pN.@-]+){1,4})?(?:\s+(?:is|was|ist|war|lautet|est|es|è|é)|\s*[:：])|\s*(?:是|为|為|は|는|은)|)` +
-		`(?:\s+[-–—>]+\s)?[\s:：="'\\` + "`" + `*(\[「『【]*$`)
-	supportCodeBeforePattern = regexp.MustCompile(`^["'` + "`" + `*)\]」』】]*(?:\s+(?:is|as|ist|als|est|comme|es|como|è|come)\s+((?:[\pL-]+\s+){0,3})|` +
-		`\s*(?:是|为|為|は|는|은)[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\s]*)$`)
+	supportCodeAfterPattern = &lazyRegexp{expression: `^["'\\` + "`" + `*)\]」』】]*(?:(?:\s+(?:for|to)(?:\s+[\pL\pN.@-]+){1,4})?(?:\s+(?:is|was|ist|war|lautet|est|es|è|é)|\s*[:：])|\s*(?:是|为|為|は|는|은)|)` +
+		`(?:\s+[-–—>]+\s)?[\s:：="'\\` + "`" + `*(\[「『【]*$`}
+	supportCodeBeforePattern = &lazyRegexp{expression: `^["'` + "`" + `*)\]」』】]*(?:\s+(?:is|as|ist|als|est|comme|es|como|è|come)\s+((?:[\pL-]+\s+){0,3})|` +
+		`\s*(?:是|为|為|は|는|은)[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\s]*)$`}
 )
 
 // Text with a space for each hyphen, underscore and line break, so a phrase is found however its words are joined, at the
@@ -280,7 +279,7 @@ var (
 var supportPhraseSpaces = strings.NewReplacer("-", " ", "_", " ", "\n", " ", "\r", " ", "\t", " ")
 
 // The name of a file with an extension.
-var supportFileNamePattern = regexp.MustCompile(`\.[A-Za-z]{1,5}$`)
+var supportFileNamePattern = &lazyRegexp{expression: `\.[A-Za-z]{1,5}$`}
 
 // The first sign-in link or code in text, nil for none.
 func supportSignIn(text []byte, settings *SupportSettings) *SecretMatch {

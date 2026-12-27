@@ -14,8 +14,7 @@ import (
 )
 
 // The line the core's inventory carries for the area.
-const testSkillProgramsInventoryLine = "- Read `sidecar-programs` " +
-	"for the program list and pages, and the actions that are the person's.\n"
+const testSkillProgramsInventoryLine = "- Read `sidecar-programs` for what agents did or do, and scheduled agent work.\n"
 
 // The release carries the area by default (QD-1869) and wherever the settings name it, and a network's tiers can
 // withhold it.

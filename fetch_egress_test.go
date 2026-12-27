@@ -2,9 +2,9 @@
 
 // The sidecar's egress (fetch_egress.go; DESIGN-COMPUTE §22.4's Path, Address checks and Ports rows; R-FETCH-3,
 // R-FETCH-5, D-FETCH-2, D-FETCH-4, IC-7): a session's window is a real connect.Tun inside connect's IpMux, its link an
-// in-process exit, connect's LocalUserNat, whose every dial the test maps to computetest.FakeWeb's listeners or to a
-// test DoH server at a TEST-NET address and records, so a lookup and a GET are seen leaving through the exit and
-// nothing else is dialed. The egress's own bounds run on sidecartest's fake clock.
+// in-process exit (testEgressExit), connect's LocalUserNat outside the page's program, whose every dial the test maps
+// to computetest.FakeWeb's listeners or to a test DoH server at a TEST-NET address and records, so a lookup and a GET
+// are seen leaving through the exit and nothing else is dialed. The egress's own bounds run on sidecartest's fake clock.
 
 package sidecar_test
 
@@ -347,10 +347,19 @@ type testEgressLinks struct {
 	// links name no exit while set; askedExit closes at the first such link's first ask
 	unnamed   bool
 	askedExit chan struct{}
-	opened    []*testEgressLink
+	// set before use: a link opens once it closes
+	held   chan struct{}
+	opened []*testEgressLink
 }
 
 func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.SidecarEgressLinkArgs, receive connect.ReceivePacketFunction) (sidecar.SidecarEgressLink, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	asked := &sidecar.SidecarEgressLinkArgs{Country: args.Country, Exclude: slices.Clone(args.Exclude)}
@@ -386,6 +395,13 @@ func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.Sidecar
 	return link, nil
 }
 
+// The links opened so far.
+func (self *testEgressLinks) openedLinks() []*testEgressLink {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.opened)
+}
+
 // The links' arguments so far.
 func (self *testEgressLinks) askedArgs() []*sidecar.SidecarEgressLinkArgs {
 	self.stateLock.Lock()
@@ -393,13 +409,11 @@ func (self *testEgressLinks) askedArgs() []*sidecar.SidecarEgressLinkArgs {
 	return slices.Clone(self.asked)
 }
 
-// One link: an in-process exit, connect's LocalUserNat, whose TCP dials go where route sends them and whose UDP dials
-// all fail.
+// One link: an in-process exit whose TCP dials go where route sends them and which dials no UDP.
 type testEgressLink struct {
 	exitId    sidecar.Id
 	country   string
-	nat       *connect.LocalUserNat
-	remove    func()
+	exit      *testEgressExit
 	unnamed   bool
 	askedExit chan struct{}
 	askOnce   sync.Once
@@ -408,19 +422,8 @@ type testEgressLink struct {
 }
 
 func newTestEgressLink(ctx context.Context, exitId sidecar.Id, route func(ctx context.Context, network string, address string) (net.Conn, error), receive connect.ReceivePacketFunction) *testEgressLink {
-	settings := connect.DefaultLocalUserNatSettings()
-	tcpSettings := *settings.TcpBufferSettings
-	tcpSettings.DialContextSettings = &connect.DialContextSettings{DialContext: route}
-	settings.TcpBufferSettings = &tcpSettings
-	udpSettings := *settings.UdpBufferSettings
-	udpSettings.DialContextSettings = &connect.DialContextSettings{DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
-		return nil, errors.New("the test exit dials no udp")
-	}}
-	settings.UdpBufferSettings = &udpSettings
-	settings.Log = connect.NewNoopLogger()
-	nat := connect.NewLocalUserNat(ctx, "test exit", settings)
-	link := &testEgressLink{exitId: exitId, nat: nat, closed: make(chan struct{})}
-	link.remove = nat.AddReceivePacketCallback(receive)
+	link := &testEgressLink{exitId: exitId, closed: make(chan struct{})}
+	link.exit = newTestEgressExit(ctx, link.Source(), route, receive)
 	return link
 }
 
@@ -433,7 +436,7 @@ func (self *testEgressLink) ProvideMode() connectprotocol.ProvideMode {
 }
 
 func (self *testEgressLink) SendPacket(source connect.TransferPath, provideMode connectprotocol.ProvideMode, packet []byte, timeout time.Duration) bool {
-	return self.nat.SendPacket(source, provideMode, packet, timeout)
+	return self.exit.send(source, provideMode, packet, timeout)
 }
 
 func (self *testEgressLink) Exit() (sidecar.Id, string, bool, <-chan struct{}) {
@@ -451,8 +454,7 @@ func (self *testEgressLink) Exit() (sidecar.Id, string, bool, <-chan struct{}) {
 func (self *testEgressLink) Close() {
 	self.closeOnce.Do(func() {
 		close(self.closed)
-		self.remove()
-		self.nat.Close()
+		self.exit.close()
 	})
 }
 
@@ -1151,11 +1153,13 @@ func TestEgressNetworkUnknownRefused(t *testing.T) {
 	}
 }
 
-// The egress holds at most its window bound of sessions, refusing the next as busy until one closes.
+// The egress holds at most its window bound of sessions, refusing the next as busy until one closes, here where no
+// call may wait (TestEgressWindowWaits where one may).
 func TestEgressWindowBound(t *testing.T) {
 	world := newTestEgressWorld(t)
 	egress := world.egress(func(settings *sidecar.FetchSettings) {
 		settings.EgressWindowMaxCount = 1
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
 	}, nil)
 	first, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{})
 	if err != nil {
@@ -1190,6 +1194,51 @@ func TestEgressWindowBound(t *testing.T) {
 		t.Errorf("the closed egress's window was left open")
 	}
 	third.Close()
+}
+
+// Model calls have windows of their own (§53.7): the tools' calls holding every one of theirs refuse no model call, nor
+// model calls holding theirs a tool's, and each count gives back only its own.
+func TestEgressModelWindowsAreTheirOwn(t *testing.T) {
+	world := newTestEgressWorld(t)
+	egress := world.egress(func(settings *sidecar.FetchSettings) {
+		settings.EgressWindowMaxCount = 2
+		settings.EgressModelWindowMaxCount = 1
+		// a call past its count is refused at once
+		settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
+	}, nil)
+	open := func(model bool) (*sidecar.SidecarEgressSession, sidecar.SidecarEgressCode) {
+		session, err := egress.Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Model: model})
+		return session, sidecar.SidecarEgressCodeOf(err)
+	}
+	held := map[bool][]*sidecar.SidecarEgressSession{}
+	for _, model := range []bool{false, false, true} {
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session, model %t, beside %d: %s", model, len(held[false])+len(held[true]), code)
+		}
+		held[model] = append(held[model], session)
+	}
+	for _, model := range []bool{false, true} {
+		if _, code := open(model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a session past its own count, model %t: %q", model, code)
+		}
+	}
+	for _, model := range []bool{false, true} {
+		held[model][0].Close()
+		if _, code := open(!model); code != sidecar.SidecarEgressCodeBusy {
+			t.Errorf("a closed session, model %t, made room for the other kind: %q", model, code)
+		}
+		session, code := open(model)
+		if session == nil {
+			t.Fatalf("a session in its own kind's place, model %t: %s", model, code)
+		}
+		held[model][0] = session
+	}
+	for _, sessions := range held {
+		for _, session := range sessions {
+			session.Close()
+		}
+	}
 }
 
 // Ask for a country and require that very country before the first lookup.

@@ -41,7 +41,7 @@ func newTestTwoNetworks(t *testing.T) *testTwoNetworks {
 		settings.Log = world.log
 		world.sidecar = newTestRunningSidecar(t, instance, nil, settings)
 		world.sidecar.sidecarApi.setTransport(world.api)
-		world.sidecar.hostStores = func() []SidecarHostCredentialStore { return nil }
+		world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 		if err := world.enroll(context.Background()); err != nil {
 			t.Fatal(err)
@@ -188,7 +188,7 @@ func TestFurtherEnrollmentRefusesAHostedNetwork(t *testing.T) {
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	further := newTestRunningSidecar(t, networks.instance, nil, settings)
 	further.sidecarApi.setTransport(held.api)
-	further.hostStores = func() []SidecarHostCredentialStore { return nil }
+	further.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 	awaitSidecarStatus(t, further, atStatus(SidecarStateUnenrolled, 0))
 	removedBefore := len(held.api.removed)
 	err := further.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()})

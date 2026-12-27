@@ -19,7 +19,7 @@ The owner approved both drawings on 2026-12-23, then decided the two questions t
 | ICON-R3 | While Bot is busy, the spiral turns and fades out at its visual edges | ICON-1 |
 | ICON-R4 | Burner's icon is a wheel of faces, with the active face highlighted | ICON-1 |
 | ICON-R5 | While Burner runs in the background, which means while mail moves, the wheel turns | ICON-1, Q-ICON-1 |
-| ICON-R6 | Movement always means that work is happening now | DESIGN-UI.md:539, Q-UI-89 |
+| ICON-R6 | Movement always means that work is happening now | DESIGN-UI.md "Indefinite", Q-UI-89 |
 | ICON-R7 | Every state has a word, and reduced motion is honored | DESIGN-UI.md:300, Q-UI-104 |
 | ICON-R8 | Every tab has an icon and a title, one tint, and marks of at least 3:1 contrast | Q-UI-18, mmm/DESIGNSTYLE.md |
 
@@ -141,6 +141,8 @@ Bot's icon reads the same state as the dots on Bot's own screens, so the two can
 
 **In words.** The tab's accessible name gains the busy dot's word: "Bot, Working". It's read when the person reaches the tab, not announced at each change.
 
+**Needs you.** It moves nothing. Bot's tab has the platform's own badge without a number, a dot, while an agent waits for the person (`SidecarShellTab.NeedsYou`; DESIGN-UI.md Q-UI-12), whether the icon turns or not, and its accessible name gains "Needs you". The dot is as late as the motion is.
+
 **Out of sight.** Nothing is drawn while the app is hidden.
 
 ## 6. On each platform
@@ -195,12 +197,12 @@ The SVGs are fitted curves that stay within 0.05 units of the exact formula. Fil
 
 ## What this changes in other documents
 
-The mockups have the new icons already. The rest change with the code.
+The mockups and DESIGN-UI.md have the new icons already. The rest change with the code.
 
 | Document | Change |
 |---|---|
-| DESIGN-UI.md:539, and Q-UI-89 at :1162 | "Only the busy dot moves" becomes "Only the busy dot and the Bot and Burner tab icons move". The rule that movement means work stays |
-| DESIGN-UI.md, Tabs (:335) | Name the two icons and point here |
+| DESIGN-UI.md, "Indefinite" under Program progress and activity, and Q-UI-89 | **Done 2026-12-24.** "Only the busy dot moves" becomes "Only the busy dot and the Bot and Burner tab icons move". The rule that movement means work stays |
+| DESIGN-UI.md, Tabs | **Done 2026-12-24.** It names the two icons and points here |
 | design/mocks/ui-app.html and ui-site.html | **Done 2026-12-23.** Bot turns wherever a screen shows an agent at work: T5, T6, T8 and T32 answered in the app, and ur.io's Bot page and web app. Burner rests throughout, because no screen shows mail moving. "Burn address" keeps its flame, which means burning there |
 | mmm/DESIGNSTYLE.md, Navigation (:160) | Two tab icons may move while they work. These two have no filled drawing |
 

@@ -1,5 +1,5 @@
 // A local daemon exposes only the sponsor's inventory and the selected refs.
-package main
+package cli
 
 import (
 	"context"

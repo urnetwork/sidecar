@@ -3,7 +3,7 @@
 // The receiving Harness belongs to the running enclave daemon, outside
 // the agents' container. Only the private container socket gets this
 // in-process dispatcher.
-package main
+package cli
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		ingest.Close(stop)
 		daemon.RemoveSidecar(identity.NetworkId)
 	})
-	if err := installUrMcpCatalog(dispatch, server, ingest, ""); err != nil {
+	if err := installUrMcpCatalog(dispatch, server, ingest, "", nil); err != nil {
 		closeHost()
 		return nil, err
 	}

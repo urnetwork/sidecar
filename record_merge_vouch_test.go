@@ -201,7 +201,7 @@ func TestAMergeStreamTakesNoVouchButARepoAdminsOwn(t *testing.T) {
 	boundaryOf := func(vouches ...[]byte) error {
 		head := test.streams.head
 		head.Vouches = vouches
-		_, err := recordMergeBoundary(test.auth, test.logId, &head)
+		_, _, err := recordMergeBoundary(test.auth, test.logId, &head)
 		return err
 	}
 	for name, vouch := range map[string][]byte{

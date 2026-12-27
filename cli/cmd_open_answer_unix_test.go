@@ -1,7 +1,7 @@
 //go:build darwin || linux
 
 // Answers a file's questions with real keys on a disposable pseudo-terminal.
-package main
+package cli
 
 import (
 	"bufio"

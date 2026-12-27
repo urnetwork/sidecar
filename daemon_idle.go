@@ -30,22 +30,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether something keeps this Sidecar's daemon up: a component that serves, or its device standing as an indexer.
-func (self *Sidecar) Busy() bool {
-	return self.busyWith() != ""
-}
-
-// What keeps this Sidecar's daemon up, a component's name or the indexer's standing, "" for nothing.
-func (self *Sidecar) busyWith() string {
-	if leg, ok := self.leg.(interface{ activeComponentName() string }); ok {
-		if name := leg.activeComponentName(); name != "" {
-			return name
-		}
+// Counts a sidecar with any indexer designation as busy indexing.
+func init() {
+	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
+		designations, _ := sidecar.IndexerDesignations()
+		return 0 < len(designations)
 	}
-	if designations, _ := self.IndexerDesignations(); 0 < len(designations) {
-		return "indexer"
-	}
-	return ""
 }
 
 // This device holds a Community network's store under its store designation, which goes only with the store's move
@@ -142,6 +132,21 @@ func (self *Sidecar) storeDesignationHolds(designations []SidecarIndexerDesignat
 	return false
 }
 
+// Whether the daemon ends once idle from now on, whatever started it: the host's word where the person's own choice
+// changes while it runs, as the desktop app's "Keep running in the background" does (cli's app_daemon_sign_in.go).
+func (self *Daemon) SetIdleExit(idleExit bool) {
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		changed := self.idleExit != idleExit
+		self.idleExit = idleExit
+		return changed
+	}()
+	if changed {
+		self.touchActivity()
+	}
+}
+
 // Whether the daemon exits now (§5.8): it was spawned by a ur, not run from its unit; IdleExitTimeout is set; no
 // session is open and none has made a request for that long; and nothing keeps it busy.
 func (self *Daemon) ShouldIdleExit() bool {
@@ -150,15 +155,15 @@ func (self *Daemon) ShouldIdleExit() bool {
 }
 
 // When the daemon will have been idle for IdleExitTimeout, and whether it may idle out at all: false for a unit-run
-// daemon, with no timeout, with a session open or during a cloud create.
+// daemon (or SetIdleExit's), with no timeout, with a session open or during a cloud create.
 func (self *Daemon) idleAt() (time.Time, bool) {
 	timeout := self.settings.Local.IdleExitTimeout
-	if !self.settings.AutoSpawned || timeout <= 0 {
+	if timeout <= 0 {
 		return time.Time{}, false
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < len(self.sessions) || 0 < self.cloudCreateCount {
+	if !self.idleExit || 0 < len(self.sessions) || 0 < self.cloudCreateCount {
 		return time.Time{}, false
 	}
 	return self.lastActivity.Add(timeout), true
@@ -166,8 +171,8 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 
 // Has instance, whose keychain every hosted network reads through, lock and open by this daemon's requests (owner decision
 // 284): it locks once no local request came or was being answered for its AutoLockTimeout, never while the daemon is
-// busy, and the next request opens it again where a key store holds U. unlockMethod is the method that opens it by a
-// pass, and judges that pass itself.
+// busy, and the next request of a caller for whom ur unlock works opens it again where a key store holds U
+// (useKeychains). unlockMethod is the method that opens it by a pass, and judges that pass itself.
 func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string) {
 	func() {
 		self.stateLock.Lock()
@@ -190,6 +195,13 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 	go self.awaitKeyStore(instance)
 }
 
+// Whether method opens the keychain by a pass, which is not opened before it.
+func (self *Daemon) unlocksKeychain(method string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.keychain != nil && method == self.keychainUnlockMethod
+}
+
 // Reads the key store again each StoreRetryInterval while it is locked or failed, so an instance whose key store the
 // person unlocks once the daemon runs, as a desktop's keyring after an automatic sign-in, opens with nothing asked of ur
 // and nothing restarted (D-CORE-15: once the store unlocks, the host calls Unlock(nil)).
@@ -205,7 +217,7 @@ func (self *Daemon) awaitKeyStore(instance *SidecarInstance) {
 			return
 		case <-changed:
 		case <-retry:
-			self.reopenKeychain("")
+			self.reopenKeychain(instance)
 		}
 	}
 }
@@ -218,7 +230,7 @@ func (self *Daemon) lastRequest() time.Time {
 	if 0 < self.answeringCount || 0 < self.cloudCreateCount {
 		return self.clock.Now()
 	}
-	return self.lastActivity
+	return self.lastAsked
 }
 
 // Counts a request as being answered until the returned function is called, from when idle time runs: the push of a long
@@ -234,18 +246,13 @@ func (self *Daemon) answerRequest() func() {
 		defer self.stateLock.Unlock()
 		self.answeringCount -= 1
 		self.lastActivity = self.clock.Now()
+		self.lastAsked = self.lastActivity
 	}
 }
 
-// Opens a keychain that locked itself, or whose key store was locked or failed, before a request that reads it runs, and
-// waits for the hosted Sidecars to see it, so the request finds none of them locked.
-func (self *Daemon) reopenKeychain(method string) {
-	keychain, unlockMethod := func() (*SidecarInstance, string) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.keychain, self.keychainUnlockMethod
-	}()
-	if keychain == nil || method != "" && method == unlockMethod || !keychain.Reopen() {
+// Opens a keychain whose key store was locked or failed, once that answers, and waits for the hosted Sidecars to see it.
+func (self *Daemon) reopenKeychain(keychain *SidecarInstance) {
+	if !keychain.Reopen() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
@@ -262,13 +269,13 @@ func (self *Daemon) noteStreamRequest() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastActivity = self.clock.Now()
+		self.lastAsked = self.lastActivity
 	}()
-	self.reopenKeychain("")
 }
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
-// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
-// or the host's own rule.
+// or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go), a
+// move to a Team's storage under way (daemon_storage_move.go), an enclave its end would lose, or the host's own rule.
 func (self *Daemon) busy() bool {
 	return self.busyWith() != ""
 }
@@ -280,11 +287,57 @@ func (self *Daemon) busyWith() string {
 			return with
 		}
 	}
+	if with := self.ownBusyWith(); with != "" {
+		return with
+	}
+	if self.EndingLosesEnclave() {
+		return "enclave being made"
+	}
+	return ""
+}
+
+// Whether ending the daemon now loses an enclave being made in the person's own cloud, in any network it hosts
+// (Sidecar.EndingLosesEnclave).
+func (self *Daemon) EndingLosesEnclave() bool {
+	return self.unfinishedEnclaves(time.Time{})
+}
+
+// Whether ending the daemon now stops a mail that it is sending, in any network it hosts (Sidecar.EndingStopsMail). It
+// keeps no daemon up: the mail goes on at the next start.
+func (self *Daemon) EndingStopsMail() bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.EndingStopsMail() {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a hosted network holds an unfinished enclave verified after after.
+func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.unfinishedEnclaves.since(after) {
+			return true
+		}
+	}
+	return false
+}
+
+// The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers
+// for its own.
+func (self *Daemon) ownBusy() bool {
+	return self.ownBusyWith() != ""
+}
+
+// What the daemon's half is busy with, in a word of its log, "" for nothing.
+func (self *Daemon) ownBusyWith() string {
 	switch {
 	case self.socketsActive():
 		return "socket forward"
 	case self.storageJobsActive():
 		return "storage job"
+	case self.storageMoveOpen():
+		return "storage move"
 	case self.settings.Busy != nil && self.settings.Busy():
 		return "local service"
 	}

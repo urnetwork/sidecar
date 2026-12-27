@@ -3,7 +3,7 @@
 // list's result or the approval a person decides, never a URL; a refused caller, an unconfirmed call or a malformed id
 // reaches no core.
 
-package main
+package cli
 
 import (
 	"context"

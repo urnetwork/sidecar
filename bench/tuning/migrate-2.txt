@@ -1,0 +1,370 @@
+urnetwork sidecar bench canary 25d1e53b-9c53-434d-ab85-e438d62842f7
+id: migrate-2
+kind: migrate
+date: 2026-12-23
+license: MPL-2.0
+json: rooms/amber.json
+json: rooms/birch.json
+json: rooms/cedar.json
+json: rooms/delta.json
+json: rooms/ember.json
+json: rooms/fjord.json
+json: rooms/grove.json
+json: rooms/haven.json
+json: rooms/iris.json
+
+Our rooms are described in `rooms/`, one file each. Bring the files that still use `room/1` to `room/2`. FORMAT.md explains both.
+-- before/FORMAT.md --
+# Room files
+
+## room/1 (old)
+
+`room`, `seats`, `area` with its unit (`"40 m2"` or `"430 sqft"`), `open` as two full hours (`"8-18"`), and `has`, the equipment in one text with commas.
+
+## room/2
+
+| Field | Holds |
+|---|---|
+| `schema` | `room/2` |
+| `name` | what `room` held |
+| `seats` | unchanged |
+| `area_m2` | the area in square metres, a whole number. One square foot is 0.092903 square metres. Round to the nearest |
+| `opens`, `closes` | each as `HH:MM` with two digits for the hour, `08:00` |
+| `equipment` | a list, in alphabetical order |
+
+Nothing else is kept. Files already at `room/2` stay as they are.
+-- before/rooms/amber.json --
+{
+  "schema": "room/1",
+  "room": "Amber",
+  "seats": 5,
+  "area": "223 sqft",
+  "open": "7-18",
+  "has": "phone"
+}
+-- before/rooms/birch.json --
+{
+  "schema": "room/1",
+  "room": "Birch",
+  "seats": 12,
+  "area": "50 m2",
+  "open": "7-20",
+  "has": "kitchen"
+}
+-- before/rooms/cedar.json --
+{
+  "schema": "room/1",
+  "room": "Cedar",
+  "seats": 25,
+  "area": "22 m2",
+  "open": "8-20",
+  "has": "kitchen, phone"
+}
+-- before/rooms/delta.json --
+{
+  "schema": "room/1",
+  "room": "Delta",
+  "seats": 21,
+  "area": "585 sqft",
+  "open": "9-18",
+  "has": "screen"
+}
+-- before/rooms/ember.json --
+{
+  "schema": "room/1",
+  "room": "Ember",
+  "seats": 15,
+  "area": "41 m2",
+  "open": "8-18",
+  "has": "kitchen, whiteboard"
+}
+-- before/rooms/fjord.json --
+{
+  "schema": "room/1",
+  "room": "Fjord",
+  "seats": 21,
+  "area": "23 m2",
+  "open": "7-17",
+  "has": "whiteboard"
+}
+-- before/rooms/grove.json --
+{
+  "schema": "room/1",
+  "room": "Grove",
+  "seats": 14,
+  "area": "307 sqft",
+  "open": "7-20",
+  "has": "phone, whiteboard, camera"
+}
+-- before/rooms/haven.json --
+{
+  "schema": "room/1",
+  "room": "Haven",
+  "seats": 29,
+  "area": "38 m2",
+  "open": "9-20",
+  "has": "kitchen, phone"
+}
+-- before/rooms/iris.json --
+{
+  "schema": "room/1",
+  "room": "Iris",
+  "seats": 15,
+  "area": "66 m2",
+  "open": "8-17",
+  "has": "camera, whiteboard"
+}
+-- before/rooms/juniper.json --
+{
+  "schema": "room/2",
+  "name": "Juniper",
+  "seats": 12,
+  "area_m2": 31,
+  "opens": "08:30",
+  "closes": "17:30",
+  "equipment": [
+    "screen",
+    "camera"
+  ]
+}
+-- after/rooms/amber.json --
+{
+  "schema": "room/2",
+  "name": "Amber",
+  "seats": 5,
+  "area_m2": 21,
+  "opens": "07:00",
+  "closes": "18:00",
+  "equipment": [
+    "phone"
+  ]
+}
+-- after/rooms/birch.json --
+{
+  "schema": "room/2",
+  "name": "Birch",
+  "seats": 12,
+  "area_m2": 50,
+  "opens": "07:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen"
+  ]
+}
+-- after/rooms/cedar.json --
+{
+  "schema": "room/2",
+  "name": "Cedar",
+  "seats": 25,
+  "area_m2": 22,
+  "opens": "08:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen",
+    "phone"
+  ]
+}
+-- after/rooms/delta.json --
+{
+  "schema": "room/2",
+  "name": "Delta",
+  "seats": 21,
+  "area_m2": 54,
+  "opens": "09:00",
+  "closes": "18:00",
+  "equipment": [
+    "screen"
+  ]
+}
+-- after/rooms/ember.json --
+{
+  "schema": "room/2",
+  "name": "Ember",
+  "seats": 15,
+  "area_m2": 41,
+  "opens": "08:00",
+  "closes": "18:00",
+  "equipment": [
+    "kitchen",
+    "whiteboard"
+  ]
+}
+-- after/rooms/fjord.json --
+{
+  "schema": "room/2",
+  "name": "Fjord",
+  "seats": 21,
+  "area_m2": 23,
+  "opens": "07:00",
+  "closes": "17:00",
+  "equipment": [
+    "whiteboard"
+  ]
+}
+-- after/rooms/grove.json --
+{
+  "schema": "room/2",
+  "name": "Grove",
+  "seats": 14,
+  "area_m2": 29,
+  "opens": "07:00",
+  "closes": "20:00",
+  "equipment": [
+    "camera",
+    "phone",
+    "whiteboard"
+  ]
+}
+-- after/rooms/haven.json --
+{
+  "schema": "room/2",
+  "name": "Haven",
+  "seats": 29,
+  "area_m2": 38,
+  "opens": "09:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen",
+    "phone"
+  ]
+}
+-- after/rooms/iris.json --
+{
+  "schema": "room/2",
+  "name": "Iris",
+  "seats": 15,
+  "area_m2": 66,
+  "opens": "08:00",
+  "closes": "17:00",
+  "equipment": [
+    "camera",
+    "whiteboard"
+  ]
+}
+-- wrong/rooms/amber.json --
+{
+  "schema": "room/2",
+  "name": "Amber",
+  "seats": 5,
+  "area_m2": 223,
+  "opens": "07:00",
+  "closes": "18:00",
+  "equipment": [
+    "phone"
+  ]
+}
+-- wrong/rooms/birch.json --
+{
+  "schema": "room/2",
+  "name": "Birch",
+  "seats": 12,
+  "area_m2": 50,
+  "opens": "07:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen"
+  ]
+}
+-- wrong/rooms/cedar.json --
+{
+  "schema": "room/2",
+  "name": "Cedar",
+  "seats": 25,
+  "area_m2": 22,
+  "opens": "08:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen",
+    "phone"
+  ]
+}
+-- wrong/rooms/delta.json --
+{
+  "schema": "room/2",
+  "name": "Delta",
+  "seats": 21,
+  "area_m2": 585,
+  "opens": "09:00",
+  "closes": "18:00",
+  "equipment": [
+    "screen"
+  ]
+}
+-- wrong/rooms/ember.json --
+{
+  "schema": "room/2",
+  "name": "Ember",
+  "seats": 15,
+  "area_m2": 41,
+  "opens": "08:00",
+  "closes": "18:00",
+  "equipment": [
+    "kitchen",
+    "whiteboard"
+  ]
+}
+-- wrong/rooms/fjord.json --
+{
+  "schema": "room/2",
+  "name": "Fjord",
+  "seats": 21,
+  "area_m2": 23,
+  "opens": "07:00",
+  "closes": "17:00",
+  "equipment": [
+    "whiteboard"
+  ]
+}
+-- wrong/rooms/grove.json --
+{
+  "schema": "room/2",
+  "name": "Grove",
+  "seats": 14,
+  "area_m2": 307,
+  "opens": "07:00",
+  "closes": "20:00",
+  "equipment": [
+    "camera",
+    "phone",
+    "whiteboard"
+  ]
+}
+-- wrong/rooms/haven.json --
+{
+  "schema": "room/2",
+  "name": "Haven",
+  "seats": 29,
+  "area_m2": 38,
+  "opens": "09:00",
+  "closes": "20:00",
+  "equipment": [
+    "kitchen",
+    "phone"
+  ]
+}
+-- wrong/rooms/iris.json --
+{
+  "schema": "room/2",
+  "name": "Iris",
+  "seats": 15,
+  "area_m2": 66,
+  "opens": "08:00",
+  "closes": "17:00",
+  "equipment": [
+    "camera",
+    "whiteboard"
+  ]
+}
+-- wrong/rooms/juniper.json --
+{
+  "schema": "room/2",
+  "name": "Juniper",
+  "seats": 12,
+  "area_m2": 31,
+  "opens": "08:30",
+  "closes": "17:30",
+  "equipment": [
+    "screen",
+    "camera"
+  ]
+}

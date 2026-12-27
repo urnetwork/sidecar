@@ -40,6 +40,7 @@ type InferPickerRow struct {
 	WholeTask       bool                   `json:"whole_task,omitempty"`
 	Own             bool                   `json:"own,omitempty"`
 	Privacy         string                 `json:"privacy"`
+	Tier            ModelTier              `json:"tier"`
 	Price           string                 `json:"price"`
 	Disabled        string                 `json:"disabled,omitempty"`
 	Acknowledge     bool                   `json:"acknowledge,omitempty"`
@@ -54,17 +55,22 @@ type InferPickerRow struct {
 
 // The visible list and the recommended ids, in their display order.
 type InferPicker struct {
-	Task            PickerTask        `json:"task"`
-	Title           string            `json:"title"`
-	Baseline        string            `json:"baseline,omitempty"`
-	Pick            string            `json:"pick,omitempty"`
-	Recommendations []string          `json:"recommendations"`
-	Rows            []*InferPickerRow `json:"rows"`
+	Task            PickerTask `json:"task"`
+	Title           string     `json:"title"`
+	Baseline        string     `json:"baseline,omitempty"`
+	Pick            string     `json:"pick,omitempty"`
+	Recommendations []string   `json:"recommendations"`
+	// Why no model of this device is among the rows, empty where the device has one.
+	LocalNone InferLocalNone    `json:"local_none,omitempty"`
+	Rows      []*InferPickerRow `json:"rows"`
 	// The independent reviewer beside the chosen combination, never one of the rows.
 	Reviewer *InferPickerReviewer `json:"reviewer,omitempty"`
 	// Why no remote model can be picked, whatever the filter, or empty where one can (§6.3).
 	RemoteUnavailable string `json:"remote_unavailable,omitempty"`
 }
+
+// The group of the models a person picked for their own provider keys (DESIGN-THIRD-PASS §56.5).
+const inferPickerKeysGroup = "Your keys"
 
 // Return only a row that actually appears under the current filter.
 func (self *InferPicker) Entry(id string) *InferPickerRow {
@@ -158,6 +164,11 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 	case "plan":
 		name, company := inferPickerProvider(entry.Provider)
 		return "Your plans", company + " sees it", "On your " + name + " plan"
+	case "key":
+		if entry.Key == nil {
+			return inferPickerKeysGroup, entry.Provider + " sees it", "On your own key · price unknown"
+		}
+		return inferPickerKeysGroup, entry.Key.Reader + " sees it", "On " + entry.Key.Name + " · " + entry.Key.Price.words()
 	case "direct":
 		return "Providers that see your work", entry.Provider + " sees it", tokenPrice
 	default:
@@ -187,10 +198,12 @@ func inferPickerGroup(group string) int {
 		return 1
 	case "Your plans":
 		return 2
-	case "Providers that see your work":
+	case inferPickerKeysGroup:
 		return 3
-	default:
+	case "Providers that see your work":
 		return 4
+	default:
+		return 5
 	}
 }
 
@@ -238,12 +251,12 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 	group, privacy, price := inferPickerMember(worker)
 	local := worker.Kind == InferCatalogKindLocal
 	row := &InferPickerRow{Id: pair.Id(), Name: pair.Worker, Group: group, Privacy: privacy, Price: price, Worker: worker, Mentor: mentor, Role: pair.Role,
-		Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.pickerRefusal(device), Connect: worker.connect, Tag: tag}
+		Tier: inferPickerTier(worker, mentor), Local: local, Free: local && mentor == nil, Own: local && mentor == nil && pair.Worker == own, Disabled: worker.pickerRefusal(device), Connect: worker.connect, Tag: tag}
 	if worker.wholeTaskPlan() {
 		row.WholeTask = true
 		row.Disabled = cmp.Or(row.Disabled, "Run a whole task with Antigravity on a connected machine.")
 	}
-	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" {
+	if worker.Label == ComputeLabelNone && worker.DisclosureId != "" && !worker.onPage {
 		row.Acknowledge = true
 	}
 	if mentor != nil {
@@ -263,7 +276,8 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		}
 		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {
-			row.Acknowledge = true
+			// after the tiers' page the pair's pill says it, and choosing the pair is the person's word
+			row.Acknowledge = !worker.onPage
 			if pair.Role == "mentor" {
 				permission = strings.ReplaceAll(permission, " sees it", " sees what it reviews")
 			}
@@ -381,7 +395,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 	if task.Label() == "" || listing == nil {
 		return nil, ErrModelsKeyInvalid
 	}
-	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}}
+	view := &InferPicker{Task: task, Title: "Recommended for " + task.Label(), Pick: selected, Rows: []*InferPickerRow{}, Recommendations: []string{}, LocalNone: listing.LocalNone}
 	if !slices.ContainsFunc(listing.Entries, (*InferModelsEntry).pickerRemote) {
 		view.RemoteUnavailable = listing.RemoteUnavailable
 	}

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // Only a paired gain at the chosen effort releases text. A proposal with
@@ -28,12 +30,17 @@ func TestTeacherReleaseHeldOutAndBounded(t *testing.T) {
 		training = request.TrainingIds
 		return TeacherCandidate{Content: `{"effort":"medium","workflow":"check the fixture","examples":["read","verify"]}`, CostNanoUsd: 1}, nil
 	}
-	improve := false
+	improve, opened := false, sidecar.SkillNotOpened
 	trial := func(ctx context.Context, request SettingRequest, content string) (CalibrationObservation, error) {
 		if slices.Contains(training, request.Trial.TaskId) || (content != "") != request.Enabled {
 			t.Fatal("generation or control arm contaminated")
 		}
 		observation, err := source(ctx, request.Trial)
+		// the release's own skill is there in both arms, the pack's in one
+		observation.Run.Skills = map[string]sidecar.SkillOpening{"sidecar-git": sidecar.SkillNotOpened}
+		if request.Enabled {
+			observation.Run.Skills["pack-tests"] = opened
+		}
 		if request.Enabled && improve {
 			observation.SpentNanoUsd /= 2
 			observation.Run.ChargeNanoUsd = &observation.SpentNanoUsd
@@ -44,10 +51,16 @@ func TestTeacherReleaseHeldOutAndBounded(t *testing.T) {
 	if err != nil || flat.Content != "" {
 		t.Fatalf("flat proposal: %+v, %v", flat, err)
 	}
-	improve = true
+	if len(flat.Skills) != 1 || flat.Skills[0].Skill != "pack-tests" || flat.Skills[0].Known == 0 || flat.Skills[0].Opened != 0 || !flat.Unopened {
+		t.Fatalf("a pack whose skill nobody opened: %+v", flat)
+	}
+	improve, opened = true, sidecar.SkillOpened
 	gain, err := family.Measure(t.Context(), model, "teacher_pack", makePack, trial)
 	if err != nil || gain.Content == "" || gain.Effort != "medium" {
 		t.Fatalf("gain: %+v, %v", gain, err)
+	}
+	if len(gain.Skills) != 1 || gain.Skills[0].Opened != gain.Skills[0].Known || gain.Unopened {
+		t.Fatalf("a pack whose skill was opened: %+v", gain)
 	}
 	if _, err = family.Measure(t.Context(), model, "teacher_pack", makePack, trial); err == nil {
 		t.Fatal("exceeded release budget")

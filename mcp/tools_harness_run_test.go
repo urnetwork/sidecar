@@ -551,3 +551,26 @@ func TestHarnessModelsListsTeamGrantsOnly(t *testing.T) {
 		t.Errorf("off the person's device: %s", response.Error.Message)
 	}
 }
+
+// The models of connected harnesses and grants are listed whatever keeps the attached sessions from being read; with no
+// model to list, the refusal says why there is none.
+func TestHarnessModelsStandWithoutAttachedSessions(t *testing.T) {
+	for _, c := range []struct {
+		err        error
+		limitedUse bool
+		modelCount int
+		want       bool
+	}{
+		{err: errMcpAgentsRepoAbsent, modelCount: 1, want: true},
+		{err: errMcpAgentsReposOff, modelCount: 2, want: true},
+		{err: errMcpAgentsRepoAbsent, want: false},
+		{err: errMcpAgentsReposOff, want: false},
+		{err: errMcpAgentsTaint, want: false},
+		{err: errMcpAgentsUnavailable, want: true},
+		{err: errMcpAgentsReposOff, limitedUse: true, want: true},
+	} {
+		if stand := mcpHarnessModelsStand(c.err, c.limitedUse, c.modelCount); stand != c.want {
+			t.Errorf("%v, limited_use %t, %d models: %t", c.err, c.limitedUse, c.modelCount, stand)
+		}
+	}
+}

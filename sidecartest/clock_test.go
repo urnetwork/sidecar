@@ -159,6 +159,17 @@ func TestFakeClockRefusesToMoveBack(t *testing.T) {
 	NewFakeClock(DefaultClockStart()).Advance(-1 * time.Second)
 }
 
+// A second move during a first one, as when two goroutines pass the time: the first doesn't take back what the second passed.
+func TestFakeClockMovedTwiceAtOnceStaysAtTheLater(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	start := clock.Now()
+	clock.AfterFunc(time.Second, func() { clock.Advance(time.Hour) })
+	clock.Advance(time.Minute)
+	if passed, want := clock.Now().Sub(start), time.Hour+time.Second; passed != want {
+		t.Fatalf("%s passed, want %s", passed, want)
+	}
+}
+
 // A test's ticker and its own jump move the clock at once. The shorter move ends last here, and the clock stays where
 // the longer one took it, or a timer that reads the clock as it fires would find its time not yet come.
 func TestFakeClockStaysWhereTheLongestOfTwoMovesTookIt(t *testing.T) {

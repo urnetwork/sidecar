@@ -438,9 +438,12 @@ func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs
 	core.configFollower.Store(follower)
 	core.authorities.authority = client.Authority()
 	replicaCtx, cancelReplica := context.WithCancel(t.Context())
+	// the replica's Close closes it, which asks its settings what to end
+	evs := &EvsClient{settings: DefaultEvsSettings()}
+	evs.subscriber = newEvsSubscriber(evs)
 	replica := &MemberReplica{
 		running: core, identity: *core.Identity(), ctx: replicaCtx, cancel: cancelReplica,
-		evs: &EvsClient{subscriber: &evsSubscriber{}}, follower: follower,
+		evs: evs, follower: follower,
 	}
 	t.Cleanup(replica.Close)
 	core.memberReplica = replica
@@ -989,7 +992,7 @@ func testConnectionServicePolicyDocument(t *testing.T, version int, definitions 
 func (self *testConnectionServiceWorld) offer(version int, definitions []*ServiceDefinition, disclosures ...*ComputePolicyDisclosure) {
 	self.t.Helper()
 	document := testConnectionServicePolicyDocument(self.t, version, definitions, disclosures...)
-	signature := testAttestSign(self.t, self.attest.keys.policy, ComputePolicyNamespace, document)
+	signature := testAttestSign(self.t, self.attest.keys.release, ComputePolicyNamespace, document)
 	if _, err := self.policies.Offer(document, signature); err != nil {
 		self.t.Fatal(err)
 	}
@@ -1208,6 +1211,24 @@ func TestConnectionServicesProjectsVerifiedMetadata(t *testing.T) {
 	fixture.requireJSON(testConnectionServiceJSON)
 }
 
+// A device that connects nothing itself still names what the member's other devices connected: a service of another
+// platform is there, one the network refuses is not.
+func TestConnectionServicesAnywhereNamesAnotherPlatforms(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	services, err := fixture.core.ConnectionServicesAnywhere(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, service := range services {
+		names = append(names, service.Name)
+	}
+	if want := []string{"Zeta", "Other OS", "Alpha"}; !slices.Equal(names, want) {
+		t.Fatalf("named %v, want %v", names, want)
+	}
+}
+
 // Empty catalogues, a signed removal of every available service, and a disabled network are valid empty replies.
 func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)
@@ -1230,18 +1251,14 @@ func TestConnectionServicesReturnsAuthorizedEmptyCatalogue(t *testing.T) {
 	fixture.requireRefusal(ErrServiceDefinition)
 }
 
-// The build's release namespace and certificate both matter even for a metadata-only catalogue.
+// The build's release keys and namespace both matter even for a metadata-only catalogue.
 func TestConnectionServicesRefusesForeignCatalogueSignatures(t *testing.T) {
 	fixture := newTestConnectionServiceWorld(t)
 	document := testConnectionServicePolicyDocument(t, 4, testConnectionServiceDefinitions())
 	otherKeys := fixture.attest.keys
-	foreign := testAttestCertify(t, otherKeys.policyKey, otherKeys.otherRelease, testAttestCertificate{
-		principals: []string{ComputePolicyNamespace},
-		validAfter: testAttestNow.Add(-time.Hour), validBefore: testAttestNow.Add(time.Hour),
-	})
 	for _, signature := range [][]byte{
-		testAttestSign(t, foreign, ComputePolicyNamespace, document),
-		testAttestSign(t, otherKeys.staging, ComputePolicyStagingNamespace, document),
+		testAttestSign(t, otherKeys.otherRelease, ComputePolicyNamespace, document),
+		testAttestSign(t, otherKeys.release, ComputePolicyStagingNamespace, document),
 	} {
 		if _, err := fixture.policies.Offer(document, signature); !errors.Is(err, ErrComputePolicyRefused) {
 			t.Fatalf("a foreign catalogue was offered: %v", err)

@@ -23,7 +23,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/connect"
 
@@ -172,29 +174,74 @@ func (self *netSidecarPlatform) OpenClient(ctx context.Context, args *sidecar.Si
 type testSidecarLogger struct {
 	capture  sidecar.Logger
 	maxLevel int32
+	// whose lines are printed too (SidecarLogEnv), empty for nobody's
+	printsAs string
+}
+
+// Set, it also prints what each test sidecar logs, to read from a built test program why one waits.
+const SidecarLogEnv = "SIDECAR_TEST_LOG"
+
+// The capture's logger for the sidecar named name.
+func (self *Net) newTestSidecarLogger(name string) *testSidecarLogger {
+	log := &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
+	if os.Getenv(SidecarLogEnv) != "" {
+		log.printsAs = name
+	}
+	return log
+}
+
+func (self *testSidecarLogger) print(line string) {
+	if self.printsAs != "" {
+		fmt.Fprintf(os.Stderr, "%s %s: %s\n", time.Now().UTC().Format("15:04:05.000"), self.printsAs, line)
+	}
 }
 
 func (self *testSidecarLogger) Info(args ...any) {
 	self.capture.Info(args...)
+	self.print(fmt.Sprint(args...))
 }
 
 func (self *testSidecarLogger) Infof(format string, args ...any) {
 	self.capture.Infof(format, args...)
+	self.print(fmt.Sprintf(format, args...))
 }
 
 func (self *testSidecarLogger) Warningf(format string, args ...any) {
 	self.capture.Warningf(format, args...)
+	self.print(fmt.Sprintf(format, args...))
 }
 
 func (self *testSidecarLogger) Errorf(format string, args ...any) {
 	self.capture.Errorf(format, args...)
+	self.print(fmt.Sprintf(format, args...))
 }
 
 func (self *testSidecarLogger) V(level int32) sidecar.Verbose {
 	if self.maxLevel < level {
 		return sidecar.NewNoopLogger().V(level)
 	}
+	if self.printsAs != "" {
+		// what it captures is what V captures
+		return &testSidecarVerbose{log: self}
+	}
 	return self.capture.V(level)
+}
+
+// A verbose level that is captured and printed.
+type testSidecarVerbose struct {
+	log *testSidecarLogger
+}
+
+func (self *testSidecarVerbose) Enabled() bool {
+	return true
+}
+
+func (self *testSidecarVerbose) Info(args ...any) {
+	self.log.Info(args...)
+}
+
+func (self *testSidecarVerbose) Infof(format string, args ...any) {
+	self.log.Infof(format, args...)
 }
 
 // One sidecar on the Net. Its durable state, the memory backend and key store, outlives Restart, as a disk does.
@@ -555,8 +602,9 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 	settings.SocketsUrl = api.ServiceOrigin("sockets")
 	settings.DnsUrl = api.ServiceOrigin("dns")
 	settings.Clock = self.clock
-	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
+	settings.Log = self.newTestSidecarLogger(name)
 	settings.KeychainSettings.AutoLockTimeout = 0
+	fillTestProcesses(settings)
 	clientSettings := netClientSettings()
 	clientSettings.DefaultTransferOpts = settings.Connect.ClientSettings.DefaultTransferOpts
 	sidecar.ApplySidecarClientSettings(clientSettings)
@@ -569,8 +617,19 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 // own, since its clients run on the tier's platform, not the exchange.
 func (self *Net) fillTierSidecarSettings(name string, settings *sidecar.SidecarSettings) {
 	settings.Clock = self.clock
-	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
+	settings.Log = self.newTestSidecarLogger(name)
 	settings.KeychainSettings.AutoLockTimeout = 0
+	fillTestProcesses(settings)
+}
+
+// What a test's Sidecars read their callers' ancestry from; nil where the system gives none (process_top.go).
+var ownProcesses sidecar.ProcessTable
+
+// Gives settings the test's own processes unless the test gave it others.
+func fillTestProcesses(settings *sidecar.SidecarSettings) {
+	if settings.Ingest.Processes == nil {
+		settings.Ingest.Processes = ownProcesses
+	}
 }
 
 // A running sidecar on its own memory instance, Unenrolled, on the Net's api and exchange, or on a Net given

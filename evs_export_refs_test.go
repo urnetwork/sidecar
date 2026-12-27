@@ -129,29 +129,40 @@ func TestEvsExportWithNoRefNamedWritesEveryBranch(t *testing.T) {
 	}
 }
 
-// A branch that was deleted and made again seals its name under the key of that day. An export with no ref named finds it
-// though the repo's key rotated before and since, and says of a ref the store holds no name of how it is exported.
-func TestEvsExportNamesABranchMadeAgainBetweenTwoKeys(t *testing.T) {
-	refs := newEvsTestExportRefs(t)
-	again := refs.other("again")
-	firstTip := refs.tips["again"]
+// Has the branch "again" deleted and made again under the repo's second key, and pushed to under its third, and answers
+// its tip.
+func (self *evsTestExportRefs) madeAgainBetweenTwoKeys() EvsGitOid {
+	self.t.Helper()
+	again := self.other("again")
+	firstTip := self.tips["again"]
 	again.pushGitUpdate(&evsTestGitUpdate{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE), shape: protocol.EvsGitShape_EVS_GIT_DELETE, oldTip: &firstTip})
 	again.generation = 2
-	refs.push(again, "again")
+	self.push(again, "again")
 	again.generation = 3
-	secondTip := refs.tips["again"]
-	tip, sealed := refs.history.commit(refs.history.tree(map[string]EvsGitOid{"a.txt": refs.history.blob("more\n")}, nil), refs.email, secondTip)
+	secondTip := self.tips["again"]
+	tip, sealed := self.history.commit(self.history.tree(map[string]EvsGitOid{"a.txt": self.history.blob("more\n")}, nil), self.email, secondTip)
 	again.pushGitUpdate(&evsTestGitUpdate{
 		oldTip: &secondTip, newTip: &tip, commits: []*protocol.EvsSealedCommit{sealed},
 		changes: []*evsTestChange{{path: "a.txt", content: []byte("more\n")}},
 	})
-	nameless := refs.other("nameless")
-	func() {
-		nameless.stateLock.Lock()
-		defer nameless.stateLock.Unlock()
-		nameless.sealedRefName = nil
-	}()
+	return tip
+}
 
+// Pushes a branch the store holds no name of.
+func (self *evsTestExportRefs) nameless() *evsTestWorld {
+	self.t.Helper()
+	nameless := self.other("nameless")
+	nameless.stateLock.Lock()
+	defer nameless.stateLock.Unlock()
+	nameless.sealedRefName = nil
+	return nameless
+}
+
+// A branch that was deleted and made again seals its name under the key of that day. An export with no ref named finds it
+// though the repo's key rotated before and since, and says of a ref the store holds no name of how it is exported.
+func TestEvsExportNamesABranchMadeAgainBetweenTwoKeys(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	tip, nameless := refs.madeAgainBetweenTwoKeys(), refs.nameless()
 	result, err := refs.export(filepath.Join(t.TempDir(), "again.git"))
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +216,7 @@ func TestEvsExportStoppedPartWayIsNoRepositoryUntilMadeAnew(t *testing.T) {
 		t.Fatalf("the export run again: %v", err)
 	}
 	evsTestGit(t, dir, "fsck", "--strict", "--no-dangling")
-	if (&evsGitObjectWriter{dir: dir}).has(stale) {
+	if (&evsGitDirectoryFiles{dir: dir}).has(stale) {
 		t.Error("the export made anew holds an object of the one that stopped")
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "ur-export-*")); len(left) != 0 {
@@ -323,8 +334,9 @@ func TestEvsExportIsNoRepositoryBeforeTheDiskHoldsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files := writer.files.(*evsGitDirectoryFiles)
 	syncedByteCounts := []int64{}
-	writer.syncFile = func(file *os.File) error {
+	files.syncFile = func(file *os.File) error {
 		info, err := file.Stat()
 		if err == nil {
 			syncedByteCounts = append(syncedByteCounts, info.Size())
@@ -340,9 +352,11 @@ func TestEvsExportIsNoRepositoryBeforeTheDiskHoldsIt(t *testing.T) {
 	if err != nil || len(syncedByteCounts) != 1 || syncedByteCounts[0] != object.Size() {
 		t.Fatalf("the object's syncs, by the bytes it held: %v, %v", syncedByteCounts, err)
 	}
-	writer.refsOids["refs/heads/main"] = oid
+	if err := writer.setRef("refs/heads/main", oid); err != nil {
+		t.Fatal(err)
+	}
 	gone := errors.New("the drive is gone")
-	writer.syncFolder = func(string) error {
+	files.syncFolder = func(string) error {
 		if _, err := os.Stat(filepath.Join(dir, "packed-refs")); err != nil {
 			t.Errorf("the last sync comes before the refs: %v", err)
 		}
@@ -354,7 +368,7 @@ func TestEvsExportIsNoRepositoryBeforeTheDiskHoldsIt(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("it is a repository all the same: %v", err)
 	}
-	writer.syncFolder = evsExportSyncFolder
+	files.syncFolder = evsExportSyncFolder
 	if err := writer.finish(); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +391,11 @@ func TestEvsExportEndsOnceTheDiskHoldsItsHead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if writer.refsOids["refs/heads/main"], err = writer.write(evsGitBlobKind, []byte("kept in place of the repo\n")); err != nil {
+		oid, err := writer.write(evsGitBlobKind, []byte("kept in place of the repo\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.setRef("refs/heads/main", oid); err != nil {
 			t.Fatal(err)
 		}
 		return writer
@@ -386,7 +404,7 @@ func TestEvsExportEndsOnceTheDiskHoldsItsHead(t *testing.T) {
 	headStood := []bool{}
 	gone := errors.New("the drive is gone")
 	writer := begin()
-	writer.syncFolder = func(string) error {
+	writer.files.(*evsGitDirectoryFiles).syncFolder = func(string) error {
 		_, err := os.Lstat(headAt)
 		headStood = append(headStood, err == nil)
 		if err == nil {

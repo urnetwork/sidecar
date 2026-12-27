@@ -78,7 +78,7 @@ func TestSidecarRunsCountAHarnesssFiles(t *testing.T) {
 	run := &HarnessRun{runs: source, runId: runId}
 	run.countFind(t.Context(), &FileFindResult{tier: 2})
 	recorder := &harnessRecorder{args: &harnessRecorderArgs{Runs: source, Log: device.log}}
-	recorder.countFileWithLock(t.Context(), runId, &harnessRecordRun{running: true}, HarnessFileOpened)
+	recorder.countFile(t.Context(), runId, &harnessRecordRun{running: true}, HarnessFileOpened)
 	held, err := runs.Get(runId)
 	if err != nil {
 		t.Fatal(err)

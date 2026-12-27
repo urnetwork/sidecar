@@ -1,4 +1,4 @@
-package main
+package cli
 
 // cmd_support_erase.go's support.erase and support.erase_progress (QD-1761; AN-48) on an admitted device's daemon
 // methods: support.erase a Network Confirm method, erase_progress a Network read; an unconfirmed call, a caller the
@@ -13,7 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -91,5 +94,76 @@ func TestUrSupportEraseIsThePersonsConfirmedSecondAct(t *testing.T) {
 	if answer, err := call(urMethodSupportEraseProgress, map[string]any{"erasure_id": sidecar.NewId().String()},
 		sidecar.DaemonModeControl, 0, false); answer != nil || !errors.Is(err, errUrSupportPersonOnly) {
 		t.Fatalf("support.erase_progress from a caller the daemon cannot name = %+v, %v", answer, err)
+	}
+}
+
+// ur support erase on a daemon that answers each look with the next state.
+func testUrSupportErase(t *testing.T, answer string, refusal error, states ...*sidecar.SupportRecordErasure) (code int, stdout string, stderr string, erased int) {
+	t.Helper()
+	stateLock := sync.Mutex{}
+	next := func() *sidecar.SupportRecordErasure {
+		state := states[0]
+		if 1 < len(states) {
+			states = states[1:]
+		}
+		return state
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: urMethodSupportErase, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				erased += 1
+				params := &urSupportEraseParams{}
+				if err := decodeUrParams(call, params); err != nil || params.Entry != "100171" || !call.Confirmed {
+					t.Errorf("support.erase %+v, confirmed %v, %v", params, call.Confirmed, err)
+				}
+				if refusal != nil {
+					return nil, refusal
+				}
+				return next(), nil
+			}},
+			{Name: urMethodSupportEraseProgress, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				return next(), nil
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, out, errOut := newTestUrCli(daemon.socketPath)
+	cli.settings.SupportEraseInterval = time.Millisecond
+	cli.settings.SupportEraseWait = 100 * time.Millisecond
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+	code = cli.main(t.Context(), []string{"ur", "support", "erase", "#100171"})
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	return code, out.String(), errOut.String(), erased
+}
+
+func TestUrSupportEraseForm(t *testing.T) {
+	id := sidecar.NewId()
+	state := func(name string) *sidecar.SupportRecordErasure {
+		return &sidecar.SupportRecordErasure{ErasureId: id, Entry: "100171", State: name, EntryCount: 2, TeamKeepsRow: true, Error: "an entry reads live"}
+	}
+	erasing, done := state(sidecar.SupportEraseStateErasing), state(sidecar.SupportEraseStateDone)
+	if code, stdout, stderr, erased := testUrSupportErase(t, "y", nil, state(sidecar.SupportEraseStateWaiting), erasing, done); code != urExitOk || erased != 1 ||
+		!strings.Contains(stdout, "is erased") || !strings.Contains(stdout, "until an admin erases it") {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	if code, stdout, _, erased := testUrSupportErase(t, "n", nil, done); code != urExitOk || erased != 0 || !strings.Contains(stdout, "nothing changed") {
+		t.Fatalf("a no: exit %d, %d erasures: %s", code, erased, stdout)
+	}
+	if code, stdout, _, _ := testUrSupportErase(t, "y", nil, erasing); code != urExitOk || strings.Contains(stdout, "is erased\n") || !strings.Contains(stdout, "ur goes on by itself") {
+		t.Fatalf("one that lasts: exit %d: %s", code, stdout)
+	}
+	if code, _, stderr, _ := testUrSupportErase(t, "y", nil, state(sidecar.SupportEraseStateFailed)); code == urExitOk || !strings.Contains(stderr, "an entry reads live") {
+		t.Fatalf("a failed one: exit %d: %s", code, stderr)
+	}
+	if code, _, stderr, _ := testUrSupportErase(t, "y", sidecar.ErrSupportEraseNotDeleted, done); code == urExitOk || !strings.Contains(stderr, "ur support delete 100171") {
+		t.Fatalf("one that support still has: exit %d: %s", code, stderr)
 	}
 }

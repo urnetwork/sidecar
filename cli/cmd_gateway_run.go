@@ -17,7 +17,7 @@
 // An interrupt reaches the harness from its terminal as it reaches ur; ur waits for the harness, and once its own
 // context ends it waits GatewaySettings.RunnerStopWait and then kills it.
 
-package main
+package cli
 
 import (
 	"context"
@@ -113,7 +113,7 @@ func runUrGatewayRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		port = parsed
 	}
 	settings := sidecar.DefaultGatewaySettings()
-	if _, _, err := urGatewayGrant(ctx, cli, network, harness, agent); err != nil {
+	if _, _, err := urGatewayGrant(ctx, cli, network, harness, agent, nil); err != nil {
 		return err
 	}
 	status := &sidecar.GatewayServerStatus{}

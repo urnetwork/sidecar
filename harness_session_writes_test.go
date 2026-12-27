@@ -231,8 +231,9 @@ func TestSessionClaimAwaitsALapseOverAReadOnlyPeriod(t *testing.T) {
 	}
 }
 
-// A daemon that crashed waits for its own claim to lapse, and where the store was read-only meanwhile, for what is
-// left of a term from then, not for a whole one more.
+// A daemon that crashed takes its run up from the device that took the session meanwhile once that claim lapsed. Where the
+// store was read-only meanwhile, it waits for what is left of a term from then, not for a whole one more, and asks as that
+// ends. Its own claim keeps it waiting for no term (TestSessionClaimReopensOnceItsOwnClaimLapses).
 func TestSessionClaimReopensOneTermAfterAReadOnlyPeriod(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -240,12 +241,18 @@ func TestSessionClaimReopensOneTermAfterAReadOnlyPeriod(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
 	before := world.agent(t, &HarnessAgentSpec{Name: "interrupted"})
 	runId := before.Run().Id()
-	writer, own, _ := testSessionClaimPair(t, runId)
+	writer, own, other := testSessionClaimPair(t, runId)
 	clock, term := own.clock.(*harnessTestClock), own.settings.SessionClaimDuration
 	pause := testSessionClaimStoreSays(writer, clock)
+	// the restart's own clock moves with the device's, and holds no timer of a request to the store
+	waits := newHarnessTestClock()
+	advance := func(by time.Duration) {
+		clock.Advance(by)
+		waits.Advance(by)
+	}
 	restart, err := NewHarness(&HarnessArgs{
 		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
-		Clock: clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+		Clock: waits, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
 		WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
 	})
 	if err != nil {
@@ -253,33 +260,55 @@ func TestSessionClaimReopensOneTermAfterAReadOnlyPeriod(t *testing.T) {
 	}
 	t.Cleanup(restart.Close)
 	restart.sessionClaims = own
-	crashed := &harnessSessionClaims{open: own.open, clock: newHarnessTestClock(), settings: own.settings}
-	lease, err := crashed.acquire(ctx, runId)
+	lease, err := other.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lease.cancel()
 	<-lease.done
 
-	done := make(chan error, 1)
-	begun := clock.Now()
-	go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
-	awaitSessionExpiryTimer(t, ctx, clock, begun.Add(term))
-	clock.Advance(term / 3)
+	isOpen := func() bool {
+		_, open := restart.agentOf(before.Id())
+		return open
+	}
+	ask, begun := restart.settings.SessionClaimAskAgainAfter, clock.Now()
+	if opened, err := restart.Reopen(ctx); len(opened) != 0 || !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatalf("the run was taken up while its claim stood: %d, %v", len(opened), err)
+	}
+	due := ask
+	awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(due))
+	// asks as it is due, and then waits for next
+	step := func(next time.Duration) {
+		t.Helper()
+		advance(due)
+		due = next
+		awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(due))
+		if isOpen() {
+			t.Fatalf("the run was taken up %s after the first look, while its claim stood", clock.Now().Sub(begun))
+		}
+	}
+	for clock.Now().Before(begun.Add(term / 3)) {
+		step(ask)
+	}
+	// the whole period falls between two looks, so the store's own answer tells of it
+	advance(3 * time.Second)
 	pay := pause()
-	clock.Advance(term / 3)
+	advance(3 * time.Second)
 	pay()
 	paid := clock.Now()
-	clock.Advance(begun.Add(term).Sub(paid))
-	awaitSessionExpiryTimer(t, ctx, clock, paid.Add(term))
-	if _, open := restart.agentOf(before.Id()); open {
-		t.Fatal("the run was taken up while its claim stood")
+	due -= 6 * time.Second
+	for left := term; due < left; left = paid.Add(term).Sub(clock.Now()) {
+		step(min(ask, left-due))
 	}
-	clock.Advance(paid.Add(term).Sub(clock.Now()))
-	if err := <-done; err != nil {
-		t.Fatalf("the run was not taken up once its claim lapsed: %v", err)
+	if !clock.Now().After(begun.Add(term)) {
+		t.Fatal("no look came after a term from the first one")
 	}
-	if agent, open := restart.agentOf(before.Id()); !open || agent.Run().Id() != runId {
+	advance(due)
+	if !clock.Now().Equal(paid.Add(term)) {
+		t.Fatalf("the last look comes %s after the network paid, not after one term", clock.Now().Sub(paid))
+	}
+	awaitTestState(t, "the run is taken up once its claim lapsed", isOpen)
+	if agent, _ := restart.agentOf(before.Id()); agent.Run().Id() != runId {
 		t.Fatal("the restart did not take up the crashed daemon's run")
 	}
 }

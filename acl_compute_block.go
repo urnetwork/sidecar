@@ -6,17 +6,21 @@
 //
 //	assurance_floor          none, AP, A1 or A2: the lowest label remote inference may use; none, every label, by
 //	                         default (CO-18, Q-CACL-3's (a))
-//	providers                `*` alone, or remote inference providers or attached harness selectors
+//	providers                `*`, or remote inference providers or attached harness selectors; beside either,
+//	                         no-provider-keys, which leaves out the keys members connect themselves (§56.9)
 //	egress                   any, exits, auto or device: which model egress a Team allows (§30.8)
 //	enclave_assurance_floor  AP, A1 or A2: AP by default (Q-PROV-2), which a network may only raise
 //	budgets                  [{subjects, per, day_usd, month_usd}]: per subject, agent, member or network, an amount per
 //	                         UTC day or month or both, each a positive decimal in USD read exactly into nano-USD, more
 //	                         than nine places refused, never a float
 //	enclave_shapes           the shapes members may create
-//	search                   {enabled, modes, day_max}: §21's tool, its modes and the network's searches a UTC day
+//	search                   {enabled, modes, engines, day_max}: §21's tool, its modes, the engines that may read a question
+//	                         (decision 1498) and the network's searches a UTC day
 //	fetch                    {enabled, egress}: §22's tool, egress auto or exits with its exit
 //	calendar                 {enabled, egress}: §23's tools, egress auto, exits with its exit, or direct
 //	connect                  {enabled, services, generic, custom, egress}: §25's connections, egress as calendar's
+//	git                      {enabled, egress}: git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57), egress as
+//	                         calendar's
 //	support                  {egress, agents, logs, indexer}: FB section 5's feedback.egress, on, persons, auto_only or
 //	                         off, whether agents write to support and attach the support log, and the network's own
 //	                         grant of automatic reports for its indexer enclave, {granted, expires} in unix seconds,
@@ -74,7 +78,7 @@ type AclComputeBlockSettings struct {
 	// The most shapes `enclave_shapes` holds: 64, each at most 32 bytes.
 	ShapeMaxCount     int
 	ShapeMaxByteCount int
-	// The most modes search names: 16, each at most 32 bytes.
+	// The most modes search names, and the most engines: 16, each at most 32 bytes.
 	SearchModeMaxCount     int
 	SearchModeMaxByteCount int
 	// The most searches a UTC day `search.day_max` may set: 1,000,000.
@@ -133,6 +137,10 @@ const (
 
 // Every provider, every service: `*`.
 const aclComputeEvery = "*"
+
+// Beside `*` or names in the list of providers: no provider key of a member's own (DESIGN-THIRD-PASS §56.9). It holds
+// hyphens, which no provider's slug does, so it can't be taken for one.
+const AclComputeNoProviderKeys = "no-provider-keys"
 
 // What a budget is per (§16.4), AclComputeBudgetRow.per's values.
 type AclComputeBudgetPer uint32
@@ -202,15 +210,19 @@ var aclComputeSupportEgresses = []string{"on", "persons", "auto_only", "off"}
 
 // The disclosure id families §2.8 names, ahead of their slug: support's among them, whose network acknowledgment covers
 // a tagged sidecar's messages to support (§28.13; CTRUST-M12-02).
-var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "connect", "listeners", "approvals", "support"}
+var aclComputeDisclosureFamilies = []string{"search", "inference", "enclave", "connect", "listeners", "approvals", "support", "models"}
 
 // One parsed compute block. A key the block leaves out reads as its zero here, nil or 0, and §16.5's default holds
 // for it (ComputePolicyView). Immutable once parsed: lists in the order written.
 type AclComputeBlock struct {
 	// The signed network restriction and its two device-only exceptions.
-	Residency        ComputeResidency
+	Residency ComputeResidency
+	// What the tiers replaced (§59.6): false, in a block that names no tiers, still keeps a private run from a machine
+	// whose holder isn't named, until an admin has set the tiers.
 	AnonymousPrivate *bool
 	AnonymousEu      *bool
+	// The privacy tiers a member may use, nil where left out: every one (§59.5).
+	Tiers []ModelTier
 	// 0 where the block leaves it out.
 	AssuranceFloor protocol.ComputeAssurance
 	// Nil where left out; [`*`] for every provider.
@@ -229,6 +241,7 @@ type AclComputeBlock struct {
 	Fetch       *AclComputeRoute
 	Calendar    *AclComputeRoute
 	Connect     *AclComputeConnect
+	Git         *AclComputeRoute
 	Support     *AclComputeSupport
 	Approvals   *AclComputeApprovals
 	Disclosures []AclComputeDisclosure
@@ -252,11 +265,13 @@ type AclComputeSearch struct {
 	Enabled *bool
 	// Nil where left out: every mode.
 	Modes []string
+	// Nil where left out: every engine. As modes, every device holds its own searches to them.
+	Engines []string
 	// 0 where left out: the broker's default cap.
 	DayMax uint32
 }
 
-// fetch and calendar (§22.7, §23.7).
+// fetch, calendar and git (§22.7, §23.7; DESIGN-THIRD-PASS.md §57).
 type AclComputeRoute struct {
 	// Nil where left out.
 	Enabled *bool
@@ -346,7 +361,7 @@ func (self *AclComputeBlock) selectors() []AclSelector {
 	for _, budget := range self.Budgets {
 		selectors = append(selectors, budget.Subjects...)
 	}
-	for _, route := range []*AclComputeRoute{self.Fetch, self.Calendar, self.connectRoute()} {
+	for _, route := range []*AclComputeRoute{self.Fetch, self.Calendar, self.connectRoute(), self.Git} {
 		if route != nil && route.Exit != nil {
 			selectors = append(selectors, *route.Exit)
 		}
@@ -374,6 +389,16 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			return func() (err error) { block.AnonymousPrivate, err = self.readBool(); return err }
 		case "anonymous_eu":
 			return func() (err error) { block.AnonymousEu, err = self.readBool(); return err }
+		case "tiers":
+			return func() error {
+				words, err := self.readComputeNames(len(ModelTiersAll()), settings.ProviderMaxByteCount, false,
+					func(text string) bool { return ModelTier(text).Valid() })
+				block.Tiers = []ModelTier{}
+				for _, word := range words {
+					block.Tiers = append(block.Tiers, ModelTier(word))
+				}
+				return err
+			}
 		case "assurance_floor":
 			return func() (err error) {
 				block.AssuranceFloor, err = self.readComputeAssurance(false)
@@ -386,7 +411,7 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 			}
 		case "providers":
 			return func() (err error) {
-				block.Providers, err = self.readComputeNames(settings.ProviderMaxCount, settings.ProviderMaxByteCount, true, aclComputeProviderSelector)
+				block.Providers, err = self.readComputeProviders(settings)
 				return err
 			}
 		case "egress":
@@ -436,6 +461,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 				block.Connect, err = self.readComputeConnect(settings)
 				return err
 			}
+		case "git":
+			return func() (err error) {
+				block.Git, err = self.readComputeRoute(true)
+				return err
+			}
 		case "support":
 			return func() (err error) {
 				block.Support, err = self.readComputeSupport(settings)
@@ -482,7 +512,7 @@ func readAclComputeModelEgress(text string) (AclComputeModelEgress, error) {
 	case AclComputeModelEgressAny, AclComputeModelEgressExits, AclComputeModelEgressAuto, AclComputeModelEgressDevice:
 		return mode, nil
 	default:
-		return "", aclPolicyRefusal("an unknown model egress policy")
+		return "", aclPolicyUnknown("an unknown model egress policy")
 	}
 }
 
@@ -491,7 +521,7 @@ func (self *aclPolicyReader) readComputeAssurance(enclave bool) (protocol.Comput
 	return aclPolicyRead(self, func(text string) (protocol.ComputeAssurance, error) {
 		assurance, known := aclComputeAssurances[text]
 		if !known || (enclave && assurance == protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE) {
-			return 0, aclPolicyRefusal("an unknown assurance floor")
+			return 0, aclPolicyUnknown("an unknown assurance floor")
 		}
 		return assurance, nil
 	})
@@ -546,15 +576,50 @@ func (self *aclPolicyReader) readComputeNamesAllowEmpty(maxCount int, maxByteCou
 	if err != nil {
 		return nil, err
 	}
+	return names, self.checkComputeNames(names, maxCount)
+}
+
+// What such a list's names have to be together.
+func (self *aclPolicyReader) checkComputeNames(names []string, maxCount int) error {
 	switch {
 	case maxCount < len(names):
-		return nil, self.refuse(aclPolicyRefusal("more names than the list holds"))
+		return self.refuse(aclPolicyRefusal("more names than the list holds"))
 	case slices.Contains(names, aclComputeEvery) && len(names) != 1:
-		return nil, self.refuse(aclPolicyRefusal("* beside names"))
+		return self.refuse(aclPolicyRefusal("* beside names"))
 	}
 	sorted := slices.Clone(names)
 	slices.Sort(sorted)
 	if len(slices.Compact(sorted)) != len(names) {
+		return self.refuse(aclPolicyRefusal("a name given twice"))
+	}
+	return nil
+}
+
+// The providers: such a list, `*` or names, with AclComputeNoProviderKeys once beside them. That word names nobody, so it
+// is no part of their count, and refused alone.
+func (self *aclPolicyReader) readComputeProviders(settings *AclComputeBlockSettings) ([]string, error) {
+	names, err := aclPolicyReadList(self, func(text string) (string, error) {
+		switch {
+		case text == aclComputeEvery, text == AclComputeNoProviderKeys:
+			return text, nil
+		case settings.ProviderMaxByteCount < len(text) || !aclComputeProviderSelector(text):
+			return "", aclPolicyRefusal("not a name this list takes")
+		}
+		return text, nil
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	named := names
+	if index := slices.Index(names, AclComputeNoProviderKeys); 0 <= index {
+		if named = slices.Delete(slices.Clone(names), index, index+1); len(named) == 0 {
+			return nil, self.refuse(aclPolicyRefusal("a list that names no provider"))
+		}
+	}
+	if err := self.checkComputeNames(named, settings.ProviderMaxCount); err != nil {
+		return nil, err
+	}
+	if slices.Contains(named, AclComputeNoProviderKeys) {
 		return nil, self.refuse(aclPolicyRefusal("a name given twice"))
 	}
 	return names, nil
@@ -579,7 +644,7 @@ func (self *aclPolicyReader) readComputeBudget(settings *AclComputeBlockSettings
 				budget.Per, err = aclPolicyRead(self, func(text string) (AclComputeBudgetPer, error) {
 					per, known := aclComputeBudgetPers[text]
 					if !known {
-						return 0, aclPolicyRefusal("an unknown per")
+						return 0, aclPolicyUnknown("an unknown per")
 					}
 					return per, nil
 				})
@@ -687,7 +752,7 @@ func (self *aclPolicyReader) readComputeUsd(settings *AclComputeBlockSettings) (
 	return nanoUsd, nil
 }
 
-// search: {enabled, modes, day_max}.
+// search: {enabled, modes, engines, day_max}.
 func (self *aclPolicyReader) readComputeSearch(settings *AclComputeBlockSettings) (*AclComputeSearch, error) {
 	search := &AclComputeSearch{}
 	err := self.readFields(func(key string) func() error {
@@ -700,6 +765,11 @@ func (self *aclPolicyReader) readComputeSearch(settings *AclComputeBlockSettings
 		case "modes":
 			return func() (err error) {
 				search.Modes, err = self.readComputeNames(settings.SearchModeMaxCount, settings.SearchModeMaxByteCount, false, aclComputeSlug)
+				return err
+			}
+		case "engines":
+			return func() (err error) {
+				search.Engines, err = self.readComputeNames(settings.SearchModeMaxCount, settings.SearchModeMaxByteCount, false, aclComputeSlug)
 				return err
 			}
 		case "day_max":
@@ -743,7 +813,7 @@ func (self *aclPolicyReader) readComputeRouteField(key string, route *AclCompute
 						return egress, nil
 					}
 				}
-				return "", aclPolicyRefusal("an egress this tool does not take")
+				return "", aclPolicyUnknown("an egress this tool does not take")
 			})
 			return err
 		}
@@ -832,7 +902,7 @@ func (self *aclPolicyReader) readComputeSupport(settings *AclComputeBlockSetting
 			return func() (err error) {
 				support.Egress, err = aclPolicyRead(self, func(text string) (string, error) {
 					if !slices.Contains(aclComputeSupportEgresses, text) {
-						return "", aclPolicyRefusal("an unknown support egress")
+						return "", aclPolicyUnknown("an unknown support egress")
 					}
 					return text, nil
 				})
@@ -1017,7 +1087,7 @@ func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) 
 			programs.Share, err = aclPolicyRead(self, func(text string) (protocol.ProgramsShareMode, error) {
 				share, known := aclComputeProgramsShares[text]
 				if !known {
-					return 0, aclPolicyRefusal("an unknown programs share")
+					return 0, aclPolicyUnknown("an unknown programs share")
 				}
 				return share, nil
 			})

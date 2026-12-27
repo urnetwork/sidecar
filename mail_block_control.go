@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The native and remote SDKs use the same owner operations. This is
 // available only over a confirmed app call, never as an agent tool.

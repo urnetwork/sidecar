@@ -23,20 +23,53 @@ type specServer struct {
 	Url string `yaml:"url"`
 }
 
-// bringyour.yml as these checks read it: its top-level servers and its path items.
+// A spec as these checks read it: its top-level servers, its path items and its components.
 type specDocument struct {
-	Servers []specServer
-	Paths   map[string]map[string]yaml.Node
+	Servers    []specServer
+	Paths      map[string]map[string]yaml.Node
+	Components map[string]map[string]any
 }
 
-// bringyour.yml, from URNETWORK_CONNECT_OPENAPI_SPEC or else the connect checkout beside the module's, and the file's
-// path.
-func loadSpec(t *testing.T) (*specDocument, string) {
+// The top of the sidecar module a test runs in: the first directory at or over its own that holds a go.mod.
+func moduleDirectory(t testing.TB) string {
 	t.Helper()
-	path := os.Getenv("URNETWORK_CONNECT_OPENAPI_SPEC")
-	if path == "" {
-		path = filepath.Join("..", "..", "connect", "api", "bringyour.yml")
+	directory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
 	}
+	for {
+		if _, err := os.Stat(filepath.Join(directory, "go.mod")); err == nil {
+			return directory
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			t.Fatal("no go.mod at or over the test's directory")
+		}
+		directory = parent
+	}
+}
+
+// Where Sidecar's own spec is: URNETWORK_SIDECAR_OPENAPI_SPEC, or else the module's api/sidecar.yml.
+func SidecarSpecPath(t testing.TB) string {
+	t.Helper()
+	if path := os.Getenv("URNETWORK_SIDECAR_OPENAPI_SPEC"); path != "" {
+		return path
+	}
+	return filepath.Join(moduleDirectory(t), "api", "sidecar.yml")
+}
+
+// Where the spec of everything else api serves is: URNETWORK_CONNECT_OPENAPI_SPEC, or else api/bringyour.yml of the
+// connect checkout beside the module's.
+func ConnectSpecPath(t testing.TB) string {
+	t.Helper()
+	if path := os.Getenv("URNETWORK_CONNECT_OPENAPI_SPEC"); path != "" {
+		return path
+	}
+	return filepath.Join(moduleDirectory(t), "..", "connect", "api", "bringyour.yml")
+}
+
+func loadSpec(t testing.TB, path string) *specDocument {
+	t.Helper()
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -45,14 +78,47 @@ func loadSpec(t *testing.T) (*specDocument, string) {
 	if err := yaml.Unmarshal(body, spec); err != nil {
 		t.Fatal(err)
 	}
-	return spec, path
+	return spec
 }
 
-// The path items of bringyour.yml, and the file's path.
-func loadSpecPaths(t *testing.T) (map[string]map[string]yaml.Node, string) {
+// The url of the one server a path item names for itself, or "" where the document's own serve it.
+func (self *specDocument) ownServer(t testing.TB, path string) string {
 	t.Helper()
-	spec, path := loadSpec(t)
-	return spec.Paths, path
+	node, ok := self.Paths[path]["servers"]
+	if !ok {
+		return ""
+	}
+	var servers []specServer
+	if err := node.Decode(&servers); err != nil {
+		t.Fatal(err)
+	}
+	if len(servers) != 1 {
+		t.Errorf("%s names %d servers of its own, one host wanted", path, len(servers))
+		return ""
+	}
+	if slices.Contains(self.Servers, servers[0]) {
+		return ""
+	}
+	return servers[0].Url
+}
+
+// The operations Sidecar's spec documents on one host of its own, as "METHOD /path", sorted.
+func HostOperations(t testing.TB, server string) []string {
+	t.Helper()
+	spec := loadSpec(t, SidecarSpecPath(t))
+	operations := []string{}
+	for path, item := range spec.Paths {
+		if spec.ownServer(t, path) != server {
+			continue
+		}
+		for method := range item {
+			if slices.Contains(operationMethods, method) {
+				operations = append(operations, strings.ToUpper(method)+" "+path)
+			}
+		}
+	}
+	slices.Sort(operations)
+	return operations
 }
 
 // The pattern of mux that serves a request for pattern, its path values filled, or "" for none.
@@ -71,10 +137,11 @@ func normalizedPattern(pattern string) string {
 	return pathParameter.ReplaceAllString(pattern, "{}")
 }
 
-// Checks a service's own operations against its serving mux and route patterns.
+// Checks the operations of Sidecar's spec under a service's own prefix against its serving mux and route patterns.
 func Check(t *testing.T, prefix string, mux *http.ServeMux, patterns []string) {
 	t.Helper()
-	paths, path := loadSpecPaths(t)
+	path := SidecarSpecPath(t)
+	paths := loadSpec(t, path).Paths
 	matched := func(pattern string) string {
 		return muxMatch(mux, pattern)
 	}
@@ -124,17 +191,15 @@ func Check(t *testing.T, prefix string, mux *http.ServeMux, patterns []string) {
 	}
 }
 
-// Checks the operations bringyour.yml documents under prefix on a host of their own against a service that serves its
-// whole route table there: the paths whose own `servers:` entry names none of the document's top-level servers, as
-// check-routes.sh reads another host's, so a path of that prefix api serves (its /v1/seed.bin beside compute's /v1/)
-// is not the service's, and every one of them must name the same one host. patterns is the service's whole table,
-// every route of which its mux serves whether its handler is built or not, so the two must match both ways: each
-// documented operation is one of patterns and the mux serves it, and each pattern is documented on that host. An
-// operation's `x-status: planned` mark may stay while its handler lands, the spec leading the handlers, since the mux
-// answers every route of the table either way.
-func CheckHost(t *testing.T, prefix string, mux *http.ServeMux, patterns []string) {
+// Checks the operations Sidecar's spec documents on server, a host of its own, against the service that serves its whole
+// route table there. patterns is the service's whole table, every route of which its mux serves whether its handler is
+// built or not, so the two must match both ways: each documented operation is one of patterns and the mux serves it, and
+// each pattern is documented on that host. An operation's `x-status: planned` mark may stay while its handler lands, the
+// spec leading the handlers, since the mux answers every route of the table either way. TestSpecPair holds every path to
+// a host one of these checks names.
+func CheckHost(t *testing.T, server string, mux *http.ServeMux, patterns []string) {
 	t.Helper()
-	spec, path := loadSpec(t)
+	path := SidecarSpecPath(t)
 	table := map[string]string{}
 	for _, pattern := range patterns {
 		if found := muxMatch(mux, pattern); found != pattern {
@@ -142,55 +207,23 @@ func CheckHost(t *testing.T, prefix string, mux *http.ServeMux, patterns []strin
 		}
 		table[normalizedPattern(pattern)] = pattern
 	}
-
 	documented := map[string]bool{}
-	hosts := map[string]bool{}
-	for specPath, item := range spec.Paths {
-		if !strings.HasPrefix(specPath, prefix) {
+	for _, pattern := range HostOperations(t, server) {
+		documented[normalizedPattern(pattern)] = true
+		if _, ok := table[normalizedPattern(pattern)]; !ok {
+			t.Errorf("%s is documented on %s and is no route of the table", pattern, server)
 			continue
 		}
-		var servers []specServer
-		if node, ok := item["servers"]; ok {
-			if err := node.Decode(&servers); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if len(servers) == 0 || slices.ContainsFunc(servers, func(server specServer) bool {
-			return slices.Contains(spec.Servers, server)
-		}) {
-			// api's
-			continue
-		}
-		if len(servers) != 1 {
-			t.Errorf("%s names %d servers, one host wanted", specPath, len(servers))
-		}
-		for _, server := range servers {
-			hosts[server.Url] = true
-		}
-		for method := range item {
-			if !slices.Contains(operationMethods, method) {
-				continue
-			}
-			pattern := strings.ToUpper(method) + " " + specPath
-			documented[normalizedPattern(pattern)] = true
-			if _, ok := table[normalizedPattern(pattern)]; !ok {
-				t.Errorf("%s is documented on the service's host and is no route of the table", pattern)
-				continue
-			}
-			if found := muxMatch(mux, pattern); normalizedPattern(found) != normalizedPattern(pattern) {
-				t.Errorf("%s is documented on the service's host and matches %q in the mux", pattern, found)
-			}
+		if found := muxMatch(mux, pattern); normalizedPattern(found) != normalizedPattern(pattern) {
+			t.Errorf("%s is documented on %s and matches %q in the mux", pattern, server, found)
 		}
 	}
 	if len(documented) == 0 {
-		t.Fatalf("%s documents no %s operations on a host of their own", path, prefix)
-	}
-	if len(hosts) != 1 {
-		t.Errorf("%s's %s operations on hosts of their own name %d hosts, one wanted", path, prefix, len(hosts))
+		t.Fatalf("%s documents no operation on %s", path, server)
 	}
 	for normalized, pattern := range table {
 		if !documented[normalized] {
-			t.Errorf("%s is in the table and missing from %s on the service's host", pattern, path)
+			t.Errorf("%s is in the table and missing from %s on %s", pattern, path, server)
 		}
 	}
 }

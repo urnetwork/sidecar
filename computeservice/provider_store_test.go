@@ -25,6 +25,8 @@ type recordingComputeDb struct {
 	statements []*recordedComputeStatement
 	// what each call answers instead, where set
 	err error
+	// a query answers that there is no row, in place of an error
+	empty bool
 }
 
 // One statement as the store sent it.
@@ -66,8 +68,19 @@ func (self *recordingComputeTx) Query(ctx context.Context, sql string, args ...a
 	if err := self.db.record(sql, args); err != nil {
 		return nil, err
 	}
+	if self.db.empty {
+		return testNoComputeRows{}, nil
+	}
 	return nil, errors.New("a recording database answers no rows")
 }
+
+// The rows of a query that found none.
+type testNoComputeRows struct{}
+
+func (self testNoComputeRows) Next() bool             { return false }
+func (self testNoComputeRows) Scan(dest ...any) error { return errors.New("a scan of no row") }
+func (self testNoComputeRows) Close()                 {}
+func (self testNoComputeRows) Err() error             { return nil }
 
 func (self *recordingComputeTx) Exec(ctx context.Context, sql string, args ...any) (operator.DbResult, error) {
 	return operator.DbResult{RowsAffected: 1}, self.db.record(sql, args)

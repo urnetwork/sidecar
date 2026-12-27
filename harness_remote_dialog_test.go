@@ -197,8 +197,7 @@ func TestHarnessRemoteDialogReachesAViewPastAGap(t *testing.T) {
 	world.log.until(t, HarnessEventUiRequest)
 	func() {
 		// the agent may still emit that it waits, which reads the setting
-		h.emitLock.Lock()
-		defer h.emitLock.Unlock()
+		defer h.stamper.lockAgent(world.agent.Id())()
 		h.settings.DaemonViewEventCount = 16
 	}()
 	for range 20 {

@@ -1,5 +1,5 @@
-// The temporary file a run spools bytes in, read back by offset (evacuate_resolve.go, path_map_read_scratch.go,
-// epoch_copy_index.go). A process with a disk has one of the system's (spool_file_os.go). A browser's Worker, whose
+// The temporary file a run spools bytes in, read back by offset (evacuate_spool.go). A process with a disk has it in the
+// host's TemporaryDirectory, else in the system's (spool_file_os.go). A browser's Worker, whose
 // island runs these jobs too (DESIGN §11.13.1, §18.8), has no temporary directory: its spool is a scratch file on the
 // island's own disk, the origin private file system (spool_file_js.go), so the Worker's memory stays the same however
 // many paths a repo has. A store that keeps no scratch files, a test's, spools in memory. An evacuation run stops
@@ -17,10 +17,16 @@ import (
 
 // Where a run's spools go.
 type spoolPlace struct {
-	// A process with a disk: this directory, the system's temporary one when empty.
+	// A process with a disk: this directory, the system's temporary one when empty, but on Android, which has none for an
+	// app (ErrSpoolDirectory).
 	directory string
 	// The store the run works on, whose disk a browser's Worker spools on.
 	blobs sidecar.BlobStore
+}
+
+// Where a job of host's spools.
+func hostSpoolPlace(host *sidecar.ServiceHost) spoolPlace {
+	return spoolPlace{directory: host.TemporaryDirectory, blobs: host.Blobs}
 }
 
 // What the spools use of a file. Close removes it.

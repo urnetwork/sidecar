@@ -11,6 +11,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -23,8 +24,17 @@ import (
 // The zone the burner world's addresses sit in.
 const testMailRotateZone = "acme.root.example"
 
-// The rotation of address, over a gate that answers an action it has done before by that use's outcome, as the
-// installed gate does: no rotation here may be the category's creation, or an earlier rotation, by its bytes.
+// The gate forgets the uses it recorded, as each person's act in production is a use of its own: the next action
+// with the same bytes runs its effect again.
+func (self *mailConfigTestGate) forgetUses() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.outcomes = map[string]*SidecarOutcome{}
+}
+
+// The category at address, rotated, over a gate that keeps every use it recorded and answers an action it has done before
+// by that use's outcome, as the installed gate does: a rotation names the label it replaces, so it is neither its
+// category's creation nor an earlier rotation by its bytes.
 func testMailRotate(t *testing.T, world *mailBurnerTestWorld, address string, stopNow bool) *MailBurnerRotated {
 	t.Helper()
 	rotated, err := world.client.RotateBurner(context.Background(), &MailBurnerRotateArgs{Address: address, StopNow: stopNow})
@@ -134,7 +144,7 @@ func TestMailRotateAndCreateAreEachAnActionOfTheirOwn(t *testing.T) {
 		}
 		labels = append(labels, created.Label)
 		stored, err := ParseStoredCanonicalAction(world.gate.lastAction().Canonical)
-		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetHost() != mailBurnerSiteHost(site) || stored.Action.GetPath() != "" {
+		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetCategorySite() != mailBurnerSite(site) || stored.Action.GetFollowsLabel() != "" {
 			t.Fatalf("the approver reads %v: %v", stored, err)
 		}
 	}
@@ -148,20 +158,16 @@ func TestMailRotateAndCreateAreEachAnActionOfTheirOwn(t *testing.T) {
 		if rotated.PreviousLabel != current || slices.Contains(labels, rotated.Label) {
 			t.Fatalf("the rotation of %s: %+v", current, rotated)
 		}
-		path, err := MailBurnerPath(current)
-		if err != nil {
-			t.Fatal(err)
-		}
 		stored, err := ParseStoredCanonicalAction(world.gate.lastAction().Canonical)
-		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetPath() != path || len(stored.Action.GetRepoId()) != len(Id{}) {
+		if err != nil || stored.Action.GetAlias() != "example" || stored.Action.GetFollowsLabel() != current || stored.Action.GetCategorySite() != "" {
 			t.Fatalf("the approver reads %v: %v", stored, err)
 		}
 		labels = append(labels, rotated.Label)
 		current = rotated.Label
 	}
 	// a site that names no domain is asked for by its name alone
-	if host := mailBurnerActionHost("my reading club"); host != "" {
-		t.Fatalf("a site with no domain names %q", host)
+	if site := mailBurnerSite("my reading club"); site != "my reading club" {
+		t.Fatalf("a site with no domain is asked for as %q", site)
 	}
 }
 
@@ -198,7 +204,7 @@ func TestMailRotateStopNowBurnsTheOldAddressInTheSamePush(t *testing.T) {
 
 // A lost answer leaves the use uncertain; the same use run again finds its own label rather than drawing a second,
 // the gate's lookup finds it done, and the same rotation asked again answers it as it stands. A key's label made
-// for another use, here the burner's own creation's, is passed over.
+// for another use, here the burner's own creation's, is passed over: its use is not its category's creation's.
 func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -217,6 +223,9 @@ func TestMailRotateARetryFindsItsOwnLabel(t *testing.T) {
 	}
 	action := world.gate.lastAction()
 	effectKey := mailConfigTestEffectKey(action.Canonical)
+	if bytes.Equal(effectKey, creationKey) {
+		t.Fatal("a rotation has its category's creation's use")
+	}
 	oldName, _ := mailConfigBurnerName(created.Label)
 	effect := &mailConfigRotateBurnerEffect{config: config, old: oldName, name: "example", keep: DefaultMailBurnerSettings().RotationKeep}
 	writes := world.configRepo.writeCount

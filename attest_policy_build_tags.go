@@ -1,15 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// The two files that let anyone work out a picker's tag again, as the owner signs them with the compute-policy key
+// The two files that let anyone work out a picker's tag again, as the owner signs them with the release keys
 // (DESIGN-COMPUTE §40.12, D-PICK-8): a release's projections and a measurement's results. sidecarctl's compute tags
-// commands (server/sidecarctl/cmd_compute_tags.go) run these checks before and after the key signs.
+// commands (server/sidecarctl/cmd_compute_policy_sitting.go) run these checks before and after the keys sign.
 package sidecar
 
-import (
-	"fmt"
-
-	"golang.org/x/crypto/ssh"
-)
+import "fmt"
 
 // What a published file of the picker's holds.
 type ComputePolicyTagFile string
@@ -42,20 +38,28 @@ func (self *ComputePolicyBuilder) CheckTagFile(kind ComputePolicyTagFile, docume
 	return nil
 }
 
-// Verifies document under its detached armored signature as a reader who pins the release key does now, and, where
-// certificate is given, that this certificate's key signed it and no other.
-func (self *ComputePolicyBuilder) VerifyTagFile(kind ComputePolicyTagFile, document []byte, signature []byte, certificate *ssh.Certificate) error {
+// Verifies document under its detached signature as a reader who pins the release keys does now, and that the owner's
+// keys signed it: the build machine's sign policies and tickets alone.
+func (self *ComputePolicyBuilder) VerifyTagFile(kind ComputePolicyTagFile, document []byte, signature []byte) error {
+	now := self.clock.Now()
 	var err error
 	switch kind {
 	case ComputePolicyTagProjections:
-		_, err = self.verifier.VerifyProjections(document, signature, self.clock.Now())
+		_, err = self.verifier.VerifyProjections(document, signature, now)
 	case ComputePolicyTagResults:
-		_, err = self.verifier.VerifyTagResults(document, signature, self.clock.Now())
+		_, err = self.verifier.VerifyTagResults(document, signature, now)
 	default:
 		return computePolicyBuildError(errComputePolicyBuildFormat, "%q is no kind of published file", string(kind))
 	}
-	if err != nil || certificate == nil {
+	if err != nil {
 		return err
 	}
-	return computePolicySignedBy(signature, certificate)
+	signer, err := self.verifier.verifySignature(document, signature, now)
+	if err != nil {
+		return err
+	}
+	if signer.Builder {
+		return computePolicyBuildError(errComputePolicyBuildFormat, "the build machine's keys signed it, not the owner's")
+	}
+	return nil
 }

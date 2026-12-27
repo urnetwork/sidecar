@@ -621,10 +621,165 @@ func TestHeadCheckNativeStoreClientsFollowVerifiedConfig(t *testing.T) {
 	}
 }
 
+// A device alone writes on in its own store, however long nobody confirms its log, also after a restart: its groups are its
+// own as soon as its key client says which repo each one is of. A group nothing is known of, and one that another member's
+// device reads, stop at the limit as before.
+func TestADeviceAloneSealsOnAfterARestart(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		shared bool
+		// whether the keychain shows the device's groups at its start
+		reads bool
+		stops bool
+	}{
+		{name: "its own", reads: true},
+		{name: "one the keychain doesn't show", stops: true},
+		{name: "one another member's device reads", shared: true, reads: true, stops: true},
+	} {
+		net := newTestConfigNet(t)
+		if c.shared {
+			net.admitMemberDevice("another")
+		}
+		state := net.log.State()
+		configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+		enrollTestInstanceIn(t, instance, net.networkId)
+		identity := &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId}
+		clock := newTestHeadStopClock()
+		groupId := NewId()
+		secrets := instance.secrets(net.networkId, gkmUpkeepSecretsNamespace)
+		if c.reads {
+			pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: bytes.Repeat([]byte{7}, 32)}
+			if err := secrets.Put(gkmRepoRecordName(configRepoId, "pins"), pins.encode()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, start := range []string{"the first start", "a restart"} {
+			settings := testDefaultSettings()
+			settings.Log = NewNoopLogger()
+			settings.Clock = clock
+			running := newSidecarBase(&testSidecarHost{}, settings)
+			running.instance = instance
+			storeRef := StorageStoreRef{Mode: StorageModeIsland, HolderId: &identity.SidecarId, GenesisSha256: state.genesisChain[:]}
+			running.storeTracker().inUse = storeRef
+			ctx, cancel := context.WithCancel(t.Context())
+			group, err := NewGkmGroupClient(&GkmGroupClientArgs{
+				SidecarId: identity.SidecarId, NetworkId: net.networkId, Api: &GkmApi{}, Secrets: secrets, Store: instance.Store(&net.networkId),
+				Sign:  func(string, bridge.SignedType, []byte, *Id) (*bridge.Signed, error) { return nil, ErrSidecarClosed },
+				Clock: clock, Log: settings.Log,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hints, err := NewGkmHints(ctx, &GkmHintsArgs{Clock: clock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			group.AttachHints(ctx, hints)
+			group.AuthAdvanced(state)
+			client := &ConfigClient{}
+			client.configLog.Store(net.log)
+			running.configFollower.Store(&SidecarConfigFollower{
+				args: &SidecarConfigFollowerArgs{
+					HeadCheckClients: func() (*GkmGroupClient, *EvsClient) { return group, nil },
+				},
+				state:      NewMonitorValue(SidecarConfigFollowerStanding),
+				client:     client,
+				projection: &sidecarConfigFollowerProjection{source: storeRef},
+			})
+			witness := newPageWitness(ctx, running, newPageWitnessSources(running), DefaultPageWitnessSettings())
+			// what the witness asks once the generation's transport stands, which none does here
+			stops, err := witness.stopState(&SidecarEnv{Identity: identity}, storeRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := stops.SealAllowed(groupId); err != nil && start == "the first start" {
+				t.Fatalf("%s, %s: %v", c.name, start, err)
+			}
+			clock.Advance(73 * time.Hour)
+			err = stops.SealAllowed(groupId)
+			if stop := (&HeadStopError{}); c.stops != errors.As(err, &stop) || c.stops && stop.Cause != HeadStopUnwitnessed || !c.stops && err != nil {
+				t.Fatalf("%s, 73 hours after %s: %v", c.name, start, err)
+			}
+			witness.close()
+			hints.Close()
+			cancel()
+		}
+	}
+}
+
+// Secrets that don't read while unread is set, as a locked keychain's.
+type testUnreadSecrets struct {
+	SidecarSecrets
+	unread atomic.Bool
+}
+
+func (self *testUnreadSecrets) Get(name string) ([]byte, error) {
+	if self.unread.Load() {
+		return nil, ErrSidecarClosed
+	}
+	return self.SidecarSecrets.Get(name)
+}
+
+func (self *testUnreadSecrets) List(prefix string) ([]string, error) {
+	if self.unread.Load() {
+		return nil, ErrSidecarClosed
+	}
+	return self.SidecarSecrets.List(prefix)
+}
+
+// A keychain that doesn't read as a device starts is read again soon, not first at the next hourly resync, and one that
+// doesn't read later takes no group from what the device knows.
+func TestHeadsThatDoNotReadAtTheStartAreReadAgain(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	secrets := &testUnreadSecrets{SidecarSecrets: instance.secrets(enrollment.networkId, gkmUpkeepSecretsNamespace)}
+	groupId, clock := NewId(), newTestHeadStopClock()
+	pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: bytes.Repeat([]byte{7}, 32)}
+	if err := secrets.Put(gkmRepoRecordName(NewId(), "pins"), pins.encode()); err != nil {
+		t.Fatal(err)
+	}
+	group, err := NewGkmGroupClient(&GkmGroupClientArgs{
+		SidecarId: enrollment.sidecarId, NetworkId: enrollment.networkId, Api: &GkmApi{}, Secrets: secrets,
+		Sign:  func(string, bridge.SignedType, []byte, *Id) (*bridge.Signed, error) { return nil, ErrSidecarClosed },
+		Clock: clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hints, err := NewGkmHints(t.Context(), &GkmHintsArgs{Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hints.Close()
+	secrets.unread.Store(true)
+	group.AttachHints(t.Context(), hints)
+	if _, held := group.GenHead(groupId); held {
+		t.Fatal("a group nothing was read of is held")
+	}
+	secrets.unread.Store(false)
+	// the next try is a pause away, and not an hour
+	testAwaitParked(t, "select", "(*GkmGroupClient).loadHeadsAgain")
+	clock.Advance(gkmHeadsRetryTimeout)
+	testAwaitDone(t, "what the device holds to be read again", func() bool {
+		_, held := group.GenHead(groupId)
+		return held
+	})
+	secrets.unread.Store(true)
+	if err := group.LoadHeads(); !errors.Is(err, ErrSidecarClosed) {
+		t.Fatalf("a load that reads nothing: %v", err)
+	}
+	if _, held := group.GenHead(groupId); !held {
+		t.Fatal("a load that read nothing took a group from memory")
+	}
+}
+
 // A new store has its own persisted stops. Returning to the first store picks up its earlier stop again.
 func TestHeadCheckStoreStopsFollowTheSelectedGenesis(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance
@@ -1024,7 +1179,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 		func(t *testing.T) {
 			instance, enrollment := newTestEnrolledInstance(t)
 			log := &testHeadCheckOpenLog{Logger: NewNoopLogger(), errors: make(chan error, 1)}
-			settings := DefaultSidecarSettings()
+			settings := testDefaultSettings()
 			settings.Log = log
 			running := newSidecarBase(&testSidecarHost{}, settings)
 			running.instance = instance
@@ -1122,7 +1277,7 @@ func TestHeadCheckStoreRestartWaitsForPersistedStops(t *testing.T) {
 
 func TestHeadCheckStoreReopensAfterCoalescedSelections(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
-	settings := DefaultSidecarSettings()
+	settings := testDefaultSettings()
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.instance = instance

@@ -7,9 +7,11 @@
 //	             (BridgeCompileLocal.ShareTables) when its tables hash to the file's pins and open under the file's K: a
 //	             row at another hash or version is ignored with bridge_alarm share_table_mismatch, and a share with no
 //	             row waits for one. The rules carry the targets this host hosts, each with its alias's host bits and
-//	             length (BridgeRules.shares). Both the rules and BridgeState.share_keys pin the ShareKey's hash.
+//	             length (BridgeRules.shares). Both the rules and BridgeState.share_keys pin the ShareKey's hash. A target
+//	             in the block the share was activated under is served only while that block is this network's
 //	Y, a sender  an alias in force is an entry of the sender's table, its prefix the alias's host bits in each block,
-//	             when the state lets this sidecar reach network:X (§8.11's dial on the sharing network): a link to the
+//	             when the device that accepted the share still stands with an admin (BridgeShareHolderRemoved) and the
+//	             state lets this sidecar reach network:X (§8.11's dial on the sharing network): a link to the
 //	             target's host naming the share and X, pinned to the host identity key the alias carries (QD-077), at the
 //	             client the host's binding names once it verifies under that key; until then the entry waits for the
 //	             binding and rejects
@@ -79,6 +81,11 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 					"share "+hex.EncodeToString(shareId.Bytes())+": a target names this host under another identity key")
 				continue
 			}
+			if self.shareTargetMoved(grant, target.GetPrefix()) {
+				self.alarm(SidecarBridgeAlarmShareTableMismatch, 0, self.self,
+					"share "+hex.EncodeToString(shareId.Bytes())+": the network's block changed since it was activated; a target in the old one is not served")
+				continue
+			}
 			alias := opened.Aliases.GetAliases()[i]
 			share.Targets = append(share.Targets, &bridge.BridgeRuleShareTarget{
 				Index:         target.GetIndex(),
@@ -96,6 +103,18 @@ func (self *bridgeCompiler) hostedShares() ([]*bridge.BridgeRuleShare, []*bridge
 		keys = append(keys, &bridge.BridgeShareKey{ShareId: shareId.Bytes(), KeySha256: bytes.Clone(grant.GetShareKeySha256())})
 	}
 	return shares, keys
+}
+
+// Whether a target is an address of a block that is this network's no more: it was inside the block the share was
+// activated under, and that block is neither the one in force nor the one still draining. Such an address may be anybody's
+// by now, a subnet this host serves among them.
+func (self *bridgeCompiler) shareTargetMoved(grant *bridge.BridgeShareGrant, target *bridge.BridgeIpv4Prefix) bool {
+	pinned, err := bridgePrefixOf(grant.GetBlock())
+	if grant.GetBlock() == nil || err != nil {
+		return false
+	}
+	prefix, err := bridgePrefixOf(target)
+	return err != nil || pinned.contains(prefix) && !slices.Contains(self.blocks, pinned)
 }
 
 // What a shared target's flows reach here: its prefix as the share's tables sealed it, but a /32 of the network's block,
@@ -152,6 +171,11 @@ func (self *bridgeCompiler) shareEntries(find func(prefix bridgePrefix) *bridgeC
 		hostKey := body.GetHostIdentityPublicKey()
 		if shareErr != nil || hostErr != nil || networkErr != nil || sharingNetworkId == networkId || len(hostKey) != bridge.SigningPublicKeyByteCount {
 			// an alias that names no host of another network under a key a link can check routes nothing
+			continue
+		}
+		// the device that accepted the share holds its key: once it is revoked, or its member no admin, nobody here uses
+		// the share (decision 1434)
+		if _, gone := BridgeShareHolderRemoved(self.state, alias.Signer); gone {
 			continue
 		}
 		// Y's half of §8.11's share: S reaches the sharing network

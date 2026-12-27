@@ -15,8 +15,9 @@
 //	          signed or filed: the act's Countersign, and the approver's check of the countersignature beside its
 //	          decision.
 //	remove    RevokePresenceKey: KeyRevoke of one of the member's keys, on a confirmation alone, a presence key only
-//	          from a device that registered a live one of its own, the act countersigned; an sshsig key from any
-//	          consented, approval-capable device of the member (daemon_ssh_key.go)
+//	          from a device that registered a live one of its own, the act countersigned (presence_provider.go's
+//	          RemovePresenceKey); an sshsig key from any consented, approval-capable device of the member
+//	          (daemon_ssh_key.go)
 //
 // A failed or refused check signs nothing. Real authenticators are external, so everything above the provider runs on
 // a fake with fixture keys in tests. Nothing here holds a private key: the authenticator keeps it, so nothing calls
@@ -27,13 +28,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -61,6 +57,16 @@ func (self *Daemon) PresencePrompt(running *Sidecar) SidecarPresenceCheck {
 	return NewPresencePrompt(running, provider)
 }
 
+// PresencePrompt for the control request ctx belongs to: the time the person takes is outside the request's bound, and
+// a prompt still up ends with the request, so that nothing is signed after its caller was told it timed out.
+func (self *Daemon) PresencePromptWithin(ctx context.Context, running *Sidecar) SidecarPresenceCheck {
+	provider := self.PresenceProvider()
+	if provider == nil || running == nil {
+		return nil
+	}
+	return newPresencePromptWithin(ctx, running, provider)
+}
+
 // The presence prompt of running over provider: the first of the keys running registered for its member, live at its
 // state, that provider holds, asserted over each message within Ingest.PresencePromptTimeout.
 func NewPresencePrompt(running *Sidecar, provider PresenceProvider) SidecarPresenceCheck {
@@ -71,72 +77,47 @@ func NewPresencePrompt(running *Sidecar, provider PresenceProvider) SidecarPrese
 // request ctx carries, if any (daemonPersonWait, QD-518).
 func newPresencePromptWithin(ctx context.Context, running *Sidecar, provider PresenceProvider) SidecarPresenceCheck {
 	return func(message []byte) (*bridge.WebAuthnEvidence, error) {
-		key, err := running.heldPresenceKey(provider)
-		if err != nil {
+		if _, err := running.heldPresenceKey(provider); err != nil {
 			return nil, err
 		}
 		promptCtx, cancel := context.WithTimeout(ctx, running.settings.Ingest.PresencePromptTimeout)
 		defer cancel()
-		resume := daemonPersonWait(ctx)
-		evidence, err := provider.Assert(promptCtx, bytes.Clone(key.GetKeyId()), bytes.Clone(message))
-		resume()
-		if err != nil {
-			return nil, err
-		}
-		if evidence == nil || len(evidence.GetSignature()) == 0 {
-			return nil, fmt.Errorf("%w: the authenticator answered no signature", ErrSidecarActPresence)
-		}
-		answered := proto.Clone(evidence).(*bridge.WebAuthnEvidence)
-		answered.KeyId = bytes.Clone(key.GetKeyId())
-		return answered, nil
+		defer daemonPersonWait(ctx)()
+		return running.assertHeldPresence(promptCtx, provider, message, "")
 	}
 }
 
 // §16.6's remove row: on the person's confirmation alone, KeyRevoke of one of the member's live keys, the member's SSH
-// key or a presence key, the latter only from a device that registered a live presence key of its own, the act
-// countersigned by check where the log covers it. provider, nil for none, takes the key off this host's
+// key or a presence key, the latter as RemovePresenceKey. provider, nil for none, takes the key off this host's
 // authenticator once the revocation is signed.
 func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
-	authority, identity, own, err := self.presenceStanding()
-	if err != nil {
-		return err
-	}
 	sshKeys, err := self.SshKeys()
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(sshKeys, func(key *SidecarSshKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
-		keys, err := self.PresenceKeys(nil)
-		if err != nil {
-			return err
+	if slices.ContainsFunc(sshKeys, func(key *SidecarSshKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
+		return self.revokeMemberKey(ctx, keyId, provider, origin, check)
+	}
+	return self.RemovePresenceKey(ctx, keyId, provider, origin, check)
+}
+
+// Starts a wait on the person within the call: its bound stands still, and the context ends with the caller's session,
+// so nothing asks a person who left. Both until the returned function is called, once.
+func (self *DaemonCall) PersonWait(ctx context.Context) (context.Context, func()) {
+	waitCtx, cancel := context.WithCancel(ctx)
+	resume := daemonPersonWait(ctx)
+	go func() {
+		select {
+		case <-self.SessionDone:
+			cancel()
+		case <-waitCtx.Done():
 		}
-		if !slices.ContainsFunc(keys, func(key *SidecarPresenceKey) bool { return bytes.Equal(key.KeyId, keyId) }) {
-			return fmt.Errorf("%w: no live key of member %s has that key_id", ErrSidecarApprovalUnknown, own.MemberId)
-		}
-		ownKeys := authority.LiveKeys(identity.SidecarId)
-		if !slices.ContainsFunc(ownKeys, func(key *bridge.KeyRow) bool { return key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE }) {
-			return fmt.Errorf("%w: a presence key is removed only from a device that registered a live one of its own", ErrSidecarApprovalNotEligible)
-		}
+	}()
+	return waitCtx, func() {
+		cancel()
+		resume()
 	}
-	act, err := self.newAct(origin)
-	if err != nil {
-		return err
-	}
-	if err := act.Add(bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: bytes.Clone(keyId)}); err != nil {
-		return err
-	}
-	pins, err := act.Run(ctx, check)
-	if err != nil && !errors.Is(err, ErrSidecarActPending) {
-		return err
-	}
-	self.followAct(ctx, pins)
-	if provider != nil && provider.Holds(keyId) {
-		if removeErr := provider.Remove(keyId); removeErr != nil {
-			self.log.Warningf("[presence]a revoked key stays on the authenticator: %s", removeErr)
-		}
-	}
-	return err
 }

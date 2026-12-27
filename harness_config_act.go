@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A person's own write into their harness config (the standing instructions, the parallel and deadline defaults, the
 // approvals mode) while the network's config moves on. Every statement any of the network's devices posts moves it, a

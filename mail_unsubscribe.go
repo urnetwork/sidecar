@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Burner's one-click unsubscribe (DESIGN.md §15.9's Mail tools item 1, owner decision 918; DESIGN-UI.md B19;
 // QD-1753, the second pass's entry 26 item 6 and entry 19's 15.9.2): MailClient.Unsubscribe, which the sdk's
@@ -114,6 +114,9 @@ type MailUnsubscribeResult struct {
 	State string `json:"state"`
 	// The list's HTTP status, 0 where none was read.
 	Status int `json:"status,omitempty"`
+	// When the list was asked, in unix milliseconds, where the approval's use was done before this call: it was not
+	// asked now.
+	AskedBeforeMillis int64 `json:"asked_before_ms,omitempty"`
 }
 
 // The client's unsubscribe parts: kind 30's effect keys and its Lookup's registration, and a test's way out.
@@ -158,6 +161,17 @@ func (self *mailUnsubscribeState) registerLookup(gate MailConfigGate) {
 // The fetcher and the way out a request leaves by: a test's, else the bound Sidecar's, as a fetch leaves (§22.4),
 // which its network's fetch policy may turn off.
 func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchSessionOpener)
+}
+
+// unsubscribeEgress for a message's pictures, which leave by an exit or not at all: the person tells their sender
+// nothing by asking for them, so its server sees no address of theirs, nor of their own computer in the cloud.
+func (self *MailClient) picturesEgress() (*FetchClient, FetchSessionOpener, error) {
+	return self.mailEgress((*Sidecar).fetchExitOpener)
+}
+
+// The fetch client and session opener for unsubscribing, on the fetch route that openerOf opens.
+func (self *MailClient) mailEgress(openerOf func(sidecar *Sidecar, route *ComputeRoutePolicy) FetchSessionOpener) (*FetchClient, FetchSessionOpener, error) {
 	state := self.unsubscribeState()
 	state.stateLock.Lock()
 	egress := state.egress
@@ -176,7 +190,7 @@ func (self *MailClient) unsubscribeEgress() (*FetchClient, FetchSessionOpener, e
 	if err != nil {
 		return nil, nil, errors.Join(ErrMailUnsubscribeEgress, err)
 	}
-	return client, self.sidecar.fetchSessionOpener(route), nil
+	return client, openerOf(self.sidecar, route), nil
 }
 
 // One unsubscribe from the list that sent ref (see the file header).
@@ -191,7 +205,7 @@ func (self *MailClient) UnsubscribeOnApproval(ctx context.Context, ref MailMessa
 	if args == nil || !args.Confirmed || args.Decision != nil || pending == nil {
 		return nil, ErrMailUnsubscribeConfirmation
 	}
-	completion, err := self.newCompletion(ctx, pending)
+	completion, err := self.newCompletion(ctx, nil, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +328,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		}
 	}
 	post := func(ctx context.Context) (int, error) {
+		defer self.noteUnsubscribing()()
 		// A B19 request is a standalone job. The wizard owns the job it
 		// passed in. Neither spends an approval until the gate runs the effect.
 		now := self.clock.Now()
@@ -386,7 +401,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, err := post(ctx)
 		return mailUnsubscribeAnswer(status), err
 	}
-	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post, client: self, ref: ref, replan: func(ctx context.Context) error {
+	effect := &mailUnsubscribeEffect{entries: state.entries, post: post, client: self, ref: ref, replan: func(ctx context.Context) error {
 		current, err := self.planUnsubscribe(ctx, ref, false)
 		if err != nil {
 			return err
@@ -397,6 +412,11 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		plan = current
 		return nil
 	}}
+	if job != nil && job.ruled() {
+		ruledJob := job
+		effect.rule = func(ctx context.Context) error { return self.listRuleCovers(ctx, ruledJob) }
+	}
+	action.Effect = effect
 	testHookBarrier("mail.unsubscribe.gate.before", "")
 	err = gate.Authorize(mailCompletionAction(ctx, action), action, args.Decision)
 	testHookBarrier("mail.unsubscribe.gate.after", "")
@@ -436,6 +456,9 @@ func mailUnsubscribeOutcome(outcome *SidecarOutcome) (*MailUnsubscribeResult, er
 		if !ok {
 			return nil, ErrMailUnsubscribeUncertain
 		}
+		if at, before := outcome.DoneBefore(); before {
+			result.AskedBeforeMillis = at.UnixMilli()
+		}
 		return result, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
@@ -450,13 +473,22 @@ func mailUnsubscribeOutcome(outcome *SidecarOutcome) (*MailUnsubscribeResult, er
 
 // The file header's scope row, from what ingest sealed of the message and the person's flags.
 func mailUnsubscribeScope(viewEntry *MailViewEntry, message *MailInboxMessage) error {
-	entry := viewEntry.Entry
-	if entry == nil || message == nil || message.BurnerLabel != "" || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
+	if message == nil || message.BurnerLabel != "" {
 		return ErrMailUnsubscribeScope
 	}
 	switch message.AddressKind {
 	case "admin", "id":
 	default:
+		return ErrMailUnsubscribeScope
+	}
+	return mailUnsubscribeEvidence(viewEntry, message)
+}
+
+// The scope row's part that holds at any address of the person's: a received message that isn't spam, whose sealed
+// evidence says that DMARC and a DKIM signature passed.
+func mailUnsubscribeEvidence(viewEntry *MailViewEntry, message *MailInboxMessage) error {
+	entry := viewEntry.Entry
+	if entry == nil || message == nil || slices.Contains(message.Labels, MailLabelSent) || message.Spam {
 		return ErrMailUnsubscribeScope
 	}
 	switch entry.GetTlsLabel() {
@@ -757,10 +789,26 @@ func mailUnsubscribeAction(repoId Id, ref MailMessageRef, prepared *mailUnsubscr
 	})
 }
 
+// Notes one request on its way until the answer is called: the first try, once the person's approval spends, and each
+// later one of the same approval.
+func (self *MailClient) noteUnsubscribing() (ended func()) {
+	self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+		return MailUnsubscribing{Running: noted.Running + 1, Started: noted.Started + 1}
+	})
+	return func() {
+		self.unsubscribing.Update(func(noted MailUnsubscribing) MailUnsubscribing {
+			noted.Running -= 1
+			return noted
+		})
+	}
+}
+
 // Kind 30's effect for one call: the POST, once under its key.
 type mailUnsubscribeEffect struct {
 	entries *fetchMemoryEffectEntries
 	post    func(ctx context.Context) (int, error)
+	// for a request that the person's rule decided on, whether the rule still covers it; nil for any other
+	rule func(ctx context.Context) error
 	// whose message it leaves by, and what reads both again
 	client *MailClient
 	ref    MailMessageRef
@@ -769,8 +817,14 @@ type mailUnsubscribeEffect struct {
 
 var (
 	_ SidecarEffect               = (*mailUnsubscribeEffect)(nil)
+	_ sidecarPersonRuleEffect     = (*mailUnsubscribeEffect)(nil)
 	_ mailCompletionMessageEffect = (*mailUnsubscribeEffect)(nil)
 )
+
+// See sidecarPersonRuleEffect.
+func (self *mailUnsubscribeEffect) personRule() func(ctx context.Context) error {
+	return self.rule
+}
 
 // See mailCompletionMessageEffect.
 func (self *mailUnsubscribeEffect) completes(ctx context.Context, client *MailClient, ref MailMessageRef, approved bool) error {

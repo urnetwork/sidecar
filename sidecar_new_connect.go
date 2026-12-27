@@ -235,6 +235,12 @@ type SidecarPlatformClient struct {
 	SetAuth func(auth *connect.ClientAuth)
 	// Whether the client is connected now, and a channel that closes at the next change, armed before the read.
 	Connected func() (bool, <-chan struct{})
+	// When the client next tries, where the network had as many devices connected as its plan allows and it was turned
+	// away, with a channel that closes at the next change; false while it is not held off so. Nil for a platform that
+	// knows none.
+	DeviceLimitHold func() (retryTime time.Time, held bool, changed <-chan struct{})
+	// Ends that hold, so the client tries at once. Set with DeviceLimitHold.
+	EndDeviceLimitHold func()
 	// Ends the client and what connects it, and joins them, ctx bounding the wait.
 	CloseAndWait func(ctx context.Context) error
 }
@@ -276,6 +282,11 @@ func (self connectSidecarPlatform) OpenClient(ctx context.Context, args *Sidecar
 			notify := transport.ConnectedNotify()
 			return transport.IsConnected(), notify
 		},
+		DeviceLimitHold: func() (time.Time, bool, <-chan struct{}) {
+			status, changed := transport.ClientLimitBackoff().Get()
+			return status.RetryTime, status.Exceeded, changed
+		},
+		EndDeviceLimitHold: transport.ClientLimitBackoff().Reset,
 		CloseAndWait: func(ctx context.Context) error {
 			return errors.Join(
 				transport.CloseAndWait(ctx),
@@ -567,17 +578,18 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 	}
 
 	connectGeneration := &sidecarConnectGeneration{
-		leg:            self,
-		generation:     generation,
-		platformClient: platformClient,
-		api:            api,
-		auth:           auth,
-		subprotocol:    subprotocol,
-		pushClient:     pushClient,
-		keyListing:     keyListing,
-		closePlatform:  closePlatform,
-		watchDone:      make(chan struct{}),
-		attachments:    map[string]*sidecarComponentAttachment{},
+		leg:             self,
+		generation:      generation,
+		platformClient:  platformClient,
+		api:             api,
+		auth:            auth,
+		subprotocol:     subprotocol,
+		pushClient:      pushClient,
+		keyListing:      keyListing,
+		closePlatform:   closePlatform,
+		watchDone:       make(chan struct{}),
+		deviceLimitDone: make(chan struct{}),
+		attachments:     map[string]*sidecarComponentAttachment{},
 	}
 	return connectGeneration, nil
 }
@@ -621,8 +633,11 @@ type sidecarConnectGeneration struct {
 	closePlatform func()
 	watchStarted  atomic.Bool
 	watchDone     chan struct{}
+	// closed once watchDeviceLimit ended
+	deviceLimitDone chan struct{}
 
 	stateLock   sync.Mutex
+	deviceLimit *QuotaRefusal
 	auth        *connect.ClientAuth
 	attachments map[string]*sidecarComponentAttachment
 	closed      bool
@@ -632,6 +647,11 @@ type sidecarConnectGeneration struct {
 func (self *sidecarConnectGeneration) start() {
 	self.watchStarted.Store(true)
 	go self.watchConnection()
+	if self.platformClient.DeviceLimitHold != nil {
+		go self.watchDeviceLimit()
+	} else {
+		close(self.deviceLimitDone)
+	}
 	go self.keyListing.run(self.generation.ctx)
 	self.reconcileComponents()
 }
@@ -692,6 +712,7 @@ func (self *sidecarConnectGeneration) closeAndWait() {
 	self.detachAll()
 	if self.watchStarted.Load() {
 		<-self.watchDone
+		<-self.deviceLimitDone
 	}
 	self.pushClient.Close()
 	self.subprotocol.Close()

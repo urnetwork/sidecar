@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"math"
+	"slices"
 	"sync/atomic"
 )
 
@@ -23,6 +24,9 @@ type harnessReviewBudget struct {
 	calls   int
 	cost    uint64
 	closed  atomic.Bool
+	// whose limits a check spends as it is sent: a guest may have come into the run since the reservation
+	agent     *harnessAgent
+	selection *InferCatalogResolution
 }
 
 // Reserve the model's maximum input and output cost twice, also enforcing
@@ -37,7 +41,10 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 	if harnessReviewPrivacy(selection) == 0 {
 		return nil, ErrHarnessReviewUnavailable
 	}
-	reserve := &harnessReviewBudget{}
+	if refused := self.guestModelRefusal(selection); refused != nil {
+		return nil, refused
+	}
+	reserve := &harnessReviewBudget{agent: self, selection: selection}
 	if previous != nil {
 		if !previous.closed.Load() || previous.checks < 0 || previous.checks > 2 {
 			return nil, ErrHarnessReviewUnavailable
@@ -68,7 +75,7 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 		return nil, ErrHarnessReviewUnavailable
 	}
 	reserve.worst = worst
-	reserve.budgets = append(self.runBudgetChain(), self.periodBudgetChain()...)
+	reserve.budgets = append(self.callBudgetChain(), self.periodBudgetChain()...)
 	subject := self.run.agentForBilling(self.id)
 	if limits := self.currentBudget(); limits != nil {
 		if limits.RunNanoUsd > 0 && limits.RunNanoUsd-min(self.runCharge(), limits.RunNanoUsd) < uint64(2-reserve.checks)*worst {
@@ -131,6 +138,7 @@ type harnessReviewCharge struct {
 	budget   *harnessReviewBudget
 	hold     *harnessRunBudgetHold
 	extra    *harnessRunBudgetHold
+	guests   *harnessRunBudgetHold
 	cost     uint64
 }
 
@@ -157,7 +165,11 @@ func (self *harnessReviewBudget) start() (*harnessReviewCharge, error) {
 	if self == nil || self.closed.Load() {
 		return nil, ErrHarnessReviewUnavailable
 	}
-	charge := &harnessReviewCharge{budget: self}
+	guests, err := self.holdGuests()
+	if err != nil {
+		return nil, err
+	}
+	charge := &harnessReviewCharge{budget: self, guests: guests}
 	switch self.checks {
 	case 0:
 		charge.hold = self.initial
@@ -166,16 +178,48 @@ func (self *harnessReviewBudget) start() (*harnessReviewCharge, error) {
 		charge.hold = self.revised
 		self.revised = nil
 	default:
+		guests.release()
 		return nil, ErrBudgetExceeded
 	}
 	self.checks++
 	return charge, nil
 }
 
+// Holds a check against the limits of the guests who came into the run after its reservation, nil where there are none.
+func (self *harnessReviewBudget) holdGuests() (*harnessRunBudgetHold, error) {
+	if self.agent == nil {
+		return nil, nil
+	}
+	if refused := self.agent.guestModelRefusal(self.selection); refused != nil {
+		return nil, refused
+	}
+	budgets := slices.DeleteFunc(self.agent.guestBudgets(self.agent.currentWork()), func(budget *ComputeBudget) bool {
+		return slices.ContainsFunc(self.budgets, func(held *ComputeBudget) bool {
+			return held.Name == budget.Name && held.SubjectId == budget.SubjectId
+		})
+	})
+	if len(budgets) == 0 || self.worst == 0 {
+		return nil, nil
+	}
+	ledger, err := self.agent.harness.runBudgets.Ledger()
+	if err != nil || ledger == nil {
+		return nil, ErrHarnessReviewUnavailable
+	}
+	hold := &harnessRunBudgetHold{ledger: ledger, log: self.agent.harness.log, callId: NewId(), worstCase: self.worst}
+	if err := ledger.Hold(hold.callId, budgets, self.worst); err != nil {
+		return nil, err
+	}
+	return hold, nil
+}
+
 // QD-2119. Retain the first hold and cover only its consumed part from
 // headroom. The revised delivery's entire hold stays unavailable.
 func (self *harnessReviewCharge) replace() error {
 	if self.replaced || self.cost > self.budget.worst || math.MaxUint64-self.cost < self.budget.worst {
+		return ErrBudgetExceeded
+	}
+	if self.guests != nil && self.cost != 0 {
+		// their limit holds one call's worst case
 		return ErrBudgetExceeded
 	}
 	if self.hold == nil || self.cost == 0 {
@@ -207,6 +251,7 @@ func (self *harnessReviewCharge) record(cost uint64) {
 func (self *harnessReviewCharge) finish() {
 	self.epoch.Add(1)
 	cost := self.cost
+	self.guests.end(&InferUsage{ChargeNanoUsd: cost}, nil, true)
 	if self.extra != nil {
 		extra := cost - min(cost, self.budget.worst)
 		self.extra.end(&InferUsage{ChargeNanoUsd: extra}, nil, true)

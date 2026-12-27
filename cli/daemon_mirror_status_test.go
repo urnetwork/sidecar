@@ -2,7 +2,7 @@
 // binds to a network keep the repos the network's log designates this device for, and the lines say so, over real
 // engines. status_coverage_test.go prints replies of its own.
 
-package main
+package cli
 
 import (
 	"bytes"

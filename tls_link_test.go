@@ -3,9 +3,7 @@
 package sidecar
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -81,81 +79,6 @@ func tlsLinkTestOpen(t *testing.T, client *http.Client, link string) *http.Respo
 	request.Header.Set(tlsHttpHeaderFetchSite, "cross-site")
 	response, _ := tlsFrontTestDo(t, client, request)
 	return response
-}
-
-// The guest link a publish answers opens its endpoint (§13.10), under the 32-byte id of a grant an approval activated
-// as under a policy rule's 16: it names the rule that ends last and ends with it, or the settings' lifetime from now
-// where none ends, and carries the port where that is not 443. Under any other audience, and once the grant ended,
-// there is none to sign.
-func TestTlsGuestLinkOpensThePublishItWasSignedFor(t *testing.T) {
-	fixture, publisher, grant := newTlsLinkFixture(t)
-	policy, target := fixture.policy, fixture.front.target
-	now := fixture.clock.Now()
-	lifetime := 7 * 24 * time.Hour
-	guestLink := func(port int, at time.Time) (string, error) {
-		return newTlsGuestLink(policy, publisher.sidecarId, target.Name, target.host(), tlsFrontTestServerName, port, lifetime, at, publisher.sign)
-	}
-	expireTimeOf := func(link string) (string, time.Time) {
-		t.Helper()
-		parsed, err := url.Parse(link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded, err := base64.RawURLEncoding.DecodeString(parsed.Query().Get(tlsLinkQueryParameter))
-		if err != nil {
-			t.Fatal(err)
-		}
-		signed, token := &bridge.Signed{}, &protocol.TlsLinkToken{}
-		if err := errors.Join(proto.Unmarshal(encoded, signed), proto.Unmarshal(signed.GetBody(), token)); err != nil {
-			t.Fatal(err)
-		}
-		return parsed.Host, time.UnixMilli(int64(token.GetExpireTimeMillis()))
-	}
-	activated := sha256.Sum256([]byte("a grant an approval activated"))
-	for _, c := range []struct {
-		grantId []byte
-		expires time.Time
-		want    time.Time
-	}{
-		{grantId: NewId().Bytes(), expires: now.Add(48 * time.Hour), want: now.Add(48 * time.Hour)},
-		{grantId: activated[:], expires: now.Add(48 * time.Hour), want: now.Add(48 * time.Hour)},
-		{grantId: activated[:], want: now.Add(lifetime)},
-	} {
-		func() {
-			policy.stateLock.Lock()
-			defer policy.stateLock.Unlock()
-			grant.GrantIds, grant.Expires = [][]byte{c.grantId}, c.expires
-		}()
-		link, err := guestLink(443, now)
-		if err != nil {
-			t.Fatalf("a grant id of %d bytes: %v", len(c.grantId), err)
-		}
-		if host, expireTime := expireTimeOf(link); host != tlsFrontTestServerName || expireTime.UnixMilli() != c.want.UnixMilli() {
-			t.Errorf("a grant id of %d bytes: the link is at %q until %s", len(c.grantId), host, expireTime)
-		}
-		if response := tlsLinkTestOpen(t, fixture.httpClient(tlsAlpnHttp11), link); response.StatusCode != http.StatusFound {
-			t.Errorf("a grant id of %d bytes: the front answered its link %d", len(c.grantId), response.StatusCode)
-		}
-	}
-	link, err := guestLink(8443, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if host, _ := expireTimeOf(link); host != tlsFrontTestServerName+":8443" {
-		t.Errorf("on 8443 the link is at %q", host)
-	}
-	func() {
-		policy.stateLock.Lock()
-		defer policy.stateLock.Unlock()
-		grant.Expires = now.Add(time.Hour)
-	}()
-	if link, err := guestLink(443, now.Add(time.Hour)); !errors.Is(err, ErrTlsLinkToken) || link != "" {
-		t.Errorf("a grant that ended signed %q (%v)", link, err)
-	}
-	policy.setGrant(protocol.AclAudience_ACL_AUDIENCE_MEMBERS, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
-	if link, err := guestLink(443, now); !errors.Is(err, ErrTlsLinkToken) || link != "" {
-		t.Errorf("a members publish signed %q (%v)", link, err)
-	}
 }
 
 // Navigates with the exact set of cookies supplied by the caller.

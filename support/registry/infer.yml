@@ -68,3 +68,5 @@ codes:
   - {code: tee_charge_unchecked, number: 24004, severity: degraded, fields: [tee_charge]}
   # the provider no longer had the instance the call was sent to
   - {code: tee_instance_gone, number: 24005, severity: info, fields: []}
+  # a seller's own price differs from the catalog's, so no run was moved to it or away from it
+  - {code: tee_seller_price, number: 24006, severity: degraded, fields: []}

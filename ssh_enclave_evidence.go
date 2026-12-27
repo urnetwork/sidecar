@@ -54,9 +54,14 @@ type sshEnclaveInstance struct {
 	incarnation uint64
 	bootstrap   []byte
 	keys        *protocol.EnclavePublicKeys
-	// What the provisioning proved. Nil for a room at Cathedral as
-	// offered, which gave no report, and in the enclave itself.
+	// What the provisioning proved. Nil for a room at Cathedral as offered,
+	// which gave no report, and in the enclave itself.
 	result *protocol.AttestationResult
+	// A room at a provider that shows no evidence of its own (Cathedral as offered, QD-1632): result is nil. What
+	// identifies the host is its key alone, which must be both the one the sponsor's device saved as it provisioned the
+	// room and the one the incarnation registered. Set from the sponsor's own signed settings, or by the room's guest of
+	// itself, never from what a peer says.
+	room bool
 }
 
 // The provider the provisioning record names. Only Cathedral's rooms
@@ -72,8 +77,9 @@ func (self *sshEnclaveInstance) provider() string {
 // bootstrap saved at provisioning. Never treat a newer settings file
 // or the SSH peer's own claim as proof of this host.
 func (self *sshEnclaveInstance) check(limits *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
+	// a room holds no attestation, and none may be attached to it
 	if self == nil || self.id == (Id{}) || self.network == (Id{}) || self.device == (Id{}) || self.incarnation == 0 ||
-		self.keys == nil || self.provider() == "" {
+		self.keys == nil || self.room != (self.result == nil) || self.provider() == "" {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	bootstrap, err := ParseEnclaveBootstrap(self.bootstrap, limits)
@@ -125,7 +131,7 @@ func (self *EnclaveVerifier) sshSessionBound(host *sshEnclaveInstance) (bool, er
 // report data must cover this caller's nonce and this exchange hash.
 // No session verification leaves a pass for a later connection.
 func (self *EnclaveVerifier) verifySshSession(ctx context.Context, host *sshEnclaveInstance, nonce, exchange, body []byte) error {
-	if self == nil || self.attest == nil || self.policy == nil || ctx.Err() != nil || len(exchange) == 0 ||
+	if self == nil || self.attest == nil || self.policy == nil || ctx.Err() != nil || len(exchange) == 0 || host == nil || host.room ||
 		CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: nonce}, self.formats) != nil || self.spent(nonce) {
 		return ErrEnclaveEvidenceInvalid
 	}

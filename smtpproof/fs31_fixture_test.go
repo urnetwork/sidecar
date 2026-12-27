@@ -7,9 +7,9 @@
 // The edge is the real engine where the leg links its cross-module entry (fs31_engine_test.go, under
 // sidecar_testhooks): the preamble's gate, quota and issued values, the MX dialed in an MxWorld with its pre-TLS
 // dialog, the splice, and smtpproof's Verifier, whose session is edgeSession. In the plain leg it is edgeSession
-// alone between two relays, as session_test.go has it, and there each part's circuit also runs on gnark's
-// solver (fs31Backend), the leg that compiles circuits (testNeedCircuits). So each row runs once a leg: through
-// the engine with the relation as its proof system, and through the gate with the relation and the circuits.
+// alone between two relays, as session_test.go has it, and there each part's F2 circuit also runs beside the
+// relation (fs31Backend). So each row runs once a leg: through the engine with the relation as its proof system,
+// and through the gate with the relation and the circuits.
 //
 // The prover is this package's Prover over a backend whose proofs are handles on witnesses; a malicious sender is
 // that prover with the hooks adversary_test.go gives it. Names are .example and addresses RFC 5737's.
@@ -271,14 +271,16 @@ type fs31Verdict struct {
 }
 
 // FS-31's proof system. A proof is a handle on the witness its part was proven with, which the verifier holds to
-// the relation over the edge's own statement and, in the leg that compiles circuits, to the part's circuit on
-// gnark's solver: a test shape sized to the part with Z1 left out, or the key part's production shape with Z1 in
-// it. A part passes only where every reader asked passes it, and a reader that disagrees with the relation fails
-// the row on its own (expectAgreement). Never reachable outside tests. Safe for concurrent use.
+// the relation over the edge's own statement and, in the plain leg, to the part's F2 circuit. A part passes only
+// where every reader asked passes it, and a reader that disagrees with the relation fails the row on its own
+// (expectAgreement). Never reachable outside tests. Safe for concurrent use.
 type fs31Backend struct {
 	t *testing.T
-	// Solves every part's circuit, where only those the relation refuses would be: the honest controls'.
+	// Runs every part's circuit, where only those the relation refuses would be: the honest controls'.
 	solveAll bool
+	// Whether a circuit is asked at all. The plain leg's rows ask them (testCircuitsRun); a test that is about the
+	// circuits' answer asks them in either leg.
+	circuits bool
 
 	stateLock sync.Mutex
 	witnesses map[string]*partWitness
@@ -290,7 +292,7 @@ type fs31Backend struct {
 }
 
 func newFs31Backend(t *testing.T, solveAll bool) *fs31Backend {
-	return &fs31Backend{t: t, solveAll: solveAll, witnesses: map[string]*partWitness{}}
+	return &fs31Backend{t: t, solveAll: solveAll, circuits: testCircuitsRun, witnesses: map[string]*partWitness{}}
 }
 
 // A witness copied deep enough that a change to it leaves the prover's own untouched.
@@ -350,7 +352,7 @@ func (self *fs31Backend) verifyPart(ctx context.Context, statement *partStatemen
 			verdict.checks = append(verdict.checks, failure.check)
 		}
 	}
-	if testCircuitsRun && (self.solveAll || 0 < len(failures)) {
+	if self.circuits && (self.solveAll || 0 < len(failures)) {
 		verdict.circuit = self.solve(statement, witness)
 	}
 	self.addVerdict(verdict)
@@ -369,26 +371,9 @@ func (self *fs31Backend) addVerdict(verdict *fs31Verdict) {
 	self.verdicts = append(self.verdicts, verdict)
 }
 
-// The circuit's answer on a part: its statement assigned to a shape that holds it, the witness solved. A part no
-// shape holds, or one no assignment of its statement fits, has no satisfying plaintext, so it counts as refused.
+// The circuit's answer on a part.
 func (self *fs31Backend) solve(statement *partStatement, witness *partWitness) string {
-	var shape *partShape
-	var err error
-	if statement.index == 1 {
-		shape, err = partShapeFor(DefaultProofSettings(), statement)
-	} else {
-		shape, err = testShapeFitting(statement, 0, 8)
-	}
-	if err != nil {
-		return fs31CircuitRefused
-	}
-	compiled := testCompileShape(self.t, shape)
-	circuit, err := partAssignment(shape, statement)
-	if err != nil {
-		return fs31CircuitRefused
-	}
-	assignWitness(circuit, statement, witness)
-	if err := testSolved(self.t, compiled, circuit); err != nil {
+	if err := testPartSolved(statement, witness); err != nil {
 		return fs31CircuitRefused
 	}
 	return fs31CircuitAccepted
@@ -992,7 +977,7 @@ var fs31Matrix = struct {
 func fs31Report(row string, outcome *fs31Outcome, result string) {
 	tier := "T2 " + outcome.edgeName
 	if testCircuitsRun {
-		tier += ", circuits on the solver"
+		tier += ", the F2 circuits"
 	}
 	fs31Matrix.stateLock.Lock()
 	defer fs31Matrix.stateLock.Unlock()

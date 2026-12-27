@@ -1,7 +1,7 @@
 //go:build windows
 
 // Windows' input and display have separate console handles.
-package main
+package cli
 
 import (
 	"bufio"

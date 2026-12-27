@@ -1,6 +1,6 @@
 // compute-1's ttl for the providers' own-unit requests (DESIGN-COMPUTE §9.4, QD-1793): a settled or released
-// compute_usdc_request row goes once it is as old as a charge row may be. taskworker's daily compute_reconcile runs it
-// beside the provider report, whose day has ended long before any row it takes.
+// compute_usdc_request row goes once it is as old as a charge row may be. taskworker's daily compute_rollup_day runs it
+// at the end of a whole pass (work/compute_rollup_day.go).
 
 package controller
 

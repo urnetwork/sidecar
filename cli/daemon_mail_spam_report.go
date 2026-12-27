@@ -15,7 +15,7 @@
 // relays none. Params are read strictly. A reply carries states, switches, an approval id and the notice, never an
 // address, a domain or a header, and no refusal names one (I-13).
 
-package main
+package cli
 
 import (
 	"context"

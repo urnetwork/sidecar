@@ -12,6 +12,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -470,5 +471,102 @@ func TestStorageMigrateMergeConfigReopensChangedTagReview(t *testing.T) {
 	currentTag := storageConfigTestItems(t, storageClashTestClashOf(t, waiting, config).ReviewItems)["tag tag:ci"]
 	if currentTag == "" || currentTag == tag {
 		t.Fatalf("changing the tag's owners kept its approval id %q", tag)
+	}
+}
+
+// A device that gives its whole store over brings its own name alone (decision 1347): under the next free number
+// where the destination gives the name to another device, with the policy left as it stands and nothing reviewed; a
+// name the destination gave it already stays; and a comparing pass misses it until it is there.
+func TestStorageMigrateMergeConfigWholeBringsTheDevicesNameAlone(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	clientId := test.destination.test.client.args.Identity().ClientId
+	sourceClientId := test.source.test.client.args.Identity().ClientId
+	args := *test.args
+	args.LeaveBehind = true
+	whole := func(compare bool) *StorageMergeResult {
+		t.Helper()
+		asked := args
+		asked.Compare = compare
+		result, err := storageMergeConfig(t.Context(), &asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	seam := &storageClashTestConfig{configs: map[Id]*StorageConfigState{
+		args.Source.RepoId(): {Policy: []byte(storageConfigTestSource), Names: []*StorageConfigName{
+			{ClientId: sourceClientId, Name: "laptop"}, {ClientId: evsTestId("phone client"), Name: "phone"},
+		}},
+		args.Destination.RepoId(): {Policy: []byte(storageConfigTestDestination), Names: []*StorageConfigName{
+			{ClientId: evsTestId("desk client"), Name: "laptop"}, {ClientId: evsTestId("other client"), Name: "laptop-2"},
+		}},
+	}}
+	args.Config = seam
+	if result := whole(true); result.Missing != 1 || result.Behind != 0 || len(seam.signed) != 0 {
+		t.Fatalf("the comparing pass: %+v, %d signed", result, len(seam.signed))
+	}
+	if result := whole(false); result.Written != 1 || result.Behind != 0 {
+		t.Fatalf("the merge: %+v", result)
+	}
+	if len(seam.signed) != 1 || seam.signed[0].Policy != nil || len(seam.signed[0].Names) != 1 || *seam.signed[0].Names[0] != (StorageConfigName{ClientId: clientId, Name: "laptop-3"}) {
+		t.Fatalf("signed: %+v", seam.signed)
+	}
+	if policy := seam.configs[args.Destination.RepoId()].Policy; string(policy) != storageConfigTestDestination {
+		t.Fatalf("the destination's policy: %s", policy)
+	}
+	for _, compare := range []bool{false, true} {
+		if result := whole(compare); result.Kept != 1 || result.Missing != 0 || len(seam.signed) != 1 {
+			t.Fatalf("again: %+v, %d signed", result, len(seam.signed))
+		}
+	}
+}
+
+// Without a seam to sign a name with, a device that gives its whole store over leaves its name behind where the source
+// names it and the destination doesn't, and nothing where the source names no device or only others: what stays behind
+// keeps the config at home from being freed.
+func TestStorageMigrateMergeConfigWholeWithoutASeam(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	args := *test.args
+	args.LeaveBehind = true
+	me := test.source.test.client.args.Identity().SidecarId
+	names := func(sidecarIds ...Id) []byte {
+		table := &protocol.ConfigNameTable{}
+		for _, sidecarId := range sidecarIds {
+			table.Names = append(table.Names, &protocol.ConfigName{SidecarId: sidecarId.Bytes(), Name: "laptop"})
+		}
+		return testConfigMarshal(t, table)
+	}
+	require := func(step string, want *StorageMergeResult) {
+		t.Helper()
+		for _, compare := range []bool{false, true} {
+			args.Compare = compare
+			posted := test.posted()
+			result, err := storageMergeConfig(t.Context(), &args)
+			if err != nil || !reflect.DeepEqual(result, want) || test.posted() != posted {
+				t.Fatalf("%s: %+v, %v, %d pushes more", step, result, err, test.posted()-posted)
+			}
+		}
+	}
+	test.write(test.source, ConfigHeadPolicyPath, []byte("{}"))
+	test.write(test.destination, ConfigHeadPolicyPath, []byte("{}"))
+	require("no names", &StorageMergeResult{})
+	test.write(test.source, ConfigHeadNamesPath, names(evsTestId("phone")))
+	require("another device's", &StorageMergeResult{})
+	test.write(test.source, ConfigHeadNamesPath, []byte{0xff})
+	require("names that don't read", &StorageMergeResult{Behind: 1, BehindNames: []string{StorageMergeBehindDeviceName}})
+	test.write(test.source, ConfigHeadNamesPath, names(evsTestId("phone"), me))
+	require("this device's", &StorageMergeResult{Behind: 1, BehindNames: []string{StorageMergeBehindDeviceName}})
+	test.write(test.destination, ConfigHeadNamesPath, names(test.destination.test.client.args.Identity().SidecarId))
+	require("named there too", &StorageMergeResult{Kept: 1})
+}
+
+// A numbered name keeps the name's bound, no hyphen before its number.
+func TestStorageConfigNameNumbered(t *testing.T) {
+	if name := storageConfigNameNumbered("laptop", map[string]bool{"laptop": true, "laptop-2": true}); name != "laptop-3" {
+		t.Fatalf("%q", name)
+	}
+	long := strings.Repeat("a", storageConfigLdhMaxByteCount-3) + "-bc"
+	if name := storageConfigNameNumbered(long, nil); name != strings.Repeat("a", storageConfigLdhMaxByteCount-3)+"-2" || storageConfigLdhMaxByteCount < len(name) {
+		t.Fatalf("%q, %d bytes", name, len(name))
 	}
 }

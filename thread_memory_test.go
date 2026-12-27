@@ -27,8 +27,17 @@ type threadTestLog struct {
 	unsent map[Id]bool
 	// each body as encoded, for the check that nothing reads in the clear
 	bodies [][]byte
+	// the answer to each filing, where one is refused
+	refused error
 	// runs at each read, nil for nothing
 	onRead func(ctx context.Context)
+}
+
+// Has every filing from now on end with err, nil for none.
+func (self *threadTestLog) refuse(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refused = err
 }
 
 // Runs act, and fails where it read no threads or a read of its own had no time past which it leaves the vault and goes
@@ -78,6 +87,11 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	return versions, nil, nil
 }
 
+// See threadVersionLog.
+func (self *threadTestLog) writerId() Id {
+	return self.writer
+}
+
 // Round-trip the wire body before assigning this version a fresh entry id.
 func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces *Id, joins []Id, source RecordSource) (Id, Id, error) {
 	encoded, err := proto.Marshal(threadBodyOf(thread, replaces, joins...))
@@ -94,6 +108,9 @@ func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces 
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.refused != nil {
+		return Id{}, Id{}, self.refused
+	}
 	entryId := NewId()
 	self.versions[entryId] = &ThreadVersion{
 		Thread: read, EntryId: entryId, Replaces: readReplaces, Joins: threadJoinsOf(body), WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),

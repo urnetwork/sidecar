@@ -348,10 +348,15 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 			}
 		}
 	}
-	if err := run.wait(t.Context()); !errors.Is(err, ErrProgramScheduledStopped) ||
+	// a run says once how it ended
+	err := run.wait(t.Context())
+	if !errors.Is(err, ErrProgramScheduledStopped) ||
 		len(world.router.made()) != 1 || world.runBudgets.holds() != 0 ||
 		world.runBudgets.room(run.root, harnessRunBudgetTestWorstCase) != 0 {
 		t.Fatal("a refused turn changed the ledger or the run outcome", err)
+	}
+	if reason := programScheduleReasonOf(err); reason != ProgramScheduleReasonBudget {
+		t.Fatal("the schedule doesn't learn that the budget is used up", reason)
 	}
 }
 

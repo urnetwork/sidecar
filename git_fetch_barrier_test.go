@@ -2,7 +2,8 @@
 
 // GIT-M13-02's barrier proof (§13.6's trap: the taint is fsynced before the worktree's first byte, never after): on
 // the sidecar_testhooks leg, a clone of another member's push passes git.fetch_taint, which follows the run's taint,
-// before git.worktree_write, which precedes the checkout's first byte.
+// before git.fetch_registered, which precedes the first ref the fetch moves in a worktree that borrows the device's
+// store, and git.worktree_write, which precedes the checkout's first byte.
 
 package sidecar_test
 
@@ -36,7 +37,7 @@ func TestFetchTaintBarrierPrecedesWorktree(t *testing.T) {
 	stateLock := sync.Mutex{}
 	order := []string{}
 	sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
-		if strings.HasPrefix(name, "git.") {
+		if name == "git.fetch_taint" || name == "git.fetch_registered" || name == "git.worktree_write" {
 			stateLock.Lock()
 			defer stateLock.Unlock()
 			order = append(order, name)
@@ -46,7 +47,7 @@ func TestFetchTaintBarrierPrecedesWorktree(t *testing.T) {
 	_, _, _, recorder := gitWorldClone(t, world, bundled, "theirs", "")
 	stateLock.Lock()
 	defer stateLock.Unlock()
-	if recorder.calls != 1 || strings.Join(order, " ") != "git.fetch_taint git.worktree_write" {
+	if recorder.calls != 1 || strings.Join(order, " ") != "git.fetch_taint git.fetch_registered git.worktree_write" {
 		t.Fatalf("taints %d, barriers %v", recorder.calls, order)
 	}
 }

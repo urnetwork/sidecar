@@ -5,7 +5,7 @@
 // not show. A login the provider would not end is shown with its outcome, and the person is asked again whether to go on
 // anyway. It ends the person's logins and no membership: an Admin removes a member (DESIGN F9), and a removal ends no login.
 
-package main
+package cli
 
 import (
 	"context"

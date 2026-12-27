@@ -3,7 +3,7 @@
 // renewal window, a revocation, a dead order after its authorization is deactivated, and the account key changed
 // with the old key no longer the account's. Pebble neither reuses orders nor limits, so those are the scripted CA's.
 
-package main
+package cli
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/tlsacme"
 )
 
 func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
@@ -27,7 +28,7 @@ func TestTlsAcmeClientOrdersOnPebble(t *testing.T) {
 	defer cancel()
 	settings := sidecar.DefaultTlsCustomSettings()
 	settings.Profile = sidecartest.PebbleProfileTlsServer
-	client, err := newUrTlsAcmeClient(pebble.DirectoryUrl, pebble.HttpClient, settings)
+	client, err := tlsacme.NewClient(pebble.DirectoryUrl, pebble.HttpClient, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

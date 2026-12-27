@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -197,6 +198,10 @@ type RunFile struct {
 	// The classifier asked in the run, or the person declined one of its actions: every later taint-driven approval in
 	// it, and in its continuations and forks, goes to the person, run_flagged (§27.8). Never cleared.
 	AutoFlagged bool `json:"auto_flagged,omitempty"`
+	// The outside git repositories the person chose for the run and those it opened, and the runs above it, the one
+	// that launched it first (record_run_git_host.go).
+	GitHostRepositories []RunGitHostRepository `json:"git_host_repositories,omitempty"`
+	GitHostRunIds       []Id                   `json:"git_host_run_ids,omitempty"`
 	// For sidecar's Harness run as a connected harness's subagent (DESIGN-MCP.md §51.11), the session that asked: its
 	// agent, its harness and its run, so the run's history reads as any other's. Nil for every other run.
 	Asker *RunAsker `json:"asker,omitempty"`
@@ -275,6 +280,8 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.GitHostRepositories = slices.Clone(self.GitHostRepositories)
+	cloned.GitHostRunIds = slices.Clone(self.GitHostRunIds)
 	cloned.MissedNotes = slices.Clone(self.MissedNotes)
 	cloned.Files = self.Files.clone()
 	cloned.Private = self.Private.clone()
@@ -295,6 +302,19 @@ func (self *RunFile) clone() *RunFile {
 
 // gaps with code counted once more: "code" for one, "code:n" for n.
 func addRunGap(gaps []string, code string) []string {
+	return addRunGapCount(gaps, code, 1)
+}
+
+// gaps with each code counted as many times more as codeCounts says: a run file's list, or a Coverage's.
+func RecordCoverageGapsAdd(gaps []string, codeCounts map[string]int) []string {
+	for _, code := range slices.Sorted(maps.Keys(codeCounts)) {
+		gaps = addRunGapCount(gaps, code, codeCounts[code])
+	}
+	return gaps
+}
+
+// gaps with code counted addedCount times more, which is at least one.
+func addRunGapCount(gaps []string, code string, addedCount int) []string {
 	for i, gap := range gaps {
 		gapCode, countText, counted := strings.Cut(gap, ":")
 		if gapCode != code {
@@ -306,10 +326,13 @@ func addRunGap(gaps []string, code string) []string {
 				count = parsed
 			}
 		}
-		gaps[i] = fmt.Sprintf("%s:%d", code, count+1)
+		gaps[i] = fmt.Sprintf("%s:%d", code, count+addedCount)
 		return gaps
 	}
-	return append(gaps, code)
+	if addedCount == 1 {
+		return append(gaps, code)
+	}
+	return append(gaps, fmt.Sprintf("%s:%d", code, addedCount))
 }
 
 // The network's run files and their taint. One per Sidecar (Sidecar.Runs), so a taint set in memory is seen by every
@@ -340,6 +363,8 @@ type RunStore struct {
 	filedRunIds map[Id]bool
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
+	// the runs of each harness process (record_run_index.go)
+	processIndex *runProcessIndex
 	// names this store, as one process has it, in the private inputs it counts as waiting (record_run_private.go)
 	storeId Id
 	// told of each held call's count, by registration; called with no lock held
@@ -365,6 +390,7 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		untrustedTaintRunIdCounts: map[Id]int{},
 		filedRunIds:               map[Id]bool{},
 		autoFlaggedRunIds:         map[Id]bool{},
+		processIndex:              newRunProcessIndex(),
 		storeId:                   NewId(),
 		countedCallbacks:          map[int]func(runId Id){},
 	}, nil
@@ -550,8 +576,18 @@ func (self *RunStore) Get(runId Id) (*RunFile, error) {
 	return run, nil
 }
 
-// Writes run whole, durable when this returns: the file and its directory fsynced by Commit.
+// Writes run whole, durable when this returns, and indexes it by its process. The caller holds the run's lock.
 func (self *RunStore) write(run *RunFile) error {
+	if err := self.writeFile(run); err != nil {
+		self.processIndex.unsettle(run.RunId)
+		return err
+	}
+	self.processIndex.set(run)
+	return nil
+}
+
+// Writes run's file, which Commit fsyncs with its directory.
+func (self *RunStore) writeFile(run *RunFile) error {
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return err
@@ -703,6 +739,13 @@ func (self *RunStore) AddSession(ctx context.Context, runId Id, sessionId string
 func (self *RunStore) AddGap(ctx context.Context, runId Id, code string) error {
 	return self.update(ctx, runId, func(run *RunFile) {
 		run.Gaps = addRunGap(run.Gaps, code)
+	})
+}
+
+// Counts several gaps of the run in one write: each code as many times as codeCounts says.
+func (self *RunStore) AddGaps(ctx context.Context, runId Id, codeCounts map[string]int) error {
+	return self.update(ctx, runId, func(run *RunFile) {
+		run.Gaps = RecordCoverageGapsAdd(run.Gaps, codeCounts)
 	})
 }
 
@@ -1024,7 +1067,12 @@ func (self *RunStore) Sweep(ctx context.Context) (int, error) {
 			if now.Before(time.UnixMilli(run.CoverageMillis).Add(self.settings.RunFileRetention)) {
 				return false, nil
 			}
-			return true, self.store.Remove(runFileName(runId))
+			if err := self.store.Remove(runFileName(runId)); err != nil {
+				self.processIndex.unsettle(runId)
+				return true, err
+			}
+			self.processIndex.remove(runId)
+			return true, nil
 		}()
 		if err != nil {
 			return removedCount, err

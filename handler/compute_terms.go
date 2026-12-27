@@ -1,13 +1,15 @@
 // GET and POST /compute/terms (DESIGN-COMPUTE §14.3, §21.9; BAL-M13-03): api's compute terms routes, registered with
 // the api/compute frame (compute_api.go), which has checked by then that a GET comes from a member device, untagged,
-// or the network's own credential, and that a POST comes from an Owner or an Admin on a person's surface (an untagged
+// from a device of a network that keeps its own storage, for which api knows no member, or from the network's own
+// credential, and that a POST comes from an Owner or an Admin on a person's surface (an untagged
 // member device, neither an enclave nor admitted by a Delegation, or the network's credential), so no agent, MCP
 // session, tagged sidecar or enclave accepts, and that a POST's body is a JSON object of bounded size with no query.
 //
 //	GET    the compute terms' version, the web search clause as this build publishes it, whole, every clause the
-//	       network accepted, by whom and when, and whether the caller may accept:
+//	       network accepted, by whom and when, whether the caller may accept, and whether the broker says that the
+//	       network's searches are open now, which is asked only once the clause published now is accepted:
 //	       {"terms_version", "web_search_clause": {"version", "text"} or null, "accepted": [{"clause", "version",
-//	       "member_id", "accept_time_ms"}], "may_accept"}
+//	       "member_id", "accept_time_ms"}], "may_accept", "search_open"}
 //	POST   {"clause": "web_search", "version": <the version the person was shown>}, no other field: the clause accepted
 //	       for the network into compute_terms and the broker's projection; answers as GET does, after it
 //	refusal  400 bad_request for another clause or body; 409 terms_unpublished while this build publishes no clause,
@@ -67,14 +69,29 @@ type computeTermsAnswer struct {
 	WebSearchClause *computeTermsClauseAnswer     `json:"web_search_clause"`
 	Accepted        []*computeTermsAcceptedAnswer `json:"accepted"`
 	MayAccept       bool                          `json:"may_accept"`
+	SearchOpen      bool                          `json:"search_open"`
 }
 
-// The answer of view for caller.
-func computeTermsAnswerOf(view *controller.ComputeTermsView, caller *ComputeApiCaller) *computeTermsAnswer {
+// Whether a network's searches are open now, by its id: controller.ComputeSearchOpen in production.
+type computeTermsSearchOpen func(env operator.Env, ctx context.Context, networkId operator.Id) bool
+
+// Whether view's network accepted the web search clause published now and open says that its searches are open. open is
+// not asked before that, since its yes takes the acceptance for granted.
+func (self computeTermsSearchOpen) of(env operator.Env, ctx context.Context, networkId operator.Id, view *controller.ComputeTermsView) bool {
+	accepted := view.AcceptedClause(model.ComputeTermsClauseWebSearch)
+	if view.WebSearchClause == nil || accepted == nil || accepted.TermsVersion != view.WebSearchClause.Version {
+		return false
+	}
+	return self(env, ctx, networkId)
+}
+
+// The answer of view for caller, its searches open or not.
+func computeTermsAnswerOf(view *controller.ComputeTermsView, caller *ComputeApiCaller, searchOpen bool) *computeTermsAnswer {
 	answer := &computeTermsAnswer{
 		TermsVersion: view.TermsVersion,
 		Accepted:     []*computeTermsAcceptedAnswer{},
 		MayAccept:    caller.hasRole(bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN),
+		SearchOpen:   searchOpen,
 	}
 	if clause := view.WebSearchClause; clause != nil {
 		answer.WebSearchClause = &computeTermsClauseAnswer{Version: clause.Version, Text: clause.Text}
@@ -88,8 +105,13 @@ func computeTermsAnswerOf(view *controller.ComputeTermsView, caller *ComputeApiC
 }
 
 // The two routes' handlers over the ledger's settings, nil taking the defaults, and the web search clause as published
-// asks it at each call: model.ComputeTermsWebSearchClause in production, which publishes none yet.
+// asks it at each call: model.ComputeTermsWebSearchClause in production.
 func NewComputeTermsHandlers(settings *model.ComputeLedgerSettings, published func() *model.ComputeTermsClauseText) (ComputeApiHandler, ComputeApiHandler) {
+	return newComputeTermsHandlers(settings, published, controller.ComputeSearchOpen)
+}
+
+// NewComputeTermsHandlers with open in place of the broker's word.
+func newComputeTermsHandlers(settings *model.ComputeLedgerSettings, published func() *model.ComputeTermsClauseText, open computeTermsSearchOpen) (ComputeApiHandler, ComputeApiHandler) {
 	if settings == nil {
 		settings = model.DefaultComputeLedgerSettings()
 	}
@@ -98,7 +120,7 @@ func NewComputeTermsHandlers(settings *model.ComputeLedgerSettings, published fu
 		if err != nil {
 			return nil, err
 		}
-		return computeTermsAnswerOf(view, caller), nil
+		return computeTermsAnswerOf(view, caller, open.of(env, ctx, caller.NetworkId, view)), nil
 	}
 	post := func(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
 		body := struct {
@@ -134,7 +156,7 @@ func NewComputeTermsHandlers(settings *model.ComputeLedgerSettings, published fu
 		if err != nil {
 			return nil, err
 		}
-		return computeTermsAnswerOf(view, caller), nil
+		return computeTermsAnswerOf(view, caller, open.of(env, ctx, caller.NetworkId, view)), nil
 	}
 	return get, post
 }

@@ -225,11 +225,13 @@ const (
 	privacyNeedleUnsealed = "unsealed frame"
 )
 
-// A value a server may see, by §2.8's row: hits of its kind in its class pass.
+// A value a server may see, by §2.8's row: hits of its kind in its class pass, those alone that allowed takes where the
+// declaration names it.
 type privacyDeclaration struct {
-	rowId string
-	kind  string
-	class PrivacyClass
+	rowId   string
+	kind    string
+	class   PrivacyClass
+	allowed func(finding *PrivacyFinding) bool
 }
 
 // A credential a server is handed to check, or hands to its owner: hits of a secret of its kind pass in that server's
@@ -363,6 +365,19 @@ func (self *PrivacyCapture) addNeedle(needle *privacyNeedle) {
 // that matches passes. A row the list does not hold, or holds withdrawn, is an error, and declares
 // nothing, so a value with no row still fails the scan (I-18).
 func (self *PrivacyCapture) Declare(rowId string, kind string, class PrivacyClass) error {
+	return self.declare(rowId, kind, class, nil)
+}
+
+// As Declare, for a row that names one store or one key of a class: a hit passes only where allowed takes it, by the
+// item it was in, its form and its view, and any other of the class stays a finding. Scan calls allowed on each hit.
+func (self *PrivacyCapture) DeclareWhere(rowId string, kind string, class PrivacyClass, allowed func(finding *PrivacyFinding) bool) error {
+	if allowed == nil {
+		return fmt.Errorf("declare %s: nothing says which hits pass", rowId)
+	}
+	return self.declare(rowId, kind, class, allowed)
+}
+
+func (self *PrivacyCapture) declare(rowId string, kind string, class PrivacyClass, allowed func(finding *PrivacyFinding) bool) error {
 	if !class.Valid() {
 		return fmt.Errorf("declare %s: %q is no capture class", rowId, class)
 	}
@@ -379,7 +394,7 @@ func (self *PrivacyCapture) Declare(rowId string, kind string, class PrivacyClas
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.declarations = append(self.declarations, &privacyDeclaration{rowId: rowId, kind: kind, class: class})
+	self.declarations = append(self.declarations, &privacyDeclaration{rowId: rowId, kind: kind, class: class, allowed: allowed})
 	return nil
 }
 
@@ -590,7 +605,8 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 	classItemCounts = map[PrivacyClass]int{}
 	declared := func(item *PrivacyItem, finding *PrivacyFinding) bool {
 		return slices.ContainsFunc(declarations, func(declaration *privacyDeclaration) bool {
-			return declaration.kind == finding.Needle && declaration.class == finding.Class
+			return declaration.kind == finding.Needle && declaration.class == finding.Class &&
+				(declaration.allowed == nil || declaration.allowed(finding))
 		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
 			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
 				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix) &&

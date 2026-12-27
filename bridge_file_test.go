@@ -1764,3 +1764,10 @@ func TestBridgeAdminAssignsAnotherSidecarsAddress(t *testing.T) {
 		t.Errorf("a member's device: %v", err)
 	}
 }
+
+// Moves the world's clock on by d, and the log's time with it, so a statement the sidecar signs then is within the
+// log's window at its entry.
+func (self *testBridgeFileWorld) advance(d time.Duration) {
+	self.clock.advance(d)
+	self.net.timeMs = max(self.net.timeMs, self.clock.Now().UnixMilli())
+}

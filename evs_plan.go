@@ -465,9 +465,6 @@ type EvsWritePlan struct {
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
 	gitExtras *evsGitPushExtras
-	// The ref's name for the head to seal where this push makes the ref (payload section 15), nil for a stream every
-	// reader derives the name of.
-	sealedRefName []byte
 	// an overlay's base, the creating push's or the head's, and the entries of other refs the push cites
 	overlayBase *protocol.EvsOverlay
 	// a git-mode plan's effective base version: its own base plus each version its overlay chain names (DESIGN-DETAILS
@@ -501,6 +498,8 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
+	// whether the push's uploads are the drop's own kept heads alone, which go marked as such (evs_upload.go)
+	uploadsKeptHeadsAlone() bool
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook
@@ -840,7 +839,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 	// first one's head; every path's own newest is what its batch read, which 5g holds it to at commit
 	readBatch := func(batch []string, fresh bool) error {
 		return func() error {
-			result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
+			result, err := self.readPathsWithin(ctx, args.RefId, self.alongPaths(args.RefId, batch), fresh, budget)
 			if err != nil {
 				return err
 			}
@@ -1052,6 +1051,11 @@ func (self *EvsRepo) repoRow() (*protocol.AclRepo, error) {
 func (self *EvsRepo) repoKind() (protocol.RepoKind, error) {
 	repo, err := self.repoRow()
 	return repo.GetKind(), err
+}
+
+// The repo's kind, for a caller that says what a repo is before it acts on it.
+func (self *EvsRepo) Kind() (protocol.RepoKind, error) {
+	return self.repoKind()
 }
 
 // Inbox files use deletable slots even though their shared file ref belongs to a general repo.
@@ -1598,7 +1602,7 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		}
 		state.LastRecordId = header.RecordId
 	}
-	content, fields, _, err := self.reconstructContent(ctx, result, verified, onRecord)
+	content, fields, _, err := self.reconstructContent(withMailVaultReader(ctx, mailVaultReaderRewrite), result, verified, onRecord)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

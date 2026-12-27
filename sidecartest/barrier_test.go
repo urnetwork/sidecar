@@ -2,10 +2,12 @@ package sidecartest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -384,6 +386,64 @@ func TestBlockingLetsAnotherActorRun(t *testing.T) {
 	}
 }
 
+// A goroutine an Action starts and waits for goes on as the Action: a barrier it passes is the actor's, and as it gives
+// the baton up another actor runs and hands it back. One of another actor's, or one beside the first, goes on for
+// nobody.
+func TestContinueGoesOnAsTheActionThatWaits(t *testing.T) {
+	driver, table := newBarrierFixture(t, nil)
+	other := table.Actor(t.Context(), "writerB")
+	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		ctx := table.Lookup("writerA").Context()
+		done := make(chan error, 1)
+		go func() {
+			if driver.Continue(other.Context(), func() {}) || driver.Continue(t.Context(), func() {}) {
+				done <- errors.New("went on for an actor whose Action does not hold the baton")
+				return
+			}
+			served := ""
+			ran := driver.Continue(ctx, func() {
+				beside := make(chan bool)
+				go func() { beside <- driver.Continue(ctx, func() {}) }()
+				if <-beside {
+					done <- errors.New("two goroutines went on for one Action")
+				}
+				driver.Hit("evs.step", "asks")
+				run := driver.Start(other, func() error {
+					driver.Hit("evs.step", "serves")
+					served = driver.CurrentActor()
+					return nil
+				})
+				driver.Blocking(func() { <-run.Ended() })
+				driver.Hit("evs.step", "answered")
+			})
+			if !ran || served != "writerB" || driver.CurrentActor() != "" {
+				done <- fmt.Errorf("went on %t, served by %q, then as %q", ran, served, driver.CurrentActor())
+				return
+			}
+			done <- nil
+		}()
+		err := <-done
+		driver.Hit("evs.step", "goes_on")
+		return err
+	})
+	awaitEnded(t, writerA)
+	if err := writerA.Err(); err != nil {
+		t.Error(err)
+	}
+	want := []string{
+		"ran writerA",
+		"passed writerA evs.step@asks",
+		"ran writerB",
+		"passed writerB evs.step@serves",
+		"ran writerA",
+		"passed writerA evs.step@answered",
+		"passed writerA evs.step@goes_on",
+	}
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, want) {
+		t.Errorf("trace %q", lines)
+	}
+}
+
 func TestSettleWaitsForEveryActorToStop(t *testing.T) {
 	driver, table := newBarrierFixture(t, nil)
 	if err := driver.Arm("evs.head_cas", "", 0); err != nil {
@@ -446,10 +506,20 @@ func stallTestSettings() *BarrierDriverSettings {
 	return settings
 }
 
+// One turn of a loop that stands for work. js/wasm has one thread and no preemption, so a loop there that never gives
+// way keeps the driver, its clock and go test's own time limit from ever running: the test hangs until its process is
+// killed. Given way there the goroutine reads as runnable, which is work as running is. Elsewhere it stays busy.
+func workOn() {
+	if runtime.GOOS == "js" {
+		runtime.Gosched()
+	}
+}
+
 // Works, on the calling goroutine and with no barrier, until the driver has read actorName's goroutines
 // past the stall bound and found it working, or stop is set.
 func workUntilFoundSlow(driver *BarrierDriver, actorName string, stop *atomic.Bool) {
 	for !stop.Load() && !slices.Contains(driver.SlowActors(), actorName) {
+		workOn()
 	}
 }
 
@@ -470,7 +540,10 @@ func traceLines(trace []*BarrierEvent) []string {
 // An actor busy between two barriers for longer than the stall bound is slow, not blocked: it keeps the
 // baton, and the actor behind it runs only after it, as the schedule has it.
 func TestAnActorWorkingPastTheStallBoundKeepsTheBaton(t *testing.T) {
-	driver, table := newBarrierFixture(t, stallTestSettings())
+	settings := stallTestSettings()
+	// long enough that the actor behind, which only hits its barrier, isn't slow too on a loaded machine
+	settings.StallTimeout = Scaled(1 * time.Second)
+	driver, table := newBarrierFixture(t, settings)
 	stop := &atomic.Bool{}
 	defer stop.Store(true)
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
@@ -602,6 +675,7 @@ func TestAnActorWorkingPastTheAwaitTimeoutFailsTheWait(t *testing.T) {
 	stop := &atomic.Bool{}
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
 		for !stop.Load() {
+			workOn()
 		}
 		return nil
 	})

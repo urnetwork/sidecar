@@ -120,10 +120,16 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		return nil, err
 	}
 	selected := &ProgramTemplateSelection{
-		DraftModel: request.DraftModel, Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
+		Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
 		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update, CodeOwner: preview.CodeOwner,
 	}
 	selected.Files = preview.installPaths()
+	if preview.Drafts != nil {
+		selected.DraftModel = preview.Drafts.Model
+	}
+	if preview.Teach != nil {
+		selected.Library = preview.Teach.Library
+	}
 	versions, err := store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -162,7 +168,7 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 		return nil, err
 	}
 	if saved == nil {
-		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
+		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true, save: HarnessSaveProgram})
 		if err != nil {
 			return nil, err
 		}

@@ -11,7 +11,6 @@ package sidecar
 
 import (
 	"bytes"
-	"context"
 )
 
 // Whether this client's build writes format 2.
@@ -29,10 +28,7 @@ func (self *Sidecar) BindEvs(client *EvsClient) {
 	}
 	client.stateLock.Unlock()
 	if matchingIdentity {
-		client.giveDropApplier(func(ctx context.Context, drop *SidecarExecutedDrop) error {
-			_, err := self.ApplyExecutedDrop(ctx, drop)
-			return err
-		})
+		self.bindDropApplier(client)
 	}
 
 	self.stateLock.Lock()

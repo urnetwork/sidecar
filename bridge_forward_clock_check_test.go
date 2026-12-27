@@ -100,6 +100,10 @@ func (self *testClockCheckSink) SetFork(fork bool) error {
 	return nil
 }
 
+func (self *testClockCheckSink) DropState(from uint64) error {
+	return nil
+}
+
 func (self *testClockCheckSink) Decision() BridgeSinkDecision {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

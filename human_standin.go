@@ -27,6 +27,8 @@ const (
 var (
 	ErrHumanInputField       = errors.New("human input: malformed stand-in or unsupported field")
 	ErrHumanInputUnavailable = errors.New("human input: use a device with a secure dialog and registered presence key")
+	// An ErrHumanInputUnavailable, in its words: here is no secure dialog, or nothing to check the person with
+	ErrHumanInputNotHere = fmt.Errorf("%w", ErrHumanInputUnavailable)
 	// Two devices saved one name at the same moment, each a value of its own. An ErrHumanInputUnavailable, since nobody
 	// but the person can say which of the two stays.
 	ErrHumanInputSavedTwice error = &humanInputSavedTwiceError{}
@@ -34,7 +36,9 @@ var (
 	errHumanInputUnread   = fmt.Errorf("%w; the saved secrets do not read now", ErrHumanInputUnavailable)
 	ErrHumanInputDeclined = errors.New("declined")
 	ErrHumanInputRepeated = errors.New("declined twice")
-	ErrHumanInputEnclave  = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
+	// The request was answered, ran out or went with its run.
+	ErrHumanInputNotWaiting = errors.New("human input: this request no longer waits")
+	ErrHumanInputEnclave    = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
 )
 
 // ErrHumanInputSavedTwice's words, which name neither the value nor its name.

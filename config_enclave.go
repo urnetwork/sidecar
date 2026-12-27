@@ -233,11 +233,11 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 	case !enclave.Agents && shape != 0:
 		return ConfigSigner{}, fmt.Errorf("%w: the indexer enclave's admission carries no capability bit but bit 4", ErrConfigRule)
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(statement.signers)
 	if err != nil {
 		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
-	if acl.tagOwned(enclave.EnclaveTagId) {
+	if !self.tagUnowned(acl, enclave.EnclaveTagId) {
 		// an enclave's own tag is a derived atom no tagOwners row governs (QD-1531): a table tag is no enclave's
 		return ConfigSigner{}, fmt.Errorf("%w: a tag a tagOwners row governs is no enclave's own tag", ErrConfigRule)
 	}
@@ -272,7 +272,7 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 		return ConfigSigner{}, fmt.Errorf("%w: the tag is claimed by another", ErrConfigAuthority)
 	}
 	sponsorSigner, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return notTarget(signerId) && memberId == enclave.MemberId && acl.ConfigSigner(signerId, enclave.MemberId)
+		return notTarget(signerId) && memberId == enclave.MemberId && acl.logSigner(signerId, enclave.MemberId)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: an agents' enclave is admitted by a config_signer device of its sponsor", ErrConfigAuthority)
@@ -332,12 +332,12 @@ func (self *ConfigState) configEnclaveSponsorRevokes(signers []ConfigSigner, row
 	if err != nil {
 		return false
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return false
 	}
 	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && !bytes.Equal(signerId.Bytes(), row.GetSidecarId()) && acl.ConfigSigner(signerId, memberId)
+		return signerMemberId == memberId && !bytes.Equal(signerId.Bytes(), row.GetSidecarId()) && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
@@ -357,12 +357,12 @@ func configEnclaveEgressSponsor(state *ConfigState, statement *configStatement, 
 	if err != nil {
 		return false
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOf(statement.signers)
 	if err != nil {
 		return false
 	}
 	_, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ConfigSigner(signerId, memberId)
+		return signerMemberId == memberId && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
@@ -416,6 +416,57 @@ func (self *ConfigState) EnclaveIncarnations(enclaveTagId Id) []Id {
 	return sidecarIds
 }
 
+// An unrevoked incarnation of the network's indexer enclave, as its admission shows it.
+type ConfigIndexerIncarnation struct {
+	SidecarId Id
+	// Neither parked, suspended nor past its not_after.
+	Standing bool
+	// Every device that signed the admission.
+	SignerIds []Id
+}
+
+// The incarnations of enclaveId, unrevoked, in admission order, where it is an indexer enclave; none for an agents' one.
+// Each is an Owner's or Admin's own signed act that names the role: the log takes such an admission only from their
+// devices, never from a Delegation, a recovery key or the incarnation itself, and only under a tag that they claimed
+// (checkEnclaveAdmission). It names the enclave, not which of its incarnations.
+func (self *ConfigState) IndexerIncarnations(enclaveId Id, nowMs int64) ([]ConfigIndexerIncarnation, error) {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	sidecarIds := self.EnclaveIncarnations(tagId)
+	if claim := self.tagClaims[tagId]; len(sidecarIds) == 0 || claim == nil || !claim.GetAdmins() {
+		return nil, nil
+	}
+	acl, err := self.Acl()
+	if err != nil {
+		return nil, err
+	}
+	incarnations := []ConfigIndexerIncarnation{}
+	for _, sidecarId := range sidecarIds {
+		row := self.sidecars[sidecarId]
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		if !ok || admission.Agents || admission.EnclaveTagId != tagId {
+			return nil, fmt.Errorf("%w: a row under an indexer enclave's tag that is no incarnation of it", ErrConfigRule)
+		}
+		_, standing := self.standingSidecar(sidecarId, nowMs)
+		incarnation := ConfigIndexerIncarnation{SidecarId: sidecarId, Standing: standing && !acl.suspendNames(sidecarId)}
+		for _, signer := range row.GetAdmissionSigners() {
+			signerId, err := IdFromBytes(signer)
+			if err != nil {
+				return nil, fmt.Errorf("%w: an indexer enclave's admission signed by no device", ErrConfigRule)
+			}
+			incarnation.SignerIds = append(incarnation.SignerIds, signerId)
+		}
+		incarnations = append(incarnations, incarnation)
+	}
+	return incarnations, nil
+}
+
+// Whether the sidecar stands at nowMs: admitted, neither revoked, parked nor past its not_after, and no active Suspend
+// stops it or its person.
+func (self *ConfigState) SidecarStanding(sidecarId Id, nowMs int64) bool {
+	_, standing := self.standingSidecar(sidecarId, nowMs)
+	return standing && !self.Suspended(sidecarId)
+}
+
 // A SponsorSet naming a bit-3 incarnation (configCheckSponsorSet's hook): refused, so its access never passes to another
 // member (§11.4). A bit-3 row exists only under the enclaves feature.
 func configCheckEnclaveSponsorSet(row *bridge.SidecarRow) error {
@@ -441,13 +492,18 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 		return fmt.Errorf("%w: a designation naming a sidecar and an enclave", ErrConfigRule)
 	case designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK:
 		return fmt.Errorf("%w: an enclave is designated at network scope alone", ErrConfigRule)
-	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0:
+	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0 && !configDesignationGivesMail(designation):
 		return fmt.Errorf("%w: a designation of no service", ErrConfigRule)
 	case designation.GetStore():
 		// IndexerSet.store by enclave_id: its incarnations' bit-4 check is not built, so it is refused (config_indexer.go)
 		return fmt.Errorf("%w: a store designation names the indexer enclave's admission, never its enclave_id", ErrConfigRule)
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
+	}
+	if configDesignationGivesMail(designation) {
+		if err := state.RequireAuthFeature(AuthFeatureEnclaveMail, statement.n); err != nil {
+			return err
+		}
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 		return configRoleAdmitsMembers(role)
@@ -456,7 +512,7 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 	}
 	if !designation.GetRetire() {
 		for key := range state.indexers {
-			if key.enclaveId != (Id{}) && key.enclaveId != enclaveId {
+			if key.enclaveId != (Id{}) && key.enclaveId != enclaveId && !state.designationDoubted(key) {
 				return fmt.Errorf("%w: another enclave's designation stands unretired", ErrConfigRule)
 			}
 		}
@@ -477,14 +533,19 @@ func configApplyEnclaveIndexerSet(next *configStateBuilder, statement *configSta
 		next.putIndexer(key, nil)
 		return nil
 	}
+	services, mail := designation.GetSealedServices(), configDesignationGivesMail(designation)
+	if mail {
+		services = designation.GetSealedMailServices()
+	}
 	next.putIndexer(key, &bridge.IndexerRow{
 		Scope:          uint32(designation.GetScope()),
 		Signer:         statement.signers[0].RowsSigner(),
 		At:             statement.n,
-		SealedServices: bytes.Clone(designation.GetSealedServices()),
+		SealedServices: bytes.Clone(services),
 		Nonce:          bytes.Clone(designation.GetHeader().GetNonce()),
 		EnclaveId:      enclaveId.Bytes(),
 		TimeMs:         statement.timeMs,
+		Mail:           mail,
 	})
 	return nil
 }
@@ -605,7 +666,7 @@ func configCheckKeyRegisterSsh(state *ConfigState, statement *configStatement) e
 	}
 	signerId := statement.signers[0].SidecarId
 	row, standing := state.standingSidecar(signerId, statement.timeMs)
-	if !standing || configRowReadOnly(row) || state.Suspended(signerId) {
+	if !standing || configRowReadOnly(row) || state.suspendNames(signerId) {
 		return fmt.Errorf("%w: a sidecar that is not standing, or read_only or suspended, registers no ssh key", ErrConfigAuthority)
 	}
 	return configCheckSshKeyMember(row, register.GetMemberId())
@@ -666,7 +727,7 @@ func (self *ConfigState) enclaveSearchDesignation(nowMs int64, services func(Con
 		return Id{}, false
 	}
 	acl, err := self.Acl()
-	if err != nil || acl.Suspended(id) {
+	if err != nil || acl.suspendNames(id) {
 		return Id{}, false
 	}
 	offered, opened := services(designation.Indexer())
@@ -725,7 +786,7 @@ func (self *ConfigState) currentEnclaveSearchShare(acl *AclState, seat aclRepoSh
 		return false
 	}
 	signer, err := IdFromBytes(seat.row.GetSigner())
-	if err != nil || !acl.ConfigSigner(signer, owner) || acl.Suspended(signer) {
+	if err != nil || !acl.ConfigSigner(signer, owner) {
 		return false
 	}
 	_, standing := self.standingSidecar(signer, nowMs)

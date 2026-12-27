@@ -62,8 +62,11 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.PartConcurrency = 2
 	want.MapPartFillByteCount = 1024 * 1024
 	want.MapUploadCount = 2
+	want.ReadShareByteCount = 2 * 1024 * 1024
+	want.ReadShareValueByteCount = 256 * 1024
 	want.MapperMobile = true
 	want.SubscribeBackground = false
+	want.SubscribeWakesOnly = true
 	want.NamesCacheByteCount = 32 * 1024 * 1024
 	want.NamesCacheWhere = "on this phone"
 	want.NamesHeldCount = 20_000
@@ -93,12 +96,14 @@ func TestWorkerEvsSettingsMatchDesign(t *testing.T) {
 	settings := DefaultEvsSettings()
 	ApplyWorkerEvsSettings(settings)
 
-	// the defaults with one upload at a time, a names cache in bytes and fewer of a ref's statements read for an
-	// erasure's holders written over them, so a value this leaves alone or one it should not touch both fail
+	// the defaults with one upload at a time, a names cache in bytes, fewer of a ref's statements read for an erasure's
+	// holders and a Worker's shared reads written over them, so a value this leaves alone or one it should not touch
+	// both fail
 	want := DefaultEvsSettings()
 	want.UploadConcurrency = 1
 	want.PartConcurrency = 1
 	want.MapUploadCount = 1
+	want.ReadShareByteCount = 4 * 1024 * 1024
 	want.NamesCacheByteCount = 32 * 1024 * 1024
 	want.NamesCacheWhere = "in this browser"
 	want.NamesHeldCount = 20_000
@@ -210,6 +215,7 @@ func TestDefaultsAreTheLegs(t *testing.T) {
 	}
 	evs, search, protocol, keychain := settings.Evs, settings.Search, settings.ProtocolSettings, settings.KeychainSettings
 
+	var noSocketNames *SidecarSocketNamesSettings
 	desktopEvs := []any{int64(8 * 1024 * 1024), 4, 4, 7 * 1024 * 1024, 4, false, true}
 	phoneEvs := []any{int64(1024 * 1024), 2, 2, 1024 * 1024, 2, true, false}
 	workerEvs := []any{int64(8 * 1024 * 1024), 1, 1, 7 * 1024 * 1024, 1, false, true}
@@ -266,11 +272,19 @@ func TestDefaultsAreTheLegs(t *testing.T) {
 			got:  settings.MemoryBudgetByteCount,
 			want: [4]any{int64(128 * 1024 * 1024), int64(32 * 1024 * 1024), int64(16 * 1024 * 1024), int64(32 * 1024 * 1024)},
 		},
-		// §18.4's app hosts, which receive only while open and never index mail (owner decision 197)
+		// §18.4's app hosts and ur.io's page, which receive only while open and never index mail (owner decisions 197, 1150)
 		{
 			name: "mail profile",
 			got:  DefaultMailSettings().Profile,
-			want: [4]any{MailHostProfileDaemon, MailHostProfileIos, MailHostProfileAndroid, MailHostProfileDaemon},
+			want: [4]any{MailHostProfileDaemon, MailHostProfileIos, MailHostProfileAndroid, MailHostProfilePage},
+		},
+		// a page has the sockets for its mail and its network's store alone (owner decisions 1150, 1440)
+		{
+			name: "socket names",
+			got:  settings.Sockets.Names,
+			want: [4]any{noSocketNames, noSocketNames, noSocketNames, &SidecarSocketNamesSettings{
+				Listen: []string{"smtp/25/mx"}, Dial: []string{"ur/smtpedge", "evs/store"},
+			}},
 		},
 	}
 	for _, check := range checks {

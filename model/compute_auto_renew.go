@@ -5,6 +5,7 @@
 //	ComputeAutoRenewsInTx              both of a network's modes
 //	ComputeAutoRenewPutInTx            a mode written whole, made where the network has none
 //	ComputeAutoRenewBySubscriptionInTx the monthly row of a Stripe subscription
+//	ComputeStripePlanNetworkInTx       the network of a Stripe subscription, its plan's or another plan's
 //	ComputeAutoRenewThresholdNetworks  compute_auto_renew's cursor: the networks with threshold on, by network id, on
 //	                                   the table's primary key
 //	ComputeStoreGrantsInTx             a network's recent monthly grants from a store, which a closure asks it about
@@ -228,6 +229,30 @@ func ComputeAutoRenewBySubscriptionInTx(env operator.Env, ctx context.Context, t
 		return nil, err
 	}
 	return rows[0], nil
+}
+
+// The network whose plan, or whose other plan, a Stripe subscription is, in tx and locking nothing, so the caller takes
+// its fence before it locks a row; nil where no row names it.
+func ComputeStripePlanNetworkInTx(env operator.Env, ctx context.Context, tx operator.DbTx, subscriptionId string) (*operator.Id, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT network_id FROM compute_auto_renew WHERE mode = $1 AND stripe_subscription_id = $2
+		UNION
+		SELECT network_id FROM compute_other_plan WHERE market = $3 AND market_ref = $2
+		ORDER BY network_id
+		LIMIT 1
+	`, int16(ComputeAutoRenewModeMonthly), subscriptionId, int16(ComputeMarketStripe))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, rows.Err()
+	}
+	networkId := operator.Id{}
+	if err := rows.Scan(&networkId); err != nil {
+		return nil, err
+	}
+	return &networkId, rows.Err()
 }
 
 // networkId's monthly grants from market credited at or after since, in tx, newest first, at most limit: the store

@@ -275,13 +275,13 @@ type BridgeFilerArgs struct {
 	Grants *AclGrantFiler
 	// The head's compiled policy, whose route rules a route names (AclFollower's); nil, or a nil answer, names none.
 	AclLocal func() *AclLocalPolicy
-	// This device's config writer, nil, or a nil answer, where none runs: SetBlock and a share's accept and activation
-	// take ConfirmedHeadWriter.
+	// This device's config writer, nil, or a nil answer, where none runs: SetBlock and a share's acts take
+	// ConfirmedHeadWriter.
 	HeadWriter func() BridgeHeadWriter
 	// The writer a person's confirmed command saves a head through where no general one runs, a host's for confirmed
-	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept and activation, each
-	// a person's confirmed command alone, take after HeadWriter: nil, or a nil answer, and with no HeadWriter either,
-	// they refuse.
+	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept, activation and end,
+	// each a person's confirmed command alone, take after HeadWriter: nil, or a nil answer, and with no HeadWriter
+	// either, those refuse.
 	ConfirmedHeadWriter func() BridgeHeadWriter
 	// Where route entries go; nil is the sidecar's record.
 	Records func() (RecordWriter, error)
@@ -343,6 +343,10 @@ type BridgeFiler struct {
 	clock    Clock
 	log      Logger
 	random   io.Reader
+
+	// the shares ListShares opened (bridge_share_list.go)
+	shareLock    sync.Mutex
+	openedShares map[Id]*bridgeOpenedShare
 
 	// held across appending an owed route entry and dropping it, so two passes append it once
 	owedLock    sync.Mutex
@@ -435,8 +439,8 @@ func (self *BridgeFiler) view(ctx context.Context) (*bridgeFileView, error) {
 			view.block = block
 		}
 		if !view.policy.community() {
-			// a Team's own roles say where a device's address lies (§17.4's Role ranges)
-			if view.policy, err = hostedBridgeAddressPolicyFor(view.head, state, self.clock.Now()); err != nil {
+			// the access policy's roles say where a device's address lies (§17.4's Role ranges)
+			if view.policy, err = hostedBridgeAddressPolicyFor(view.head, state); err != nil {
 				return nil, fmt.Errorf("%w: the team's roles: %w", ErrBridgeFileNoState, err)
 			}
 		}
@@ -570,7 +574,12 @@ func bridgePrefixWire(prefix netip.Prefix) (*bridge.BridgeIpv4Prefix, error) {
 // Runs action through §5.4's gate with its effect, and reads what the gate answered: done with the effect's reference,
 // or why not.
 func (self *BridgeFiler) authorize(ctx context.Context, origin *BridgeFileOrigin, action *SidecarAction) ([]byte, error) {
-	if err := self.args.Sidecar.Authorize(ctx, action, origin.Decision); err != nil {
+	return bridgeFileOutcome(action, self.args.Sidecar.Authorize(ctx, action, origin.Decision))
+}
+
+// The reference of an action's effect once a gate ran it, or why there is none; err is the gate's own answer.
+func bridgeFileOutcome(action *SidecarAction, err error) ([]byte, error) {
+	if err != nil {
 		return nil, err
 	}
 	outcome := action.Outcome
@@ -1923,7 +1932,7 @@ func (self *BridgeFiler) Forward(ctx context.Context, origin *BridgeFileOrigin, 
 	}
 	// A person may answer after a restart. The gate and the log verify the originally sealed bytes and deadline.
 	if gate, err := self.args.Sidecar.ApprovalGate(); err == nil {
-		stored, err = self.forwardApprovalAction(gate, origin, request, stored, ask.Detail, now)
+		stored, err = self.forwardApprovalAction(ctx, gate, origin, request, stored, ask.Detail, now)
 		if err != nil {
 			return nil, err
 		}
@@ -1990,7 +1999,7 @@ func (self *BridgeFiler) confirmForwardGrant(ctx context.Context, pin *bridge.Au
 }
 
 // Reuses a matching forward request's sealed action until its deadline passes or a matching grant is withdrawn.
-func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
+func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
 	// Separate origins, users, run bindings, local listeners and requested lifetimes or ends, even when a remote port
 	// matches. An end is keyed as the instant it names, in ms, so the same end named again finds this record whatever
 	// zone it was written in, as a lifetime asked again does; a lifetime the caller worked out from an end would differ
@@ -2036,7 +2045,7 @@ func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *Bridg
 		clear.ExpiresMillis, clear.SealedDetail = kept.ExpiresMs, original.Action.GetSealedDetail()
 		opened, err := self.args.Sidecar.OpenActionDetail(original)
 		if err == nil && proto.Equal(original.Action, clear) && proto.Equal(opened, detail) {
-			ended, err := self.forwardGrantWithdrawn(gate, origin, request.LocalPort, original)
+			ended, err := self.forwardGrantWithdrawn(ctx, gate, origin, request.LocalPort, original)
 			if err != nil {
 				return nil, err
 			}
@@ -2058,8 +2067,10 @@ func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *Bridg
 	return fresh, err
 }
 
-// Reports whether a matching approval's grant was spent and its rule is absent from the current policy.
-func (self *BridgeFiler) forwardGrantWithdrawn(gate *ApprovalGate, origin *BridgeFileOrigin, localPort uint32, action *StoredCanonicalAction) (bool, error) {
+// Reports whether a matching approval's grant was spent and its rule is absent from the current policy, or this device
+// withdrew it and the policy does not show that yet (bridgeForwardEffect.Stands), so the action the gate asks with now is
+// the one it finds asked once the log shows it.
+func (self *BridgeFiler) forwardGrantWithdrawn(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, localPort uint32, action *StoredCanonicalAction) (bool, error) {
 	if err := gate.inbox.ensureLoaded(); err != nil {
 		return false, err
 	}
@@ -2077,7 +2088,13 @@ func (self *BridgeFiler) forwardGrantWithdrawn(gate *ApprovalGate, origin *Bridg
 	}
 	for _, candidate := range gate.inbox.candidates(action, local, origin.RunId, origin.AgentId) {
 		id := AclGrantId(candidate.request.ApprovalId(), action.PayloadSha256())
-		if acl.spentGrant(id[:]) != nil && acl.grantRule(id[:]) == nil {
+		if acl.spentGrant(id[:]) == nil {
+			continue
+		}
+		if acl.grantRule(id[:]) == nil {
+			return true, nil
+		}
+		if stands, err := (&bridgeForwardEffect{filer: self}).Stands(ctx, nil, id[:]); err == nil && !stands {
 			return true, nil
 		}
 	}
@@ -2778,6 +2795,9 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 		return nil, fmt.Errorf("no log to post the statement again: %w", err)
 	}
 	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
+	if err == nil {
+		self.noteLanded(pin, signedBytes)
+	}
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
@@ -2879,20 +2899,6 @@ func (self *BridgeFiler) pruneEgressMarkers() {
 	}
 }
 
-// The writer a person's confirmed command saves a head through: this device's general one, or where none runs its
-// host's for confirmed saves alone. Nil where neither does.
-func (self *BridgeFiler) confirmedWriter() BridgeHeadWriter {
-	for _, writers := range []func() BridgeHeadWriter{self.args.HeadWriter, self.args.ConfirmedHeadWriter} {
-		if writers == nil {
-			continue
-		}
-		if writer := writers(); writer != nil {
-			return writer
-		}
-	}
-	return nil
-}
-
 // The filer's store (BridgeFilerArgs.Store).
 func (self *BridgeFiler) store() (SidecarStore, error) {
 	if self.args.Store != nil {
@@ -2978,6 +2984,20 @@ func (self *BridgeFiler) recordNames(prefix string) ([]string, error) {
 	return names, nil
 }
 
+// The writer that saves a head for a person's confirmed act, the block's and a share's: this device's general one, else
+// the one for confirmed saves alone. Nil where neither runs. Its callers have checked the origin.
+func (self *BridgeFiler) confirmedHeadWriter() BridgeHeadWriter {
+	if self.args.HeadWriter != nil {
+		if writer := self.args.HeadWriter(); writer != nil {
+			return writer
+		}
+	}
+	if self.args.ConfirmedHeadWriter != nil {
+		return self.args.ConfirmedHeadWriter()
+	}
+	return nil
+}
+
 // What SetBlock writes: a block drawn at random (cycle), or an admin's /16 of 100.64.0.0/10 or RFC 1918.
 type BridgeBlockRequest struct {
 	Cycle  bool
@@ -2997,7 +3017,7 @@ func (self *BridgeFiler) SetBlock(ctx context.Context, origin *BridgeFileOrigin,
 	if request == nil || request.Cycle == request.Prefix.IsValid() {
 		return nil, fmt.Errorf("%w: cycle, or a block, not both", ErrBridgeFileRefused)
 	}
-	writer := self.confirmedWriter()
+	writer := self.confirmedHeadWriter()
 	if writer == nil {
 		return nil, fmt.Errorf("%w: no config writer runs for this network on this device", ErrBridgeFileRefused)
 	}

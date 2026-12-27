@@ -44,9 +44,10 @@ func (self *Sidecar) fileRecorder() (*SidecarRecord, *Redactor, Id, error) {
 		return nil, nil, Id{}, err
 	}
 	writer := record.writer
-	vault, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	auth := writer.auth()
+	vault, ok := recordProgramVault(auth, writer.sidecarId)
 	if !ok {
-		return nil, nil, Id{}, ErrThreadVaultUnavailable
+		return nil, nil, Id{}, recordVaultWaiting(auth, writer.sidecarId, ErrThreadVaultUnavailable)
 	}
 	spool, err := self.Spool()
 	if err != nil {
@@ -265,6 +266,9 @@ func (self *Sidecar) recordFileExport(editor *fileOpenSession, ticket string, de
 		}
 		if handoff.vault != vault {
 			return ErrFileExportCanceled
+		}
+		if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok {
+			workspace.handedOut(handoff.path, handoff.data)
 		}
 		kind := map[string]uint32{"share": 1, "folder": 2, "download": 3}[handoff.owed.Kind]
 		target := fileDisclosureTarget(redactor, handoff.owed.Target)

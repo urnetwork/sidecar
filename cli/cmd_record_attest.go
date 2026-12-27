@@ -13,7 +13,7 @@
 // wait in this device's spool. Only a statement the record took asks for the vault, in a call of its own once the
 // terminal has said so: a refused caller makes none, and a vault that is slow to stand hides no statement.
 
-package main
+package cli
 
 import (
 	"context"

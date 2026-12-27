@@ -10,12 +10,13 @@
 //	         the ref never wrote is kept as absent, so what a device was told is not there it needs no holder to miss
 //	answer   a List the holder's absence meets answers the directory's cached listing where it is held to this
 //	         device's pins as a cached read is (evs_read_offline.go's cachedPinsMatch): the same store and holder, the
-//	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it), the
-//	         ref's pin at or past its head and not lowered by a reseed, and the directory's read record still naming the
-//	         entry it was listed at. A path kept as absent, or one with no listing of its own whose parent's listing so
-//	         held shows no such name, is absent, ErrEvsPathAbsent, as of the later of the two. Anything else
-//	         answers EVS_HOLDER_OFFLINE at once, never waiting: a listing the cache cannot give is the holder's
-//	         to give
+//	         erasure ref's pin unmoved since it was listed (an ERASE this device has since learned of refuses it until
+//	         it is applied to the cache, evs_mirror_cache_erased.go), the ref's pin at or past its head and not lowered
+//	         by a reseed, and the directory's read record still naming the entry it was listed at. A path kept as absent,
+//	         or one with no listing of its own whose parent's listing so held shows no such name, is absent,
+//	         ErrEvsPathAbsent, as of the later of the two. Anything else answers EVS_HOLDER_OFFLINE at once, never
+//	         waiting: a listing the cache cannot give is the holder's to give. A device that reads the repo no more is
+//	         refused (evs_read_access.go)
 //	own      over it lie the files this device's own pushes wrote and removed since it was listed, in the order they
 //	         committed, by the queued row's rule, so it is never stale by this device's own writes while the client
 //	         runs, and a push to one directory leaves another's listing to be read. The directory's read record may
@@ -141,6 +142,9 @@ func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *Ev
 	if base == nil {
 		return nil, offline
 	}
+	if err := repo.checkCachedRead(); err != nil {
+		return nil, err
+	}
 	own, ok := client.epochs.ownChangesAfter(repo.repoId, refId, base.listing.HeadVersion)
 	if !ok {
 		return nil, offline
@@ -237,10 +241,12 @@ func (self *EvsRepo) heldListing(refId Id, path string, store evsCacheStoreRef) 
 		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 			return nil, err
 		}
+		erased := cache.erasedThrough(self.repoId)
 		listing, name, err := cache.listingWithLock(self.repoId, refId, path)
 		if err != nil || listing == nil || listing.Store != store {
 			return nil, err
 		}
+		listing.erased = erased
 		if err := cache.touchWithLock(self.repoId, []string{name}, client.clock.Now()); err != nil {
 			client.log.Warningf("[evs]the cache of repo %s: %v", self.repoId, err)
 		}

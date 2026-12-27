@@ -6,7 +6,7 @@
 // Beside them, each connected harness that offers no models because its project selects none of several networks
 // (DESIGN §16.7's Attached relay).
 
-package main
+package cli
 
 import (
 	"context"
