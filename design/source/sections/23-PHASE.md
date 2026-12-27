@@ -408,7 +408,7 @@ The other decisions of that day belong to the thing that they change: the Androi
 **Taken with the recommended answer (owner decision 1380).** Since 2026-12-25 the lead takes the recommended answer to open questions, on the owner's word, and the owner can change each. For the first release that gave:
 
 - A computer that was set to keep full copies isn't trimmed (owner decisions 1383 and 1403).
-- Nothing is deleted when a plan ends (owner decision 1384). The compute plans include the same 10 GB as Pro, and Pro may move its storage without buying a Team (owner decision 1386).
+- This release deletes nothing when a plan ends. The deletion after 90 days, or after 30 where the person ended the plan, follows it (owner decision 1504). The compute plans include the same 10 GB as Pro, and Pro may move its storage without buying a Team (owner decision 1386).
 - The release doesn't wait for old versions of files to be deleted for good, as long as evs's format 2 is off (owner decision 1385; DESIGN-COMPUTE.md §52.10).
 - A Go app has no push limit of its own, an auth key's name isn't kept with us, Linux has no page for passkeys, and its notice about a budget names the provider alone (owner decision 1388).
 - The server tells a network's own devices whether it is billed in the EEA or the UK (owner decision 1390; being built, 2026-12-25; DESIGN-COMPUTE.md §59.6).
