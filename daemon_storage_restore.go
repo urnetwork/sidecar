@@ -146,7 +146,10 @@ func (self *daemonStorageJobs) checkRestore(ctx context.Context, call *DaemonCal
 	if err := run.Check(folder, daemonStorageOrigin(call)); err != nil {
 		return err
 	}
-	self.holdRestore(run)
+	self.hold(func(ctx context.Context) error {
+		run.Wait(ctx)
+		return nil
+	})
 	return nil
 }
 
@@ -168,22 +171,25 @@ func (self *daemonStorageJobs) startRestore(ctx context.Context, call *DaemonCal
 	if err := run.RestoreExport(ctx, exportId, code, daemonStorageOrigin(call)); err != nil {
 		return err
 	}
-	self.holdRestore(run)
+	self.hold(func(ctx context.Context) error {
+		run.Wait(ctx)
+		return nil
+	})
 	return nil
 }
 
-// Keeps the daemon from idling out until what run does has ended.
-func (self *daemonStorageJobs) holdRestore(run *StorageRestoreAloneRun) {
+// Keeps the daemon from idling out until wait returns: a restore's or a takeout's end.
+func (self *daemonStorageJobs) hold(wait func(ctx context.Context) error) {
 	self.stateLock.Lock()
-	self.restoreCount += 1
+	self.heldCount += 1
 	self.stateLock.Unlock()
 	self.group.Add(1)
 	go func() {
 		defer self.group.Done()
-		run.Wait(self.ctx)
+		wait(self.ctx)
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.restoreCount -= 1
+		self.heldCount -= 1
 	}()
 }
 

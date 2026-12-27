@@ -518,6 +518,10 @@ func (self *aclGrantEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		if self.filer.held(grantId[:]) {
 			return grantId[:], nil
 		}
+		if limited := (*SidecarApiError)(nil); errors.Is(err, ErrSidecarActRefused) && errors.As(err, &limited) && limited.QuotaRefusal != nil {
+			// past the plan's limit: the statement is dropped, so nothing of it can land
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
 		return nil, err
 	}
 	if self.confirm != nil {
@@ -579,7 +583,7 @@ func (self *AclGrantFiler) registerRequested() func() {
 	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.Lookup)
 	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
 		action, err := ParseStoredCanonicalAction(canonical)
-		if err != nil || action.Action.GetVersion() != canonicalActionVersionHarnessGrant {
+		if err != nil || !canonicalActionAsksForAgents(action.Action.GetVersion()) {
 			return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 		}
 		return self.Lookup(ctx, canonical, key)

@@ -209,6 +209,9 @@ type SidecarSettings struct {
 	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
 	// Non-positive is the default.
 	MemberJoinRetryInterval time.Duration
+	// How often a device that its network's number of connected devices holds off asks whether there is room again
+	// (sidecar_device_limit.go): 1 min.
+	DeviceLimitRoomInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -640,10 +643,13 @@ type SidecarDirectorySettings struct {
 	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
 	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
 	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	// No release may have it on that doesn't read the notes of git_repository_unshown.go: it would announce, from one of
+	// the person's devices, what they kept from the team on another. None has had it on.
 	AnnounceUnasked bool
 	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
 	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
 	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
+	// A repo is made all the same, and that the team isn't shown it is noted (git_repository_unshown.go).
 	AccessRequests bool
 }
 
@@ -1555,6 +1561,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,
 		MemberJoinRetryInterval:    1 * time.Minute,
+		DeviceLimitRoomInterval:    1 * time.Minute,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

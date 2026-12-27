@@ -123,6 +123,8 @@ type storageComponent struct {
 	restoring bool
 	// the check and the restore of an export, as a person asked for them (storage_recover_alone_run.go)
 	restoreRun *StorageRestoreAloneRun
+	// the readable copy a person takes out (takeout.go)
+	takeout *Takeout
 	// what the store's last opening answered
 	openErr error
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
@@ -150,6 +152,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 		appHost:    sidecarPhoneLeg || sidecarSettingsLeg == sidecarLegWorker || sidecar.foregroundOnly(),
 
 		restoreRun: newStorageRestoreAloneRun(sidecar),
+		takeout:    newTakeout(sidecar),
 	}
 	if restricted, ok := any(sidecar).(storageRestrictedSessionsSwitch); ok {
 		component.restrictedSessions = restricted.SetRestrictedSessions
@@ -225,7 +228,7 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	}
 }
 
-// At Lock: ends a restore, closes the grace's source, then drains, fsyncs and closes the held store.
+// At Lock: ends a restore and a takeout, closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
 	self.stateLock.Lock()
 	self.networkId = nil
@@ -233,6 +236,10 @@ func (self *storageComponent) Locked() {
 	if self.restoreRun != nil {
 		// one that went on would finish for a device that may be gone
 		self.restoreRun.locked(self.sidecar.enrolledNetworkId() == nil)
+	}
+	if self.takeout != nil {
+		// its journal is of the store that closes now
+		self.takeout.locked()
 	}
 	self.closeIslandPairings()
 	self.closeGrace()
@@ -248,6 +255,9 @@ func (self *storageComponent) Close() {
 	if self.restoreRun != nil {
 		// a restore holds the store's disk
 		self.restoreRun.close()
+	}
+	if self.takeout != nil {
+		self.takeout.close()
 	}
 	self.closeIslandPairings()
 	self.closeGrace()

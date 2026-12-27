@@ -9,7 +9,7 @@
 //	             set does; without a terminal it stops, naming ur models set. A name the catalog lacks is never written
 //	page         where the policy has the page of the privacy tiers, that page once for all of them, in place of what
 //	             follows (cmd_models_tiers.go)
-//	disclosures  once, on /dev/tty, for each model it writes and for search:parallel where the policy carries it, since
+//	disclosures  once, on /dev/tty, for each model it writes and for each search engine the policy carries, since
 //	             the harness searches through MCP's web_search (§21.7), so neither a first call nor a first search fails;
 //	             on a tagged or cloud sidecar it asks no one and names each disclosure the network has not
 //	             acknowledged, for an Owner or Admin (urAskDisclosureOnTty). A disclosure left unacknowledged is said,
@@ -39,9 +39,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 )
-
-// The search disclosure a harness set to the gateway needs, since it searches through MCP's web_search (§21.7).
-const urGatewaySearchDisclosureId = "search:parallel"
 
 // What the gateway's part of an install did beside the harness's files: the grant, whether it made it, and what to
 // say once the files are written.
@@ -440,8 +437,11 @@ func urGatewayAskDisclosures(ctx context.Context, cli *urCli, network string, id
 	if err != nil {
 		return []string{fmt.Sprintf("disclosures: not asked (%s): the gateway answers disclosure_required for a model whose disclosure is not acknowledged, naming ur disclosures ack <id>", err)}
 	}
-	if urDisclosureView(list, urGatewaySearchDisclosureId) != nil && !slices.Contains(ids, urGatewaySearchDisclosureId) {
-		ids = append(ids, urGatewaySearchDisclosureId)
+	// a harness set to the gateway searches through MCP's web_search (§21.7), which may ask either engine
+	for _, engine := range sidecar.WebSearchEngines {
+		if id := sidecar.WebSearchDisclosureId(engine); urDisclosureView(list, id) != nil && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
 	notes := []string{}
 	// what waits for the page of the privacy tiers waits for it once, however many models are written

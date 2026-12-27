@@ -110,7 +110,7 @@ func TestSearchSignerRefusesNonceReuse(t *testing.T) {
 	}
 }
 
-// An amount past the policy's ceiling refuses ceiling; a payee sealed for another asset, network or amount does not
+// An amount past the policy's ceiling refuses ceiling; a payee sealed for another engine, asset, network or amount does not
 // open (the device's binding), so the broker can move none.
 func TestSearchSignerRefusesCeilingAndAsset(t *testing.T) {
 	world := newTestSearchSignerWorld(t, nil)
@@ -121,9 +121,10 @@ func TestSearchSignerRefusesCeilingAndAsset(t *testing.T) {
 
 	webSearch := world.settings.webSearch()
 	for _, binding := range []*sidecar.WebSearchSealBinding{
-		{Amount: 10_000, Asset: testSearchSignerAddress("another asset"), Network: world.line.Network},
-		{Amount: 10_000, Asset: world.line.Asset, Network: "eip155:1"},
-		{Amount: 9_000, Asset: world.line.Asset, Network: world.line.Network},
+		{Engine: "parallel", Amount: 10_000, Asset: testSearchSignerAddress("another asset"), Network: world.line.Network},
+		{Engine: "parallel", Amount: 10_000, Asset: world.line.Asset, Network: "eip155:1"},
+		{Engine: "parallel", Amount: 9_000, Asset: world.line.Asset, Network: world.line.Network},
+		{Engine: "brave", Amount: 10_000, Asset: world.line.Asset, Network: world.line.Network},
 	} {
 		moved, _, err := sidecar.WebSearchSealPayee(world.line.SignerKey, &protocol.SearchPayee{PayTo: payTo[:], Nonce: testSearchSignerNonce("moved")}, binding, webSearch)
 		if err != nil {
@@ -308,7 +309,7 @@ func TestSearchSignerScreenRefusals(t *testing.T) {
 	}
 
 	fresh := *world.line
-	fresh.PayeeFresh = true
+	fresh.Engines = []*sidecar.WebSearchPolicyEngine{{Engine: sidecar.WebSearchEngineParallel, Host: "gateway.example", CeilingAmount: 15_000, PayeeFresh: true}}
 	world.setLine(&fresh)
 	world.screen.Set(SearchSignerScreenPass, nil)
 	sealed, key := world.seal(payTo, testSearchSignerNonce("two"), 10_000)

@@ -87,7 +87,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				}
 			}
 		case InferQuotaReasonBudget:
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil {
+			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && failure.Budget != ComputeBudgetNameGuest {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}

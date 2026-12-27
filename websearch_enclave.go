@@ -40,7 +40,7 @@ func RegisterWebSearchEnclaveTools(spec *HarnessToolSpec) *HarnessToolSpec {
 	return spec
 }
 
-// search:parallel's acknowledgments on a Sidecar, an enclave's held to its sponsor's (see the file header's disclosure
+// The search engines' acknowledgments, search:<engine>, on a Sidecar, an enclave's held to its sponsor's (see the file header's disclosure
 // row): the base check's verdict, but on an enclave one of the network's scope covers nothing, asks no one and names
 // the sponsor's acknowledgment.
 type webSearchEnclaveDisclosures struct {

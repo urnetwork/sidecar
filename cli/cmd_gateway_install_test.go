@@ -277,6 +277,24 @@ func TestDisclosuresAskedForWrittenModels(t *testing.T) {
 	}
 }
 
+// A harness on the gateway searches through MCP, which may ask either search engine: each one's disclosure is asked, the
+// default engine's first (decision 1498).
+func TestDisclosuresAskedForBothSearchEngines(t *testing.T) {
+	world := newTestUrGatewayWorld(t, sidecar.HarnessDisclosureAcknowledgment, sidecar.HarnessDisclosureAcknowledgment,
+		sidecar.HarnessDisclosureAcknowledgment, "y")
+	world.daemon.settings.Harness = map[string]map[string]string{"codex": {"model": "chutes-kimi-k3-tee-high"}}
+	world.daemon.disclosures.Disclosures = append(world.daemon.disclosures.Disclosures, &sidecar.ComputeDisclosureView{
+		Id: "search:brave", Version: 1, Asks: true, Scope: sidecar.ComputeDisclosureScopePerson, Summary: "synthetic default engine summary"})
+	if code := world.run("install", "codex", "--gateway"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, world.stderr.String())
+	}
+	world.daemon.stateLock.Lock()
+	defer world.daemon.stateLock.Unlock()
+	if !slices.Equal(world.daemon.acks, []string{"inference:chutes", "search:brave", "search:parallel"}) {
+		t.Errorf("the acknowledgments: %v", world.daemon.acks)
+	}
+}
+
 // On a tagged or cloud sidecar, whose disclosures the network acknowledges, the install asks no one: it names each
 // disclosure of the models it writes the network has not acknowledged, for an Owner or Admin, and writes the files.
 func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {

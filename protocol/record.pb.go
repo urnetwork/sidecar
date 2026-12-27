@@ -1010,7 +1010,8 @@ type CanonicalAction struct {
 	// (QD-1867). Version 8 is kind 15's requested Harness grant
 	// alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
 	// Version 9 is kind 8's for a category's address, in fields 22, 124
-	// and 125; a plain address keeps version 1.
+	// and 125; a plain address keeps version 1. Version 10 is version 8's
+	// for one agent alone, with 126 to 128 beside.
 	// Approvers that do not know a version refuse it.
 	Scope         bool   `protobuf:"varint,13,opt,name=scope,proto3" json:"scope,omitempty"` // a multi-use template (16.6)
 	RepoId        []byte `protobuf:"bytes,14,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
@@ -1097,10 +1098,15 @@ type CanonicalAction struct {
 	PublishGeneration  []byte `protobuf:"bytes,123,opt,name=publish_generation,json=publishGeneration,proto3" json:"publish_generation,omitempty"`      // tls_publish at version 7: 16 random B naming the one live publication
 	// A version-9 mail_alias_create's, one of the two set (§15.9): the address is a category's, whose label the use
 	// draws, where version 1 makes the plain address alias names.
-	CategorySite  string `protobuf:"bytes,124,opt,name=category_site,json=categorySite,proto3" json:"category_site,omitempty"` // a new category's site: its registrable domain, else the name given
-	FollowsLabel  string `protobuf:"bytes,125,opt,name=follows_label,json=followsLabel,proto3" json:"follows_label,omitempty"` // a rotation's: the category's current label, whose place the address takes
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CategorySite string `protobuf:"bytes,124,opt,name=category_site,json=categorySite,proto3" json:"category_site,omitempty"` // a new category's site: its registrable domain, else the name given
+	FollowsLabel string `protobuf:"bytes,125,opt,name=follows_label,json=followsLabel,proto3" json:"follows_label,omitempty"` // a rotation's: the category's current label, whose place the address takes
+	// A request for one agent of another member, each set only at version 10 of access_request: what version 8 gives, held
+	// to these. api and every reader see them wherever a GrantActivate carries the action.
+	AgentId           []byte `protobuf:"bytes,126,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`                                    // the one agent, 16 B
+	AgentLevel        uint32 `protobuf:"varint,127,opt,name=agent_level,json=agentLevel,proto3" json:"agent_level,omitempty"`                          // AclAgentLevel
+	SpendLimitNanoUsd uint64 `protobuf:"varint,128,opt,name=spend_limit_nano_usd,json=spendLimitNanoUsd,proto3" json:"spend_limit_nano_usd,omitempty"` // the most that its paid calls for the requester may cost until the grant
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CanonicalAction) Reset() {
@@ -1565,6 +1571,27 @@ func (x *CanonicalAction) GetFollowsLabel() string {
 		return x.FollowsLabel
 	}
 	return ""
+}
+
+func (x *CanonicalAction) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+func (x *CanonicalAction) GetAgentLevel() uint32 {
+	if x != nil {
+		return x.AgentLevel
+	}
+	return 0
+}
+
+func (x *CanonicalAction) GetSpendLimitNanoUsd() uint64 {
+	if x != nil {
+		return x.SpendLimitNanoUsd
+	}
+	return 0
 }
 
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
@@ -4628,7 +4655,8 @@ type ContextBody struct {
 	Prompts          []string               `protobuf:"bytes,17,rep,name=prompts,proto3" json:"prompts,omitempty"` // V: the run's user prompts as they arrive (§16.7), each redacted and
 	// none empty, in order, <= 2,048 B together; stage 2 entries carry
 	// them, which a vault's run card reads (section 7.4; owner decision 467)
-	Run           *AttachedRun `protobuf:"bytes,18,opt,name=run,proto3" json:"run,omitempty"` // V: one attached task at its start, stage 2 only (QD-1604)
+	Run           *AttachedRun `protobuf:"bytes,18,opt,name=run,proto3" json:"run,omitempty"`                                              // V: one attached task at its start, stage 2 only (QD-1604)
+	HelperOfRunId []byte       `protobuf:"bytes,22,opt,name=helper_of_run_id,json=helperOfRunId,proto3" json:"helper_of_run_id,omitempty"` // V: 16 bytes in a helper's run, one that an agent started within its own
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4785,6 +4813,13 @@ func (x *ContextBody) GetPrompts() []string {
 func (x *ContextBody) GetRun() *AttachedRun {
 	if x != nil {
 		return x.Run
+	}
+	return nil
+}
+
+func (x *ContextBody) GetHelperOfRunId() []byte {
+	if x != nil {
+		return x.HelperOfRunId
 	}
 	return nil
 }
@@ -10287,7 +10322,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\rR\aversion\x12\x1b\n" +
 	"\tkey_index\x18\x05 \x01(\rR\bkeyIndex\x12\x1d\n" +
 	"\n" +
-	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\xc5\x12\n" +
+	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\xb3\x13\n" +
 	"\x0fCanonicalAction\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x1e\n" +
 	"\n" +
@@ -10361,7 +10396,11 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x14predecessor_grant_id\x18z \x01(\fR\x12predecessorGrantId\x12-\n" +
 	"\x12publish_generation\x18{ \x01(\fR\x11publishGeneration\x12#\n" +
 	"\rcategory_site\x18| \x01(\tR\fcategorySite\x12#\n" +
-	"\rfollows_label\x18} \x01(\tR\ffollowsLabelJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xb9\x02\n" +
+	"\rfollows_label\x18} \x01(\tR\ffollowsLabel\x12\x19\n" +
+	"\bagent_id\x18~ \x01(\fR\aagentId\x12\x1f\n" +
+	"\vagent_level\x18\x7f \x01(\rR\n" +
+	"agentLevel\x120\n" +
+	"\x14spend_limit_nano_usd\x18\x80\x01 \x01(\x04R\x11spendLimitNanoUsdJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xb9\x02\n" +
 	"\rEnclaveFields\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12\x12\n" +
@@ -10659,7 +10698,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bclaim_id\x18\x04 \x01(\fR\aclaimId\x12\x1f\n" +
 	"\vclaim_state\x18\x05 \x01(\rR\n" +
 	"claimState\x12\x16\n" +
-	"\x06result\x18\x06 \x01(\rR\x06result\"\xca\x05\n" +
+	"\x06result\x18\x06 \x01(\rR\x06result\"\xf3\x05\n" +
 	"\vContextBody\x12\x14\n" +
 	"\x05stage\x18\x01 \x01(\rR\x05stage\x12\x18\n" +
 	"\aharness\x18\x02 \x01(\tR\aharness\x12'\n" +
@@ -10681,7 +10720,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x10continues_run_id\x18\x0f \x01(\fR\x0econtinuesRunId\x12,\n" +
 	"\x12continues_entry_id\x18\x10 \x01(\fR\x10continuesEntryId\x12\x18\n" +
 	"\aprompts\x18\x11 \x03(\tR\aprompts\x120\n" +
-	"\x03run\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.AttachedRunR\x03runJ\x04\b\x13\x10\x16R\n" +
+	"\x03run\x18\x12 \x01(\v2\x1e.urnetwork.sidecar.AttachedRunR\x03run\x12'\n" +
+	"\x10helper_of_run_id\x18\x16 \x01(\fR\rhelperOfRunIdJ\x04\b\x13\x10\x16R\n" +
 	"run_threadR\x10asked_sidecar_idR\x11asked_agent_labelR\rasked_tainted\"\x96\x01\n" +
 	"\vAttachedRun\x12\x1b\n" +
 	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1d\n" +

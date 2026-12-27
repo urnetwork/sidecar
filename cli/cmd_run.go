@@ -22,7 +22,7 @@ var errUrRunPrompt = errors.New("no current local permission request matches thi
 
 // Register the positionals before the free-form task.
 func init() {
-	registerUrCommand(&urCommand{name: "run", summary: "send a task to your own open harness session, follow it or answer a prompt", usage: strings.Join([]string{
+	registerUrCommand(&urCommand{name: "run", summary: "send a task to your own open session, follow it or answer a prompt", usage: strings.Join([]string{
 		"  ur run ls [--json] [--network=<network>]",
 		"  ur run show <run> [--network=<network>]",
 		"  ur run steer <run> <text> [--follow-up] [--network=<network>]",

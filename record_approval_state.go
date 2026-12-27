@@ -1190,6 +1190,23 @@ func (self *ApprovalInbox) awaitPoll(ctx context.Context, interval time.Duration
 	}
 }
 
+// The requests that this sidecar filed and named takes, by their ids, which are in the order of their filing.
+func (self *ApprovalInbox) Filed(named func(request *StoredApprovalRequest) bool) ([]*StoredApprovalRequest, error) {
+	if err := self.ensureLoaded(); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	requests := []*StoredApprovalRequest{}
+	for _, indexed := range self.approvalIdRequests {
+		if named(indexed.request) {
+			requests = append(requests, indexed.request)
+		}
+	}
+	slices.SortFunc(requests, func(a, b *StoredApprovalRequest) int { return a.ApprovalId().Cmp(b.ApprovalId()) })
+	return requests, nil
+}
+
 // Where the approval stands now, from its ledger rows. ErrApprovalUnknown for a request this ledger never held.
 func (self *ApprovalInbox) Status(approvalId Id) (*ApprovalStatus, error) {
 	state, err := self.args.Ledger.State(approvalId)
@@ -1204,6 +1221,18 @@ func (self *ApprovalInbox) Status(approvalId Id) (*ApprovalStatus, error) {
 		return nil, err
 	}
 	return approvalStatusOf(state, request, self.logCancelled(approvalId), self.args.Clock.Now()), nil
+}
+
+// Whether a use of the approval did what it was for.
+func (self *ApprovalInbox) usedDone(approvalId Id) (bool, error) {
+	state, err := self.args.Ledger.State(approvalId)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(state.Reserves, func(reserve *ApprovalReserve) bool {
+		outcome := state.Outcome(reserve.ActionId)
+		return outcome != nil && outcome.State == ApprovalOutcomeDone
+	}), nil
 }
 
 // The requester's router: §16.6's find-or-file, and each use's approval_use entry. One per approval state. Safe for

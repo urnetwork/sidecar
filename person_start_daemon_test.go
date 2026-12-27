@@ -75,13 +75,13 @@ func TestADaemonCallStartsWhatItsPersonAsks(t *testing.T) {
 	if !starts(t.Context(), call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid})) {
 		t.Error("a person's call starts nothing")
 	}
-	linked, agents := call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid}), call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid})
-	linked.linked, agents.Agent = true, &SidecarAgent{}
+	agents := call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid})
+	agents.Agent = &SidecarAgent{}
 	for name, refused := range map[string]*DaemonCall{
 		"no hello": call(nil), "no process": call(&DaemonHello{Mode: DaemonModeControl}), "a hook": call(&DaemonHello{Mode: DaemonModeHook, PeerPid: pid}),
 		"an MCP session":     call(&DaemonHello{Mode: DaemonModeMcp, PeerPid: pid}),
 		"an agent's session": call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid, Agent: "lead"}), "an agent": agents,
-		"a container": call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid, fromContainer: true}), "another device": linked,
+		"a container": call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid, fromContainer: true}),
 	} {
 		if starts(t.Context(), refused) {
 			t.Errorf("%s starts an act as the person", name)

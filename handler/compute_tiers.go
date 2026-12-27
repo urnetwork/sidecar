@@ -90,6 +90,14 @@ type ComputePublicTiers struct {
 	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"privacy_tiers,omitempty"`
 }
 
+// The public answer with what a network that isn't made yet could buy now, for a page without an account: the Compute
+// plans, and credit.
+type computePublicTiersOnSale struct {
+	SalesOpen  bool `json:"sales_open"`
+	CreditOpen bool `json:"credit_open"`
+	*ComputePublicTiers
+}
+
 // The signed-in seller picker includes every verified retail quote and
 // the exact reserve used in kind 19. The public list compares average
 // months at the cheapest price and contains none of these extra rows.
@@ -125,15 +133,19 @@ func computePrivatePrices(list *model.ComputePriceList, ledger *model.ComputeLed
 
 // The device's additional fields are constructed only after authorization.
 type computePrivateTiers struct {
-	SalesOpen   bool                          `json:"sales_open"`
-	Plans       []*sidecar.ComputePlan        `json:"plans"`
-	PriceList   *computePrivatePriceList      `json:"price_list"`
-	NetworkPlan string                        `json:"network_plan"`
-	Period      *sidecar.ComputePeriod        `json:"period,omitempty"`
-	OtherPlan   *sidecar.ComputeOtherPlan     `json:"other_plan,omitempty"`
-	Paygo       *ComputePaygoBody             `json:"paygo"`
-	MayBuy      bool                          `json:"may_buy"`
-	Requests    []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
+	// Whether the Compute plans are sold to the network, and whether credit is.
+	SalesOpen   bool                      `json:"sales_open"`
+	CreditOpen  bool                      `json:"credit_open"`
+	Plans       []*sidecar.ComputePlan    `json:"plans"`
+	PriceList   *computePrivatePriceList  `json:"price_list"`
+	NetworkPlan string                    `json:"network_plan"`
+	Period      *sidecar.ComputePeriod    `json:"period,omitempty"`
+	OtherPlan   *sidecar.ComputeOtherPlan `json:"other_plan,omitempty"`
+	Paygo       *ComputePaygoBody         `json:"paygo"`
+	MayBuy      bool                      `json:"may_buy"`
+	// ComputeApiCaller.BuysSignedIn; absent for every other caller.
+	BuysSignedIn bool                          `json:"buys_signed_in,omitempty"`
+	Requests     []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
 }
 
 // The mount supplies the same catalog reader for both surfaces.
@@ -232,11 +244,23 @@ func computePublicTiers(env operator.Env, ctx context.Context) (*ComputePublicTi
 
 // Called only for a GET without credentials, query or body (QD-1955).
 func ServeComputePublicTiers(ctx context.Context) *ComputeApiAnswer {
-	public, err := computePublicTiers(operator.GlobalEnv(), ctx)
+	env := operator.GlobalEnv()
+	public, err := computePublicTiers(env, ctx)
 	if err != nil {
 		return computeApiRefusalAnswer(computeApiRefusal(http.StatusServiceUnavailable, ComputeApiRefusalUnavailable))
 	}
-	body, err := json.Marshal(public)
+	return computePublicTiersAnswer(env, ctx, public, controller.ComputePlanSalesShown, controller.ComputeSalesShown)
+}
+
+func computePublicTiersAnswer(
+	env operator.Env, ctx context.Context, public *ComputePublicTiers,
+	plansShown func(operator.Env, context.Context, operator.Id) bool, creditShown func(operator.Env, context.Context, operator.Id) bool,
+) *ComputeApiAnswer {
+	body, err := json.Marshal(&computePublicTiersOnSale{
+		SalesOpen:          plansShown(env, ctx, controller.ComputeSalesNewNetworkId),
+		CreditOpen:         creditShown(env, ctx, controller.ComputeSalesNewNetworkId),
+		ComputePublicTiers: public,
+	})
 	if err != nil {
 		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
 	}
@@ -281,10 +305,11 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		return nil, err
 	}
 	answer := &computePrivateTiers{
-		SalesOpen: controller.ComputeSalesShown(env, ctx, caller.NetworkId),
-		Plans:     public.Plans, PriceList: prices,
-		MayBuy: caller.MayBuy(),
-		Paygo:  ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
+		SalesOpen:  controller.ComputePlanSalesShown(env, ctx, caller.NetworkId),
+		CreditOpen: controller.ComputeSalesShown(env, ctx, caller.NetworkId),
+		Plans:      public.Plans, PriceList: prices,
+		MayBuy: caller.MayBuy(), BuysSignedIn: caller.BuysSignedIn(),
+		Paygo: ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
 	}
 	if row != nil && level != 0 {
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}

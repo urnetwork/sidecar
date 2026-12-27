@@ -579,7 +579,7 @@ func (self *Sidecar) Status() SidecarStatus {
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()
 	if status.State == SidecarStateOffline && self.leg != nil {
-		status.DeviceLimitRetryAt = self.leg.deviceLimitRetryAt()
+		status.DeviceLimitRetryAt, status.DeviceLimit = self.leg.deviceLimitHold()
 	}
 	return status
 }

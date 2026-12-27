@@ -101,8 +101,28 @@ var enclaveRefusalCommonCodes = []string{"invalid", "unauthenticated", "scope", 
 var enclaveRefusalRouteCodes = map[string][]string{
 	enclaveCreateRoute: {
 		"idempotency_key_required", "capacity", "held", "insufficient_quota", "disclosure_required", "rate_limited",
-		"suspended", "region_refused", "approval_refused", "spent",
+		"suspended", "region_refused", "approval_refused", "spent", enclaveDeviceLimitCode,
 	},
+}
+
+// The broker's refusal of a create or start that would connect one device more than the plan lets connect at once, since a
+// cloud computer counts as one device (owner decision 1515). It comes before a room or a hold, so nothing was made or
+// paid. Its body holds limit and used, both of
+// devices, and its status is 402 where a bigger plan has more, else 409. A start takes its predecessor's place and isn't refused by it.
+const enclaveDeviceLimitCode = "device_limit"
+
+// The plan's devices are all in use (enclaveDeviceLimitCode).
+type EnclaveDeviceLimitError struct {
+	// 0 where nobody said how many
+	Limit int64
+	Used  int64
+}
+
+func (self *EnclaveDeviceLimitError) Error() string {
+	if self.Limit <= 0 {
+		return "a cloud computer counts as a device, and as many as your plan allows at once are in use: disconnect one, or change your plan"
+	}
+	return fmt.Sprintf("a cloud computer counts as a device, and your plan allows %d at once, all in use: disconnect one, or change your plan", self.Limit)
 }
 
 // The codes that carry a reason from a closed set (the broker's ComputeRefusal.Reason); the others carry none.
@@ -114,6 +134,12 @@ var enclaveProviderGates = []string{"G-PROV-hippius", "G-PROV-cathedral", "G-PRO
 
 // What the daemon answers for ErrEnclaveOwnStorage. It stands with the error, since an app without a daemon of its own reads it too.
 const DaemonReasonOwnStorage = "own_storage"
+
+// What the daemon answers for ErrEnclaveCreditFirst.
+const DaemonReasonCreditFirst = "credit_first"
+
+// What the daemon answers for an *EnclaveDeviceLimitError, with DaemonRpcErrorData.Limit and Used.
+const DaemonReasonDeviceLimit = enclaveDeviceLimitCode
 
 var (
 	// The catalog offers no enclave shape: no provider has passed its gate (§11.3), so a create has nowhere to go. An
@@ -520,14 +546,23 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 		Code         string         `json:"code"`
 		Reason       jsontext.Value `json:"reason"`
 		RetryAfterMs jsontext.Value `json:"retry_after_ms"`
+		Limit        int64          `json:"limit"`
+		Used         int64          `json:"used"`
 	}
 	if err := jsonv2.Unmarshal(body, &refusal, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return nil
+	}
+	if refusal.Limit < 0 || refusal.Used < 0 || refusal.Code != enclaveDeviceLimitCode && (refusal.Limit != 0 || refusal.Used != 0) {
 		return nil
 	}
 	if !slices.Contains(enclaveRefusalCommonCodes, refusal.Code) && !slices.Contains(enclaveRefusalRouteCodes[route], refusal.Code) {
 		return nil
 	}
-	if expectedStatus, ok := enclaveRefusalStatuses[refusal.Code]; !ok || status != expectedStatus {
+	if refusal.Code == enclaveDeviceLimitCode {
+		if status != http.StatusPaymentRequired && status != http.StatusConflict {
+			return nil
+		}
+	} else if expectedStatus, ok := enclaveRefusalStatuses[refusal.Code]; !ok || status != expectedStatus {
 		return nil
 	}
 	reason := ""
@@ -551,6 +586,9 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 		Code:       refusal.Code,
 		Reason:     reason,
 		RetryAfter: retryAfter,
+
+		DeviceLimit: refusal.Limit,
+		DevicesUsed: refusal.Used,
 	}
 }
 

@@ -201,6 +201,8 @@ type SmtpConnectionResult struct {
 	PreambleCode protocol.SmtpPreambleCode
 	// HALTED, QUOTA and TRY_LATER's retry_after_ms.
 	RetryAfterMillis uint32
+	// QUOTA at a limit of the plan: which, and how much of it is used. nil for any other hold.
+	Limit *QuotaRefusal
 	// KEYS: the edge does not accept the key set the preamble named. A hold, never a failure: the sender
 	// tries the next older ready set once, else defers for KeysRetryTimeout (DESIGN-DETAILS 3.7).
 	KeysRefused bool
@@ -392,6 +394,9 @@ func (self *smtpConnection) runStream(
 	case protocol.SmtpPreambleCode_SMTP_PREAMBLE_HALTED, protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA,
 		protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER:
 		result.RetryAfterMillis = preambleResult.GetRetryAfterMs()
+		if code == protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA {
+			result.Limit = smtpLimitOf(preambleResult.GetLimitKey(), preambleResult.GetLimit(), preambleResult.GetUsed(), preambleResult.GetUpgrade())
+		}
 		return false
 	case protocol.SmtpPreambleCode_SMTP_PREAMBLE_KEYS:
 		result.KeysRefused = true

@@ -3,16 +3,17 @@
 // What a served search becomes (DESIGN-COMPUTE §21.6's To the model, To the UI and Recorded rows, D-SRCH-7, CO-26,
 // Q-SRCH-9; SRCH-M13-10):
 //
-//	model    between the untrusted-data markers, from a whitelist: "[n] title — url (publish_date)" and the result's
+//	model    our own line naming the engine that answered and each one passed over with its reason, then between the
+//	         untrusted-data markers, from a whitelist: "[n] title — url (publish_date)" and the result's
 //	         excerpts, each result's excerpts cut at ResultExcerptMaxCharacterCount and the whole at
 //	         ExcerptTotalMaxCharacterCount; the warnings as one line; never search_id, session_id or usage; every
 //	         control character stripped, a line's newlines too, an excerpt's kept as newlines
 //	details  kind web_search and keep: false, which the Harness holds in memory only and an app shows until a reload:
-//	         the objective, the queries and the mode, each result's title, URL, site, date and first excerpt, the price
+//	         the engine and those passed over, the objective, the queries and the mode, each result's title, URL, site, date and first excerpt, the price
 //	         and the transaction hash as text (never a link to an explorer), and the disclosure's id, version and
 //	         one-line summary, read from the newest verified policy alone
 //	stub     what the record, the session entries and the apps' storage keep in place of the results and details: the
-//	         call (objective, queries, mode), the number of results, the SHA-256 of the gateway's answer, the
+//	         engine and those passed over, the call (objective, queries, mode), the number of results, the SHA-256 of the gateway's answer, the
 //	         payment's nonce and transaction, the price, and the text "[web_search: n results; not kept]"
 //
 // Package-level functions are safe for concurrent use.
@@ -29,11 +30,8 @@ import (
 	"unicode/utf8"
 )
 
-// The sender the untrusted-data markers name, and the details' kind: identifiers.
-const (
-	webSearchUntrustedSender = "Parallel web search"
-	webSearchDetailsKind     = "web_search"
-)
+// The details' kind: an identifier.
+const webSearchDetailsKind = "web_search"
 
 // text on one line: every control character, line and paragraph separator a space, runs of spaces kept.
 func webSearchCleanLine(text string) string {
@@ -74,7 +72,7 @@ func webSearchCut(text string, count int) string {
 
 // The text the model reads of answer, fenced (see the file header's model row).
 func WebSearchRenderText(answer *WebSearchAnswer, settings *WebSearchSettings) string {
-	return HarnessUntrustedText(webSearchUntrustedSender, WebSearchRenderBody(answer, settings))
+	return WebSearchEngineText(answer) + "\n" + HarnessUntrustedText(WebSearchEngineName(answer.Engine)+" web search", WebSearchRenderBody(answer, settings))
 }
 
 // The text the model reads of answer before any fence: the whitelist, cut and cleaned (see the file header's model
@@ -138,8 +136,12 @@ type WebSearchDetailsDisclosure struct {
 
 // The details the UI shows of a search (see the file header's details row). Never kept.
 type WebSearchDetails struct {
-	Kind         string                      `json:"kind"`
-	Keep         bool                        `json:"keep"`
+	Kind string `json:"kind"`
+	Keep bool   `json:"keep"`
+	// The engine that answered, one of WebSearchEngines, its company's name, and those passed over before it.
+	Engine       string                      `json:"engine"`
+	EngineName   string                      `json:"engine_name"`
+	PassedOver   []*WebSearchPassedOver      `json:"passed_over,omitempty"`
 	Objective    string                      `json:"objective,omitempty"`
 	Queries      []string                    `json:"queries"`
 	Mode         string                      `json:"mode"`
@@ -156,6 +158,9 @@ func NewWebSearchDetails(objective string, queries []string, answer *WebSearchAn
 	details := &WebSearchDetails{
 		Kind:         webSearchDetailsKind,
 		Keep:         false,
+		Engine:       answer.Engine,
+		EngineName:   WebSearchEngineName(answer.Engine),
+		PassedOver:   answer.PassedOver,
 		Objective:    objective,
 		Queries:      append([]string{}, queries...),
 		Mode:         answer.Mode,
@@ -196,6 +201,7 @@ type WebSearchStubCall struct {
 // minute (§21.8's Check, SRCH-M13-12), since an MCP call's entry names no agent of its own. Ids and a minute only,
 // never a payee.
 type WebSearchStubPayment struct {
+	Engine    string `json:"engine,omitempty"`
 	RequestId string `json:"request_id"`
 	Attempt   uint32 `json:"attempt"`
 	Nonce     string `json:"nonce"`
@@ -207,6 +213,7 @@ type WebSearchStubPayment struct {
 // The record's form of payment, charged to agentId (nil for none).
 func NewWebSearchStubPayment(payment *WebSearchPayment, agentId *Id) *WebSearchStubPayment {
 	stub := &WebSearchStubPayment{
+		Engine:    payment.Engine,
 		RequestId: hex.EncodeToString(payment.RequestId),
 		Attempt:   payment.Attempt,
 		Nonce:     hex.EncodeToString(payment.Nonce),
@@ -221,13 +228,16 @@ func NewWebSearchStubPayment(payment *WebSearchPayment, agentId *Id) *WebSearchS
 
 // What the record keeps of a search (see the file header's stub row).
 type WebSearchStub struct {
-	Call         *WebSearchStubCall `json:"call"`
-	Results      int                `json:"results"`
-	AnswerSha256 string             `json:"answer_sha256"`
-	Nonce        string             `json:"nonce"`
-	Transaction  string             `json:"transaction,omitempty"`
-	PriceNanoUsd int64              `json:"price_nano_usd"`
-	Text         string             `json:"text"`
+	Call *WebSearchStubCall `json:"call"`
+	// The engine that answered, empty where none did, and those passed over before it.
+	Engine       string                 `json:"engine,omitempty"`
+	PassedOver   []*WebSearchPassedOver `json:"passed_over,omitempty"`
+	Results      int                    `json:"results"`
+	AnswerSha256 string                 `json:"answer_sha256"`
+	Nonce        string                 `json:"nonce"`
+	Transaction  string                 `json:"transaction,omitempty"`
+	PriceNanoUsd int64                  `json:"price_nano_usd"`
+	Text         string                 `json:"text"`
 	// Every payment the search made, each attempt's before its paid retry left, so a search whose answer was lost
 	// still names what it paid; empty where the surface told none.
 	Payments []*WebSearchStubPayment `json:"payments,omitempty"`
@@ -237,6 +247,8 @@ type WebSearchStub struct {
 func NewWebSearchStub(objective string, queries []string, answer *WebSearchAnswer) *WebSearchStub {
 	stub := &WebSearchStub{
 		Call:         &WebSearchStubCall{Objective: objective, Queries: append([]string{}, queries...), Mode: answer.Mode},
+		Engine:       answer.Engine,
+		PassedOver:   answer.PassedOver,
 		Results:      len(answer.Results),
 		AnswerSha256: hex.EncodeToString(answer.AnswerSha256[:]),
 		Nonce:        hex.EncodeToString(answer.Nonce),

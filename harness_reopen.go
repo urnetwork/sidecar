@@ -66,7 +66,10 @@ type harnessOpenRun struct {
 	MaxTurnCount            int            `json:"max_turn_count,omitempty"`
 	Parent                  *Id            `json:"parent,omitempty"`
 	Root                    *Id            `json:"root,omitempty"`
-	Depth                   int            `json:"depth,omitempty"`
+	// See harnessAgent.helperOf and sessionElsewhere.
+	HelperOf         *Id  `json:"helper_of,omitempty"`
+	SessionElsewhere bool `json:"session_elsewhere,omitempty"`
+	Depth            int  `json:"depth,omitempty"`
 	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
@@ -376,6 +379,10 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		rootId := agent.treeId()
 		run.Root = &rootId
 	}
+	if helperOf := agent.helperOf; helperOf != (Id{}) {
+		run.HelperOf = &helperOf
+	}
+	run.SessionElsewhere = agent.sessionElsewhere
 	if affinityRunId := agent.run.AffinityRunId(); affinityRunId != agent.run.Id() {
 		run.AffinityRunId = &affinityRunId
 	}
@@ -740,12 +747,22 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			agent.rootId = *open.Root
 		}
 	}
+	if open.HelperOf != nil {
+		agent.helperOf = *open.HelperOf
+	}
+	agent.sessionElsewhere = open.SessionElsewhere
 	if err := agent.restoreDeadline(originals); err != nil {
 		lifeCancel()
 		return nil, err
 	}
 	for _, node := range originals {
-		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+		if node == nil || node.RunId != open.RunId || node.AgentId != open.AgentId {
+			continue
+		}
+		if node.Entry != nil {
+			agent.restoreGuests(node.Entry.Message())
+		}
+		if !node.Untrusted && !node.untrustedAccounting {
 			agent.rememberPerson(node.Entry)
 		}
 	}

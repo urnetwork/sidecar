@@ -95,6 +95,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "enclave create --role", owner: "ENC-M14-27"},
 	{form: "enclave create --shape --provider", owner: "QD-2177"},
 	{form: "enclave create --role --provider", owner: "QD-2177"},
+	{form: "mail indexer", owner: "ENC-M14-27"},
 	{form: "mail indexer grant", owner: "ENC-M14-27"},
 	{form: "mail indexer revoke", owner: "ENC-M14-27"},
 	{form: "enclave ls", owner: "ENC-M14-27"},

@@ -61,6 +61,7 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		"compute_paygo_setup", "compute_paygo_usage", "compute_paygo_usage_period", "compute_paygo_sub",
 		"compute_charge_declared", "compute_overrun_question", "compute_op_binding", "compute_charge_binding",
 		"compute_account_storage_deleted_time", "compute_other_plan", "compute_other_plan_due", "compute_other_plan_ref",
+		"compute_credit_closed",
 	}
 	for i, id := range order {
 		position, ok := index[id]

@@ -209,6 +209,27 @@ ur bridge end <share_id>                           end a share from either side,
   address too.
 - Until the daemon follows a network's config, every `ur bridge` command answers that no bridge runs for the network.
 
+## ur login on a computer with the URnetwork app (§5.8, §20.8)
+
+A `ur` that the app set up counts with the app as one device. A `ur` that signs in on its own is one device more.
+
+```text
+ur login                offers the app of this computer first, where one is signed in and nothing is set up yet
+ur login --separate     signs in to ur on its own, and asks nothing about the app
+```
+
+- Where the app is open and signed in, ur asks on /dev/tty: `1  Use this computer's URnetwork app. It counts as one
+  device.`, or `2  Sign in to ur on its own. It counts as one more device.` An empty line is the first. The yes is given
+  in the app, by "Set up this computer". ur waits for that for 10 min and signs in nowhere itself.
+- Where the app has set this computer up already, ur works without a sign-in. `ur login` says so and changes nothing,
+  unless the person says yes to a sign-in of ur's own. Without a terminal only `--separate` says it.
+- An app that is closed or signed out can't be seen: a line on the terminal then says how to use it instead.
+- On a Mac, ur and the app are always two devices, since the Mac apps have folders and keys of their own (decision
+  1231). The line on the terminal says so there, and nothing is offered. The Flatpak on Linux is a device of its own too.
+- Where this computer's keys are lost, `ur login` offers no app, and says what brings them back.
+- What ur goes by is that the app asked this daemon. It reads no app's sign-in and compares nothing of the machine.
+- `--invite` and `--replace` ask nothing about the app.
+
 ## ur login --device (§5.6, §7.8; RFC 8628)
 
 For a host with no browser, or one whose browser cannot reach a loopback redirect: the same single-use, user-owned
@@ -326,6 +347,23 @@ ur keychain recovery-rotate     makes them later, or replaces them
 - `ur storage conflicts delete <id>`, for a refused one, asks the same way and deletes the only copy. There is no way to send it
   again: the storage said no for good.
 - Only the person gets these: an agent's shell is refused all of them.
+
+## ur takeout (owner decisions 1497 and 1500)
+
+```text
+ur takeout <folder>                copies everything a person has into files that open with ordinary programs
+ur takeout <folder> --with-logins  saved logins too, as plain text
+ur takeout --status                how far it is, or how the last one ended
+ur takeout --cancel                stops it; the same command goes on with it
+```
+
+- It counts first, and says what goes in, what stays out and why, what room it takes and that the copy isn't encrypted. Then
+  it asks on /dev/tty, and the daemon asks for this computer's unlock.
+- A computer that can't ask for its unlock takes the word `takeout`, typed, and gives no saved logins.
+- The copy gets a folder of its own in <folder>. The daemon does the work: it goes on when the command ends, and the same
+  command finds it again, or goes on with one that stopped.
+- It works for every network, wherever its storage is, and also after its plan ended.
+- Only the person starts it: a script has no terminal to be asked on, and an agent is refused.
 
 ## ur storage restore (§11.13; owner decision 1271)
 
@@ -472,6 +510,13 @@ ur mail waiting [--json] [--network=<net>]
                                     this person's mail that has not gone out yet, the newest first
 ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
+ur mail deletions [--json] [--network=<net>]
+                                    the logins and mail that removed devices had deleted, which nobody can check: all of
+                                    it is still there, a line for each device
+ur mail deletions delete <device> [--network=<net>]
+                                    deletes one device's for good, asked on /dev/tty and then by the computer's unlock
+ur mail deletions keep <device> [--network=<net>]
+                                    keeps them, asked on /dev/tty; this computer doesn't ask about them again
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be

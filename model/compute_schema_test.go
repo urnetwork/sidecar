@@ -172,7 +172,7 @@ func TestComputeSchemaHoldsNoContentColumn(t *testing.T) {
 		"compute_budget_raise", "compute_promo_code", "compute_promo_redemption", "compute_payer",
 		"compute_payer_day", "compute_terms", "compute_direct_mismatch", "compute_tier", "compute_reserve",
 		"compute_paygo", "compute_paygo_setup", "compute_paygo_usage",
-		"compute_overrun_question", "compute_other_plan",
+		"compute_overrun_question", "compute_other_plan", "compute_credit_closed",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("MG-C1 creates %v, want %v", names, want)

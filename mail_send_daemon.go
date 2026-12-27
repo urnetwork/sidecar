@@ -212,6 +212,8 @@ type DaemonMailDomainOutcome struct {
 	TlsLevel uint32 `json:"tls_level"`
 	// queued, where this device sends it itself: as DaemonMailDomainCheck's, absent for not known.
 	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`
+	// deferred at a limit of the plan: which, and how much of it is used; absent for any other hold.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 }
 
 // mail.send's reply: the send, or the approval it waits on.
@@ -234,6 +236,8 @@ type DaemonMailSendRecipient struct {
 	Address string `json:"address"`
 	// MailSendOutcome's word: delivered, queued, unknown, refused, internet_refused, internet_waits or failed.
 	Outcome string `json:"outcome"`
+	// See MailSendRecipient.Limit; absent where nothing says it.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 }
 
 // What the send methods act through, for the call's Sidecar: a nil Check, Result, Cancel or Send takes the Sidecar's
@@ -525,6 +529,7 @@ func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultR
 			UpdateTimeMillis: updateTimeMillis,
 			TlsLevel:         uint32(outcome.TlsLevel),
 			UploadByteCount:  outcome.UploadByteCount,
+			Limit:            outcome.Limit,
 		})
 	}
 	return reply
@@ -561,7 +566,7 @@ func newDaemonMailSendReply(result *MailSendResult) *DaemonMailSendReply {
 		if recipient == nil {
 			continue
 		}
-		reply.Recipients = append(reply.Recipients, &DaemonMailSendRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome)})
+		reply.Recipients = append(reply.Recipients, &DaemonMailSendRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome), Limit: recipient.Limit})
 	}
 	return reply
 }

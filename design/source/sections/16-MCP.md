@@ -105,7 +105,9 @@ evs_drop_preview(repo, path, follow?) -> versions, frees_bytes, shared_bytes, in
 store            evs_repos' store, read-only (owner decision 816; D-MCP-37): mode (hosted, network or island),
                  holder (its config device name, an indexer enclave's with its provider; absent when hosted),
                  reachable, queued (this device's pushes waiting for the holder), full (the holder at its cap
-                 or its disk's reserve) and grace (a downgrade's or a lapse's, with its end, the hosted store
+                 or its disk's reserve), waiting_for (storage_full or locked, where one holds them up although the
+                 holder answers), unsaved (changes the holder didn't take, which wait no longer and are the
+                 person's to decide about, §11.11's kept row) and grace (a downgrade's or a lapse's, with its end, the hosted store
                  read-only meanwhile); no tool sets a cap, migrates, exports, imports, pairs or unpairs an
                  island or designates a store indexer, a person's acts in an app or at ur storage (16.6)
 offline          on Community every evs tool and ur://evs resource works against the network's current local store
@@ -122,7 +124,9 @@ offline          on Community every evs tool and ur://evs resource works against
                  conflict resolves as §11.11's queue row says, a git-mode update's commits moving to a conflict
                  branch and a file write that a newer version passed getting PATH_CONFLICT, which the daemon
                  keeps against its queue_id for the reads to show, raising evs_conflict (§5.4) and updating
-                 ur://evs, never rebased for the agent; while a downgrade's or a lapse's grace has named no
+                 ur://evs, never rebased for the agent; what the holder refuses for good or in conflict is kept
+                 for the person, and a write that names it as its base hears that it wasn't saved and that the
+                 person decides; a full queue refuses the write, UNAVAILABLE, and keeps nothing of it; while a downgrade's or a lapse's grace has named no
                  destination for the hosted store's content, writes queue the same way (§11.13.1); every other W
                  tool's push queues alike, a record entry, chained per writer (16.8), never conflicting; and a
                  tool whose effect files an authorization-log statement, a grant's or a bridge rule's, needs the
@@ -602,7 +606,7 @@ admins       the policy's evidenceUnlock (§8.5), true where it is left out: fal
              through the policy's own save
 ```
 
-What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.
+What this does not stop. The computer vouches for itself, so a gate takes its word as it takes `harness`'s: the rows cannot tell a document that names the three other channels from one that names none, and there the computer that asks is the only one that refuses. Whether an agent's program asks is told by its processes and their environment. One that leaves its parent, takes a session of its own and empties its environment counts as the person: what it starts still needs the person's unlock, but the prompt names no agent then, and what lasts goes on after that one yes (owner decision 1472). Another program of the same person can raise the prompt for a real open request, draw its own window over the app, or have an agent file the request it wants approved; it cannot approve without the unlock, nor change the request between the prompt and the signature. A program that reads `ur`'s memory or key store can sign with no prompt at all. Windows Hello with a face may unlock for somebody who only looks at the screen. The refusal of an agent's shell knows harnesses as 16.6's An agent's shell says, with the same limits.
 
 **Evidence by adapter (QD-1594, QD-1824).** Read only documented, named fields and version every corrected schema. An unbound event creates a gap and taints the run. An unknown answer gives no approval. Gemini CLI and Antigravity follow DESIGN-COMPUTE §7.12. For those two and Copilot CLI, no hook event qualifies as approval evidence. An outward call must wait for a device or presence decision, or the person’s terminal confirmation of a typed command. A relayed prompt answer applies only to the exact prompt, stays out of the evidence store and gives no permission for an outward call.
 
@@ -1122,6 +1126,7 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // Harness grant alone, fields 8, 10, 11, 28 and 29, with scope
                                             // false (QD-2084). Version 9 is kind 8's for a category's address,
                                             // fields 22 and one of 124 and 125, with scope false (§15.9).
+                                            // Version 10 is version 8's for one agent, with 126 to 128 beside.
                                             // Refuse unknown versions.
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
@@ -1202,6 +1207,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   bytes publish_generation = 123;           // re-file only, 16 B
   string category_site = 124;               // mail_alias_create, a new category: its site's registrable domain
   string follows_label = 125;               // mail_alias_create, a rotation: the label it replaces
+  bytes agent_id = 126;                     // version 10 only, 16 B: the one agent asked for
+  uint32 agent_level = 127;                 // version 10 only: AclAgentLevel number
+  uint64 spend_limit_nano_usd = 128;        // version 10 only: above 0 at the prompt level, 0 at the look level
 }
 
 // sidecar/protocol/program.proto
@@ -1536,7 +1544,12 @@ server     a CanonicalAction bound for a GrantActivate or a gate sets only kind,
            that path's gate sees: a grant 8, 10, 11, 28 and 29, version 4's also 38, sealed, and a share's
            40, a publish's also 5, 6, 7, 33 and 35; a version-3 access_request 8, 10, 11, 14, 26, 29 and 38;
            a version-8 access_request only fields 8, 10, 11, 28 and 29 for one requested Harness attachment
-           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule.
+           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule,
+           and once agent_requests is on the destination is an enclave: a person's device is asked for one agent;
+           a version-10 access_request the same and 126 to 128, for one agent there: at level 1 the requester sees
+           its id and whether it works, at level 2 they also prompt, steer and stop it, under a spending limit on
+           paid calls for the whole time of the grant. Only a person's device files it, never a run or an agent.
+           No reader takes its grant before §16.6's agent_requests feature is on.
            A dns_* action takes 8 and 18 to 21; at version 5 only the broker's two, kind 19's create 38, sealed,
            39 and 42, and kind 21's raise 38, sealed, and 43, every other version-5 action taking no server
            path (DESIGN-COMPUTE.md §16.3); api, every reader's GrantActivate check and each gate parse the
@@ -2282,6 +2295,11 @@ default     in a team network each new general or record repo is announced at cr
             RepoCreate commits, the creating device (its first repo admin) writes the item (an announce entry at
             M6, the r/ file from format 2) with its display name, kind, roles {reader, writer} and requests open;
             one that predates the directory is announced by the first of its admins' devices to sync it
+noted       a repo that its person made without a directory, and that the team isn't shown, has a note in the person's
+            vault (owner decision 1487; §11.11): their device writes its private marker and never announces it. A
+            device that can't read the notes announces no repo without an item, and tries again at a later sync. A
+            repo admin's device of another member reads its own member's notes alone, so the row above stays off
+            (AnnounceUnasked) in every release; it is not to come on while a device in use doesn't know the notes
 not default vault, mailbox, secret and team_record repos, which their owner (owner-bound: a consented device of
             the owner) or repo admin may announce; config, mailcfg and the directory never (owner decision 181's
             reading)

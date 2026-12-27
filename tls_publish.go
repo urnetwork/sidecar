@@ -140,7 +140,7 @@ type TlsPublishSettings struct {
 	// header on http.
 	ProxyProtocol bool
 	// --expires: how long the grant asked for lasts. 0 takes the rule's default, or ExpiresAt. AclMaxExpiryNone asks for
-	// one with no end.
+	// one with no end, which an agent's publish can't.
 	Expires time.Duration
 	// The grant's end as a time, which a tool's call names (RFC 3339), so the call made again asks the same end where
 	// a time from now would ask a later one each call. Zero takes Expires; both set is refused.
@@ -748,12 +748,17 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 	}
 	if request.ExpiresMs != 0 {
 		// the rules may give more than the network's plan holds a name for: nobody is asked for what no server opens
-		if bound := self.backend.planLongest(ctx); bound != 0 && now.Add(bound).UnixMilli() < request.ExpiresMs {
+		bound, whose := self.backend.planLongest(ctx), "the network's plan, or its first days, let a public name last"
+		if longest := time.Duration(aclRequestMaxExpiryMs) * time.Millisecond; (settings.RunId != nil || settings.AgentId != nil) && (bound == 0 || longest < bound) {
+			// a person's own name may stay until they end it, and an agent's ends by itself
+			bound, whose = longest, "an agent's public name lasts"
+		}
+		if bound != 0 && now.Add(bound).UnixMilli() < request.ExpiresMs {
 			longest := fmt.Sprintf("%d days", int(bound/(24*time.Hour)))
 			if bound < 48*time.Hour {
 				longest = fmt.Sprintf("%d hours", int(bound/time.Hour))
 			}
-			return nil, fmt.Errorf("%w: the network's plan, or its first days, let a public name last %s at most", ErrTlsPublishInvalid, longest)
+			return nil, fmt.Errorf("%w: %s %s at most", ErrTlsPublishInvalid, whose, longest)
 		}
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols

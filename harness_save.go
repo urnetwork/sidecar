@@ -32,7 +32,9 @@
 // a presence key, and a browser without one would sign with nobody asked.
 //
 // What a person does in their own cloud from a browser is asked for here too: with the key where it costs money or loses
-// data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go).
+// data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go). So is a repository that
+// they show to their Team, by a press (repo_shown.go), and a readable copy of all that they have, always with the key
+// (takeout_page.go).
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
@@ -89,6 +91,8 @@ const (
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
 	// The deletion of an enclave that was never let into the network, which no request is filed for (dropUnplaced).
 	HarnessSaveEnclaveDelete HarnessSave = "enclave_delete"
+	// A repository that the Team sees from then on, by its name (confirmRepoShown).
+	HarnessSaveTeamRepository HarnessSave = "team_repository"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
@@ -104,6 +108,8 @@ const (
 	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
 	// (git_host_presence.go).
 	HarnessSaveGitHost HarnessSave = "git_host"
+	// A readable copy of everything the person has (takeout_page.go).
+	HarnessSaveTakeout HarnessSave = "takeout"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
 	// ask takes no presence.
 	HarnessSaveApprovals HarnessSave = "approvals"

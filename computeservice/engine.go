@@ -82,6 +82,9 @@ type ComputeEngineDeps struct {
 	EnclaveInstallation *ComputeEnclaveInstallation
 	// The host checks the compute quarantine before every background stop.
 	EnclaveRecoveryHeld func(context.Context) bool
+	// How many devices the network may connect and has connected (owner decision 1515), read before each enclave start.
+	// nil checks none.
+	DeviceRoom ComputeDeviceRoomRead
 	// The newest verified authorization state (auth_state.go's over the process's AclGateCache). nil answers every
 	// sidecar route 503: nothing is honored without it.
 	AuthState ComputeAuthState
@@ -791,6 +794,9 @@ func (self *ComputeRequest) Refuse(refusal *ComputeRefusal) {
 		self.engine.alarm("refusal_code", "route %s refused with a code the table does not have", self.route.Name)
 		refusal = &ComputeRefusal{Code: ComputeRefusalUnavailable}
 		status = http.StatusServiceUnavailable
+	}
+	if refusal.Code == ComputeRefusalDeviceLimit && refusal.Devices != nil && refusal.Devices.Upgrade {
+		status = http.StatusPaymentRequired
 	}
 	if status == http.StatusServiceUnavailable && refusal.RetryAfter <= 0 && refusal.Code == ComputeRefusalUnavailable {
 		// a store or state that did not answer is asked again soon

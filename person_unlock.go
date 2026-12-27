@@ -71,6 +71,10 @@ const (
 	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
 	// The first pass over all of ur's keys on this computer (owner decision 1178).
 	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
+	// Another device let into the network that the prompt names (owner decision 1489; person_unlock_device.go).
+	PersonUnlockDeviceAdmit PersonUnlockPurpose = "device_admit"
+	// This device's first approval key in the network that the prompt names, which a program brings (person_unlock_device.go).
+	PersonUnlockKeyAdd PersonUnlockPurpose = "key_add"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
@@ -81,6 +85,10 @@ const (
 	PersonUnlockStorageMove        PersonUnlockPurpose = "storage_move"
 	PersonUnlockStorageMoveWithout PersonUnlockPurpose = "storage_move_without"
 	PersonUnlockStorageMoveLeave   PersonUnlockPurpose = "storage_move_leave"
+	// A readable copy of all that the person has in the network that the prompt names, into the folder it names, and the
+	// same with their saved logins (daemon_takeout.go; owner decisions 1497, 1500).
+	PersonUnlockTakeout       PersonUnlockPurpose = "takeout"
+	PersonUnlockTakeoutLogins PersonUnlockPurpose = "takeout_logins"
 )
 
 // How the person ends what PersonUnlockMailReceive allows, as its prompt says it beside the app, which not everybody has
@@ -98,16 +106,21 @@ type PersonUnlockPrompt struct {
 	// PersonUnlockDeviceLink's, PersonUnlockRemovedDelete's, PersonUnlockStorageMoveWithout's and
 	// PersonUnlockStorageMoveLeave's: the device's name, which
 	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
-	// person has that name, else empty.
+	// person has that name, else empty. PersonUnlockDeviceAdmit's device goes by the first ten digits of the number that the
+	// person compared, in groups of five, or by its short id where no number is known.
 	Device        string
 	DeviceShortId string
+	DeviceNumber  string
 	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks or whose limit
 	// the person raises, which is the agent's own choice and may be empty, and the code the app shows beside the request.
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's and PersonUnlockStorageMove's: the network's name.
+	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's,
+	// PersonUnlockKeyAdd's and a takeout's: the network's name.
 	Network string
+	// A takeout's: the whole path of the folder that the copy goes into.
+	Folder string
 	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
 	// glance, and how many it leaves closed that are someone else's.
 	FolderCount int
@@ -115,8 +128,11 @@ type PersonUnlockPrompt struct {
 	ClosedCount int
 }
 
-// How many folders a prompt names.
-const personUnlockFolderNameMaxCount = 3
+// How many folders a prompt names, and how much of one's path.
+const (
+	personUnlockFolderNameMaxCount = 3
+	personUnlockFolderMaxCount     = 120
+)
 
 // Whether the prompt is for a request, which takes Act and Code.
 func (self *PersonUnlockPrompt) request() bool {
@@ -128,6 +144,11 @@ func (self *PersonUnlockPrompt) request() bool {
 	return false
 }
 
+// Whether the prompt is for a takeout, which takes Network and Folder.
+func (self *PersonUnlockPrompt) takeout() bool {
+	return self.Purpose == PersonUnlockTakeout || self.Purpose == PersonUnlockTakeoutLogins
+}
+
 // Whether the prompt says enough for a person to answer it.
 func (self *PersonUnlockPrompt) whole() bool {
 	switch {
@@ -135,8 +156,13 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
-	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
+	case self.Purpose == PersonUnlockDeviceAdmit:
+		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove,
+		self.Purpose == PersonUnlockKeyAdd:
 		return mailSecretLine(self.Network) != ""
+	case self.takeout():
+		return mailSecretLine(self.Network) != "" && promptLine(self.Folder) != ""
 	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	case self.Purpose == PersonUnlockStorageMoveLeave:
@@ -202,6 +228,24 @@ func personUnlockShortId(text string) bool {
 	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
 }
 
+// How many characters of a number that the person compared a prompt shows: two of its groups of five digits.
+const personUnlockNumberByteCount = 2*sidecarSafetyNumberGroupDigits + 1
+
+// Whether text is the beginning of a number that a person compared, as DeviceNumber has it.
+func personUnlockNumber(text string) bool {
+	first, second, ok := strings.Cut(text, " ")
+	return ok && len(first) == sidecarSafetyNumberGroupDigits && len(second) == sidecarSafetyNumberGroupDigits &&
+		strings.Trim(first+second, "0123456789") == ""
+}
+
+// What a PersonUnlockDeviceAdmit's device is known by.
+func (self *PersonUnlockPrompt) deviceMark() string {
+	if self.DeviceNumber != "" {
+		return "number begins " + self.DeviceNumber
+	}
+	return "ID begins " + self.DeviceShortId
+}
+
 // The device as a prompt names it: "dana-laptop" in quotes, no quote inside them, its short id beside it.
 func (self *PersonUnlockPrompt) device() string {
 	name := "\"" + strings.ReplaceAll(mailSecretLine(self.Device), "\"", "?") + "\""
@@ -214,6 +258,16 @@ func (self *PersonUnlockPrompt) device() string {
 // The network as a prompt names it, in quotes that its name can't close.
 func (self *PersonUnlockPrompt) network() string {
 	return "\"" + strings.ReplaceAll(mailSecretLine(self.Network), "\"", "?") + "\""
+}
+
+// The folder as a prompt names it, in quotes that its path can't close. Of a long path the end stays, which tells one folder
+// from another.
+func (self *PersonUnlockPrompt) FolderPath() string {
+	runes := []rune(promptLine(self.Folder))
+	if personUnlockFolderMaxCount < len(runes) {
+		runes = append([]rune("…"), runes[len(runes)-personUnlockFolderMaxCount:]...)
+	}
+	return "\"" + strings.ReplaceAll(string(runes), "\"", "?") + "\""
 }
 
 // The prompt in words, beginning small: the systems write it after the program's name, or as a sentence of its own.
@@ -247,6 +301,12 @@ func (self *PersonUnlockPrompt) Words() string {
 	switch self.Purpose {
 	case PersonUnlockFirstPass:
 		return "set a pass that opens all of ur's keys on this computer"
+	case PersonUnlockDeviceAdmit:
+		return "let another device into the network " + self.network() + ", the one whose " + self.deviceMark() +
+			". Whoever has that device can then act there"
+	case PersonUnlockKeyAdd:
+		return "add an approval key on this computer for the network " + self.network() +
+			". Whoever has the key can approve as you here, and let in other devices"
 	case PersonUnlockRecoveryCode:
 		return "make a recovery code for the network " + self.network() +
 			", in the place of any older one. Whoever has the code can sign a device in as you"
@@ -254,6 +314,10 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	case PersonUnlockStorageMove:
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockTakeout:
+		return "copy everything you have in the network " + self.network() + " into the folder " + self.FolderPath() + ", as files that any program on this computer can read"
+	case PersonUnlockTakeoutLogins:
+		return "copy everything you have in the network " + self.network() + ", with all your saved logins and their passwords, into the folder " + self.FolderPath() + ", as files that any program on this computer can read"
 	case PersonUnlockRemovedDelete:
 		return "delete for good all the saved logins and the mail that the removed device " + self.device() + " had deleted"
 	case PersonUnlockStorageMoveWithout:
@@ -343,6 +407,8 @@ type PersonUnlockDesk struct {
 	clock    Clock
 	log      Logger
 	settings *PersonUnlockSettings
+	// keeps beyond this process that this computer asked its person, after each prompt that did; nil where nothing does
+	keepAsked func()
 
 	stateLock sync.Mutex
 	// the prompt on the screen, whether or not anyone still waits for it
@@ -413,6 +479,11 @@ func (self *PersonUnlockDesk) askBy(ctx context.Context, prompt *PersonUnlockPro
 		err := unlock.Unlock(promptCtx, prompt)
 		self.close(asking)
 		answered <- err
+	}()
+	defer func() {
+		if self.keepAsked != nil && self.hasAsked() {
+			self.keepAsked()
+		}
 	}()
 	defer resume()
 	defer stopTimeout()

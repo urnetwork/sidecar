@@ -142,6 +142,10 @@ func (self *tlsPublishGateBackend) daemonPorts() []int {
 	return nil
 }
 
+func (self *tlsPublishGateBackend) planLongest(ctx context.Context) time.Duration {
+	return 0
+}
+
 func (self *tlsPublishGateBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
 }
 

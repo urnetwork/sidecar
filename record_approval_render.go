@@ -204,7 +204,16 @@ const approvalRenderMailSocket = "sock:smtp/25/mx"
 // kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	if aclHarnessGrantAction(action) {
-		return fmt.Sprintf("Allow device %x to manage existing agents on %s until %s. They can prompt, steer or stop agents using the sponsor’s budget. They cannot launch agents or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
+		return fmt.Sprintf("Allow device %x to manage existing sessions on %s until %s. They can prompt, steer or stop sessions using the sponsor’s budget. They cannot start sessions or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
+	}
+	if terms := aclAgentRequestTerms(action); terms != nil {
+		until := time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano)
+		if terms.level == protocol.AclAgentLevel_ACL_AGENT_LEVEL_LOOK {
+			return fmt.Sprintf("Allow device %x to see whether agent %s on %s works or waits, until %s. They see nothing of what it works on.",
+				action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until)
+		}
+		return fmt.Sprintf("Allow device %x to prompt, steer and stop agent %s on %s until %s. What this costs stops at %s in all, and no plan of yours is used. They cannot reach another agent, launch agents or open a shell, and they get an answer only once you have read and sent it. Files changed for them stay and may be run later, and what they write stays with the agent, which reads it at your next prompt.",
+			action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until, approvalComputeUsd(terms.spendLimitNanoUsd))
 	}
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionMailTlsUnauthenticated:

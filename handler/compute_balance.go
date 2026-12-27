@@ -40,14 +40,16 @@ func init() {
 
 // GET /compute/balance's answer.
 type ComputeBalanceAnswer struct {
-	AvailableNanoUsd int64                      `json:"available_nano_usd"`
-	HeldNanoUsd      int64                      `json:"held_nano_usd"`
-	BalanceNanoUsd   int64                      `json:"balance_nano_usd"`
-	PromoNanoUsd     int64                      `json:"promo_nano_usd"`
-	State            string                     `json:"state"`
-	Version          int64                      `json:"version"`
-	AutoRenew        *ComputeAutoRenewBody      `json:"auto_renew"`
-	MayBuy           bool                       `json:"may_buy"`
+	AvailableNanoUsd int64                 `json:"available_nano_usd"`
+	HeldNanoUsd      int64                 `json:"held_nano_usd"`
+	BalanceNanoUsd   int64                 `json:"balance_nano_usd"`
+	PromoNanoUsd     int64                 `json:"promo_nano_usd"`
+	State            string                `json:"state"`
+	Version          int64                 `json:"version"`
+	AutoRenew        *ComputeAutoRenewBody `json:"auto_renew"`
+	MayBuy           bool                  `json:"may_buy"`
+	// ComputeApiCaller.BuysSignedIn; absent for every other caller.
+	BuysSignedIn     bool                       `json:"buys_signed_in,omitempty"`
 	SalesOpen        bool                       `json:"sales_open"`
 	AtRiskEnclaveIds []operator.Id              `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
@@ -130,6 +132,7 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 // Select the same billing contacts as the mail warning. Older servers
 // can supply the date alone, which does not authorize a device prompt.
 func (self *ComputeBalanceAnswer) forCaller(caller *ComputeApiCaller) *ComputeBalanceAnswer {
+	self.BuysSignedIn = caller.BuysSignedIn()
 	self.StorageDeleteNotice = self.StorageDeleteTimeMs != nil && self.State == model.ComputeAccountStateSuspended.String() &&
 		self.StorageReserve != nil && 0 < self.StorageReserve.HeldBytes &&
 		caller.managesBilling()

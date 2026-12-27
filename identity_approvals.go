@@ -161,6 +161,8 @@ type sidecarApprovalKind struct {
 	eligible func(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string
 	// runs decision, which eligible allowed: signs what it signs as an act of origin's
 	decide func(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error
+	// whether approving lets in the item's device, which a computer asks its person's unlock for (identity_device_unlock.go)
+	letsIn bool
 	// optional: what the kind does at each applied entry after §5.6's alarms, on the follower's goroutine, which it
 	// must not block: the cleanup's read of its cap when due (identity_cleanup.go)
 	entryApplied func(self *Sidecar, authority SidecarAuthority, entry *SidecarAuthorityEntry)
@@ -183,6 +185,7 @@ func init() {
 		decisions: []string{SidecarDecisionApprove, SidecarDecisionDeny},
 		eligible:  sidecarAdmissionEligible,
 		decide:    sidecarDecideAdmission,
+		letsIn:    true,
 
 		entryApplied: sidecarAdmissionEntryApplied,
 	})
@@ -190,6 +193,7 @@ func init() {
 		decisions: []string{SidecarDecisionApprove, SidecarDecisionRevoke, SidecarDecisionDeny},
 		eligible:  sidecarAdmissionAlarmEligible,
 		decide:    sidecarDecideAdmissionAlarm,
+		letsIn:    true,
 	})
 	registerSidecarApprovalKind(SidecarApprovalRecoveryWindow, &sidecarApprovalKind{
 		decisions: []string{SidecarDecisionApprove, SidecarDecisionDeny},
@@ -537,33 +541,15 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	if origin != SidecarActConfirmed || SidecarProgramCalls(ctx) {
 		return ErrSidecarActMode
 	}
-	authority := self.authority()
-	if authority == nil {
-		return ErrSidecarActNoAuthority
-	}
-	record, err := func() (*sidecarAlarmRecord, error) {
-		self.alarms.stateLock.Lock()
-		defer self.alarms.stateLock.Unlock()
-		return self.loadAlarmRecord()
-	}()
+	kind, item, authority, err := self.decidableApproval(approvalId, decision)
 	if err != nil {
 		return err
 	}
-	var item *sidecarApprovalRecord
-	for _, open := range self.openApprovals(authority, record) {
-		if open.ItemId == approvalId {
-			item = open
-		}
-	}
-	if item == nil {
-		return ErrSidecarApprovalUnknown
-	}
-	kind := sidecarApprovalKinds[item.Kind]
-	if kind == nil || !slices.Contains(kind.decisions, decision) {
-		return ErrSidecarApprovalDecision
-	}
-	if !slices.Contains(kind.eligible(self, authority, item), decision) {
-		return ErrSidecarApprovalNotEligible
+	if kind.letsIn && decision == SidecarDecisionApprove && item.SidecarId != nil {
+		ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: *item.SidecarId, number: self.itemSafetyNumber(authority, item)}, func() error {
+			_, _, _, err := self.decidableApproval(approvalId, decision)
+			return err
+		})
 	}
 	// a statement signed and pending is a decision made: the item closes, and its post goes again on its own
 	decideErr := kind.decide(ctx, self, authority, item, decision, origin, check)
@@ -572,7 +558,7 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	}
 	self.alarms.stateLock.Lock()
 	defer self.alarms.stateLock.Unlock()
-	record, err = self.loadAlarmRecord()
+	record, err := self.loadAlarmRecord()
 	if err != nil {
 		return err
 	}
@@ -588,6 +574,39 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 		return err
 	}
 	return decideErr
+}
+
+// The open item of approvalId that this device may answer with decision now, its kind and the state that says so.
+func (self *Sidecar) decidableApproval(approvalId Id, decision string) (*sidecarApprovalKind, *sidecarApprovalRecord, SidecarAuthority, error) {
+	authority := self.authority()
+	if authority == nil {
+		return nil, nil, nil, ErrSidecarActNoAuthority
+	}
+	record, err := func() (*sidecarAlarmRecord, error) {
+		self.alarms.stateLock.Lock()
+		defer self.alarms.stateLock.Unlock()
+		return self.loadAlarmRecord()
+	}()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var item *sidecarApprovalRecord
+	for _, open := range self.openApprovals(authority, record) {
+		if open.ItemId == approvalId {
+			item = open
+		}
+	}
+	if item == nil {
+		return nil, nil, nil, ErrSidecarApprovalUnknown
+	}
+	kind := sidecarApprovalKinds[item.Kind]
+	if kind == nil || !slices.Contains(kind.decisions, decision) {
+		return nil, nil, nil, ErrSidecarApprovalDecision
+	}
+	if !slices.Contains(kind.eligible(self, authority, item), decision) {
+		return nil, nil, nil, ErrSidecarApprovalNotEligible
+	}
+	return kind, item, authority, nil
 }
 
 // Marks an item decided, as DecideApproval does once its decision's statement is signed.

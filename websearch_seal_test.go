@@ -39,7 +39,7 @@ func testWebSearchBinding(t *testing.T) *sidecar.WebSearchSealBinding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &sidecar.WebSearchSealBinding{Amount: 10000, Asset: asset, Network: "eip155:84532"}
+	return &sidecar.WebSearchSealBinding{Engine: sidecar.WebSearchEngineBrave, Amount: 10000, Asset: asset, Network: "eip155:84532"}
 }
 
 // The device's payee opens at the signer to the same payee, and the authorization the signer seals back opens at the

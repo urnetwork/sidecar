@@ -106,7 +106,7 @@ func (self *urCli) manageHarnessDevice(ctx context.Context, client urHarnessDevi
 	if !urHarnessSelectedDevice(*target, device) {
 		return "", nil, sidecar.ErrHarnessRpcRefused
 	}
-	fmt.Fprintf(tty, "Attach to an existing agent on device %q (%s), network %q (%s)? [y/N] ", target.Name, target.Device, network, target.Network)
+	fmt.Fprintf(tty, "Attach to an existing session on device %q (%s), network %q (%s)? [y/N] ", target.Name, target.Device, network, target.Network)
 	answer, err := tty.readLine()
 	if err != nil {
 		return "", nil, err
@@ -182,6 +182,6 @@ func (self *urCli) confirmDeviceContinuation(ctx context.Context, client urHarne
 		result.AgentId == (sidecar.Id{}) || result.Name == "" {
 		return sidecar.ErrSessionContinueRefused
 	}
-	self.printf("agent %q (%s) runs %s on device %s, continuing run %s\n", result.Name, result.AgentId, result.NewRunId, target.Device, plan.RunId)
+	self.printf("session %q (%s) runs %s on device %s, continuing run %s\n", result.Name, result.AgentId, result.NewRunId, target.Device, plan.RunId)
 	return nil
 }

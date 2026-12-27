@@ -6,7 +6,8 @@
 // process's own. The sign-in's token is closed at once and nothing runs under it.
 //
 // A service's session, a window station nobody sees and a locked screen are refused before a dialog opens. An account
-// without a password has nothing to unlock with, so an empty password is refused although Windows would take it.
+// without a password has nothing to unlock with, so an empty password is refused although Windows would take it, which
+// Windows is asked for too: only then does the account have none.
 
 package cli
 
@@ -102,26 +103,26 @@ func urPlatformPersonUnlock(log sidecar.Logger) sidecar.PersonUnlock {
 	return &urCredentialUnlock{calls: windowsCredentialCalls{}}
 }
 
-// See urCredentialCalls: outside the services' session, on a visible window station whose desktop takes input, which
-// a locked screen's does not for this process.
-func (self windowsCredentialCalls) onScreen() bool {
+// See urCredentialCalls: outside the services' session, on a visible window station. Its desktop takes input, which a
+// locked screen's does not for this process.
+func (self windowsCredentialCalls) onScreen() (on bool, locked bool) {
 	var sessionId uint32
 	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &sessionId); err != nil || sessionId == 0 {
-		return false
+		return false, false
 	}
 	station, _, _ := procGetProcessWindowStation.Call()
 	info := &windowsUserObjectFlagsInfo{}
 	var needed uint32
 	if ok, _, _ := procGetUserObjectInformation.Call(station, windowsUserObjectFlags, uintptr(unsafe.Pointer(info)),
 		unsafe.Sizeof(*info), uintptr(unsafe.Pointer(&needed))); ok == 0 || info.flags&windowsStationVisible == 0 {
-		return false
+		return false, false
 	}
 	desktop, _, _ := procOpenInputDesktop.Call(0, 0, windowsDesktopReadObjects)
 	if desktop == 0 {
-		return false
+		return true, true
 	}
 	procCloseDesktop.Call(desktop)
-	return true
+	return true, false
 }
 
 // See urCredentialCalls: the SID of this process's token.
@@ -224,6 +225,9 @@ func (self windowsCredentialCalls) account(credential *urCredential) (string, er
 	case windows.STATUS_SUCCESS:
 	case windows.STATUS_LOGON_FAILURE, windows.STATUS_WRONG_PASSWORD, windows.STATUS_NO_SUCH_USER:
 		return "", errUrCredentialWrong
+	case windows.STATUS_ACCOUNT_RESTRICTION:
+		// the credential is right, and the computer signs nobody in with it here: an empty password away from its console
+		return "", errUrCredentialRestricted
 	default:
 		return "", fmt.Errorf("the sign-in: %w", windows.NTStatus(status))
 	}

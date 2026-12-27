@@ -199,6 +199,8 @@ func urComputeRefusalFix(code string) string {
 	switch code {
 	case "may_not_buy":
 		return "Only an Owner or a Billing admin can add credit."
+	case "guest_sign_in_required":
+		return "add a way to sign in to this account first, in the app or on ur.io, so you can get back to what you buy"
 	case "may_not_see":
 		return "your role can't see the network's charges and spending. An Owner, an admin or an Auditor can, and a Member sees their own"
 	case "consented_device_required":
@@ -215,6 +217,10 @@ func urComputeRefusalFix(code string) string {
 		return "the server failed: try again later"
 	case "sales_closed":
 		return "Credit isn't on sale right now."
+	case "plans_closed":
+		return "Not available yet."
+	case "agent_sales_closed":
+		return "Agents and other programs can't buy credit yet: for now it pays only for web search, whose terms a person has to accept. A person can buy it with ur compute buy"
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":
@@ -351,7 +357,9 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	}
 	switch {
-	case !balance.MayBuy:
+	case balance.BuysSignedIn && balance.SalesOpen:
+		cli.printf("buy        open, and asks you to sign in: ur compute buy <usd>\n")
+	case !balance.MayBuy && !balance.BuysSignedIn:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
 	case !balance.SalesOpen:
 		cli.printf("buy        closed: %s\n", urComputeRefusalFix("sales_closed"))
@@ -408,7 +416,7 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err
 	}
-	if !balance.MayBuy {
+	if !balance.MayBuy && !balance.BuysSignedIn {
 		return &urComputeRefusalError{code: "may_not_buy"}
 	}
 	if !balance.SalesOpen {
@@ -423,16 +431,39 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if may, err := sale.mayOpen(ctx, cli); !may {
 		return err
 	}
-	if sale.asset != "" {
-		return urComputeBuyInvoice(ctx, cli, sale)
+	if !balance.MayBuy {
+		return runUrComputeSaleAsPerson(ctx, cli, sale, func(person *urComputePerson) error {
+			if err := person.plans.CreditsRefusal(); err != nil {
+				return urComputePersonRefusal(err)
+			}
+			if sale.asset != "" {
+				return urComputeBuyInvoice(ctx, cli, sale, person.invoice)
+			}
+			return urComputeCheckout(ctx, cli, sale, nil, person.checkout)
+		})
 	}
-	return urComputeCheckout(ctx, cli, sale, nil)
+	if sale.asset != "" {
+		return urComputeBuyInvoice(ctx, cli, sale, sale.deviceInvoice)
+	}
+	return urComputeCheckout(ctx, cli, sale, nil, sale.deviceCheckout)
+}
+
+// Asks for a checkout: the network's device, or the person signed in as themselves (urComputePerson).
+type urComputeCheckoutAsk func(ctx context.Context, cli *urCli, review *sidecar.ComputeTierReview) (*sidecar.ComputeCheckout, error)
+
+func (self *urComputeSale) deviceCheckout(ctx context.Context, cli *urCli, review *sidecar.ComputeTierReview) (*sidecar.ComputeCheckout, error) {
+	checkout := &sidecar.ComputeCheckout{}
+	params := &sidecar.DaemonComputeCheckoutParams{Network: self.network, ComputeCheckoutArgs: *self.args, Review: review}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, params, review != nil, checkout); err != nil {
+		return nil, err
+	}
+	return checkout, nil
 }
 
 // Open one card checkout, kept until it is paid or expires, or report an in-place tier change.
-func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, review *sidecar.ComputeTierReview) error {
-	checkout := &sidecar.ComputeCheckout{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: sale.network, ComputeCheckoutArgs: *sale.args, Review: review}, review != nil, checkout); err != nil {
+func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, review *sidecar.ComputeTierReview, ask urComputeCheckoutAsk) error {
+	checkout, err := ask(ctx, cli, review)
+	if err != nil {
 		return err
 	}
 	if checkout.Changed {
@@ -555,7 +586,19 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		}
 		cli.printf("%s\n", line)
 	}
+	for _, extension := range view.Extensions {
+		cli.printf("%s\n", urComputeExtensionText(extension))
+	}
 	return nil
+}
+
+// A statement's line for a time in which nothing could spend the credit.
+func urComputeExtensionText(extension *sidecar.ComputeCreditExtension) string {
+	days := "1 day"
+	if extension.DayCount != 1 {
+		days = fmt.Sprintf("%d days", extension.DayCount)
+	}
+	return fmt.Sprintf("%s  Extended by %s while compute was unavailable", extension.EndTime.UTC().Format(time.DateOnly), days)
 }
 
 // A lot's kind, as §9.4 names it.

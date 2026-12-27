@@ -279,6 +279,7 @@ var computeProviderSlugs = map[int16]string{
 	8:  "parallel",
 	9:  "gcp",
 	10: "aws",
+	11: "brave",
 }
 
 // One read of every source, which names one view.
@@ -660,16 +661,17 @@ type ComputeStatementViewRow struct {
 	Row   *ComputeStatementRow `json:"row"`
 }
 
-// A month's statement, its rows named, its lots as answered.
+// A month's statement, its rows named, its lots and extensions as answered.
 type ComputeStatementView struct {
-	Month string                     `json:"month"`
-	Rows  []*ComputeStatementViewRow `json:"rows"`
-	Lots  []*ComputeLotRow           `json:"lots"`
+	Month      string                     `json:"month"`
+	Rows       []*ComputeStatementViewRow `json:"rows"`
+	Lots       []*ComputeLotRow           `json:"lots"`
+	Extensions []*ComputeCreditExtension  `json:"extensions,omitempty"`
 }
 
 // The view of a statement, named by this labeler.
 func (self *ComputeLabeler) StatementView(statement *ComputeStatement) *ComputeStatementView {
-	view := &ComputeStatementView{Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots}
+	view := &ComputeStatementView{Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Extensions: statement.Extensions}
 	for _, row := range statement.Rows {
 		view.Rows = append(view.Rows, &ComputeStatementViewRow{
 			Names: self.rowNames(row.SidecarId, row.MemberId, row.AgentId, row.EnclaveId, row.CatalogId, row.Provider),

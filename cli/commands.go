@@ -98,6 +98,10 @@ type urSettings struct {
 	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
 	// s, a connection and a read of the log on a slow link. Past it the person is pointed at ur status.
 	LoginStandingTimeout time.Duration
+	// How long ur login waits for the person to have the URnetwork app set this computer up, and how often it looks: 10
+	// min and 1 s (cmd_login_app.go).
+	AppSetUpTimeout  time.Duration
+	AppSetUpInterval time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -200,6 +204,8 @@ func defaultUrSettings() *urSettings {
 		UnitRetryInterval:    2 * time.Second,
 		DaemonSettleTimeout:  10 * time.Second,
 		LoginStandingTimeout: 15 * time.Second,
+		AppSetUpTimeout:      10 * time.Minute,
+		AppSetUpInterval:     1 * time.Second,
 		CallTimeout:          35 * time.Second,
 		HostProbeTimeout:     10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
@@ -761,7 +767,12 @@ func (self *urCli) callDaemonPresence(ctx context.Context, method string, params
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as that prompt
 // may stand, and the presence key's after it, and a terminal without a desktop around it shows the prompt itself.
 func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
-	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
+	return self.callDaemonUnlockingFor(ctx, 0, method, params, result)
+}
+
+// callDaemonUnlocking that waits more on top, for what else the person is asked.
+func (self *urCli) callDaemonUnlockingFor(ctx context.Context, more time.Duration, method string, params any, result any) error {
+	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), more+sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
 	if err != nil {

@@ -25,6 +25,8 @@ type harnessPersonMessage struct {
 func harnessStampPerson(message *HarnessPiMessage, origin *HarnessOrigin) {
 	if origin != nil && origin.Kind == HarnessOriginPerson {
 		message.object.set(harnessPersonMember, true)
+	} else if origin != nil && origin.guest != nil {
+		message.object.set(harnessGuestAuthorMember, origin.guest)
 	}
 }
 

@@ -145,7 +145,7 @@ func (self *storageComponent) logoutStorage(ctx context.Context, networkId Id) (
 		}
 		held = held.with(one)
 	}
-	if 0 < len(names) {
+	if slices.ContainsFunc(names, func(name string) bool { return !isStoreRoomName(name, networkId) }) {
 		// a second store of no device here: what an earlier sign-out left, or a move's
 		unknown.Moving = !left
 		return unknown, nil
@@ -229,7 +229,7 @@ func (self *storageComponent) storeAtElsewhere() func(networkId Id, placeId Id) 
 }
 
 // Removes every store of a network from the host's own file system, nil where they are under the instance's directory, or
-// on an enclave's volume.
+// on an enclave's volume. One that something still has open keeps none of the others here.
 func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) error {
 	stores, ok := self.fs.(StorageFsStores)
 	if _, confined := self.fs.(storageIndexerVolume); !ok || confined {
@@ -240,12 +240,11 @@ func (self *storageComponent) storesElsewhere() func(networkId Id, inUse []Id) e
 		if err != nil {
 			return err
 		}
+		var refused error
 		for _, name := range networkStoreNamesOf(names, networkId, inUse) {
-			if err := stores.RemoveStorageRoot(name); err != nil {
-				return err
-			}
+			refused = errors.Join(refused, stores.RemoveStorageRoot(name))
 		}
-		return nil
+		return refused
 	}
 }
 

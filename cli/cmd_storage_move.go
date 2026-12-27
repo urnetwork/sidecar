@@ -109,7 +109,7 @@ func urStorageMoveWaitsText(migration *sidecar.DaemonStorageMigration) string {
 		case sidecar.StorageMoveStageSwitch:
 			return "This computer is changing over, which takes about a minute. You can read everything. What you write now is saved here and sent afterwards."
 		case sidecar.StorageMoveStageTogether:
-			return "Bringing your sessions, agents and mail together."
+			return "Bringing your sessions and mail together."
 		}
 		return ""
 	case sidecar.StorageMoveWaitCredit:
@@ -404,7 +404,9 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 		}
 		lines = append(lines, fmt.Sprintf("  %s is paid from your credit: %s a month.", what, cost))
 	}
-	lines = append(lines, "  When your plan ends, what you've stored stays readable, but new mail and files need credit.")
+	lines = append(lines,
+		"  When your plan ends, new mail and files need credit. Without credit, you can still read what you've stored for",
+		"  90 days, or for 30 if you ended the plan yourself. Then we delete it. We'll email you first.")
 	whole := []string{}
 	for _, repo := range migration.Repos {
 		if repo.WholeArrival && repo.Name != "" {

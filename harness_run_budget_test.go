@@ -170,20 +170,7 @@ func TestHarnessRunBudgetSurvivesReopen(t *testing.T) {
 	}
 	restart := func(budgets *harnessTestRunBudgets) *harnessAgent {
 		t.Helper()
-		journal := newHarnessSessionJournal(func() (harnessSessionStore, error) { return world.sessions, nil })
-		harness, err := NewHarness(&HarnessArgs{Router: world.router, Journal: journal, Skill: world.skill, Runs: world.runs,
-			Clock: world.clock, Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
-			WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: harnessMeterRecordedNodes(t, world),
-			RunBudgets: budgets})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(harness.Close)
-		agents, err := harness.Reopen(t.Context())
-		if err != nil || len(agents) != 1 || agents[0].Id() != original.Id() {
-			t.Fatalf("reopened %d agents: %v", len(agents), err)
-		}
-		reopened := agents[0].(*harnessAgent)
+		reopened := harnessReopenedAgent(t, world, registry, budgets, original.Id())
 		if reopened.run.Id() != runId || reopened.spec.Budget == nil || reopened.spec.Budget.RunNanoUsd != capNanoUsd {
 			t.Fatal("the reopened run lost its id or its budget")
 		}

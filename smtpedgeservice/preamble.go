@@ -230,12 +230,19 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		RecipientDomain:  preamble.GetRecipientDomain(),
 		Limits:           gate.Limits,
 		Community:        gate.Community,
+		Upgrade:          gate.Tier != smtpTierTeam && gate.Standing != sidecar.AbuseStandingRestricted,
 	})
 	if err != nil {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.QuotaRetryTimeout, smtpPreambleReasonQuota)
 	}
 	if quota.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
-		return self.refuse(quota.Code, quota.RetryAfter, quota.Reason)
+		outcome := self.refuse(quota.Code, quota.RetryAfter, quota.Reason)
+		if refusal := quota.Refusal; refusal != nil {
+			// the limit the sender's person reads of
+			outcome.Result.LimitKey, outcome.Result.Upgrade = refusal.LimitKey, refusal.Upgrade
+			outcome.Result.Limit, outcome.Result.Used = uint64(max(0, refusal.Limit)), uint64(max(0, refusal.Used))
+		}
+		return outcome
 	}
 	reservation := quota.Reservation
 	release := func() {

@@ -212,7 +212,7 @@ func windowsWebauthnPrompt(ctx context.Context, prompt func(cancellationId *wind
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !(windowsCredentialCalls{}).onScreen() {
+	if on, locked := (windowsCredentialCalls{}).onScreen(); !on || locked {
 		return errWindowsWebauthnNoDisplay
 	}
 	cancellationId := &windows.GUID{}

@@ -456,3 +456,40 @@ func TestSearchSignerRefillRefused(t *testing.T) {
 		t.Fatalf("refill during stop %+v with %d calls", result, calls)
 	}
 }
+
+// A payer under its low mark alarms before any search ran and with no funder; at the mark it doesn't.
+func TestSearchFloatLowWithNoFunder(t *testing.T) {
+	for _, c := range []struct {
+		held int64
+		want float64
+	}{{held: 24_999_999, want: 1}, {held: 25_000_000}} {
+		world := newTestSettleWorld(t, time.Date(2026, 11, 29, 10, 5, 0, 0, time.UTC))
+		payer := computetest.FakeEvmAddress(world.world.Payer())
+		world.base.Fund(payer, new(big.Int).Sub(big.NewInt(c.held), world.base.UsdcBalance(payer)))
+		if _, err := world.world.Signer().Refill(world.ctx); !errors.Is(err, searchsigner.ErrSearchFloatNoFunder) {
+			t.Fatalf("a refill with no funder: %v", err)
+		}
+		if alarms := world.world.Metrics().Value("urnetwork_compute_alarms_total", searchsigner.SearchSignerAlarmFloatLow); alarms != c.want {
+			t.Errorf("%d units held alarmed %v times, want %v", c.held, alarms, c.want)
+		}
+		if held := world.world.Metrics().Value("urnetwork_compute_search_float_nano_usd"); held != float64(c.held)*1000 {
+			t.Errorf("the gauge reads %v", held)
+		}
+	}
+}
+
+// The row that tells an operator the balance holds back neither the low mark's alarm nor the refill.
+func TestSearchFloatGoesOnWhereItsRowIsNotWritten(t *testing.T) {
+	funder := &testFloatFunder{}
+	world := newTestFloatWorld(t, funder, 10_000)
+	world.world.Store().FailCall("recordFloat")
+	result := testRefill(t, world)
+	if _, calls := funder.made(); result.Withdrawals != 1 || calls != 1 {
+		t.Fatalf("the refill came to %+v with %d calls", result, calls)
+	}
+	for _, kind := range []string{searchsigner.SearchSignerAlarmStore, searchsigner.SearchSignerAlarmFloatLow} {
+		if alarms := world.world.Metrics().Value("urnetwork_compute_alarms_total", kind); alarms != 1 {
+			t.Errorf("%s alarmed %v times", kind, alarms)
+		}
+	}
+}

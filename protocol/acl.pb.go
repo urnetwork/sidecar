@@ -555,6 +555,55 @@ func (AclAppMode) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_acl_proto_rawDescGZIP(), []int{7}
 }
 
+type AclAgentLevel int32
+
+const (
+	AclAgentLevel_ACL_AGENT_LEVEL_UNSPECIFIED AclAgentLevel = 0
+	AclAgentLevel_ACL_AGENT_LEVEL_LOOK        AclAgentLevel = 1 // its id and whether it works
+	AclAgentLevel_ACL_AGENT_LEVEL_PROMPT      AclAgentLevel = 2 // also prompt, steer and stop it
+)
+
+// Enum value maps for AclAgentLevel.
+var (
+	AclAgentLevel_name = map[int32]string{
+		0: "ACL_AGENT_LEVEL_UNSPECIFIED",
+		1: "ACL_AGENT_LEVEL_LOOK",
+		2: "ACL_AGENT_LEVEL_PROMPT",
+	}
+	AclAgentLevel_value = map[string]int32{
+		"ACL_AGENT_LEVEL_UNSPECIFIED": 0,
+		"ACL_AGENT_LEVEL_LOOK":        1,
+		"ACL_AGENT_LEVEL_PROMPT":      2,
+	}
+)
+
+func (x AclAgentLevel) Enum() *AclAgentLevel {
+	p := new(AclAgentLevel)
+	*p = x
+	return p
+}
+
+func (x AclAgentLevel) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AclAgentLevel) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_acl_proto_enumTypes[8].Descriptor()
+}
+
+func (AclAgentLevel) Type() protoreflect.EnumType {
+	return &file_protocol_acl_proto_enumTypes[8]
+}
+
+func (x AclAgentLevel) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AclAgentLevel.Descriptor instead.
+func (AclAgentLevel) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_acl_proto_rawDescGZIP(), []int{8}
+}
+
 // §11.12's kinds, fixed at creation. directory is known from M2, since the team directory runs on format
 // 1's streams from M6 (D-PHASE-9).
 type RepoKind int32
@@ -622,11 +671,11 @@ func (x RepoKind) String() string {
 }
 
 func (RepoKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[8].Descriptor()
+	return file_protocol_acl_proto_enumTypes[9].Descriptor()
 }
 
 func (RepoKind) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[8]
+	return &file_protocol_acl_proto_enumTypes[9]
 }
 
 func (x RepoKind) Number() protoreflect.EnumNumber {
@@ -635,7 +684,7 @@ func (x RepoKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RepoKind.Descriptor instead.
 func (RepoKind) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{8}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{9}
 }
 
 type RepoGrantRole int32
@@ -674,11 +723,11 @@ func (x RepoGrantRole) String() string {
 }
 
 func (RepoGrantRole) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[9].Descriptor()
+	return file_protocol_acl_proto_enumTypes[10].Descriptor()
 }
 
 func (RepoGrantRole) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[9]
+	return &file_protocol_acl_proto_enumTypes[10]
 }
 
 func (x RepoGrantRole) Number() protoreflect.EnumNumber {
@@ -687,7 +736,7 @@ func (x RepoGrantRole) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RepoGrantRole.Descriptor instead.
 func (RepoGrantRole) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{9}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{10}
 }
 
 // Folded from M2, enforced from format 2 (D-PHASE-9).
@@ -724,11 +773,11 @@ func (x RepoVersioningLock) String() string {
 }
 
 func (RepoVersioningLock) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[10].Descriptor()
+	return file_protocol_acl_proto_enumTypes[11].Descriptor()
 }
 
 func (RepoVersioningLock) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[10]
+	return &file_protocol_acl_proto_enumTypes[11]
 }
 
 func (x RepoVersioningLock) Number() protoreflect.EnumNumber {
@@ -737,7 +786,7 @@ func (x RepoVersioningLock) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RepoVersioningLock.Descriptor instead.
 func (RepoVersioningLock) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{10}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{11}
 }
 
 type RepoInbox int32
@@ -776,11 +825,11 @@ func (x RepoInbox) String() string {
 }
 
 func (RepoInbox) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[11].Descriptor()
+	return file_protocol_acl_proto_enumTypes[12].Descriptor()
 }
 
 func (RepoInbox) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[11]
+	return &file_protocol_acl_proto_enumTypes[12]
 }
 
 func (x RepoInbox) Number() protoreflect.EnumNumber {
@@ -789,7 +838,7 @@ func (x RepoInbox) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RepoInbox.Descriptor instead.
 func (RepoInbox) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{11}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{12}
 }
 
 type RepoAdminChange int32
@@ -825,11 +874,11 @@ func (x RepoAdminChange) String() string {
 }
 
 func (RepoAdminChange) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[12].Descriptor()
+	return file_protocol_acl_proto_enumTypes[13].Descriptor()
 }
 
 func (RepoAdminChange) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[12]
+	return &file_protocol_acl_proto_enumTypes[13]
 }
 
 func (x RepoAdminChange) Number() protoreflect.EnumNumber {
@@ -838,7 +887,7 @@ func (x RepoAdminChange) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RepoAdminChange.Descriptor instead.
 func (RepoAdminChange) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{12}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{13}
 }
 
 type PrefixAction int32
@@ -871,11 +920,11 @@ func (x PrefixAction) String() string {
 }
 
 func (PrefixAction) Descriptor() protoreflect.EnumDescriptor {
-	return file_protocol_acl_proto_enumTypes[13].Descriptor()
+	return file_protocol_acl_proto_enumTypes[14].Descriptor()
 }
 
 func (PrefixAction) Type() protoreflect.EnumType {
-	return &file_protocol_acl_proto_enumTypes[13]
+	return &file_protocol_acl_proto_enumTypes[14]
 }
 
 func (x PrefixAction) Number() protoreflect.EnumNumber {
@@ -884,7 +933,7 @@ func (x PrefixAction) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PrefixAction.Descriptor instead.
 func (PrefixAction) EnumDescriptor() ([]byte, []int) {
-	return file_protocol_acl_proto_rawDescGZIP(), []int{13}
+	return file_protocol_acl_proto_rawDescGZIP(), []int{14}
 }
 
 type AclRows struct {
@@ -1423,8 +1472,14 @@ type AclRule struct {
 	// so §21's checks read the name as reachable by anyone (§13.7)
 	VisitorPays    AclVisitorPays `protobuf:"varint,14,opt,name=visitor_pays,json=visitorPays,proto3,enum=urnetwork.sidecar.AclVisitorPays" json:"visitor_pays,omitempty"` // a publish's (§13.7)
 	MakerSidecarId []byte         `protobuf:"bytes,15,opt,name=maker_sidecar_id,json=makerSidecarId,proto3" json:"maker_sidecar_id,omitempty"`                             // a share grant's (§8.11): the sidecar that asked for it. Its member's
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// leaving ends the grant, which waits while that member is no admin
+	// An activated version-10 access_request's, and no other rule's: the action's fields 126 to 128, for the device that
+	// holds the agent to enforce once the statement is compacted. Only under the agent_requests feature
+	AgentId           []byte        `protobuf:"bytes,16,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"` // the one agent, 16 B
+	AgentLevel        AclAgentLevel `protobuf:"varint,17,opt,name=agent_level,json=agentLevel,proto3,enum=urnetwork.sidecar.AclAgentLevel" json:"agent_level,omitempty"`
+	SpendLimitNanoUsd uint64        `protobuf:"varint,18,opt,name=spend_limit_nano_usd,json=spendLimitNanoUsd,proto3" json:"spend_limit_nano_usd,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AclRule) Reset() {
@@ -1553,6 +1608,27 @@ func (x *AclRule) GetMakerSidecarId() []byte {
 		return x.MakerSidecarId
 	}
 	return nil
+}
+
+func (x *AclRule) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+func (x *AclRule) GetAgentLevel() AclAgentLevel {
+	if x != nil {
+		return x.AgentLevel
+	}
+	return AclAgentLevel_ACL_AGENT_LEVEL_UNSPECIFIED
+}
+
+func (x *AclRule) GetSpendLimitNanoUsd() uint64 {
+	if x != nil {
+		return x.SpendLimitNanoUsd
+	}
+	return 0
 }
 
 type AclRequestRule struct {
@@ -3585,7 +3661,7 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\fAclPortRange\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\rR\x05first\x12\x12\n" +
-	"\x04last\x18\x03 \x01(\rR\x04last\"\xe4\x04\n" +
+	"\x04last\x18\x03 \x01(\rR\x04last\"\xf3\x05\n" +
 	"\aAclRule\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\fR\x06ruleId\x12\x1b\n" +
 	"\tsrc_atoms\x18\x02 \x03(\fR\bsrcAtoms\x126\n" +
@@ -3602,7 +3678,11 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"\vopen_routes\x18\r \x01(\bR\n" +
 	"openRoutes\x12D\n" +
 	"\fvisitor_pays\x18\x0e \x01(\x0e2!.urnetwork.sidecar.AclVisitorPaysR\vvisitorPays\x12(\n" +
-	"\x10maker_sidecar_id\x18\x0f \x01(\fR\x0emakerSidecarIdJ\x04\b\x05\x10\x06R\x05ports\"\xdd\x02\n" +
+	"\x10maker_sidecar_id\x18\x0f \x01(\fR\x0emakerSidecarId\x12\x19\n" +
+	"\bagent_id\x18\x10 \x01(\fR\aagentId\x12A\n" +
+	"\vagent_level\x18\x11 \x01(\x0e2 .urnetwork.sidecar.AclAgentLevelR\n" +
+	"agentLevel\x12/\n" +
+	"\x14spend_limit_nano_usd\x18\x12 \x01(\x04R\x11spendLimitNanoUsdJ\x04\b\x05\x10\x06R\x05ports\"\xdd\x02\n" +
 	"\x0eAclRequestRule\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\fR\x06ruleId\x12\x1b\n" +
 	"\tsrc_atoms\x18\x02 \x03(\fR\bsrcAtoms\x126\n" +
@@ -3842,7 +3922,11 @@ const file_protocol_acl_proto_rawDesc = "" +
 	"AclAppMode\x12\x1c\n" +
 	"\x18ACL_APP_MODE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ACL_APP_MODE_HTTP\x10\x01\x12\x14\n" +
-	"\x10ACL_APP_MODE_RAW\x10\x02*\xb9\x02\n" +
+	"\x10ACL_APP_MODE_RAW\x10\x02*f\n" +
+	"\rAclAgentLevel\x12\x1f\n" +
+	"\x1bACL_AGENT_LEVEL_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14ACL_AGENT_LEVEL_LOOK\x10\x01\x12\x1a\n" +
+	"\x16ACL_AGENT_LEVEL_PROMPT\x10\x02*\xb9\x02\n" +
 	"\bRepoKind\x12\x19\n" +
 	"\x15REPO_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11REPO_KIND_GENERAL\x10\x01\x12\x14\n" +
@@ -3892,7 +3976,7 @@ func file_protocol_acl_proto_rawDescGZIP() []byte {
 	return file_protocol_acl_proto_rawDescData
 }
 
-var file_protocol_acl_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
+var file_protocol_acl_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
 var file_protocol_acl_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_protocol_acl_proto_goTypes = []any{
 	(ComputeAssurance)(0),          // 0: urnetwork.sidecar.ComputeAssurance
@@ -3903,105 +3987,107 @@ var file_protocol_acl_proto_goTypes = []any{
 	(AclAudience)(0),               // 5: urnetwork.sidecar.AclAudience
 	(AclVisitorPays)(0),            // 6: urnetwork.sidecar.AclVisitorPays
 	(AclAppMode)(0),                // 7: urnetwork.sidecar.AclAppMode
-	(RepoKind)(0),                  // 8: urnetwork.sidecar.RepoKind
-	(RepoGrantRole)(0),             // 9: urnetwork.sidecar.RepoGrantRole
-	(RepoVersioningLock)(0),        // 10: urnetwork.sidecar.RepoVersioningLock
-	(RepoInbox)(0),                 // 11: urnetwork.sidecar.RepoInbox
-	(RepoAdminChange)(0),           // 12: urnetwork.sidecar.RepoAdminChange
-	(PrefixAction)(0),              // 13: urnetwork.sidecar.PrefixAction
-	(*AclRows)(nil),                // 14: urnetwork.sidecar.AclRows
-	(*AclComputeRows)(nil),         // 15: urnetwork.sidecar.AclComputeRows
-	(*AclComputeBudgetRow)(nil),    // 16: urnetwork.sidecar.AclComputeBudgetRow
-	(*AclAtom)(nil),                // 17: urnetwork.sidecar.AclAtom
-	(*AclPortRange)(nil),           // 18: urnetwork.sidecar.AclPortRange
-	(*AclRule)(nil),                // 19: urnetwork.sidecar.AclRule
-	(*AclRequestRule)(nil),         // 20: urnetwork.sidecar.AclRequestRule
-	(*AclRepo)(nil),                // 21: urnetwork.sidecar.AclRepo
-	(*AclRepoAdminRow)(nil),        // 22: urnetwork.sidecar.AclRepoAdminRow
-	(*AclRepoGrantRow)(nil),        // 23: urnetwork.sidecar.AclRepoGrantRow
-	(*AclRepoShareRow)(nil),        // 24: urnetwork.sidecar.AclRepoShareRow
-	(*AclRepoRevokeRow)(nil),       // 25: urnetwork.sidecar.AclRepoRevokeRow
-	(*AclRepoDeletionRow)(nil),     // 26: urnetwork.sidecar.AclRepoDeletionRow
-	(*AclRepoPrefixRulesRow)(nil),  // 27: urnetwork.sidecar.AclRepoPrefixRulesRow
-	(*AclAudit)(nil),               // 28: urnetwork.sidecar.AclAudit
-	(*AclTarget)(nil),              // 29: urnetwork.sidecar.AclTarget
-	(*AclSuspension)(nil),          // 30: urnetwork.sidecar.AclSuspension
-	(*AclSpentGrant)(nil),          // 31: urnetwork.sidecar.AclSpentGrant
-	(*GrantActivate)(nil),          // 32: urnetwork.sidecar.GrantActivate
-	(*EvsShare)(nil),               // 33: urnetwork.sidecar.EvsShare
-	(*OwnerConfirm)(nil),           // 34: urnetwork.sidecar.OwnerConfirm
-	(*RepoCreate)(nil),             // 35: urnetwork.sidecar.RepoCreate
-	(*RepoAdmin)(nil),              // 36: urnetwork.sidecar.RepoAdmin
-	(*RepoGrant)(nil),              // 37: urnetwork.sidecar.RepoGrant
-	(*RepoRevoke)(nil),             // 38: urnetwork.sidecar.RepoRevoke
-	(*RepoDelete)(nil),             // 39: urnetwork.sidecar.RepoDelete
-	(*RepoRestore)(nil),            // 40: urnetwork.sidecar.RepoRestore
-	(*RepoVersioning)(nil),         // 41: urnetwork.sidecar.RepoVersioning
-	(*RepoPrefixRules)(nil),        // 42: urnetwork.sidecar.RepoPrefixRules
-	(*PrefixRuleSet)(nil),          // 43: urnetwork.sidecar.PrefixRuleSet
-	(*PrefixRule)(nil),             // 44: urnetwork.sidecar.PrefixRule
-	(*AuditOptIn)(nil),             // 45: urnetwork.sidecar.AuditOptIn
-	(*AuditOptOut)(nil),            // 46: urnetwork.sidecar.AuditOptOut
-	(*bridge.StatementHeader)(nil), // 47: urnetwork.sidecar.StatementHeader
-	(*bridge.Signed)(nil),          // 48: urnetwork.sidecar.Signed
+	(AclAgentLevel)(0),             // 8: urnetwork.sidecar.AclAgentLevel
+	(RepoKind)(0),                  // 9: urnetwork.sidecar.RepoKind
+	(RepoGrantRole)(0),             // 10: urnetwork.sidecar.RepoGrantRole
+	(RepoVersioningLock)(0),        // 11: urnetwork.sidecar.RepoVersioningLock
+	(RepoInbox)(0),                 // 12: urnetwork.sidecar.RepoInbox
+	(RepoAdminChange)(0),           // 13: urnetwork.sidecar.RepoAdminChange
+	(PrefixAction)(0),              // 14: urnetwork.sidecar.PrefixAction
+	(*AclRows)(nil),                // 15: urnetwork.sidecar.AclRows
+	(*AclComputeRows)(nil),         // 16: urnetwork.sidecar.AclComputeRows
+	(*AclComputeBudgetRow)(nil),    // 17: urnetwork.sidecar.AclComputeBudgetRow
+	(*AclAtom)(nil),                // 18: urnetwork.sidecar.AclAtom
+	(*AclPortRange)(nil),           // 19: urnetwork.sidecar.AclPortRange
+	(*AclRule)(nil),                // 20: urnetwork.sidecar.AclRule
+	(*AclRequestRule)(nil),         // 21: urnetwork.sidecar.AclRequestRule
+	(*AclRepo)(nil),                // 22: urnetwork.sidecar.AclRepo
+	(*AclRepoAdminRow)(nil),        // 23: urnetwork.sidecar.AclRepoAdminRow
+	(*AclRepoGrantRow)(nil),        // 24: urnetwork.sidecar.AclRepoGrantRow
+	(*AclRepoShareRow)(nil),        // 25: urnetwork.sidecar.AclRepoShareRow
+	(*AclRepoRevokeRow)(nil),       // 26: urnetwork.sidecar.AclRepoRevokeRow
+	(*AclRepoDeletionRow)(nil),     // 27: urnetwork.sidecar.AclRepoDeletionRow
+	(*AclRepoPrefixRulesRow)(nil),  // 28: urnetwork.sidecar.AclRepoPrefixRulesRow
+	(*AclAudit)(nil),               // 29: urnetwork.sidecar.AclAudit
+	(*AclTarget)(nil),              // 30: urnetwork.sidecar.AclTarget
+	(*AclSuspension)(nil),          // 31: urnetwork.sidecar.AclSuspension
+	(*AclSpentGrant)(nil),          // 32: urnetwork.sidecar.AclSpentGrant
+	(*GrantActivate)(nil),          // 33: urnetwork.sidecar.GrantActivate
+	(*EvsShare)(nil),               // 34: urnetwork.sidecar.EvsShare
+	(*OwnerConfirm)(nil),           // 35: urnetwork.sidecar.OwnerConfirm
+	(*RepoCreate)(nil),             // 36: urnetwork.sidecar.RepoCreate
+	(*RepoAdmin)(nil),              // 37: urnetwork.sidecar.RepoAdmin
+	(*RepoGrant)(nil),              // 38: urnetwork.sidecar.RepoGrant
+	(*RepoRevoke)(nil),             // 39: urnetwork.sidecar.RepoRevoke
+	(*RepoDelete)(nil),             // 40: urnetwork.sidecar.RepoDelete
+	(*RepoRestore)(nil),            // 41: urnetwork.sidecar.RepoRestore
+	(*RepoVersioning)(nil),         // 42: urnetwork.sidecar.RepoVersioning
+	(*RepoPrefixRules)(nil),        // 43: urnetwork.sidecar.RepoPrefixRules
+	(*PrefixRuleSet)(nil),          // 44: urnetwork.sidecar.PrefixRuleSet
+	(*PrefixRule)(nil),             // 45: urnetwork.sidecar.PrefixRule
+	(*AuditOptIn)(nil),             // 46: urnetwork.sidecar.AuditOptIn
+	(*AuditOptOut)(nil),            // 47: urnetwork.sidecar.AuditOptOut
+	(*bridge.StatementHeader)(nil), // 48: urnetwork.sidecar.StatementHeader
+	(*bridge.Signed)(nil),          // 49: urnetwork.sidecar.Signed
 }
 var file_protocol_acl_proto_depIdxs = []int32{
-	17, // 0: urnetwork.sidecar.AclRows.atoms:type_name -> urnetwork.sidecar.AclAtom
-	19, // 1: urnetwork.sidecar.AclRows.rules:type_name -> urnetwork.sidecar.AclRule
-	20, // 2: urnetwork.sidecar.AclRows.requests:type_name -> urnetwork.sidecar.AclRequestRule
-	21, // 3: urnetwork.sidecar.AclRows.repos:type_name -> urnetwork.sidecar.AclRepo
-	28, // 4: urnetwork.sidecar.AclRows.audit:type_name -> urnetwork.sidecar.AclAudit
-	30, // 5: urnetwork.sidecar.AclRows.suspensions:type_name -> urnetwork.sidecar.AclSuspension
-	31, // 6: urnetwork.sidecar.AclRows.spent_grants:type_name -> urnetwork.sidecar.AclSpentGrant
-	15, // 7: urnetwork.sidecar.AclRows.compute_rows:type_name -> urnetwork.sidecar.AclComputeRows
+	18, // 0: urnetwork.sidecar.AclRows.atoms:type_name -> urnetwork.sidecar.AclAtom
+	20, // 1: urnetwork.sidecar.AclRows.rules:type_name -> urnetwork.sidecar.AclRule
+	21, // 2: urnetwork.sidecar.AclRows.requests:type_name -> urnetwork.sidecar.AclRequestRule
+	22, // 3: urnetwork.sidecar.AclRows.repos:type_name -> urnetwork.sidecar.AclRepo
+	29, // 4: urnetwork.sidecar.AclRows.audit:type_name -> urnetwork.sidecar.AclAudit
+	31, // 5: urnetwork.sidecar.AclRows.suspensions:type_name -> urnetwork.sidecar.AclSuspension
+	32, // 6: urnetwork.sidecar.AclRows.spent_grants:type_name -> urnetwork.sidecar.AclSpentGrant
+	16, // 7: urnetwork.sidecar.AclRows.compute_rows:type_name -> urnetwork.sidecar.AclComputeRows
 	0,  // 8: urnetwork.sidecar.AclComputeRows.assurance_floor:type_name -> urnetwork.sidecar.ComputeAssurance
 	0,  // 9: urnetwork.sidecar.AclComputeRows.enclave_assurance_floor:type_name -> urnetwork.sidecar.ComputeAssurance
-	16, // 10: urnetwork.sidecar.AclComputeRows.budgets:type_name -> urnetwork.sidecar.AclComputeBudgetRow
+	17, // 10: urnetwork.sidecar.AclComputeRows.budgets:type_name -> urnetwork.sidecar.AclComputeBudgetRow
 	2,  // 11: urnetwork.sidecar.AclComputeRows.programs_share:type_name -> urnetwork.sidecar.ProgramsShareMode
-	29, // 12: urnetwork.sidecar.AclRule.targets:type_name -> urnetwork.sidecar.AclTarget
+	30, // 12: urnetwork.sidecar.AclRule.targets:type_name -> urnetwork.sidecar.AclTarget
 	5,  // 13: urnetwork.sidecar.AclRule.audience:type_name -> urnetwork.sidecar.AclAudience
 	7,  // 14: urnetwork.sidecar.AclRule.app_mode:type_name -> urnetwork.sidecar.AclAppMode
-	29, // 15: urnetwork.sidecar.AclRule.via:type_name -> urnetwork.sidecar.AclTarget
+	30, // 15: urnetwork.sidecar.AclRule.via:type_name -> urnetwork.sidecar.AclTarget
 	6,  // 16: urnetwork.sidecar.AclRule.visitor_pays:type_name -> urnetwork.sidecar.AclVisitorPays
-	29, // 17: urnetwork.sidecar.AclRequestRule.targets:type_name -> urnetwork.sidecar.AclTarget
-	8,  // 18: urnetwork.sidecar.AclRepo.kind:type_name -> urnetwork.sidecar.RepoKind
-	22, // 19: urnetwork.sidecar.AclRepo.admins:type_name -> urnetwork.sidecar.AclRepoAdminRow
-	23, // 20: urnetwork.sidecar.AclRepo.grants:type_name -> urnetwork.sidecar.AclRepoGrantRow
-	24, // 21: urnetwork.sidecar.AclRepo.shares:type_name -> urnetwork.sidecar.AclRepoShareRow
-	25, // 22: urnetwork.sidecar.AclRepo.revokes:type_name -> urnetwork.sidecar.AclRepoRevokeRow
-	26, // 23: urnetwork.sidecar.AclRepo.deletion:type_name -> urnetwork.sidecar.AclRepoDeletionRow
-	10, // 24: urnetwork.sidecar.AclRepo.lock:type_name -> urnetwork.sidecar.RepoVersioningLock
-	27, // 25: urnetwork.sidecar.AclRepo.prefix_rules:type_name -> urnetwork.sidecar.AclRepoPrefixRulesRow
-	11, // 26: urnetwork.sidecar.AclRepo.inbox:type_name -> urnetwork.sidecar.RepoInbox
-	9,  // 27: urnetwork.sidecar.AclRepoGrantRow.role:type_name -> urnetwork.sidecar.RepoGrantRole
-	1,  // 28: urnetwork.sidecar.AclTarget.compute_resource:type_name -> urnetwork.sidecar.AclComputeResource
-	8,  // 29: urnetwork.sidecar.AclTarget.repo_kind:type_name -> urnetwork.sidecar.RepoKind
-	47, // 30: urnetwork.sidecar.GrantActivate.header:type_name -> urnetwork.sidecar.StatementHeader
-	48, // 31: urnetwork.sidecar.GrantActivate.decisions:type_name -> urnetwork.sidecar.Signed
-	47, // 32: urnetwork.sidecar.EvsShare.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 33: urnetwork.sidecar.OwnerConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 34: urnetwork.sidecar.RepoCreate.header:type_name -> urnetwork.sidecar.StatementHeader
-	8,  // 35: urnetwork.sidecar.RepoCreate.kind:type_name -> urnetwork.sidecar.RepoKind
-	11, // 36: urnetwork.sidecar.RepoCreate.inbox:type_name -> urnetwork.sidecar.RepoInbox
-	47, // 37: urnetwork.sidecar.RepoAdmin.header:type_name -> urnetwork.sidecar.StatementHeader
-	12, // 38: urnetwork.sidecar.RepoAdmin.change:type_name -> urnetwork.sidecar.RepoAdminChange
-	47, // 39: urnetwork.sidecar.RepoGrant.header:type_name -> urnetwork.sidecar.StatementHeader
-	9,  // 40: urnetwork.sidecar.RepoGrant.role:type_name -> urnetwork.sidecar.RepoGrantRole
-	47, // 41: urnetwork.sidecar.RepoRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 42: urnetwork.sidecar.RepoDelete.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 43: urnetwork.sidecar.RepoRestore.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 44: urnetwork.sidecar.RepoVersioning.header:type_name -> urnetwork.sidecar.StatementHeader
-	10, // 45: urnetwork.sidecar.RepoVersioning.lock:type_name -> urnetwork.sidecar.RepoVersioningLock
-	47, // 46: urnetwork.sidecar.RepoPrefixRules.header:type_name -> urnetwork.sidecar.StatementHeader
-	44, // 47: urnetwork.sidecar.PrefixRuleSet.rules:type_name -> urnetwork.sidecar.PrefixRule
-	13, // 48: urnetwork.sidecar.PrefixRule.action:type_name -> urnetwork.sidecar.PrefixAction
-	47, // 49: urnetwork.sidecar.AuditOptIn.header:type_name -> urnetwork.sidecar.StatementHeader
-	47, // 50: urnetwork.sidecar.AuditOptOut.header:type_name -> urnetwork.sidecar.StatementHeader
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	8,  // 17: urnetwork.sidecar.AclRule.agent_level:type_name -> urnetwork.sidecar.AclAgentLevel
+	30, // 18: urnetwork.sidecar.AclRequestRule.targets:type_name -> urnetwork.sidecar.AclTarget
+	9,  // 19: urnetwork.sidecar.AclRepo.kind:type_name -> urnetwork.sidecar.RepoKind
+	23, // 20: urnetwork.sidecar.AclRepo.admins:type_name -> urnetwork.sidecar.AclRepoAdminRow
+	24, // 21: urnetwork.sidecar.AclRepo.grants:type_name -> urnetwork.sidecar.AclRepoGrantRow
+	25, // 22: urnetwork.sidecar.AclRepo.shares:type_name -> urnetwork.sidecar.AclRepoShareRow
+	26, // 23: urnetwork.sidecar.AclRepo.revokes:type_name -> urnetwork.sidecar.AclRepoRevokeRow
+	27, // 24: urnetwork.sidecar.AclRepo.deletion:type_name -> urnetwork.sidecar.AclRepoDeletionRow
+	11, // 25: urnetwork.sidecar.AclRepo.lock:type_name -> urnetwork.sidecar.RepoVersioningLock
+	28, // 26: urnetwork.sidecar.AclRepo.prefix_rules:type_name -> urnetwork.sidecar.AclRepoPrefixRulesRow
+	12, // 27: urnetwork.sidecar.AclRepo.inbox:type_name -> urnetwork.sidecar.RepoInbox
+	10, // 28: urnetwork.sidecar.AclRepoGrantRow.role:type_name -> urnetwork.sidecar.RepoGrantRole
+	1,  // 29: urnetwork.sidecar.AclTarget.compute_resource:type_name -> urnetwork.sidecar.AclComputeResource
+	9,  // 30: urnetwork.sidecar.AclTarget.repo_kind:type_name -> urnetwork.sidecar.RepoKind
+	48, // 31: urnetwork.sidecar.GrantActivate.header:type_name -> urnetwork.sidecar.StatementHeader
+	49, // 32: urnetwork.sidecar.GrantActivate.decisions:type_name -> urnetwork.sidecar.Signed
+	48, // 33: urnetwork.sidecar.EvsShare.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 34: urnetwork.sidecar.OwnerConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 35: urnetwork.sidecar.RepoCreate.header:type_name -> urnetwork.sidecar.StatementHeader
+	9,  // 36: urnetwork.sidecar.RepoCreate.kind:type_name -> urnetwork.sidecar.RepoKind
+	12, // 37: urnetwork.sidecar.RepoCreate.inbox:type_name -> urnetwork.sidecar.RepoInbox
+	48, // 38: urnetwork.sidecar.RepoAdmin.header:type_name -> urnetwork.sidecar.StatementHeader
+	13, // 39: urnetwork.sidecar.RepoAdmin.change:type_name -> urnetwork.sidecar.RepoAdminChange
+	48, // 40: urnetwork.sidecar.RepoGrant.header:type_name -> urnetwork.sidecar.StatementHeader
+	10, // 41: urnetwork.sidecar.RepoGrant.role:type_name -> urnetwork.sidecar.RepoGrantRole
+	48, // 42: urnetwork.sidecar.RepoRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 43: urnetwork.sidecar.RepoDelete.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 44: urnetwork.sidecar.RepoRestore.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 45: urnetwork.sidecar.RepoVersioning.header:type_name -> urnetwork.sidecar.StatementHeader
+	11, // 46: urnetwork.sidecar.RepoVersioning.lock:type_name -> urnetwork.sidecar.RepoVersioningLock
+	48, // 47: urnetwork.sidecar.RepoPrefixRules.header:type_name -> urnetwork.sidecar.StatementHeader
+	45, // 48: urnetwork.sidecar.PrefixRuleSet.rules:type_name -> urnetwork.sidecar.PrefixRule
+	14, // 49: urnetwork.sidecar.PrefixRule.action:type_name -> urnetwork.sidecar.PrefixAction
+	48, // 50: urnetwork.sidecar.AuditOptIn.header:type_name -> urnetwork.sidecar.StatementHeader
+	48, // 51: urnetwork.sidecar.AuditOptOut.header:type_name -> urnetwork.sidecar.StatementHeader
+	52, // [52:52] is the sub-list for method output_type
+	52, // [52:52] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_protocol_acl_proto_init() }
@@ -4014,7 +4100,7 @@ func file_protocol_acl_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_acl_proto_rawDesc), len(file_protocol_acl_proto_rawDesc)),
-			NumEnums:      14,
+			NumEnums:      15,
 			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   0,

@@ -412,10 +412,11 @@ type testDeviceLimitPlatform struct {
 func (self *testDeviceLimitPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	platformClient, err := self.testSidecarPlatform.OpenClient(ctx, args)
 	if err == nil {
-		platformClient.DeviceLimitHold = func() (time.Time, bool) {
-			retryTime, _ := self.retryTime.Get()
-			return retryTime, !retryTime.IsZero()
+		platformClient.DeviceLimitHold = func() (time.Time, bool, <-chan struct{}) {
+			retryTime, changed := self.retryTime.Get()
+			return retryTime, !retryTime.IsZero(), changed
 		}
+		platformClient.EndDeviceLimitHold = func() { self.retryTime.Set(time.Time{}) }
 	}
 	return platformClient, err
 }
@@ -753,6 +754,34 @@ func TestLostKeychainIsUnenrolledKeystoreLost(t *testing.T) {
 	}
 	if len(platform.openedClients()) != 0 {
 		t.Error("a lost keychain opened a client")
+	}
+}
+
+// A pass that wrote the network's name down before it found the keys lost still takes the network out: the record it began
+// with is the same one. Another device's record isn't.
+func TestLostKeysAreTheSameNetworksWithItsNameWritten(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	observed, ok := sidecar.networkRecordOf(enrollment.networkId)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if err := instance.setNetworkName(enrollment.networkId, enrollment.sidecarId, observed.NetworkName+" harbor"); err != nil {
+		t.Fatal(err)
+	}
+	another := observed
+	another.ClientId = NewId()
+	leave := func(record *SidecarNetworkRecord) bool {
+		return sidecar.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: sidecar.lifecycleGeneration(), lostNetworkRecord: record})
+	}
+	if leave(&another) {
+		t.Error("another device's record took the network offline")
+	}
+	if !leave(&observed) {
+		t.Error("the network's own record, without its name, was taken for another's")
 	}
 }
 

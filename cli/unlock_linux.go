@@ -14,10 +14,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/godbus/dbus/v5"
 
@@ -91,8 +93,12 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""
-	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove:
+	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove, sidecar.PersonUnlockKeyAdd:
 		name, detail = prompt.Network, ""
+	case sidecar.PersonUnlockDeviceAdmit:
+		name, detail = prompt.Network, cmp.Or(prompt.DeviceNumber, prompt.DeviceShortId)
+	case sidecar.PersonUnlockTakeout, sidecar.PersonUnlockTakeoutLogins:
+		name, detail = prompt.Network, strings.Trim(prompt.FolderPath(), "\"")
 	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:
 		name, detail = prompt.Device, ""
 	case sidecar.PersonUnlockStorageMoveLeave:

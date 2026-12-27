@@ -4,6 +4,7 @@ package computeservice
 
 import (
 	"context"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -17,6 +18,98 @@ type enclaveLaunchLimits struct {
 	tier          *sidecar.EnclaveTierLimit
 	accountMax    int
 	tryMaxCount   int
+	// See EnclaveOrchestratorSettings.
+	indexerKeeperStartMaxCount int
+	indexerKeeperStartWindow   time.Duration
+	// The network's connected devices and when they were read, nil for no check.
+	devices     *ComputeDeviceRoom
+	devicesTime time.Time
+}
+
+// How many devices a network may connect and has connected now. Each of its enclaves is one of them (owner decision 1515).
+type ComputeDeviceRoom struct {
+	// Negative for no limit.
+	Limit     int64
+	Connected int64
+	// A plan with more devices is sold to this network.
+	Upgrade bool
+}
+
+// Reads a network's devices, leaving out the clients and sidecars in without. Nil where they aren't known.
+type ComputeDeviceRoomRead func(ctx context.Context, networkId sidecar.Id, without []sidecar.Id) (*ComputeDeviceRoom, error)
+
+// A start refused since the network has no place for one more device.
+type EnclaveDeviceLimitError struct {
+	Limit int64
+	// The connected devices and the enclaves on their way to be one.
+	Used    int64
+	Upgrade bool
+}
+
+func (self *EnclaveDeviceLimitError) Error() string {
+	return "the network's device limit is reached"
+}
+
+// The network's devices for the check in the start's transaction. Read before it, since the read takes a connection of its
+// own. A count that can't be read refuses nobody.
+func (self *EnclaveOrchestrator) devices(ctx context.Context, networkId sidecar.Id) (*ComputeDeviceRoom, time.Time) {
+	readTime := self.clock.Now().UTC()
+	if self.deviceRoom == nil {
+		return nil, readTime
+	}
+	devices, err := self.deviceRoom(ctx, networkId, nil)
+	if err != nil {
+		return nil, readTime
+	}
+	return devices, readTime
+}
+
+// How long a client whose machine went away without a goodbye may still count as connected.
+const enclaveDeviceLeaveTime = 6 * time.Minute
+
+// Whether there is a place for the requested room beside the connected devices and the network's rooms that aren't one yet.
+// A room that began to run after the read is counted by its row. A restart takes the place of the enclave's room before it,
+// which may count as connected for a while after it is gone.
+func enclaveCheckDevices(ctx context.Context, tx operator.DbTx, requested *EnclaveRecord, limits enclaveLaunchLimits) error {
+	devices := limits.devices
+	if devices == nil || devices.Limit < 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT
+			(SELECT count(*) FROM compute_enclave
+			 WHERE network_id = $1 AND enclave_id <> $2 AND (state BETWEEN $3 AND $4 OR state = $5 AND state_time >= $6)),
+			EXISTS (SELECT 1 FROM compute_enclave AS enclave JOIN compute_enclave_event AS event USING (enclave_id, incarnation)
+			 WHERE enclave.network_id = $1 AND enclave_id = $2 AND incarnation = $7 AND enclave.vm_gone
+				AND enclave.state_time > $8 AND event.state IN ($4, $5))
+	`, requested.Ref.NetworkId, requested.Ref.EnclaveId, int16(enclaveRequested), int16(enclaveJoining), int16(enclaveRunning),
+		limits.devicesTime, int64(requested.Ref.Incarnation)-1, limits.devicesTime.Add(-enclaveDeviceLeaveTime))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var starting int64
+	var leaving bool
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return ErrEnclaveInvalid
+	}
+	if err := rows.Scan(&starting, &leaving); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	connected := devices.Connected
+	if leaving {
+		connected = max(0, connected-1)
+	}
+	if used := connected + starting; devices.Limit <= used {
+		return &EnclaveDeviceLimitError{Limit: devices.Limit, Used: used, Upgrade: devices.Upgrade}
+	}
+	return nil
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.

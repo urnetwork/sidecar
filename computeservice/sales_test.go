@@ -100,7 +100,7 @@ func (self *testSales) answeredSince(networkId sidecar.Id, asked time.Time) bool
 }
 
 // Moves the clock past the last answer and question, asks for networkId and waits for the broker's answer: the
-// services that say yes, in name order.
+// services that say yes, in name order. What it says of the plans, no service, is left out (TestComputeSalesEnclaves).
 func (self *testSales) ask(networkId sidecar.Id) []string {
 	self.t.Helper()
 	self.clock.Advance(computeSalesAnswers.settings.RefreshAge + time.Second)
@@ -109,7 +109,9 @@ func (self *testSales) ask(networkId sidecar.Id) []string {
 		self.t.Fatal(err)
 	}
 	self.await("the broker's answer", func() bool { return self.answeredSince(networkId, asked) })
-	return slices.Sorted(maps.Keys(self.stored(networkId).UntilMs))
+	services := maps.Clone(self.stored(networkId).UntilMs)
+	delete(services, ComputeSalesPlans)
+	return slices.Sorted(maps.Keys(services))
 }
 
 // Fails unless the services named say yes for the fixture's network, and a payment and a page agree.
@@ -302,7 +304,7 @@ func (self *testSales) requireNew(label string, answers bool, open bool) {
 	})
 }
 
-// The search of a network that accepted its clause opens sales alone; its rules, its clause, the policy's line, the
+// The search of a network that accepted its clause, or can, opens sales alone; its rules, the policy's line, the
 // store's persistence and the sanctions records each close them.
 func TestComputeSalesWebSearch(t *testing.T) {
 	fixture := newComputeSearchFixture(t, nil)
@@ -315,9 +317,13 @@ func TestComputeSalesWebSearch(t *testing.T) {
 		t.Fatal("the question signed or held a search")
 	}
 	fixture.ledger.setClause(fixture.networkId, false)
-	sales.require("the clause not accepted")
-	fixture.ledger.setClause(fixture.networkId, true)
+	sales.require("the clause not accepted, and none published to accept")
+	// one that is published is accepted with the first search, and the credit for that search is bought before it
+	fixture.ledger.setClausePublished(true)
+	sales.require("a published clause not accepted yet", ComputeSalesWebSearch)
 	fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{})
+	sales.require("no device may search, under a clause not accepted yet")
+	fixture.ledger.setClause(fixture.networkId, true)
 	sales.require("no device may search")
 	fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: true, rows: &protocol.AclComputeRows{}})
 	sales.require("the network's search off")

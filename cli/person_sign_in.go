@@ -41,6 +41,8 @@ var (
 	errUrPersonStopped  = errors.New("nothing changed: nobody signed in")
 	errUrPersonHarness  = errors.New("this is yours alone: run it yourself at a terminal, never through an agent")
 	errUrPersonNoAnswer = errors.New("the server answered no sign-in")
+	// the server's urSignInAgainCode
+	errUrPersonOldSignIn = errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
 )
 
 type urPersonSignIn struct {
@@ -129,6 +131,7 @@ func (self *urPersonSignIn) name() string {
 // What every sign-in route answers of a sign-in that was refused.
 type urPersonRefusal struct {
 	Message string `json:"message"`
+	Code    string `json:"code"`
 }
 
 func (self *urPersonRefusal) line() string {
@@ -310,7 +313,7 @@ func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) e
 			return err
 		}
 		if answer.Error != nil {
-			return errors.New(answer.Error.line())
+			return &urPersonApiError{status: http.StatusForbidden, code: answer.Error.Code, err: errors.New(answer.Error.line())}
 		}
 		before := *self
 		if err := self.take(answer.ByJwt); err != nil {
@@ -384,7 +387,7 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 		refused.Repair = nil
 	}
 	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
-		return errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
+		return errUrPersonOldSignIn
 	}
 	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(path, status, answer)}
 }
@@ -400,7 +403,7 @@ type urPersonApiError struct {
 
 func (self *urPersonApiError) Error() string {
 	if self.repair != nil {
-		return self.repair.name() + " takes only its provider's sign-in. As an Owner you can repair the provider: ur admin idp repair"
+		return self.repair.name() + " wants its provider's sign-in, and didn't take yours. As an Owner you can repair the provider: ur admin idp repair"
 	}
 	return sidecar.HarnessSanitizeLine(self.err.Error())
 }

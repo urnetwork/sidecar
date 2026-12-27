@@ -135,7 +135,7 @@ func (self *testActAuthority) apply(entry *SidecarAuthorityEntry) {
 type testDeltaApi struct {
 	stateLock sync.Mutex
 	posts     [][]byte
-	// "ok", "lost" (applied, the answer lost) or "refused"
+	// "ok", "lost" (applied, the answer lost), "refused", or a limit's key: past it
 	answers []string
 	n       uint64
 }
@@ -173,6 +173,8 @@ func (self *testDeltaApi) RoundTrip(request *http.Request) (*http.Response, erro
 		return nil, errors.New("the answer was lost")
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
+	case AclTlsEndpointsLimitKey, "config_admissions":
+		return respond(http.StatusPaymentRequired, &QuotaRefusal{LimitKey: answer, Limit: 1, Used: 1, Upgrade: true}), nil
 	}
 	return respond(http.StatusOK, &sidecarConfigPinReply{N: 100 + n, Chain: chain[:]}), nil
 }
@@ -500,6 +502,42 @@ func TestKillAfterCheckRepostsSameBytes(t *testing.T) {
 	}
 	if len(deltaApi.postsSoFar()) != before {
 		t.Error("an expired statement was posted")
+	}
+}
+
+// A grant's activation past the plan's public addresses is over: it is dropped, so it activates nothing later, when another
+// address ends. Any other statement at a limit waits for room, as an admission does, and so does a grant's at another limit.
+func TestAStatementPastItsLimit(t *testing.T) {
+	grantId := bytes.Repeat([]byte{7}, 32)
+	activate := &protocol.GrantActivate{GrantId: grantId}
+	for _, c := range []struct {
+		signedType bridge.SignedType
+		statement  proto.Message
+		limitKey   string
+		over       bool
+	}{
+		{signedType: bridge.SignedType_SIGNED_GRANT_ACTIVATE, statement: activate, limitKey: AclTlsEndpointsLimitKey, over: true},
+		{signedType: bridge.SignedType_SIGNED_GRANT_ACTIVATE, statement: activate, limitKey: "config_admissions"},
+		{signedType: bridge.SignedType_SIGNED_REPO_CREATE, statement: &protocol.RepoCreate{RepoId: NewId().Bytes()}, limitKey: "config_admissions"},
+	} {
+		sidecar, _, deltaApi := newActTestSidecar(t)
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(c.signedType, c.statement); err != nil {
+			t.Fatal(err)
+		}
+		deltaApi.answers = []string{c.limitKey}
+		_, err = act.Run(t.Context(), nil)
+		limited := (*SidecarApiError)(nil)
+		if !errors.As(err, &limited) || limited.QuotaRefusal == nil || limited.QuotaRefusal.LimitKey != c.limitKey || errors.Is(err, ErrSidecarActRefused) != c.over {
+			t.Errorf("%v at %s: %v", c.signedType, c.limitKey, err)
+		}
+		pendings, err := sidecar.pendingStatements()
+		if err != nil || (len(pendings) == 0) != c.over {
+			t.Errorf("%v at %s: %d pending, %v", c.signedType, c.limitKey, len(pendings), err)
+		}
 	}
 }
 

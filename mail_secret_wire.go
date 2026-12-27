@@ -132,7 +132,8 @@ type DaemonMailUncheckedAnswerParams struct {
 	Answer    MailUncheckedAnswer `json:"answer"`
 }
 
-// The rows, or what became of the answer, or why there is neither.
+// The rows, or what became of the answer, or why there is neither. None of the three answers a delete that was cut off: it may
+// have been done.
 type DaemonMailUncheckedReply struct {
 	Reviews  []*MailUncheckedReview `json:"reviews,omitempty"`
 	Answered *MailUncheckedAnswered `json:"answered,omitempty"`
@@ -141,7 +142,8 @@ type DaemonMailUncheckedReply struct {
 	LostNetworkId *Id                `json:"lost_network_id,omitempty"`
 }
 
-// The answer of a login's end: the review, or the steps, or why there is neither.
+// The answer of a login's end: the review, or the steps, or why there is neither. None of the three answers an end that was
+// cut off: it may have been done.
 type DaemonMailLoginEndReply struct {
 	Review *MailLoginEndReview `json:"review,omitempty"`
 	State  *MailLoginEndState  `json:"state,omitempty"`

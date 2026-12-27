@@ -418,6 +418,10 @@ message MailOutcome {              // one recipient domain's result of a send (Â
   uint32 retry_after_ms = 7;       // deferred
   uint64 update_time_ms = 8;       // the sending device's last write of this domain's result
   uint32 tls_level = 9;            // 1-4 for TL1-TL4, or 0 if none was reached: the send's I-11 label
+  string limit_key = 10;           // deferred at a limit of the plan: its key (20.4), the most of it, what is used, and
+  uint64 limit = 11;               //   whether a bigger plan has more; empty for every other hold
+  uint64 used = 12;
+  bool upgrade = 13;
 }
 
 message MailOutcomeRecord {        // or/<h>/<effect_key>, written by the sending device, kept 30 days

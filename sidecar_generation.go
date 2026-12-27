@@ -45,8 +45,8 @@ type sidecarLeg interface {
 	restorers() []SidecarRestorer
 	// The running generation's dispatcher's counters, zero with none.
 	subprotocolStats() SidecarSubprotocolStats
-	// SidecarStatus.DeviceLimitRetryAt of the running generation, zero with none.
-	deviceLimitRetryAt() time.Time
+	// SidecarStatus.DeviceLimitRetryAt and DeviceLimit of the running generation, zero with none.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Closes each component, once the last generation has ended.
 	close()
 }
@@ -62,8 +62,9 @@ type sidecarLegGeneration interface {
 	reconcileComponents()
 	// The generation's dispatcher's counters.
 	subprotocolStats() SidecarSubprotocolStats
-	// When its client next tries, held off because the network was at its plan's number of devices; zero for not so.
-	deviceLimitRetryAt() time.Time
+	// When its client next tries, held off because the network was at its plan's number of devices, and the limit with
+	// its numbers once they are known; zero for not so.
+	deviceLimitHold() (retryTime time.Time, refusal *QuotaRefusal)
 	// Ends the client and everything on it and joins them. The generation's ctx has already ended.
 	closeAndWait()
 }
@@ -239,7 +240,13 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	}
 	secrets := args.secrets
 	persist := func(byJwt string) error {
-		return persistSidecarByJwt(secrets, byJwt)
+		if err := persistSidecarByJwt(secrets, byJwt); err != nil {
+			return err
+		}
+		if record, ok := self.networkRecordOf(args.identity.NetworkId); ok {
+			self.noteNetworkName(record, byJwt)
+		}
+		return nil
 	}
 	// an sdk host's token source refreshes once it holds this generation's signer, and only then does the core's
 	// refresher stand down (CORE-M8-01)

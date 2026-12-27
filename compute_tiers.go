@@ -84,6 +84,10 @@ type ComputePaygo struct {
 	CapNanoUsd          int64  `json:"cap_nano_usd"`
 	PeriodBlocksNanoUsd int64  `json:"period_blocks_nano_usd"`
 	FirstPaid           bool   `json:"first_paid"`
+	// Why the last setup that a person finished isn't used: "changed", since the settings or the plan
+	// changed after its page was opened, or "card", which can't be billed. Empty for none, and any
+	// other word is a reason that this build doesn't know.
+	SetupRefused string `json:"setup_refused,omitempty"`
 }
 
 // A member's outstanding request. Neither the work nor a recipient travels in it.
@@ -99,18 +103,22 @@ type ComputePlanRequest struct {
 type ComputeTiers struct {
 	// Only the paired control session supplies its resolved network to
 	// bind a later confirmation. The public price feed has no network.
-	NetworkId *Id  `json:"network_id,omitempty"`
-	SalesOpen bool `json:"sales_open"`
+	NetworkId *Id `json:"network_id,omitempty"`
+	// Whether the Compute plans are on sale for the network, and whether credit is: the plans wait for enclaves.
+	SalesOpen  bool `json:"sales_open"`
+	CreditOpen bool `json:"credit_open"`
 	// Why no plan is sold to this network where others can buy one: ComputeRefusalOwnStorage. Empty for none.
-	NotForSale  string                `json:"not_for_sale,omitempty"`
-	Plans       []*ComputePlan        `json:"plans"`
-	PriceList   json.RawMessage       `json:"price_list"`
-	NetworkPlan string                `json:"network_plan"`
-	Period      *ComputePeriod        `json:"period,omitempty"`
-	OtherPlan   *ComputeOtherPlan     `json:"other_plan,omitempty"`
-	Paygo       *ComputePaygo         `json:"paygo"`
-	MayBuy      bool                  `json:"may_buy"`
-	Requests    []*ComputePlanRequest `json:"requests,omitempty"`
+	NotForSale  string            `json:"not_for_sale,omitempty"`
+	Plans       []*ComputePlan    `json:"plans"`
+	PriceList   json.RawMessage   `json:"price_list"`
+	NetworkPlan string            `json:"network_plan"`
+	Period      *ComputePeriod    `json:"period,omitempty"`
+	OtherPlan   *ComputeOtherPlan `json:"other_plan,omitempty"`
+	Paygo       *ComputePaygo     `json:"paygo"`
+	MayBuy      bool              `json:"may_buy"`
+	// As ComputeBalance.BuysSignedIn.
+	BuysSignedIn bool                  `json:"buys_signed_in,omitempty"`
+	Requests     []*ComputePlanRequest `json:"requests,omitempty"`
 }
 
 // The device's request actions, alongside the storage action named by EVS.
@@ -175,16 +183,21 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	if plan == "" {
 		return answer
 	}
+	// whom the device asks to sign in to buy sees what is sold, not a request to somebody else
+	mayBuy := self.MayBuy || self.BuysSignedIn
 	if row := self.Paygo; row != nil && row.State == "on" {
 		if 0 < row.BlockNanoUsd && row.BlockNanoUsd <= row.CapNanoUsd-row.PeriodBlocksNanoUsd {
 			return answer
 		}
-		answer.RaiseCap = self.MayBuy && action.CanLink
+		answer.RaiseCap = mayBuy && action.CanLink
 	}
 	answer.Plan = plan
 	switch {
-	case !self.MayBuy:
+	case !mayBuy:
 		answer.Sheet = "request"
+	case !self.SalesOpen && self.NotForSale == "" && self.CreditOpen && action.CanBuyCredits:
+		// no plan is sold yet, and credit pays for the work
+		answer.Sheet, answer.Plan = "credits", "credits"
 	case current == "":
 		answer.Sheet = "tiers"
 	case current != ComputeTierUltra.String():

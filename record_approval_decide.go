@@ -165,6 +165,9 @@ type SidecarRequestItem struct {
 	// A held delivery's verdict, action and expiry as fields (T71), beside ReviewBinding; nil without one, and where
 	// Render's text alone shows it whole.
 	Delivery *DeliveryReviewCard
+	// A teammate's request for one of this person's sessions, with the names it is told by (team_agents_request.go); nil for
+	// every other.
+	TeamAgent *TeamAgentRequestFacts
 }
 
 // What a person decided on a request.
@@ -485,7 +488,16 @@ func (self *ApprovalApprover) approvable(ctx context.Context, request *StoredApp
 	if err := self.readListenName(request); err != nil {
 		return nil, nil, err
 	}
+	if approvalSessionUnnamed(request, self.sidecar.TeamAgentRequestFacts(ctx, request)) {
+		return nil, nil, fmt.Errorf("%w: this device can't name the session it is for", ErrApprovalUnshown)
+	}
 	return render, calendar, nil
+}
+
+// Whether request is for one session and facts, what this device says of it, don't name it: nobody says yes to what they
+// aren't told.
+func approvalSessionUnnamed(request *StoredApprovalRequest, facts *TeamAgentRequestFacts) bool {
+	return aclAgentRequestTerms(request.Action.Action) != nil && (facts == nil || facts.AgentName == "")
 }
 
 // The channel this device signs request on as host, and what it may answer: none where its approvers do not name this
@@ -541,11 +553,12 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		render, calendar, detailErr := self.render(ctx, waiting.Request)
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
+		item.TeamAgent = self.sidecar.TeamAgentRequestFacts(ctx, waiting.Request)
 		item.Calendar = calendar
 		item.Render.Flagged = waiting.Flagged
 		item.Render.NameUnread = nameErr != nil
 		item.Channel, item.Decisions = self.channel(waiting, identity, own)
-		if (detailErr != nil || nameErr != nil || item.Render.Unshown) && 0 < len(item.Decisions) {
+		if (detailErr != nil || nameErr != nil || item.Render.Unshown || approvalSessionUnnamed(waiting.Request, item.TeamAgent)) && 0 < len(item.Decisions) {
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}

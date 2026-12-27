@@ -78,6 +78,7 @@ var testComputeFencePlacements = map[string]testComputeFencePlacement{
 	"ComputeSearchAuthorizeRequest": {path: "protocol/websearch.proto"},
 	"SearchPayee":                   {path: "protocol/websearch.proto"},
 	"SearchOutcomes":                {path: "protocol/websearch.proto"},
+	"SearchEngineOutcomes":          {path: "protocol/websearch.proto"},
 	"ComputeSearchAuthorization":    {path: "protocol/websearch.proto"},
 	// §24.4's session entries and ModelCallBody's context, CTXH-M11-01's (C-26)
 	"SessionEntryBody": {path: "protocol/record.proto"},

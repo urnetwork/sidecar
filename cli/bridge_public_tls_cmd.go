@@ -17,7 +17,11 @@
 //	    --visitors-pay off|ask|required       who pays for a signed-in visitor's bytes (owner decisions 812, 813)
 //	    --invite <email>                      repeatable, under --audience invited: the endpoint's whole invite list
 //	ur bridge public-tls --rules <host>       sets the endpoint's routes or invites alone, publishing nothing: what
-//	                                          an admin's device runs for a name another device publishes
+//	                                          an admin's device runs for a name another device publishes. On the
+//	                                          device that publishes the name, a table that opens a route opens it
+//	                                          while the name stays up (tls.set_sign_in, BR5), after its own approval.
+//	                                          Run again, it finishes an opening whose answer was lost
+//	    --no-invites                          empties the invite list, so nobody is invited any more
 //	ur bridge public-tls --new-link <host>    makes the link of a publish under --audience link anew: the one before
 //	                                          ends, with everyone who came by it
 //	ur bridge public-tls --stop <host>        ends the publish and revokes the grant its approval activated
@@ -38,7 +42,8 @@
 // ur says an admin's device must set them (--rules there, or the app), and until then the front serves every route
 // required. The plan's --yes is not built: §5.8 and D-CORE-13 take a confirmation only on /dev/tty or in an app
 // (question tls-signin-cli-yes-flag). --rules and the --invite flag are readings: §13.10 names neither, and invited
-// needs a list.
+// needs a list. --rules saves the table before the grant opens anything, so a route is closed until the approval lands;
+// it keeps the publish's audience, visitors pay and expiry (owner decision 1528).
 
 package cli
 
@@ -46,6 +51,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,7 +65,7 @@ import (
 // ur bridge public-tls's usage lines, which ur bridge's usage carries.
 var urBridgePublicTlsUsage = []string{
 	"  ur bridge public-tls <publish> [--port=<port>] [--expires=<duration>] [--audience=<audience>] [--alpn=<ids>] [--tcp] [--proxy-protocol] [--sign-in] [--route=<route>]... [--visitors-pay=<mode>] [--invite=<email>]... [--network=<name>]",
-	"  ur bridge public-tls --rules <host> [--port=<port>] [--route=<route>]... [--invite=<email>]... [--network=<name>]",
+	"  ur bridge public-tls --rules <host> [--port=<port>] [--route=<route>]... [--invite=<email>]... [--no-invites] [--network=<name>]",
 	"  ur bridge public-tls --new-link <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --stop <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --status [--network=<name>]",
@@ -239,6 +246,46 @@ func urBridgePublicTlsName(host string, port int) string {
 	return "tls/" + strconv.Itoa(port) + "/" + host
 }
 
+// The command that opens publish's routes, for the person to copy. The prefixes come from the network's config, whoever
+// wrote it, and a prefix may hold what a shell reads as more than a word. So a command that any shell would need quotes
+// for isn't spelled: the words say what to type.
+func urBridgePublicTlsRulesCommand(publish *sidecar.DaemonTlsPublishStatus) string {
+	command := []string{"ur", "bridge", "public-tls", "--rules"}
+	port, host, ok := strings.Cut(strings.TrimPrefix(publish.Name, "tls/"), "/")
+	if ok {
+		command = append(command, host)
+		if port != "443" {
+			command = append(command, "--port="+port)
+		}
+		for _, route := range publish.Routes {
+			command = append(command, "--route="+route.Prefix+"="+route.Mode)
+		}
+	}
+	if line := strings.Join(command, " "); ok && urUpdateQuote(command) == line {
+		return line
+	}
+	return "ur bridge public-tls --rules <host>, with each route above in a --route,"
+}
+
+// Whether some route lets a visitor in without signing in.
+func urBridgePublicTlsRoutesOpen(routes []sidecar.TlsSignInRoute) bool {
+	return slices.ContainsFunc(routes, func(route sidecar.TlsSignInRoute) bool {
+		return route.Mode != sidecar.AclTlsRouteModeRequired.String()
+	})
+}
+
+// Whether two tables are one: the same modes in any order, "/" required where a table doesn't name it.
+func urBridgePublicTlsRoutesEqual(a []sidecar.TlsSignInRoute, b []sidecar.TlsSignInRoute) bool {
+	modes := func(routes []sidecar.TlsSignInRoute) map[string]string {
+		byPrefix := map[string]string{"/": sidecar.AclTlsRouteModeRequired.String()}
+		for _, route := range routes {
+			byPrefix[route.Prefix] = route.Mode
+		}
+		return byPrefix
+	}
+	return maps.Equal(modes(a), modes(b))
+}
+
 // Prints the routes and invites to be written to name, then asks the person on /dev/tty: true only on a yes. With no
 // terminal it fails, sending nothing.
 func confirmUrBridgePublicTlsRules(cli *urCli, name string, routes []sidecar.TlsSignInRoute, invites []string) (bool, error) {
@@ -248,7 +295,9 @@ func confirmUrBridgePublicTlsRules(cli *urCli, name string, routes []sidecar.Tls
 			cli.printf("  %s  %s\n", route.Prefix, route.Mode)
 		}
 	}
-	if invites != nil {
+	if invites != nil && len(invites) == 0 {
+		cli.printf("the invite list of %s in the network's config becomes empty: nobody can sign in under --audience invited then. Optional and public routes stay open\n", name)
+	} else if invites != nil {
 		cli.printf("the invite list of %s in the network's config becomes:\n", name)
 		for _, invite := range invites {
 			cli.printf("  %s\n", invite)
@@ -307,7 +356,8 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
-		return runUrBridgePublicTlsRules(ctx, cli, network, host, number, routes, invites)
+		noInvites, _ := options.Bool("--no-invites")
+		return runUrBridgePublicTlsRules(ctx, cli, network, host, number, routes, invites, noInvites)
 	}
 	publish, _ := options.String("<publish>")
 	expires, _ := options.String("--expires")
@@ -328,17 +378,41 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 	return runUrBridgePublicTlsPublish(ctx, cli, params)
 }
 
-// Calls tls.publish, confirmed where the person confirmed its routes and invites, and while it answers an approval to
-// wait on, asks the person once and the daemon again each ApprovalPollInterval until the decision lands or
-// ApprovalWaitTimeout has passed (§16.6). The gate answers a decided use from its record, so asking again files
-// nothing twice, and the rules saved once are unchanged after. What became of the rules is printed once.
-func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.DaemonTlsPublishParams, confirmed bool) (*sidecar.DaemonTlsPublishReply, error) {
+// Calls the daemon through call, and while it answers an approval to wait on, asks the person once and the daemon
+// again each ApprovalPollInterval until the decision lands or ApprovalWaitTimeout has passed (§16.6). The gate answers
+// a decided use from its record, so asking again files nothing twice.
+func waitUrBridgePublicTls(ctx context.Context, cli *urCli, call func() (*sidecar.Id, error)) error {
 	settings := urBridgeCommandSettings
 	waited := time.Duration(0)
 	prompted := false
-	rulesPrinted := false
 	for {
-		reply := &sidecar.DaemonTlsPublishReply{}
+		approvalId, err := call()
+		if err != nil || approvalId == nil {
+			return err
+		}
+		if !prompted {
+			if err := askUrApproval(ctx, cli, *approvalId); err != nil {
+				return err
+			}
+			prompted = true
+		}
+		if settings.ApprovalWaitTimeout <= waited {
+			return &urExitError{code: urExitFailed, err: fmt.Errorf("approval %s is still pending: run this again once it is decided", approvalId)}
+		}
+		if err := urBridgeWait(ctx, settings.ApprovalPollInterval); err != nil {
+			return err
+		}
+		waited += max(settings.ApprovalPollInterval, time.Millisecond)
+	}
+}
+
+// Calls tls.publish until it has published, confirmed where the person confirmed its routes and invites. The rules
+// saved once are unchanged after, and what became of them is printed once.
+func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.DaemonTlsPublishParams, confirmed bool) (*sidecar.DaemonTlsPublishReply, error) {
+	rulesPrinted := false
+	var reply *sidecar.DaemonTlsPublishReply
+	err := waitUrBridgePublicTls(ctx, cli, func() (*sidecar.Id, error) {
+		reply = &sidecar.DaemonTlsPublishReply{}
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodTlsPublish, params, confirmed, reply); err != nil {
 			return nil, err
 		}
@@ -346,26 +420,15 @@ func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.Daem
 			printUrBridgePublicTlsRules(cli, reply.Rules, reply.RoleRefused, params.Host)
 			rulesPrinted = true
 		}
-		if reply.ApprovalId == nil {
-			if reply.Publish == nil {
-				return nil, errors.New("the daemon answered no publish")
-			}
-			return reply, nil
-		}
-		if !prompted {
-			if err := askUrApproval(ctx, cli, *reply.ApprovalId); err != nil {
-				return nil, err
-			}
-			prompted = true
-		}
-		if settings.ApprovalWaitTimeout <= waited {
-			return nil, &urExitError{code: urExitFailed, err: fmt.Errorf("approval %s is still pending: run this again once it is decided", reply.ApprovalId)}
-		}
-		if err := urBridgeWait(ctx, settings.ApprovalPollInterval); err != nil {
-			return nil, err
-		}
-		waited += max(settings.ApprovalPollInterval, time.Millisecond)
+		return reply.ApprovalId, nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	if reply.Publish == nil {
+		return nil, errors.New("the daemon answered no publish")
+	}
+	return reply, nil
 }
 
 // §13.10 step 4's lines for one publish.
@@ -422,7 +485,7 @@ func printUrBridgePublicTlsSignIn(cli *urCli, publish *sidecar.DaemonTlsPublishS
 	}
 	cli.printf("visitors pay  %s\n", visitorPays)
 	if tableOpens && !publish.OpenRoutes {
-		cli.printf("note: the grant carries no open routes, so every route requires sign-in until the publish asks for them again\n")
+		cli.printf("note: this publish has no open routes yet. %s opens them, or finishes an opening that was cut off\n", urBridgePublicTlsRulesCommand(publish))
 	}
 }
 
@@ -478,11 +541,90 @@ func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string
 	return nil
 }
 
+// This device's live publish of name, nil for none.
+func urBridgePublicTlsHere(ctx context.Context, cli *urCli, network string, name string) (*sidecar.DaemonTlsPublishStatus, error) {
+	reply := &sidecar.DaemonTlsStatusReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodTlsStatus, &sidecar.DaemonTlsStatusParams{Network: network}, false, reply); err != nil {
+		return nil, err
+	}
+	for _, publish := range reply.Publishes {
+		if strings.EqualFold(publish.Name, name) {
+			return publish, nil
+		}
+	}
+	return nil, nil
+}
+
+// Whether a change of publish's sign-in can open routes while it serves: over http, under a requested grant of its own,
+// for an audience that signs visitors in.
+func urBridgePublicTlsOpensLive(publish *sidecar.DaemonTlsPublishStatus) bool {
+	switch publish.Audience {
+	case sidecar.TlsPublishAudienceMembers, sidecar.TlsPublishAudienceMembersDevice, sidecar.TlsPublishAudienceAccounts, sidecar.TlsPublishAudienceInvited:
+		return publish.AppMode == sidecar.TlsPublishAppModeHttp && publish.GrantId != ""
+	}
+	return false
+}
+
+// Whether err, from tls.set_sign_in, says that no grant with open routes came of it. closed is whether the network's
+// rules gave the name none before. Any other failure, a call cut off or an answer lost, may have left one standing.
+func urBridgePublicTlsStaysClosed(err error, closed bool) bool {
+	refused := (*sidecar.DaemonRpcError)(nil)
+	if !errors.As(err, &refused) {
+		return false
+	}
+	says := func(reason error) bool {
+		return strings.Contains(refused.Message, reason.Error())
+	}
+	if says(sidecar.ErrApprovalDenied) || says(sidecar.ErrSidecarEffectNotDone) {
+		return true
+	}
+	return closed && says(sidecar.ErrTlsRefileRefused) && !says(sidecar.ErrTlsRefileChanged)
+}
+
+// Opens the routes that publish's table opens, while it serves: its grant is asked anew with open routes, and all else
+// as it stands. The approval is the publish's own kind, so no route opens here on the yes to the table alone. Asked
+// again after an answer was lost, the daemon finishes that opening. closed is urBridgePublicTlsStaysClosed's.
+func openUrBridgePublicTlsRoutes(ctx context.Context, cli *urCli, network string, publish *sidecar.DaemonTlsPublishStatus, closed bool) error {
+	params := &sidecar.DaemonTlsSetSignInParams{
+		Network: network, Name: publish.Name, Audience: publish.Audience, VisitorPays: publish.VisitorPays, OpenRoutes: true,
+	}
+	var reply *sidecar.DaemonTlsSetSignInReply
+	// the daemon's last answer is that the approval is waited for, under which nothing is filed
+	waits := false
+	err := waitUrBridgePublicTls(ctx, cli, func() (*sidecar.Id, error) {
+		waits = false
+		reply = &sidecar.DaemonTlsSetSignInReply{}
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodTlsSetSignIn, params, true, reply); err != nil {
+			return nil, err
+		}
+		waits = reply.ApprovalId != nil
+		return reply.ApprovalId, nil
+	})
+	if err == nil && (reply.Publish == nil || !reply.Publish.OpenRoutes) {
+		err = errors.New("the daemon answered no open routes")
+	}
+	switch {
+	case err == nil:
+	case waits || urBridgePublicTlsStaysClosed(err, closed):
+		cli.printf("note: nothing is open yet, so every route requires sign-in. To ask again, run the same command\n")
+		return err
+	default:
+		cli.printf("note: the optional and public routes may be open now. To finish or to see why not, run the same command again\n")
+		return err
+	}
+	cli.printf("open routes  yes; %s stayed up, and ends when it would have\n", reply.Publish.Url)
+	return nil
+}
+
 // --rules: the endpoint's routes or invites alone, on the person's yes, through the Confirm methods tls.set_routes and
-// tls.set_invites. A device that is no config writer exits 1, having saved nothing.
-func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, host string, port int, routeTexts []string, inviteTexts []string) error {
-	if host == "" || len(routeTexts) == 0 && len(inviteTexts) == 0 {
-		return urBridgePublicTlsRefusal("--rules takes a host and --route or --invite")
+// tls.set_invites, and on the device that publishes the name its grant for the routes they open. A device that is no
+// config writer exits 1, having saved nothing, unless it publishes the name and the table stands as asked already.
+func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, host string, port int, routeTexts []string, inviteTexts []string, noInvites bool) error {
+	if host == "" || len(routeTexts) == 0 && len(inviteTexts) == 0 && !noInvites {
+		return urBridgePublicTlsRefusal("--rules takes a host and --route, --invite or --no-invites")
+	}
+	if noInvites && 0 < len(inviteTexts) {
+		return urBridgePublicTlsRefusal("--no-invites empties the list, so it takes no --invite")
 	}
 	routes, err := parseUrBridgePublicTlsRoutes(routeTexts)
 	if err != nil {
@@ -492,7 +634,14 @@ func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, 
 	if err != nil {
 		return err
 	}
+	if noInvites {
+		invites = []string{}
+	}
 	name := urBridgePublicTlsName(host, port)
+	opens := urBridgePublicTlsRoutesOpen(routes)
+	if opens {
+		cli.printf("optional and public routes let visitors in without signing in. If %s has open routes already, these open at once, without another question. If not, and this device publishes it, you're asked to approve that next, and it stays up\n", name)
+	}
 	yes, err := confirmUrBridgePublicTlsRules(cli, name, routes, invites)
 	if err != nil {
 		return err
@@ -517,6 +666,20 @@ func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, 
 	}
 	grantNeeded := false
 	for _, result := range results {
+		if result.Rules == sidecar.TlsSignInRulesNotConfigWriter && opens && invites == nil {
+			// an admin's device may have saved this very table: then only the grant is missing, which is this device's
+			publish, err := urBridgePublicTlsHere(ctx, cli, network, name)
+			if err != nil {
+				return err
+			}
+			if publish != nil && urBridgePublicTlsOpensLive(publish) && urBridgePublicTlsRoutesEqual(publish.Routes, routes) {
+				printUrBridgePublicTlsRules(cli, sidecar.TlsSignInRulesUnchanged, false, host)
+				if publish.OpenRoutes {
+					return nil
+				}
+				return openUrBridgePublicTlsRoutes(ctx, cli, network, publish, false)
+			}
+		}
 		if result.RoleRefused {
 			return &urExitError{code: urExitFailed, err: fmt.Errorf("%s Nothing was saved", urAclPolicyRoleText)}
 		}
@@ -526,9 +689,25 @@ func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, 
 		grantNeeded = grantNeeded || result.GrantNeeded
 	}
 	printUrBridgePublicTlsRules(cli, results[len(results)-1].Rules, false, host)
-	if grantNeeded {
-		cli.printf("note: the name's grant carries no open routes, so every route requires sign-in until its device publishes it again\n")
+	if !opens {
+		return nil
 	}
+	publish, err := urBridgePublicTlsHere(ctx, cli, network, name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case publish != nil && !publish.OpenRoutes && urBridgePublicTlsOpensLive(publish):
+		// also where the network's rules open them already: an opening whose answer was lost, which this publish has yet to
+		// take up
+		return openUrBridgePublicTlsRoutes(ctx, cli, network, publish, grantNeeded)
+	case !grantNeeded:
+		return nil
+	case publish == nil:
+		cli.printf("note: the name's grant carries no open routes, so every route requires sign-in until you run the same command on the device that publishes it\n")
+		return nil
+	}
+	cli.printf("note: the name's grant carries no open routes, and this one can't change while the name is up. To open them, stop the name and publish it again with --sign-in\n")
 	return nil
 }
 

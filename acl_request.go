@@ -112,6 +112,8 @@ type AclGrantAsk struct {
 	// A share's other network, CanonicalAction.share_network_id (§8.11; QD-820); the zero id for a grant that is no
 	// share.
 	ShareNetworkId Id
+	// The one agent a version-10 request is for, its level and its limit; nil for every other ask.
+	agent *aclAgentTerms
 }
 
 // Whether the ask is a share's (§8.11).
@@ -307,6 +309,13 @@ func ParseAclGrantAction(action *protocol.CanonicalAction) (*AclGrantAsk, error)
 	if action.GetVersion() == canonicalActionVersionHarnessGrant {
 		if !aclHarnessGrantAction(action) {
 			return nil, fmt.Errorf("%w: invalid Harness grant", ErrAclGrantFieldInvalid)
+		}
+		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+		return ask, nil
+	}
+	if action.GetVersion() == canonicalActionVersionAgentRequest {
+		if ask.agent = aclAgentRequestTerms(action); ask.agent == nil {
+			return nil, fmt.Errorf("%w: invalid request for one agent", ErrAclGrantFieldInvalid)
 		}
 		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
 		return ask, nil

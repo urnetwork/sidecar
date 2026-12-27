@@ -58,6 +58,9 @@ type PageApprovalItem struct {
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
 	// A teammate's request for a repo (SidecarApprovalAccessRequest); nil for any other kind.
 	Access *PageApprovalAccess `json:"access,omitempty"`
+	// Such a request in the lines that the key origin's sheet says (harness_save_facts.go), whom the signed policy names among
+	// them. They are part of Confirmation, so what a person approves is what they read.
+	Facts []*ApprovalLine `json:"facts,omitempty"`
 	// What is said of a recovery, on its alarms and on the admission that it began (page_approval_recovery.go); nil for
 	// any other card.
 	Recovery *PageApprovalRecovery `json:"recovery,omitempty"`

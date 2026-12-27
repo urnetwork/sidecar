@@ -68,6 +68,8 @@ type tlsPublishTestBackend struct {
 	noRule          bool
 	standingCover   bool
 	refileExpiresMs int64
+	// what the network's plan holds a name for, 0 for no bound
+	plan time.Duration
 	// what a test makes of each endpoint, nil for itself
 	wrap      func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 	withdrawn []Id
@@ -76,6 +78,8 @@ type tlsPublishTestBackend struct {
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	// where set, what the approved gate's effect comes to
+	effectErr error
 	// where set, what the certificate's order comes to
 	onCertificate func() error
 }
@@ -178,6 +182,10 @@ func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *Sideca
 	if !self.approved {
 		return &ApprovalPendingError{ApprovalId: self.approvalId}
 	}
+	if self.effectErr != nil {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: self.effectErr}
+		return nil
+	}
 	if self.outcomeState != "" {
 		action.Outcome = &SidecarOutcome{State: self.outcomeState}
 		return nil
@@ -200,6 +208,12 @@ func (self *tlsPublishTestBackend) daemonPorts() []int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.ports)
+}
+
+func (self *tlsPublishTestBackend) planLongest(ctx context.Context) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.plan
 }
 
 func (self *tlsPublishTestBackend) recordProbeRefusal(refusal TlsProbeRefusal) {
@@ -884,5 +898,81 @@ func TestTlsPublishSignInFieldsKeyTheKeptAction(t *testing.T) {
 	}
 	if !bytes.Equal(backend.authorized[3].Canonical, backend.authorized[0].Canonical) {
 		t.Error("the first publish asked again presented another action")
+	}
+}
+
+// A publish asked with no end files a grant that has none and says no time, and one asked for an hour ends after an hour,
+// also where the network lets a name stay. What the plan doesn't hold, and more than a month for an agent, is refused
+// before anybody is asked.
+func TestTlsPublishLastsAsAskedAndNoLongerThanThePlan(t *testing.T) {
+	day := 24 * time.Hour
+	runId, agentId := tlsCertTestId("a run"), tlsCertTestId("an agent")
+	for name, c := range map[string]struct {
+		plan    time.Duration
+		expires time.Duration
+		runId   *Id
+		agentId *Id
+		refused bool
+	}{
+		"no end":                             {expires: AclMaxExpiryNone},
+		"an hour":                            {expires: time.Hour},
+		"a month":                            {expires: 30 * day},
+		"no end on Community":                {plan: 7 * day, expires: AclMaxExpiryNone, refused: true},
+		"a month on Community":               {plan: 7 * day, expires: 30 * day, refused: true},
+		"a week on Community":                {plan: 7 * day, expires: 7 * day},
+		"two days in a network's first days": {plan: day, expires: 2 * day, refused: true},
+		"a day in a network's first days":    {plan: day, expires: day},
+		"no end for a run":                   {expires: AclMaxExpiryNone, runId: &runId, refused: true},
+		"no end for an agent":                {expires: AclMaxExpiryNone, agentId: &agentId, refused: true},
+		"a month for an agent":               {expires: 30 * day, runId: &runId, agentId: &agentId},
+		"a month for an agent on Community":  {plan: 7 * day, expires: 30 * day, runId: &runId, agentId: &agentId, refused: true},
+	} {
+		publisher, backend, target := newTlsPublishTest(t)
+		backend.approve()
+		backend.plan = c.plan
+		result, err := publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: target, Expires: c.expires, RunId: c.runId, AgentId: c.agentId})
+		if c.refused {
+			if !errors.Is(err, ErrTlsPublishInvalid) || backend.grantCount != 0 || len(backend.authorized) != 0 {
+				t.Errorf("%s: %v, %d grants built, %d asked", name, err, backend.grantCount, len(backend.authorized))
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		asked := backend.lastStoredAction.Action.GetExpiresMillis()
+		if c.expires == AclMaxExpiryNone {
+			if asked != AclGrantNoEnd(backend.current).UnixMilli() || !result.Expires.IsZero() {
+				t.Errorf("%s: asks until %d and says %s", name, asked, result.Expires)
+			}
+		} else if end := backend.current.Add(c.expires); asked != end.UnixMilli() || !result.Expires.Equal(end) {
+			t.Errorf("%s: asks until %d and says %s, not %s", name, asked, result.Expires, end)
+		}
+	}
+}
+
+// The longest that a public name holds, as the sockets service holds its registration.
+func TestPublishPlanLongest(t *testing.T) {
+	now := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
+	ahead, over := now.Add(time.Hour), now
+	day := 24 * time.Hour
+	for name, c := range map[string]struct {
+		limits *QuotaLimits
+		want   time.Duration
+	}{
+		"Community":                      {limits: &QuotaLimits{Tier: "free"}, want: 7 * day},
+		"Community in its first days":    {limits: &QuotaLimits{Tier: "free", FirstDaysEndTime: &ahead}, want: day},
+		"Community after its first days": {limits: &QuotaLimits{Tier: "free", FirstDaysEndTime: &over}, want: 7 * day},
+		"Pro":                            {limits: &QuotaLimits{Tier: "pro"}},
+		"Pro in its first days":          {limits: &QuotaLimits{Tier: "pro", FirstDaysEndTime: &ahead}, want: day},
+		"Team after its first days":      {limits: &QuotaLimits{Tier: "team", FirstDaysEndTime: &over}},
+		"a plan that can't be read":      {want: 7 * day},
+	} {
+		for kind, settings := range map[string]*SidecarAclWriterSettings{"defaults": DefaultSidecarSettings().AclWriter, "none set": {}} {
+			if got := settings.publishPlanLongest(c.limits, now); got != c.want {
+				t.Errorf("%s, %s: %s, not %s", name, kind, got, c.want)
+			}
+		}
 	}
 }

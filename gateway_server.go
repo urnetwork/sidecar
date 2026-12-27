@@ -171,6 +171,8 @@ type GatewayServer struct {
 	unboundLock sync.Mutex
 
 	stateLock sync.Mutex
+	// every route on the mux, as api/sidecar.yml documents them
+	patterns []string
 	// the state read last; nil where it did not read
 	state *GatewayState
 	// why the state did not read, "" where it did
@@ -249,6 +251,7 @@ func NewGatewayServer(args *GatewayServerArgs) *GatewayServer {
 		self.inheritedFiles = append(self.inheritedFiles, file)
 	}
 	self.mux.Handle(GatewayListenerPath, self.proof)
+	self.patterns = append(self.patterns, "GET "+GatewayListenerPath)
 	self.Handle("POST /v1/ur/compute/credits", self.credits)
 	return self
 }

@@ -65,7 +65,10 @@ func newTestPageAccess(t *testing.T, access PageApprovalAccess) (*PageApprovalCh
 
 func bindTestPageAccess(t *testing.T, channel *PageApprovalChannel, access PageApprovalAccess) (*testPageAccessHost, *PendingAccessRequest) {
 	t.Helper()
-	request := &PendingAccessRequest{RequestId: NewId(), RequesterSidecarId: NewId(), Access: &access}
+	request := &PendingAccessRequest{RequestId: NewId(), RequesterSidecarId: NewId(), Access: &access,
+		Facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.part(HarnessSaveWordAccessGiven, "somebody gets access to a repository")
+		})}
 	host := &testPageAccessHost{requests: []*PendingAccessRequest{request}, browser: newTestPageBrowser(t)}
 	channel.access = host
 	return host, request
@@ -181,10 +184,24 @@ func TestPageApprovesNoRequestThatChanged(t *testing.T) {
 	}
 }
 
+// Nobody approves a request that the key origin's sheet can't say. A denial needs no lines.
+func TestPageApprovesNoRequestThatItCantSay(t *testing.T) {
+	channel, host, request := newTestPageAccess(t, PageApprovalAccess{RepoId: "r", Access: "reader"})
+	request.Facts = nil
+	card := testPageCard(t, channel, request.RequestId)
+	if !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
+		t.Fatalf("the card is %+v", card)
+	}
+	decision := PageApprovalDecision{ApprovalId: request.RequestId, Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
+	if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || len(host.decided) != 0 {
+		t.Fatalf("approved: %v, %d decided", err, len(host.decided))
+	}
+}
+
 // After the person's prompt the request still has to ask the same.
 func TestPageRechecksARequestForAccess(t *testing.T) {
 	channel, host, request := newTestPageAccess(t, PageApprovalAccess{RepoId: "r", Access: "reader"})
-	item := PageApprovalItem{Id: request.RequestId.String(), Access: request.Access}
+	item := PageApprovalItem{Id: request.RequestId.String(), Access: request.Access, Facts: request.Facts}
 	_, recheck := channel.accessRun(item, PageApprovalDecision{ApprovalId: request.RequestId, Decision: SidecarDecisionApprove})
 	if err := recheck(t.Context()); err != nil {
 		t.Fatal(err)

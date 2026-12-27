@@ -7,6 +7,8 @@
 //	presence  if the log says any statement is covered (SidecarAuthority.PresenceRequired, never the caller), one check
 //	          over the act's countersigned bytes, PresenceActBytes(signer, m, RFC 9162's root over each statement's
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
+//	unlock    where the log asks for none and the act lets in a device, what the caller on a computer asks the person
+//	          (identity_device_unlock.go)
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
 //	          inclusion path
 //	remove    on Community, each SidecarRevoke but unpaired and each MemberRevoke kept as pending-remove/<id> before the
@@ -607,6 +609,11 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 	}
 	if self.countersigned == nil {
 		if _, _, err := self.CountersignedBytes(); err != nil {
+			return nil, err
+		}
+	}
+	if !self.presence {
+		if err := askActUnlock(ctx); err != nil {
 			return nil, err
 		}
 	}

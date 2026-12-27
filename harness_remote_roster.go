@@ -30,6 +30,91 @@ type HarnessManageAgent struct {
 	Run     Id                    `json:"run"`
 	Parent  *Id                   `json:"parent,omitempty"`
 	Status  AgentState            `json:"status"`
+	// What another member who was given this agent is told of their own work with it; nil for everybody else.
+	Guest *HarnessGuestState `json:"guest,omitempty"`
+}
+
+// A guest's own work with the one agent they may prompt (harness_guest_answer.go).
+type HarnessGuestState struct {
+	// Where their next task goes: the agent's name, its open run and its inbox; zero while it takes none.
+	Name  string `json:"name,omitempty"`
+	Run   Id     `json:"run"`
+	Inbox Id     `json:"inbox"`
+	// It takes a task now.
+	Ready bool `json:"ready,omitempty"`
+	// Their newest task, a TeamAgentAnswer* value of what came of it, and the answer once its person sent it.
+	Task  Id     `json:"task"`
+	State string `json:"state,omitempty"`
+	Text  string `json:"text,omitempty"`
+	// A TeamAgentHeld* value.
+	Held string `json:"held,omitempty"`
+}
+
+// One session of a managed Harness: its leading agent, with what the busiest of its agents does, and how many it has.
+type HarnessManageSession struct {
+	HarnessManageAgent
+	AgentCount int
+}
+
+// The sessions of agents, in the order of their first agents. Where the leading agent isn't listed any more, the first
+// that is stands for the session.
+func HarnessManageSessions(agents []HarnessManageAgent) []*HarnessManageSession {
+	leads := HarnessSessionLeads(agents, func(agent *HarnessManageAgent) (Id, Id) {
+		if agent.Parent == nil {
+			return agent.Id, Id{}
+		}
+		return agent.Id, *agent.Parent
+	})
+	sessions := []*HarnessManageSession{}
+	byLead := map[Id]*HarnessManageSession{}
+	for i, agent := range agents {
+		session := byLead[leads[i]]
+		if session == nil {
+			session = &HarnessManageSession{HarnessManageAgent: agent}
+			byLead[leads[i]] = session
+			sessions = append(sessions, session)
+		}
+		status := session.Status
+		if harnessSessionStatusRank(status) < harnessSessionStatusRank(agent.Status) {
+			status = agent.Status
+		}
+		if agent.Id == leads[i] {
+			session.HarnessManageAgent = agent
+		}
+		session.Status = status
+		session.AgentCount += 1
+	}
+	return sessions
+}
+
+// What a session says first of its agents: one that waits for the person, then one that works, then one that is blocked.
+func harnessSessionStatusRank(status AgentState) int {
+	return slices.Index([]AgentState{AgentStateOffline, AgentStateIdle, AgentStateBlocked, AgentStateWorking, AgentStateWaiting}, status)
+}
+
+// The session of each of agents, by the agent that leads it: the first of those that started one another, also where it
+// is not among them any more. idsOf answers an agent's own id and that of the one that started it, the zero one for none.
+func HarnessSessionLeads[T any, K comparable](agents []T, idsOf func(agent *T) (K, K)) []K {
+	var none K
+	startedBy := make(map[K]K, len(agents))
+	for i := range agents {
+		id, by := idsOf(&agents[i])
+		startedBy[id] = by
+	}
+	leads := make([]K, len(agents))
+	for i := range agents {
+		lead, _ := idsOf(&agents[i])
+		// other devices write these, so a loop among them ends too
+		for range agents {
+			by := startedBy[lead]
+			if by == none || by == lead {
+				break
+			}
+			lead = by
+		}
+		leads[i] = lead
+	}
+	return leads
 }
 
 // One target from the member's verified enclave settings. The indexer

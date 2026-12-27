@@ -19,9 +19,11 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		action ComputeAction
 		tier   string
 		member bool
-		cap    int64
-		sheet  string
-		plan   string
+		// api knows nobody by the device's token, and a person buys signed in
+		signedIn bool
+		cap      int64
+		sheet    string
+		plan     string
 	}{
 		{action: ComputeAction{Action: "model", Reason: "balance"}, sheet: "tiers", plan: "pro"},
 		{action: ComputeAction{Action: "search", Reason: "balance"}, sheet: "tiers", plan: "mini"},
@@ -31,6 +33,8 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		{action: ComputeAction{Action: "search", Reason: "balance", CanBuyCredits: true}, tier: "ultra", sheet: "credits", plan: "credits"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, tier: "ultra", sheet: "renewal", plan: "ultra"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, member: true, sheet: "request", plan: "pro"},
+		{action: ComputeAction{Action: "model", Reason: "balance"}, member: true, signedIn: true, sheet: "tiers", plan: "pro"},
+		{action: ComputeAction{Action: "model", Reason: "balance", CanLink: true}, member: true, signedIn: true, tier: "mini", cap: 5, sheet: "upgrade", plan: "pro"},
 		{action: ComputeAction{Action: "model", Reason: "balance"}, cap: 10},
 		{action: ComputeAction{Action: "model", Reason: "balance", CanLink: true}, tier: "mini", cap: 5, sheet: "upgrade", plan: "pro"},
 		{action: ComputeAction{Action: "local", Reason: "balance"}},
@@ -38,7 +42,7 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		{action: ComputeAction{Action: "model", Reason: "held"}},
 		{action: ComputeAction{Action: "model", Reason: "balance", Onboarding: true}},
 	} {
-		facts := &ComputeTiers{MayBuy: !test.member, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}}}
+		facts := &ComputeTiers{MayBuy: !test.member, BuysSignedIn: test.signedIn, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}}}
 		if test.tier != "" {
 			facts.Period = &ComputePeriod{Tier: test.tier, EndMs: 1797600000000}
 		}
@@ -51,6 +55,29 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		}
 		if got.Sheet == "renewal" && (got.ComputeCredits != 70 || got.RenewMs != facts.Period.EndMs) {
 			t.Error("the renewal lost its date or amount")
+		}
+	}
+}
+
+// While credit is on sale and no plan is, since no enclave can run yet, the work leads to credit where this build sells it:
+// with no plan, and with one that a larger one would follow. A network whose storage closes the plans sees them with why.
+func TestComputeUpsellToCreditsWhileNoPlanIsSold(t *testing.T) {
+	for _, test := range []struct {
+		label      string
+		tiers      ComputeTiers
+		buyCredits bool
+		want       ComputeUpsell
+	}{
+		{label: "no plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a plan", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, Period: &ComputePeriod{Tier: "mini"}}, buyCredits: true, want: ComputeUpsell{Sheet: "credits", Plan: "credits"}},
+		{label: "a store's build", tiers: ComputeTiers{MayBuy: true, CreditOpen: true}, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "own storage", tiers: ComputeTiers{MayBuy: true, CreditOpen: true, NotForSale: ComputeRefusalOwnStorage}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "nothing on sale", tiers: ComputeTiers{MayBuy: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "both on sale", tiers: ComputeTiers{MayBuy: true, SalesOpen: true, CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "tiers", Plan: "mini"}},
+		{label: "a member", tiers: ComputeTiers{CreditOpen: true}, buyCredits: true, want: ComputeUpsell{Sheet: "request", Plan: "mini"}},
+	} {
+		if got := test.tiers.Upsell(ComputeAction{Action: ComputeActionSearch, Reason: "balance", CanBuyCredits: test.buyCredits}); *got != test.want {
+			t.Errorf("%s: %+v, want %+v", test.label, got, test.want)
 		}
 	}
 }

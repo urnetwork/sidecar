@@ -153,7 +153,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // (QD-1867). Version 8 is kind 15's requested Harness grant
                                             // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
                                             // Version 9 is kind 8's for a category's address, in fields 22, 124
-                                            // and 125; a plain address keeps version 1.
+                                            // and 125; a plain address keeps version 1. Version 10 is version 8's
+                                            // for one agent alone, with 126 to 128 beside.
                                             // Approvers that do not know a version refuse it.
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -237,6 +238,12 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   // draws, where version 1 makes the plain address alias names.
   string category_site = 124;               // a new category's site: its registrable domain, else the name given
   string follows_label = 125;               // a rotation's: the category's current label, whose place the address takes
+  // A request for one agent of another member, each set only at version 10 of access_request: what version 8 gives, held
+  // to these. api and every reader see them wherever a GrantActivate carries the action.
+  bytes agent_id = 126;                     // the one agent, 16 B
+  uint32 agent_level = 127;                 // AclAgentLevel
+  uint64 spend_limit_nano_usd = 128;        // the most that its paid calls for the requester may cost until the grant
+                                            // ends; above 0 at the prompt level, 0 at the look level
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -614,6 +621,8 @@ message ContextBody {                       // context
   AttachedRun run = 18;                     // V: one attached task at its start, stage 2 only (QD-1604)
   reserved 19 to 21;
   reserved "run_thread", "asked_sidecar_id", "asked_agent_label", "asked_tainted";
+  bytes helper_of_run_id = 22;              // V: 16 bytes in a helper's run, one that an agent started within its own
+                                            // session: that agent's run. Else empty
 }
 message AttachedRun {
   bytes thread_id = 1;                      // 16 bytes, the asking thread

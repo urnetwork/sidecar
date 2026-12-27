@@ -86,7 +86,7 @@ INTRO = {
           "signature covers. The keyless device role parses only `protocol/bridge`'s `signed.proto`, `auth.proto` "
           "and `bridge.proto` (§4.4)."),
     'E': ("Compiled from the sections' Interfaces subsections and the tables they point to (§12.8's routes), with "
-          "§2.8, §4.6, §19.4, §19.5, §19.6 and §19.7. Routes are documented in connect/api/bringyour.yml and classified in "
+          "§2.8, §4.6, §19.4, §19.5, §19.6 and §19.7. Routes are documented in sidecar/api/sidecar.yml and classified in "
           "server/api/route_authz.go (§7); migrations continue from 926, each group pending under `sidecar_pending` "
           "until its own milestone's Gn-out registers it (§19.7). evs and gkm keep no Postgres rows: their durable "
           "state is objects in the file cluster (owner decision 2), placed per repo on one metadata cluster (owner "
@@ -732,6 +732,10 @@ TABLES = _replace(TABLES, _QUOTAT,
      "chosen) and `grace_end_time`, which §19.4's grace pass writes and which last until the grace ends (D-QUOTA-18; "
      "owner decision 816); daily usage per network and meter; debits until applied; usage batches by id", 'MG2',
      '§20.14'))
+TABLES = _insert_after(TABLES, _QUOTAT,
+    ('`network_plan_end`', 'api',
+     "The day a network's plan ended, whether the person ended it, and since when neither a plan nor credit pays for "
+     "what it stores with us (owner decision 1504)", 'its own', '§20.14'))
 _TW = [r for r in SERVICES if r[0] == 'taskworker (existing)']
 assert len(_TW) == 1 and _TW[0][2].count('usage rollups and Stripe meters; ') == 1, 'taskworker row moved'
 SERVICES = _replace(SERVICES, 'taskworker (existing)',

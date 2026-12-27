@@ -68,6 +68,8 @@ const (
 	ComputeRefusalBalance = "compute_balance"
 	// Credits are not sold yet: nothing the network may use can spend them (Q-BAL-13).
 	ComputeRefusalSalesClosed = "sales_closed"
+	// No Compute plan is sold yet: the enclave it promises can't run for the network.
+	ComputeRefusalPlansClosed = "plans_closed"
 	// The network's own devices hold its settings and files, and a plan needs them with URnetwork. ComputeTiers says it
 	// ahead (NotForSale).
 	ComputeRefusalOwnStorage = "own_storage"
@@ -304,6 +306,9 @@ type ComputeBalance struct {
 	AutoRenew *ComputeAutoRenew `json:"auto_renew"`
 	// Whether the caller may buy (§9.10), so the apps offer credit only to one who may.
 	MayBuy bool `json:"may_buy"`
+	// The network keeps its own storage, so api knows nobody by this device's token and MayBuy is false: a person at the
+	// device buys with their own sign-in (ComputePersonClient). It says nothing of who that is, nor that they may.
+	BuysSignedIn bool `json:"buys_signed_in,omitempty"`
 	// Whether credits are on sale: something the network may use can spend them (Q-BAL-13).
 	SalesOpen bool `json:"sales_open"`
 	// From low on, the enclaves a suspension would stop (§9.9).
@@ -508,11 +513,21 @@ type ComputeLotRow struct {
 	RefundUntil       *time.Time `json:"refund_until,omitempty"`
 }
 
+// A time in which nothing could spend the network's credit, which made it last longer (§48.7).
+type ComputeCreditExtension struct {
+	// The days by which the end of the credit moved.
+	DayCount  int       `json:"day_count"`
+	StartTime time.Time `json:"start_time"`
+	EndTime   time.Time `json:"end_time"`
+}
+
 // What GET /compute/statement answers.
 type ComputeStatement struct {
 	Month string                 `json:"month"`
 	Rows  []*ComputeStatementRow `json:"rows"`
 	Lots  []*ComputeLotRow       `json:"lots"`
+	// Those that ended in the month, newest first; none from a service of before them.
+	Extensions []*ComputeCreditExtension `json:"extensions,omitempty"`
 }
 
 // The dimension §9.13's breakdowns read.
@@ -676,6 +691,7 @@ type computeBalanceAnswer struct {
 	Version          *uint64                 `json:"version"`
 	AutoRenew        *computeAutoRenewAnswer `json:"auto_renew"`
 	MayBuy           *bool                   `json:"may_buy"`
+	BuysSignedIn     bool                    `json:"buys_signed_in"`
 	SalesOpen        *bool                   `json:"sales_open"`
 	AtRiskEnclaveIds []Id                    `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                  `json:"indexer_days_left"`
@@ -905,6 +921,7 @@ func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*
 		Version:          *answer.Version,
 		AutoRenew:        autoRenew,
 		MayBuy:           *answer.MayBuy,
+		BuysSignedIn:     answer.BuysSignedIn && !*answer.MayBuy,
 		SalesOpen:        *answer.SalesOpen,
 		AtRiskEnclaveIds: slices.Clone(answer.AtRiskEnclaveIds),
 		IndexerDaysLeft:  answer.IndexerDaysLeft,
@@ -955,6 +972,16 @@ func computeRenewalUnavailable() error {
 // POST /compute/checkout opens one purchase. Check a private copy and
 // send the same values, including when an older broker accepts legacy fields.
 func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
+	settings := self.computeSettings()
+	purchase, err := computeCheckoutArgsOf(settings, args)
+	if err != nil {
+		return nil, err
+	}
+	return self.computeCheckoutSend(ctx, settings, purchase)
+}
+
+// A copy of args, checked: credits on sale, or a plan alone.
+func computeCheckoutArgsOf(settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckoutArgs, error) {
 	if args == nil {
 		return nil, computeArgsError(computeCheckoutRoute, "no purchase")
 	}
@@ -962,7 +989,6 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	if purchase.AutoRenew != "" || purchase.BelowNanoUsd != 0 || purchase.TopUpPackCredits != 0 || purchase.MonthLimitNanoUsd != 0 {
 		return nil, computeRenewalUnavailable()
 	}
-	settings := self.computeSettings()
 	if purchase.Tier != 0 {
 		if purchase.Tier.String() == "" {
 			return nil, computeArgsError(computeCheckoutRoute, "a compute tier is mini, pro or ultra")
@@ -975,36 +1001,44 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 			settings.CreditStepNanoUsd/computeCreditNanoUsd, settings.CreditMinNanoUsd/computeCreditNanoUsd,
 			settings.CreditMaxNanoUsd/computeCreditNanoUsd)
 	}
-	return self.computeCheckoutSend(ctx, settings, &purchase)
+	return &purchase, nil
 }
 
 // Sends a checked checkout and reads its answer: a session's url and expiry, or a tier changed in place.
 func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
-	answer := struct {
-		Url          *string `json:"url"`
-		ExpireTimeMs *int64  `json:"expire_time_ms"`
-		Changed      bool    `json:"changed"`
-	}{}
+	answer := &computeCheckoutAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeCheckoutRoute,
 		operation: "compute_checkout",
 		method:    "POST",
 		url:       self.computeUrl("/compute/checkout", nil),
 		bearer:    true,
-	}, args, &answer)
+	}, args, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.Changed && args.Tier != 0 && answer.Url == nil {
+	return answer.read(settings, args)
+}
+
+// POST /compute/checkout's body.
+type computeCheckoutAnswer struct {
+	Url          *string `json:"url"`
+	ExpireTimeMs *int64  `json:"expire_time_ms"`
+	Changed      bool    `json:"changed"`
+}
+
+// What it answers args: a page to pay on, or a plan changed in place.
+func (self *computeCheckoutAnswer) read(settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
+	if self.Changed && args.Tier != 0 && self.Url == nil {
 		return &ComputeCheckout{Changed: true}, nil
 	}
-	if answer.Url == nil || answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
+	if self.Url == nil || self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeCheckoutRoute, "no url or expiry")
 	}
-	if !computeCheckoutUrlValid(*answer.Url, settings) {
+	if !computeCheckoutUrlValid(*self.Url, settings) {
 		return nil, computeReplyError(computeCheckoutRoute, "a url that is not Checkout's")
 	}
-	return &ComputeCheckout{Url: *answer.Url, ExpireTime: computeTimeOf(*answer.ExpireTimeMs)}, nil
+	return &ComputeCheckout{Url: *self.Url, ExpireTime: computeTimeOf(*self.ExpireTimeMs)}, nil
 }
 
 // Read the legacy renewal status through the balance route.
@@ -1162,6 +1196,13 @@ type computeLotAnswer struct {
 	RefundUntilMs     *int64 `json:"refund_until_ms"`
 }
 
+// One statement extension's body.
+type computeExtensionAnswer struct {
+	DayCount    int    `json:"day_count"`
+	StartTimeMs *int64 `json:"start_time_ms"`
+	EndTimeMs   *int64 `json:"end_time_ms"`
+}
+
 // An optional time from optional Unix milliseconds.
 func computeOptionalTimeOf(millis *int64) *time.Time {
 	if millis == nil {
@@ -1182,6 +1223,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		Month *string                      `json:"month"`
 		Rows  []*computeStatementRowAnswer `json:"rows"`
 		Lots  []*computeLotAnswer          `json:"lots"`
+
+		Extensions []*computeExtensionAnswer `json:"extensions"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeStatementRoute,
@@ -1194,7 +1237,7 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		return nil, err
 	}
 	if answer.Month == nil || *answer.Month != month || answer.Rows == nil || answer.Lots == nil ||
-		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) {
+		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) || settings.AnswerMaxRowCount < len(answer.Extensions) {
 		return nil, computeReplyError(computeStatementRoute, "another month, no rows or lots, or too many")
 	}
 	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}}
@@ -1252,6 +1295,15 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			ReversedTime:     computeOptionalTimeOf(lot.ReversedTimeMs),
 			LapsedNanoUsd:    lapsed,
 			RefundedNanoUsd:  lot.RefundedNanoUsd, RefundableNanoUsd: lot.RefundableNanoUsd, RefundUntil: computeOptionalTimeOf(lot.RefundUntilMs),
+		})
+	}
+	for index, extension := range answer.Extensions {
+		if extension == nil || extension.DayCount <= 0 || extension.StartTimeMs == nil || extension.EndTimeMs == nil ||
+			*extension.EndTimeMs < *extension.StartTimeMs {
+			return nil, computeReplyError(computeStatementRoute, "extension %d's days or times", index)
+		}
+		statement.Extensions = append(statement.Extensions, &ComputeCreditExtension{
+			DayCount: extension.DayCount, StartTime: computeTimeOf(*extension.StartTimeMs), EndTime: computeTimeOf(*extension.EndTimeMs),
 		})
 	}
 	return statement, nil

@@ -274,3 +274,9 @@ func TestTheOperatorsActWaitsForTheStops(t *testing.T) {
 		t.Fatalf("with no block stopping them: %v", err)
 	}
 }
+
+type testEnclaveGatedStatuses struct{}
+
+func (self *testEnclaveGatedStatuses) Statuses(context.Context) (map[ComputeProviderId]ComputeProviderStatus, error) {
+	return map[ComputeProviderId]ComputeProviderStatus{ComputeProviderIdCathedral: ComputeProviderStatusGated}, nil
+}

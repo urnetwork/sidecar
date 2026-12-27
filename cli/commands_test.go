@@ -754,17 +754,19 @@ func TestLoginDropsOauthToken(t *testing.T) {
 	target := &testUrDaemonTarget{}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	oauthToken := "synthetic-oauth-token"
+	// "" until the sign-in in the browser ends: ur asks the daemon about the app before it opens one
+	oauthToken := ""
 	dropped := false
 	var calledBeforeDrop bool
 	dial := cli.dialDaemon
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		if !dropped {
+		if oauthToken != "" {
 			calledBeforeDrop = true
 		}
 		return dial(ctx, socketPath, hello)
 	}
 	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		oauthToken = "synthetic-oauth-token"
 		return "ur-authkey-synthetic", func() {
 			dropped = true
 			oauthToken = ""

@@ -98,7 +98,7 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 		ComputeJobSearchTickets: time.Minute, ComputeJobEnclaveMeter: 10 * time.Minute,
 		ComputeJobSearchPurge:    5 * time.Minute,
 		ComputeJobProviderPrices: time.Hour, ComputeJobSearchOutcomes: time.Hour,
-		ComputeJobPromoLapse: time.Hour, ComputeJobCreditExpiry: 24 * time.Hour,
+		ComputeJobPromoLapse: time.Hour, ComputeJobCreditExpiry: 24 * time.Hour, ComputeJobCreditClosed: time.Hour,
 	} {
 		if jobs[name].Cadence != ComputeJobCadenceEvery || jobs[name].Interval != interval {
 			t.Errorf("%s: cadence %d every %v, want every %v", name, jobs[name].Cadence, jobs[name].Interval, interval)

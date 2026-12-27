@@ -34,11 +34,15 @@ message ComputeSearchAuthorizeRequest {
   string network = 8;
   // This device's search outcomes not yet reported (§21.8).
   SearchOutcomes outcomes = 9;
+  // The engine asked, one of the signed line's (decision 1498): what prices the search, names it in the ledger and
+  // switches it. The seal binds it, so the signer opens no payee under another.
+  string engine = 10;
 }
 
 // Read only by searchsigner.
 message SearchPayee {
-  // The challenge's payTo, 20 bytes, which no policy pins (CO-29).
+  // The challenge's payTo, 20 bytes: one the policy names for an engine paid at addresses of its own, else one no policy
+  // pins (CO-29).
   bytes pay_to = 1;
   // 32 bytes the device drew; the signer signs exactly it, and refuses one it has seen.
   bytes nonce = 2;
@@ -50,6 +54,30 @@ message SearchOutcomes {
   uint32 provider_error = 2;
   uint32 timeout = 3;
   uint32 refused = 4;
+  // The same counts by engine, and those of engines passed over, at most one each.
+  repeated SearchEngineOutcomes engines = 5;
+}
+
+// One engine's counts: its share of the classes above, and how often a search passed it over before paying, by why.
+message SearchEngineOutcomes {
+  string engine = 1;
+  uint32 ok = 2;
+  uint32 provider_error = 3;
+  uint32 timeout = 4;
+  uint32 refused = 5;
+  // Not reached, or an error.
+  uint32 passed_unavailable = 6;
+  // It refused the request or the device.
+  uint32 passed_refused = 7;
+  uint32 passed_rate_limited = 8;
+  // It asked more than the signed ceiling or the catalog's price.
+  uint32 passed_price = 9;
+  // It asked to be paid at an address the signed line doesn't name.
+  uint32 passed_payee = 10;
+  // Its offer wasn't one a search takes otherwise.
+  uint32 passed_offer = 11;
+  // Not sold in the catalog, or closed at the broker.
+  uint32 passed_closed = 12;
 }
 
 // Sealed back under sealed_payee's HPKE context; the broker relays it unread.
@@ -103,8 +131,12 @@ enum SearchSignRefusal {
   SEARCH_SIGN_REFUSAL_LISTS_STALE = 7;
   // Signing stopped until an operator restarts it, or is off before G-SRCH-parallel.
   SEARCH_SIGN_REFUSAL_STOPPED = 8;
-  // The sealed payee does not open under the request's amount and the policy's asset and network.
+  // The sealed payee does not open under the request's engine and amount and the policy's asset and network.
   SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9;
+  // The request's engine can't be paid now: the policy's line has no such entry, the payee isn't one the entry names, or
+  // the screen lists an address the entry itself names. Not the network's doing, so never on its sanctions record. The
+  // broker answers search_off, reason engine, and the device's next engine takes over.
+  SEARCH_SIGN_REFUSAL_ENGINE_CLOSED = 10;
 }
 
 // The signer's POST /v1/sign, which the broker alone sends, over mTLS: one admitted ticket.
@@ -117,6 +149,8 @@ message SearchSignRequest {
   int64 minute_s = 3;
   // As the device sent it, unread by the broker.
   bytes sealed_payee = 4;
+  // The admitted engine, which the seal binds and whose entry in the policy's line holds the ceiling and the payees.
+  string engine = 5;
 }
 
 // Its answer: the sealed authorization, or a refusal; the payee only with payee_refused, for the broker's sanctions

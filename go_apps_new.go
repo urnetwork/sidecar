@@ -223,7 +223,7 @@ func (self *GoApps) home(ctx context.Context) (Id, error) {
 	if err := repos.refresh(ctx); err != nil {
 		return Id{}, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
 	}
-	private, err := repos.private(ctx, false)
+	choice, err := repos.private(ctx, false)
 	if err != nil {
 		return Id{}, err
 	}
@@ -249,7 +249,7 @@ func (self *GoApps) home(ctx context.Context) (Id, error) {
 	if home.MadeAtMillis != 0 {
 		return home.RepoId, nil
 	}
-	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: goAppHomeDisplayName, Private: private, Confirmed: true}
+	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: goAppHomeDisplayName, Private: choice == gitRepositoryMarked, unshown: choice == gitRepositoryNoted, Confirmed: true}
 	if standing == gitRepositoryAbsent {
 		create.proposedRepoId = &home.RepoId
 	} else {

@@ -95,6 +95,8 @@ type DaemonApprovalsAppItem struct {
 	Decisions []string `json:"decisions"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
 	Calendar *CalendarActionCards `json:"calendar,omitempty"`
+	// A teammate's request for one of this person's sessions; nil for every other.
+	TeamAgent *TeamAgentRequestFacts `json:"team_agent,omitempty"`
 }
 
 // approvals.app.requests' reply.
@@ -217,6 +219,7 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
 						replyItem.Page = item.Render.Page()
+						replyItem.TeamAgent = item.TeamAgent
 						replyItem.Calendar = item.Calendar
 						if !withSources {
 							replyItem.Calendar = item.Calendar.withoutSources()

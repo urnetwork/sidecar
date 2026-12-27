@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !ios_extension
 
-// §9's JSON routes, which server/cli/sockets serves at /socket/* and connect/api/bringyour.yml documents
+// §9's JSON routes, which server/cli/sockets serves at /socket/* and api/sidecar.yml documents
 // (§9.15). They name connect.Id, so they stay off the sidecar_http leg with the listeners and dialers
 // that use them: a page Worker does neither (§18). socket_ticket.go holds what rides inside them.
 //
@@ -18,7 +18,7 @@ import (
 // What one call or page carries at most, whatever the set's size (§9.5, D-SOCK-3).
 const SocketRegistrationPageMaxEntryCount = 1024
 
-// POST /socket/registrations (JSON, connect/api/bringyour.yml): the client's full set, so listen,
+// POST /socket/registrations (JSON, api/sidecar.yml): the client's full set, so listen,
 // heartbeat, drain and unlisten are one idempotent call; a set over 1,024 entries goes as pages (§9.5).
 type SocketRegistrationsArgs struct {
 	// Per client, increasing. A set's pages share it, and older sets are refused.
@@ -205,10 +205,8 @@ type SocketFailedTicket struct {
 
 // POST /socket/find (§9.6). Exactly one of Name and NameToken names the group, as in a registration.
 //
-// Protocol, MinVersion and Alpn are §9.7's filter, and §2.8's sock-2 does not list them, so they stay off
-// the wire until it does (I-18, question plan-SOCK-metadata-rows). A dialer still fills them from its
-// settings, and Find answers for every protocol, version and ALPN meanwhile, so a mismatch is the
-// dialer's to catch: a claim carries the listener's protocol.
+// Protocol, MinVersion and Alpn are §9.7's filter, which §2.8's sock-2 lists (§9.6). A dialer fills them from its
+// settings and still checks the listener's claim, which carries its protocol.
 type SocketFindArgs struct {
 	// tls/, smtp/ and ur/ names, and evs/store (§9.4).
 	Name string `json:"name,omitempty"`
