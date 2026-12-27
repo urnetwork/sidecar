@@ -1098,8 +1098,10 @@ close      ops            turn reseed off at least 30 days after both hardware q
                           replay have ended. Admins learn which projected repos nothing
                           re-seeded, and which came back only below a surviving reader's pin, under an
                           EvsReseed, where a lost ERASE may let a stale mirror's slot keys return (§11.12's
-                          residual), and which drops' listed content a stale mirror returned until the re-run
-                          job deleted it; an ERASE no surviving device saw leaves nothing to name
+                          residual), and which came back without the content of some versions that nothing in
+                          their history explains (repo/'s lost refs, §11.13's re-seed row; owner decision 1612),
+                          each in the network's admin events; an ERASE no surviving device saw leaves nothing to
+                          name, and a drop's content that a stale mirror returned is its re-run job's to delete
 ```
 
 ### 19.11 Environments, gates, rollout

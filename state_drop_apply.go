@@ -7,10 +7,10 @@
 //	window   ApplyExecutedDrop applies nothing before the DROP's not_before_ms by this device's clock, nor a drop a
 //	         committed cancel names or evs reports refused (ErrSidecarDropNotExecuted); a drop whose deletions a hold
 //	         defers on evs is executed here all the same, and reads done (owner decision 184)
-//	mirror   a repo's partial mirror loses the segment and slot copies listed versions name. A full mirror keeps them
-//	         (EvsMirrorStore.RemoveDropped): a re-seed cannot send a version whose content is gone yet, and would stop
-//	         there, losing every later version with it. So a person's dropped content, which evs has deleted, stays
-//	         sealed on a device that keeps a full mirror
+//	mirror   the repo's sealed mirror, full or partial, loses the segment and slot copies listed versions name
+//	         (EvsMirrorStore.RemoveDropped). A full mirror's sync then writes its push records again without the listed
+//	         versions' inline content (evs_mirror_drop_records.go), and a re-seed sends the versions without it and names
+//	         the DROP (evs_reseed_dropped.go). So nothing a person dropped stays on a device that keeps one
 //	cache    the index cache: the repo's open searches and remote cursors end (DESIGN-DETAILS 7.2.5, 7.2.7), its
 //	         retained buckets go, as at an ERASE, since no rewrite reaches a file the ref no longer lists, the index file
 //	         versions the DROP's rewrites replaced go with their derived data, and the local layer's entries of listed
@@ -30,8 +30,8 @@
 // drop reader (EVS2-M10-22), which raises one at each state it reads: pending, cancelled, executing, done, refused,
 // invalid.
 //
-// Not here: the inline records of the mirror's push records that only listed versions name, which the mirror's
-// statement-only rule elides (EVS2-M10-13): until a holder elides them they stay, counted in the result. Barrier
+// Not here: the inline records of the mirror's push records that only listed versions name, which the full mirror takes
+// once this has answered (evs_mirror_drop_records.go): they are counted in the result. Barrier
 // sidecar.drop.applied, keyed <repo>/<drop>, once every deletion ran. Nothing of a path is logged (I-13). Safe for
 // concurrent use.
 
@@ -125,6 +125,9 @@ type SidecarExecutedDrop struct {
 	// rename, a copy on another ref, a revert. Required: a drop with no way to keep what is live deletes nothing. An
 	// error keeps the object.
 	Live func(ctx context.Context, object SidecarDropObject) (bool, error)
+	// The segments and slots of the listed versions that evs was asked for and still serves, by id: a ref this device
+	// does not know may name them, so its mirror keeps its copies. Every other holder of copies goes by Live alone.
+	Served map[string]bool
 }
 
 // Whether the drop is executed at now on this device: its window passed, by this device's clock, with no cancel, and
@@ -192,7 +195,7 @@ type SidecarDropApplied struct {
 	CacheFileCount int
 	// Ids and contents kept because a live version names them too, or Live could not answer.
 	KeptCount int
-	// Inline records left in the mirror's push records for its statement-only rule (EVS2-M10-13).
+	// Inline records in the mirror's push records, which the mirror itself takes (evs_mirror_drop_records.go).
 	InlineCount int
 }
 
@@ -305,7 +308,7 @@ func (self *SidecarExecutedDrop) keeps(ctx context.Context, object SidecarDropOb
 }
 
 // Deletes from the repo's sealed mirror each segment and slot copy listed versions name that no live version names.
-// Inline records stay, counted, for the mirror's statement-only rule (EVS2-M10-13).
+// Inline records are counted: the mirror takes them itself (evs_mirror_drop_records.go).
 func applyDropToMirror(ctx context.Context, drop *SidecarExecutedDrop, applied *SidecarDropApplied) error {
 	errs := []error{}
 	seen := map[string]bool{}
@@ -325,6 +328,10 @@ func applyDropToMirror(ctx context.Context, drop *SidecarExecutedDrop, applied *
 		}
 		if kept, err := drop.keeps(ctx, object, applied); kept {
 			errs = append(errs, err)
+			return
+		}
+		if drop.Served[string(object.Id)] {
+			applied.KeptCount += 1
 			return
 		}
 		removed, err := drop.Mirror.RemoveDropped(key)

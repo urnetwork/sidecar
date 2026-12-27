@@ -13,8 +13,8 @@
 //	          no hash check or a stale or failed one
 //	dropped   content a drop took at evs before the mirror held it, or that the mirror lost after, is named apart
 //	          (DroppedReasons): its owner deleted it and no sync brings it back, so where nothing else is wrong the
-//	          mirror reads as complete except for deleted history, and nobody is asked to try again. It is still not
-//	          full, since a re-seed from it stops at that version
+//	          mirror reads as complete except for deleted history, and nobody is asked to try again. A re-seed from it
+//	          sends every version, those without their content (evs_reseed_dropped.go)
 //
 // Who mirrors (§11.13's durability row, §3.6): indexers designated for `mirror` first, an IndexerSet whose sealed
 // services name INDEXER_SERVICE_MIRROR. A member-scope indexer mirrors its member's owner-bound record-class repos
@@ -85,10 +85,8 @@ type EvsMirrorCoverage struct {
 	// Generations a mirrored push names whose key gkm did not give.
 	KeyGenerationsMissing []uint64
 	// DROPs whose window passed by this device's clock and whose content the mirror still holds, each waiting for what
-	// it lacks to prove, and executed ones, whose content a full mirror holds back until evs can take a version without
-	// it (evs_mirror_format2.go). No reason of coverage's: it holds more than it should, not less.
-	WaitingDropCount  int
-	HeldBackDropCount int
+	// it lacks to prove (evs_mirror_format2.go). No reason of coverage's: it holds more than it should, not less.
+	WaitingDropCount int
 	// The newest hash check, zero for none, and what it found wrong.
 	CheckedAt     time.Time
 	CheckFailures []string
@@ -134,10 +132,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		coverage.SyncedAt = time.UnixMilli(state.SyncedMs).UTC()
 	}
 	for _, drop := range state.PendingDrops {
-		switch {
-		case drop.Executed:
-			coverage.HeldBackDropCount += 1
-		case !now.Before(evsTime(drop.NotBeforeMs)):
+		if !drop.Executed && !now.Before(evsTime(drop.NotBeforeMs)) {
 			coverage.WaitingDropCount += 1
 		}
 	}
@@ -272,9 +267,6 @@ func (self *EvsMirrorCoverage) dropLines() []string {
 			}
 		}
 		lines = append(lines, line)
-	}
-	if 0 < self.HeldBackDropCount {
-		lines = append(lines, fmt.Sprintf("drops:      repo %s: %d done, their content kept in this full mirror: evs cannot take a version back without it yet", self.RepoId, self.HeldBackDropCount))
 	}
 	return lines
 }

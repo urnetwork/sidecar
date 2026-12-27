@@ -359,7 +359,7 @@ func (self *scrubMemory) read(ctx context.Context, file *scrubMemoryFile, list *
 	}
 	buffer := &harnessConfigBuffer{maxByteCount: file.maxByteCount}
 	_, err := file.vault.ReadHead(ctx, &EvsReadArgs{Path: harnessMemoryPath, Version: version.Version}, buffer)
-	if errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsDropped) {
+	if errors.Is(err, ErrEvsErased) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsDropped) || errors.Is(err, ErrEvsContentLost) {
 		return read, nil
 	}
 	if err != nil {

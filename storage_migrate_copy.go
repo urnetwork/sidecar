@@ -169,7 +169,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	}
 	result, err := replay(ctx, mirror.Store(), repo.arrivesUnder(self.migration.MigrationId), final)
 	self.arrivedVersionCount = result.ArrivedVersionCount
-	if !result.Whole() {
+	if !result.Returned() {
 		for _, ref := range result.Refs {
 			if ref.Stopped != nil {
 				return 0, fmt.Errorf("%w: ref %s stopped at %d of %d: %w", ErrStorageMigrateCopy, ref.RefId, ref.Version, ref.MirrorVersion, ref.Stopped)

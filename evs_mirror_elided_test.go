@@ -341,7 +341,7 @@ func TestDropBesideEntriesOfAnotherDropWaitsForNoProof(t *testing.T) {
 	for _, what := range []string{"the next sync", "the one after"} {
 		device.sync(t, what, 0)
 		coverage, _ := device.covers(t, writer.world)
-		if lines := coverage.dropLines(); coverage.WaitingDropCount != 1 || len(lines) != 2 || !strings.Contains(lines[0], "1 past their window, their content still held here") {
+		if lines := coverage.dropLines(); coverage.WaitingDropCount != 1 || len(lines) != 1 || !strings.Contains(lines[0], "1 past their window, their content still held here") {
 			t.Errorf("%s: %d drops waiting, %q", what, coverage.WaitingDropCount, lines)
 		}
 	}

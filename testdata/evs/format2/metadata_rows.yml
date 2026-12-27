@@ -50,3 +50,19 @@ EvsDropPreviewPath.list_match: {number: 1, type: bool, row: evs-28, sees: "per p
 EvsDropPreviewPath.count: {number: 2, type: uint32, row: evs-28, sees: "the resolved count"}
 EvsDropPreviewPath.map_parts: {number: 3, type: repeated uint32, row: evs-28, until: M10, pending: "DESIGN-DETAILS 10.2.4: the dry run answers the map parts that link a lineage; 10.8 gives evs-28 'by which map parts', which design-records folds in"}
 EvsDropPreviewPath.linked: {number: 4, type: bool, row: evs-28, until: M10, pending: "DESIGN-DETAILS 10.2.4: whether a lineage is linked; 10.8 gives evs-28 'whether its lineage is linked', which design-records folds in"}
+
+EvsReseedAbsent.segments: {number: 1, type: repeated EvsAbsentSegment, row: evs-12, sees: "per re-seeded version, the segments it came back without and the DROPs that took them or its entry versions"}
+EvsReseedAbsent.elided_drops: {number: 2, type: repeated bytes, row: evs-12, sees: "per re-seeded version, the segments it came back without and the DROPs that took them or its entry versions"}
+EvsReseedAbsent.unlisted: {number: 3, type: bool, row: evs-12, sees: "or a mark that they are more than a record lists"}
+EvsAbsentSegment.segment_id: {number: 1, type: bytes, row: evs-12, sees: "per re-seeded version, the segments it came back without and the DROPs that took them or its entry versions"}
+EvsAbsentSegment.drop_push_id: {number: 2, type: bytes, row: evs-12, sees: "per re-seeded version, the segments it came back without and the DROPs that took them or its entry versions"}
+EvsReseedEnd.ref_id: {number: 1, type: bytes, row: evs-12, sees: "the end of a device's re-seed of a ref (ref id, version and chain)"}
+EvsReseedEnd.version: {number: 2, type: uint64, row: evs-12, sees: "the end of a device's re-seed of a ref (ref id, version and chain)"}
+EvsReseedEnd.chain: {number: 3, type: bytes, row: evs-12, sees: "the end of a device's re-seed of a ref (ref id, version and chain)"}
+EvsReseedLosses.losses: {number: 1, type: repeated EvsReseedLoss, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}
+EvsReseedLosses.count: {number: 2, type: uint64, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}
+EvsReseedLoss.version: {number: 1, type: uint64, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}
+EvsReseedLoss.path_epoch: {number: 2, type: uint64, row: evs-12, sees: "path epoch"}
+EvsReseedLoss.token_path: {number: 3, type: repeated bytes, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}
+EvsReseedLoss.path_version: {number: 4, type: uint64, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}
+EvsReseedLoss.reason: {number: 5, type: EvsLossReason, row: evs-12, sees: "what of a ref is lost: its versions, each with its token path, path version and why"}

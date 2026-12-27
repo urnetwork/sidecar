@@ -80,6 +80,9 @@ type readPush struct {
 	sealParts    []*sidecar.EvsSealPart
 	checkedParts map[int]*sidecar.EvsCheckedPart
 	recordRead   bool
+	// What its record says the push came back without, once asked for (read_absent.go).
+	absent     *protocol.EvsReseedAbsent
+	absentRead bool
 	// The trees of the parts proven from so far, by part index from 0, 0 for a one-part push.
 	changeTrees map[int]*sidecar.EvsChangeTree
 }

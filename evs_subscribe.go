@@ -463,6 +463,9 @@ func (self *EvsClient) Close() {
 	}
 	self.subscriber.endPinWaits()
 	self.subscriber.endLeasesThatDoNotWake()
+	if follow := self.dropFollower(); follow != nil {
+		follow.stop()
+	}
 	if self.sharing != nil {
 		self.sharing.close()
 	}

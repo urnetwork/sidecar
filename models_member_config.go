@@ -975,7 +975,7 @@ func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path str
 				}
 				group.Go(func() {
 					settings[i], errs[i] = self.readVersionAt(ctx, place, path, settings[i])
-					if err := errs[i]; errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsKeyMissing) {
+					if err := errs[i]; errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsContentLost) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsKeyMissing) {
 						// nothing brings its bytes back, or none may ever come, and neither locks the settings
 						errs[i], isGone[i] = nil, true
 					}

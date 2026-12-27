@@ -50,6 +50,21 @@ func (self *SidecarNetworkReseedResult) Whole() bool {
 	return self.ResumeErr == nil && self.StorageRecoverDeviceResult.Whole()
 }
 
+// How many versions came back without their content where all else of this device's part is done, 0 where it is not.
+func (self *SidecarNetworkReseedResult) LostCount() uint64 {
+	if self.ResumeErr != nil || self.LogWaiting {
+		return 0
+	}
+	count := uint64(0)
+	for _, repo := range self.Repos {
+		if !repo.Returned() {
+			return 0
+		}
+		count += repo.Reseeded.LostCount()
+	}
+	return count
+}
+
 // This device's part in its network's re-seed (the file's comment). A refused upload is the call's error with nothing
 // re-seeded.
 func (self *Sidecar) ReseedNetwork(ctx context.Context, args *SidecarNetworkReseedArgs) (*SidecarNetworkReseedResult, error) {
@@ -100,7 +115,8 @@ func (self *Sidecar) ReseedNetwork(ctx context.Context, args *SidecarNetworkRese
 		return result, err
 	}
 	for _, repo := range recovered.Repos {
-		if repo.RepoId != configRepoId || !repo.Whole() {
+		// content no device holds any more, which the re-seed reported, does not keep the log from going on
+		if repo.RepoId != configRepoId || !repo.Returned() {
 			continue
 		}
 		writer := client.ConfirmedWriter()
