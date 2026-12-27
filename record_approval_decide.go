@@ -165,6 +165,9 @@ type SidecarRequestItem struct {
 	// A held delivery's verdict, action and expiry as fields (T71), beside ReviewBinding; nil without one, and where
 	// Render's text alone shows it whole.
 	Delivery *DeliveryReviewCard
+	// A teammate's request for one of this person's sessions, with the names it is told by (team_agents_request.go); nil for
+	// every other.
+	TeamAgent *TeamAgentRequestFacts
 }
 
 // What a person decided on a request.

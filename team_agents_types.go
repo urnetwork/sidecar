@@ -43,16 +43,6 @@ var (
 	ErrTeamAgentPerson = errors.New("only a person shares, asks for and uses a teammate's session")
 )
 
-// What a person may do with a teammate's session.
-type TeamAgentLevel string
-
-const (
-	// They see whether it works or waits.
-	TeamAgentLevelLook TeamAgentLevel = "look"
-	// They also give it tasks and stop it, up to a limit.
-	TeamAgentLevelPrompt TeamAgentLevel = "prompt"
-)
-
 // What a session does now, as far as this device knows.
 const (
 	TeamAgentWorks = "works"
@@ -115,16 +105,6 @@ func ParseTeamAgentRef(text string) (TeamAgentRef, error) {
 		return TeamAgentRef{}, fmt.Errorf("%w: %q names no session", ErrTeamAgentGone, text)
 	}
 	return TeamAgentRef{DeviceId: deviceId, AgentId: agentId}, nil
-}
-
-// What somebody was given of a session. Every one ends.
-type TeamAgentGiven struct {
-	// Names the access where it ends (TeamAgentEndArgs.GrantKey): its rule's id, in hex.
-	GrantKey    string         `json:"grant_key"`
-	Level       TeamAgentLevel `json:"level"`
-	UntilMillis int64          `json:"until_millis"`
-	// The most their work may cost, 0 at the look level.
-	LimitNanoUsd uint64 `json:"limit_nano_usd,omitempty"`
 }
 
 // The team's sessions, as TeamAgents answers them.
