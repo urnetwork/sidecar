@@ -218,6 +218,7 @@ type Sidecar struct {
 	migrationEngine sidecarPart
 	// what is picked to be brought back (storage_bring_back.go)
 	storageBringingBack sidecarPart
+	storageCopying      sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar

@@ -82,6 +82,7 @@ func (self *Sidecar) advanceStorageJoin(ctx context.Context) bool {
 			return false
 		}
 		transition.selected = true
+		self.storageTakenOverSelected(candidate)
 	}
 	if !transition.started {
 		self.pauseStoreJoinSealing()
