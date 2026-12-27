@@ -751,3 +751,48 @@ D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one 
 # One limit, of connected devices (the owner, 2026-12-27).
 for _q in ('Q-CORE-2', 'Q-QUOTA-4'):
     Q[_q] = (Q[_q][0], Q[_q][1] + ' *Changed by owner decision 1515: each is a device and counts like any other.*')
+
+# Key deliveries alone, MLS out of the design (owner decision 1598, 2026-12-27).
+for _i in ('D-KEYS-3', 'D-KEYS-4', 'D-KEYS-12', 'D-KEYS-14', 'D-KEYS-18', 'D-KEYS-21'):
+    WITHDRAWN_D[_i] = 'owner decision 1598'
+    D[_i] = 'It described MLS (owner decision 1598).'
+D['D-KEYS-18'] = "It described MLS (owner decision 1598); D-KEYS-27 holds a creation's order of writes."
+D.update({
+    'D-REPO-2': "Root: client code; engines in `<svc>service`; forwarding's packet side in `device/`; test peers in `mlsinterop/`; "
+                'nested cli/, smtpproof/.',
+    'D-PROTO-17': 'HeadCheck compares auth pins, generations, ref heads and vetoes, reconciles, and counts only same-pin peers '
+                  'as witnesses.',
+    'D-TEAM-18': "Every admitted sidecar reads config and directory by wraps, uncapped; an admission's signer delivers, a "
+                 "revocation's rotates.",
+    'D-TEAM-24': '`SidecarAdmit.capabilities.read_only` limits a device to reading, sign-out, its own ReaderKeys, receipts and '
+                 'HeadCheck; never one of k.',
+    'D-ACL-17': 'Every reader of a repo, member device or agent, reads through per-generation wraps, without rank or cap.',
+    'D-KEYS-1': 'Every group key goes by KeyDelivery wraps alone, under §10.5\'s hierarchy (owner decisions 610, 1598).',
+    'D-KEYS-2': 'Every reader of a repo holds per-generation wraps, with no rank, seat or cap (owner decision 1598).',
+    'D-KEYS-10': "M2 fixes the delivery wire at entry and freezes it on §22.10's evidence; the security page discloses "
+                 'unaudited cryptography.',
+    'D-KEYS-15': '`gkm/<group_id>/gen/<g>`, created If-None-Match by the rotator, alone creates a generation; none in a closed '
+                 'group.',
+    'D-KEYS-16': "KeyHolders: member devices, uncovered agents, live Delegations, recovery keys; a Delegation's key drops at "
+                 'revocation, not_after, Suspend or non-reap revocation.',
+    'D-KEYS-19': "`gkm:<group_id>` is versioned by generation; work hints go on the acting sidecars' per-client `gkm` topic.",
+    'D-KEYS-23': "The directory's readers hold per-generation wraps; an admission's signer delivers to its subject at once.",
+    'D-KEYS-26': "gkm routes take 10.6's scopes; a sidecar registers its own ReaderKey under r, rw or admin and delivers under r.",
+    'D-EVS-21': '11.13 budgets metadata writes in drive bytes and IOs; leases and push sequence live in Redis; per-network fair '
+                'share.',
+    'D-PHASE-4': "23.7's M0 items, and X-Wing's known answers, start in M0.",
+})
+_ONE = ' Closed by owner decision 1598: deliveries alone.'
+Q.update({
+    'Q-CORE-5': ('Is the recovery code also a member of each group?', Q['Q-CORE-5'][1]),
+    'Q-ACL-9': ('May tagged, ephemeral, CI and cloud sidecars read and write through per-generation X-Wing wraps?', Q['Q-ACL-9'][1]),
+    'Q-KEYS-1': ('[X12] Build MLS or fork it?', Q['Q-KEYS-1'][1] + _ONE),
+    'Q-KEYS-2': ('[X12] Which ciphersuite?', Q['Q-KEYS-2'][1]),
+    'Q-KEYS-3': ('[X12] At what granularity are groups formed?', Q['Q-KEYS-3'][1] + _ONE),
+    'Q-KEYS-5': ('What admission evidence must a credential carry?', Q['Q-KEYS-5'][1]),
+    'Q-KEYS-9': (Q['Q-KEYS-9'][0], 'No: every group key goes by deliveries (owner decision 1598, after 610 and 1).'),
+    'Q-KEYS-11': (Q['Q-KEYS-11'][0], '(a) 30 days, then until every device had read them; since owner decision 1598 there are none.'),
+    'Q-KEYS-14': (Q['Q-KEYS-14'][0], '(a) also the device that signed the change.' + _ONE),
+    'Q-KEYS-15': (Q['Q-KEYS-15'][0], '(b) no cap on member devices.' + _ONE),
+    'Q-KEYS-16': (Q['Q-KEYS-16'][0], '(a), owner decision 182: a group of its own.' + _ONE),
+})
