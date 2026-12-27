@@ -336,7 +336,7 @@ func TestUrEnclaveHolderMailboxWarning(t *testing.T) {
 		t.Fatal(notice)
 	}
 	plan.Consent.Provider, plan.Consent.Label = sidecar.EnclaveProviderCathedral, ""
-	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, sidecar.EnclaveCathedralBadge) || strings.Contains(notice, "anonymous holder") {
+	if notice := urMailIndexerQuestion(plan); !strings.Contains(notice, sidecar.EnclaveCathedralBadge) || !strings.Contains(notice, "A computer that replaces it there may") || strings.Contains(notice, "verified") || strings.Contains(notice, "anonymous holder") {
 		t.Fatal(notice)
 	}
 	plan.Revoke = true
