@@ -56,6 +56,8 @@ type harnessJob struct {
 	revision     uint64
 	lastStatus   string
 	consumed     bool
+	// the person stopped it (harness_run_act.go)
+	personStopped bool
 }
 
 // The model-visible output, without the tool's private event details.
@@ -66,6 +68,8 @@ type harnessJobView struct {
 	SoFar  string `json:"so_far,omitempty"`
 	Result string `json:"result,omitempty"`
 	Error  bool   `json:"error,omitempty"`
+	// "person": they stopped it themselves (harness_run_act.go), so the agent doesn't start it again by itself
+	StoppedBy string `json:"stopped_by,omitempty"`
 }
 
 // Wake every observer of the preceding snapshot.
@@ -230,6 +234,9 @@ func (self *harnessJob) viewWithLock() (*harnessJobView, bool) {
 	}
 	if self.stopped {
 		view.Status = "stopping"
+	}
+	if self.personStopped {
+		view.StoppedBy = "person"
 	}
 	if self.result == nil {
 		view.SoFar = self.partial
