@@ -93,6 +93,18 @@ type testScreenWorld struct {
 	sources []*testScreenSource
 }
 
+// line with payee_fresh set on Parallel's entry, a copy.
+func testScreenFreshLine(line *sidecar.WebSearchPolicyLine) *sidecar.WebSearchPolicyLine {
+	fresh := *line
+	fresh.Engines = nil
+	for _, entry := range line.Engines {
+		copied := *entry
+		copied.PayeeFresh = len(entry.Payees) == 0
+		fresh.Engines = append(fresh.Engines, &copied)
+	}
+	return &fresh
+}
+
 // The world, with payee_fresh in the policy's search line where fresh.
 func newTestScreenWorld(t testing.TB, fresh bool) *testScreenWorld {
 	t.Helper()
@@ -123,9 +135,8 @@ func newTestScreenWorld(t testing.TB, fresh bool) *testScreenWorld {
 		ListSources: []searchsigner.SearchListSource{&testScreenList{name: "test_list", addresses: []sidecar.WebSearchAddress{searchsigner.DrawAddress("listed")}}},
 	})
 	if fresh {
-		line := *self.world.Line()
-		line.PayeeFresh = true
-		self.world.SetLine(&line)
+		line := testScreenFreshLine(self.world.Line())
+		self.world.SetLine(line)
 	}
 	if _, err := self.world.Signer().FetchLists(self.ctx); err != nil {
 		t.Fatal(err)
@@ -141,7 +152,7 @@ func (self *testScreenWorld) sign(label string, payTo sidecar.WebSearchAddress) 
 		Ticket:      searchsigner.DrawTicket(label),
 		Amount:      10_000,
 		MinuteS:     self.world.Clock().Now().UTC().Truncate(time.Minute).Unix(),
-		SealedPayee: sealed,
+		SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel,
 	})
 	if err != nil {
 		self.t.Fatalf("sign: %v", err)

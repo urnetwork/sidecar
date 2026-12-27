@@ -199,7 +199,11 @@ func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, che
 		return nil, err
 	}
 	if removal.Plan == nil {
-		if err := self.confirmTeamAct(ctx, []byte("ur member denial 1 "+digest)); err != nil {
+		if err := self.confirmTeamAct(ctx, []byte("ur member denial 1 "+digest), func() []*ApprovalLine {
+			return harnessSaveFact(func(facts *harnessSaveFacts) {
+				facts.part(HarnessSaveWordMemberRemoved, "a person is removed").person(self.factsView(), removal.MemberId)
+			})
+		}); err != nil {
 			return nil, err
 		}
 		// they can be let in, or this person's role move, while the key is asked
@@ -257,6 +261,7 @@ type MemberRemovalOwed struct {
 	AskedAt  time.Time
 }
 
+// Keeps removal before the server is asked for it, so that a closed page can still sign it later.
 func (self *Sidecar) keepRemovalOwed(removal *MemberRemoval) error {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
@@ -272,6 +277,7 @@ func (self *Sidecar) keepRemovalOwed(removal *MemberRemoval) error {
 	return secrets.Put(memberRemovalOwedPrefix+removal.MemberId.String(), record)
 }
 
+// Forgets memberId's removal: it is signed, or the server refused it.
 func (self *Sidecar) dropRemovalOwed(memberId Id) error {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {

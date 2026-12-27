@@ -46,11 +46,11 @@ type SidecarMcpSettings struct {
 	// behind ur://approval/{id} until the record's hints reach the inbox: 30 s, a reading, since §16.8 names
 	// hints and no poll.
 	ApprovalPollInterval time.Duration
-	// When the inbox polls again after its start, and how many times it does so, each at twice the time of the one before,
-	// while a request waits: 1 s and 5, so at 1, 2, 4, 8 and 16 s. A decision made right before the app closed is in this
-	// device's journal then, and reaches the log a moment after the next start.
+	// When the inbox polls again after its start, while a request waits: 1 s. A decision made right before the app closed
+	// is in this device's journal then, and reaches the log a moment after the next start.
 	ApprovalStartPollInterval time.Duration
-	ApprovalStartPollCount    int
+	// How many times it does so, each at twice the time of the one before: 5, so at 1, 2, 4, 8 and 16 s.
+	ApprovalStartPollCount int
 	// How long the inbox waits for this device's record to send a decision made here before it reads the log all the same:
 	// 10 s.
 	ApprovalSendTimeout time.Duration

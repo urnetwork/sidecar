@@ -1045,7 +1045,9 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 		assertion.clientDataJson = fmt.Appendf(nil, `{"type":%q,"challenge":%q,"origin":%q%s}`,
 			assertion.clientType, assertion.challenge, origin, rest)
 	}
-	const keyOrigin, page = "https://sidecar.ur.io", "https://ur.io"
+	const keyOrigin, page = webAuthnKeyOrigin, webAuthnWebOrigin
+	plain := func(origin string) string { return "http" + strings.TrimPrefix(origin, "https") }
+	under := func(origin string) string { return strings.Replace(origin, "://", "://preview.", 1) }
 	android := webAuthnOrigins[1]
 	for _, c := range []struct {
 		origin       string
@@ -1054,31 +1056,31 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 		proves       bool
 	}{
 		// the frame in ur.io's page, as Chromium and Firefox write it, and as Safari does
-		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://ur.io"`, countersigns: true},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`, countersigns: true},
 		{origin: keyOrigin, rest: `,"crossOrigin":true`, countersigns: true},
 		// its own window
 		{origin: keyOrigin, rest: `,"crossOrigin":false`, countersigns: true},
 		{origin: keyOrigin, countersigns: true},
 		// under another page, or saying two things
 		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
-		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://ur.io.phish.example"`},
-		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://preview.ur.io"`},
-		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"http://ur.io"`},
-		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"https://sidecar.ur.io"`},
-		{origin: keyOrigin, rest: `,"crossOrigin":false,"topOrigin":"https://ur.io"`},
-		{origin: keyOrigin, rest: `,"topOrigin":"https://ur.io"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + page + `.phish.example"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + under(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + plain(page) + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
+		{origin: keyOrigin, rest: `,"crossOrigin":false,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin, rest: `,"topOrigin":"` + page + `"`},
 		{origin: keyOrigin, rest: `,"crossOrigin":"true"`},
-		{origin: "http://sidecar.ur.io", rest: `,"crossOrigin":true,"topOrigin":"https://ur.io"`},
-		{origin: "https://sidecar.ur.io.phish.example", rest: `,"crossOrigin":true,"topOrigin":"https://ur.io"`},
-		{origin: "https://preview.sidecar.ur.io", rest: `,"crossOrigin":true,"topOrigin":"https://ur.io"`},
+		{origin: plain(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: keyOrigin + ".phish.example", rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: under(keyOrigin), rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
 		// every other origin asks as the page itself
 		{origin: page, countersigns: true, proves: true},
 		{origin: page, rest: `,"crossOrigin":false`, countersigns: true, proves: true},
 		{origin: page, rest: `,"crossOrigin":true`},
-		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"https://ur.io"`},
-		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"https://sidecar.ur.io"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + page + `"`},
+		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"` + keyOrigin + `"`},
 		{origin: page, rest: `,"crossOrigin":true,"topOrigin":"https://phish.example"`},
-		{origin: page, rest: `,"topOrigin":"https://ur.io"`},
+		{origin: page, rest: `,"topOrigin":"` + page + `"`},
 		{origin: android, countersigns: true, proves: true},
 		{origin: android, rest: `,"crossOrigin":true`},
 	} {
@@ -1119,7 +1121,7 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 		t.Errorf("a platform key's proof: %v", err)
 	}
 	// and no app's key is made there
-	for _, rest := range []string{"", `,"crossOrigin":true,"topOrigin":"https://ur.io"`} {
+	for _, rest := range []string{"", `,"crossOrigin":true,"topOrigin":"` + page + `"`} {
 		made := fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, keyOrigin, rest)
 		if err := CheckWebAuthnRegistrationClientData(made); !errors.Is(err, ErrSignedEvidence) {
 			t.Errorf("a key made in the frame with %q: %v", rest, err)

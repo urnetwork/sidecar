@@ -114,7 +114,7 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 		}
 	}
 	action := (&protocol.CanonicalAction{}).ProtoReflect().Descriptor().Fields()
-	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9) {
+	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9, row.Version10) {
 		switch number {
 		case canonicalActionFieldKind, canonicalActionFieldVersion, canonicalActionFieldScope, approvalRenderPreviewField, canonicalActionFieldSealedDetail:
 		default:
@@ -310,8 +310,9 @@ func testApprovalLineText(line *ApprovalLine) string {
 
 // Whether a sentence of what page's action does says the field of that name, which has no line then.
 func testApprovalFieldMeant(page *ApprovalPage, name string) bool {
-	id := map[string]string{"took_tainted": ApprovalNoteDoesInternetAfter, "require_default_egress": ApprovalNoteDoesInternetKept}[name]
-	return id != "" && slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return note.Id == id })
+	ids := map[string][]string{"took_tainted": {ApprovalNoteDoesInternetAfter}, "require_default_egress": {ApprovalNoteDoesInternetKept},
+		"grant_allow": {ApprovalNoteDoesSeeAgent, ApprovalNoteDoesPromptAgent}}[name]
+	return slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return slices.Contains(ids, note.Id) })
 }
 
 // Every field and section of a request's text has its line, of the same value, and every line has one: nothing stands
@@ -439,8 +440,8 @@ func TestApprovalLinesMail(t *testing.T) {
 			want: []string{"to | content alice@example.com | content bob@example.net", "content_hash support | code " + strings.Repeat("42", 32),
 				"from | content ops", "subject outside | content Hi", "content outside | content Files: 1, 2 bytes: a.pdf"}},
 		"alias_create":              {action: actions["alias_create"], want: []string{"address | content billing", "group | content finance"}},
-		"a category for a site":     {action: testCategoryAction("github.com", ""), want: []string{"address | content github", "enclave_for | content github.com"}},
-		"a category's next address": {action: testCategoryAction("", "otter-4821"), want: []string{"address | content github", "was | content otter-4821"}},
+		"a category for a site":     {action: testCategoryAction("bakery.test", ""), want: []string{"address | content bakery", "enclave_for | content bakery.test"}},
+		"a category's next address": {action: testCategoryAction("", "otter-4821"), want: []string{"address | content bakery", "was | content otter-4821"}},
 		"alias_delete": {action: actions["alias_delete"], want: []string{"repository_id support | code " + strings.Repeat("41", 16),
 			"path support | content addr/billing", "version support | count 4", "address | content billing"}},
 		"mail_tls_unauthenticated": {action: actions["mail_tls_unauthenticated"], want: []string{"mail_domain | content mail.example", "until | time 1762387200000"}},
@@ -874,6 +875,8 @@ func TestApprovalMeanings(t *testing.T) {
 	}
 	// a harness grant's form is acl_compute_requested.go's test
 	said[ApprovalNoteDoesManageAgents] = true
+	// a request for one agent is acl_agent_request.go's test
+	said[ApprovalNoteDoesSeeAgent], said[ApprovalNoteDoesPromptAgent] = true, true
 	said[ApprovalAdmissionMeaning().Id] = true
 	// a recovery's are TestApprovalRecoveryMeanings'
 	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {

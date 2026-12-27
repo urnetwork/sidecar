@@ -961,6 +961,10 @@ func (self *SidecarConfigFollower) trustFirstUseGenesis(source *storageFirstUse,
 		return err
 	}
 	self.log.Infof("[config]%s anchored on the first genesis api served; the admitter compares the safety number", networkId)
+	if clearDraft != nil && bytes.Equal(served.State().Genesis().GetOwnerSidecarId(), source.identity.SidecarId.Bytes()) {
+		// the genesis of this device's own draft, which this process posted, or one before it that stopped there
+		self.sidecar.noteStartedHere(networkId)
+	}
 	self.sidecar.networkStarted()
 	return nil
 }

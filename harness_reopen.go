@@ -86,6 +86,8 @@ type harnessOpenRun struct {
 
 	// A prompt runs, or waits paused for the app to come back (harness_cut_off.go).
 	Working bool `json:"working,omitempty"`
+	// The agent was stopped and has had no prompt since (harness_cut_off.go). In a record without it, it was not.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Only the original redacted definition travels through the sealed retry slot. The agent
@@ -698,7 +700,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,
 
-		cutOff: open.Working,
+		// one that was being stopped as the process ended was not cut off
+		cutOff:  open.Working && !open.Stopped,
+		stopped: open.Stopped,
 	}
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
@@ -741,7 +745,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	for _, node := range originals {
-		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+		if node == nil || node.RunId != open.RunId || node.AgentId != open.AgentId {
+			continue
+		}
+		if node.Entry != nil {
+			agent.restoreGuests(node.Entry.Message())
+		}
+		if !node.Untrusted && !node.untrustedAccounting {
 			agent.rememberPerson(node.Entry)
 		}
 	}
@@ -803,12 +813,17 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	published = true
 	agent.closeOnLeaseLoss()
+	// kept up again from here, so that nobody reads an open agent as offline, or a stopped one as idle
+	agent.noteIdle()
 	if restoredWork {
 		agent.workChanged()
 	}
 	agent.onceSessionAsked(ctx, func(ctx context.Context) {
 		if agent.paused != nil {
-			if err := agent.Resume(ctx); err != nil {
+			if agent.wasStopped() {
+				// the process ended before the stop reached the question that it waits on
+				agent.stop(false)
+			} else if err := agent.Resume(ctx); err != nil {
 				self.log.Warningf("[harness]a reopened question could not resume: %v", err)
 			}
 		}

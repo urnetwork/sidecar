@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -19,12 +20,14 @@ import (
 // Asks again until done or the test's time has run out.
 func awaitTestMailNote(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(sidecarTestTimeout)
+	deadline := time.After(sidecarTestTimeout)
 	for !done() {
-		if deadline.Before(time.Now()) {
+		select {
+		case <-deadline:
 			t.Fatalf("no %s", what)
+		default:
+			runtime.Gosched()
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -118,38 +121,43 @@ func TestReceivedInternetMailLeavesItsLineInTheRecord(t *testing.T) {
 		{name: "personal, under a policy rule"},
 		{name: "a Team member's own mailbox", filed: true, team: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			world := newMailClientTestWorld(t)
-			world.enable()
-			rule := allowTestMailReceive(world, test.filed)
-			if test.team {
-				world.repos.fixture.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
-			}
-			world.repos.rebuild()
-			world.client = world.newClient()
-			openTestMailVault(world)
-			record := openTestMailRecord(t, world)
+		t.Log(test.name)
+		testReceivedInternetMail(t, test.filed, test.team, test.want)
+	}
+}
 
-			message := testMailIngestMessage("Hello", "body")
-			world.ingest.repo.deposit(world.device, world.device, testMailIngestPlaintext(t, message, testMailIngestTrailer(world.device, message)))
-			binding, _, state, err := world.client.state()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state.teamNetwork() != test.team {
-				t.Fatalf("a Team: %t", !test.team)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			world.client.passIngest(&mailComponentRun{ctx: ctx, cancel: cancel}, binding)
-			awaitTestMailNote(t, "ingest of the message", func() bool { return world.ingest.repo.standingCount(world.device) == 0 })
+// One message from the internet into a member's own mailbox, in a world of its own.
+func testReceivedInternetMail(t *testing.T, filed bool, team bool, want bool) {
+	t.Helper()
+	world := newMailClientTestWorld(t)
+	world.enable()
+	rule := allowTestMailReceive(world, filed)
+	if team {
+		world.repos.fixture.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
+	}
+	world.repos.rebuild()
+	world.client = world.newClient()
+	openTestMailVault(world)
+	record := openTestMailRecord(t, world)
 
-			if test.want {
-				record.checkOne(t, rule.RuleId, state.Pin().GetVersion(), world.device, message)
-			} else if receipts := record.receipts(); len(receipts) != 0 {
-				t.Errorf("in the record: %v", receipts)
-			}
-		})
+	message := testMailIngestMessage("Hello", "body")
+	world.ingest.repo.deposit(world.device, world.device, testMailIngestPlaintext(t, message, testMailIngestTrailer(world.device, message)))
+	binding, _, state, err := world.client.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.teamNetwork() != team {
+		t.Fatalf("a Team: %t", !team)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	world.client.passIngest(&mailComponentRun{ctx: ctx, cancel: cancel}, binding)
+	awaitTestMailNote(t, "ingest of the message", func() bool { return world.ingest.repo.standingCount(world.device) == 0 })
+
+	if want {
+		record.checkOne(t, rule.RuleId, state.Pin().GetVersion(), world.device, message)
+	} else if receipts := record.receipts(); len(receipts) != 0 {
+		t.Errorf("in the record: %v", receipts)
 	}
 }
 

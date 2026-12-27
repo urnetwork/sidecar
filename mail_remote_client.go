@@ -92,7 +92,7 @@ func (self *mailRemoteCall) send(ctx context.Context, call string, request []byt
 		return nil, err
 	}
 	timeout := self.client.remoteSettings().CallTimeout
-	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd {
+	if call == MailRemoteCallOpenFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked {
 		timeout = self.client.remoteSettings().FileTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -456,15 +456,14 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		if result := effect.answer(); result != nil {
 			return result, nil
 		}
-		// a use done before: the receiver's record names the send, which send_result reads
-		if len(outcome.EffectRef) == 0 {
-			return &MailSendResult{replayed: true}, nil
-		}
+		// a use done before: the receiver's record names the send, which send_result reads. A send that reached nobody
+		// names none (the effect's Run), and is never told as sent
 		sendId, err := IdFromBytes(outcome.EffectRef)
-		if err != nil {
+		if err != nil || sendId == (Id{}) {
 			return nil, fmt.Errorf("%w: the recorded outcome names no send", ErrMailSendUncertain)
 		}
-		return &MailSendResult{SendId: sendId, replayed: true}, nil
+		sentBefore, _ := outcome.DoneBefore()
+		return &MailSendResult{SendId: sendId, SentBefore: sentBefore, replayed: true}, nil
 	case outcome.State == ApprovalOutcomeNotDone:
 		if outcome.Err != nil {
 			return nil, outcome.Err

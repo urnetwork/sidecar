@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,7 +79,7 @@ func TestAnAdminLetsAMembersEnclaveInWhereMembersMayNot(t *testing.T) {
 		t.Fatalf("its enclave is %+v, not %+v", shown.Enclave, want)
 	}
 
-	sign := func(params *sidecar.DaemonTeamChangeSignParams) error {
+	ask := func(params *sidecar.DaemonTeamChangeSignParams) (*sidecar.DaemonTeamRoleReply, error) {
 		t.Helper()
 		encoded, err := json.Marshal(params)
 		if err != nil {
@@ -93,10 +94,18 @@ func TestAnAdminLetsAMembersEnclaveInWhereMembersMayNot(t *testing.T) {
 		defer cancel()
 		reply, err := methods[i].Handler(ctx, &sidecar.DaemonCall{Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Sidecar: world.running, Params: encoded})
 		if err != nil {
+			return nil, err
+		}
+		return reply.(*sidecar.DaemonTeamRoleReply), nil
+	}
+	sign := func(params *sidecar.DaemonTeamChangeSignParams) error {
+		t.Helper()
+		answer, err := ask(params)
+		if err != nil {
 			return err
 		}
-		if answer := reply.(*sidecar.DaemonTeamRoleReply); answer.Refusal != nil || answer.Pending || answer.Position == 0 {
-			t.Fatalf("the answer %+v", answer)
+		if answer.Refusal != nil || answer.Pending || answer.Position == 0 {
+			t.Fatalf("the answer %+v, refusal %+v", answer, answer.Refusal)
 		}
 		return nil
 	}
@@ -118,9 +127,29 @@ func TestAnAdminLetsAMembersEnclaveInWhereMembersMayNot(t *testing.T) {
 		t.Errorf("an agent's: %v", err)
 	}
 	// a browser asks for the person's own key, whatever the log asks
-	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck { return nil })
-	if err := sign(&sidecar.DaemonTeamChangeSignParams{ProposalId: proposalId, Addresses: addresses, Digest: shown.Digest}); !errors.Is(err, sidecar.ErrSidecarActPresence) {
-		t.Errorf("without the person's key: %v", err)
+	said, until := "", int64(0)
+	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		said = testSaveFactsText(step.Facts)
+		for _, line := range step.Facts {
+			if line.Id == sidecar.ApprovalLineUntil {
+				until = line.Values[0].Number
+			}
+		}
+		return nil
+	})
+	if answer, err := ask(&sidecar.DaemonTeamChangeSignParams{ProposalId: proposalId, Addresses: addresses, Digest: shown.Digest}); err != nil ||
+		answer.Refusal == nil || answer.Refusal.Code != sidecar.DeviceRevokeCodeCancelled || answer.Position != 0 || answer.Pending {
+		t.Errorf("without the person's key: %+v, %v", answer, err)
+	}
+	// and says whose machine it is, which one, until when and what it can do
+	for _, text := range []string{"act=enclave_admitted", "device=" + machine.SidecarId.String(), "address=sam@team.example", "member=" + world.sam.String(),
+		"tag=" + enclaveTagId.String(), "identity_key=" + hex.EncodeToString(identityKeySha256[:]), "details=enclave_reach"} {
+		if !strings.Contains(said, text) {
+			t.Errorf("the sheet doesn't say %q: %q", text, said)
+		}
+	}
+	if until != notAfter {
+		t.Errorf("the sheet says until %d, not %d", until, notAfter)
 	}
 	world.running.SetHarnessSavePresence(nil)
 	network.Sync()

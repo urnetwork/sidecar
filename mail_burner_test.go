@@ -274,8 +274,8 @@ func TestMailBurnerABurnedLabelIsNeverDrawnAgain(t *testing.T) {
 	}
 }
 
-// The local limits, from GET /sidecar/limits: active burners and creations within a day, on a fake clock; a limit not
-// there to read refuses; -1 bounds nothing. A refused creation reaches no gate.
+// The local limits, from GET /sidecar/limits: active burners and creations within a day, on a fake clock; a plan with
+// none refuses; -1 bounds nothing. A refused creation reaches no gate.
 func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -319,7 +319,7 @@ func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 	world.api.set(mailLimitBurnersActive, 10)
 	world.api.set(mailLimitBurnerCreatesPerDay, 0)
 	if _, err := create("echo.example"); !errors.As(err, &limit) || limit.Value != 0 || limit.Limit != mailLimitBurnerCreatesPerDay {
-		t.Fatalf("a limit not there to read: %v", err)
+		t.Fatalf("a plan with none: %v", err)
 	}
 	world.api.set(mailLimitBurnerCreatesPerDay, -1)
 	world.api.set(mailLimitBurnersActive, -1)
@@ -331,7 +331,7 @@ func TestMailBurnerLimitsAreRefusedLocally(t *testing.T) {
 // While enforce_sidecar_limits is off the local burner limits are dark (owner decision 520): a creation past
 // mail_burners_active and past the day's mail_burner_creates_per_day goes on, and a key the dark answer lacks bounds
 // nothing either; once it is on, the next creation is refused at the active limit as before. Limits that do not
-// answer refuse whatever the switch said, reaching no gate.
+// answer, or an enforced answer without the keys, stop nobody (owner decision 1496).
 func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	world := newMailBurnerTestWorld(t)
 	ctx := context.Background()
@@ -367,15 +367,17 @@ func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	}
 
 	world.api.stateLock.Lock()
-	world.api.dark = true
+	delete(world.api.limits, mailLimitBurnersActive)
+	delete(world.api.limits, mailLimitBurnerCreatesPerDay)
+	world.api.stateLock.Unlock()
+	if _, err := create("foxtrot.example"); err != nil {
+		t.Fatalf("an enforced answer without the keys: %v", err)
+	}
+	world.api.stateLock.Lock()
 	world.api.down = true
 	world.api.stateLock.Unlock()
-	actions, _ := world.gate.counts()
-	if _, err := create("foxtrot.example"); !errors.Is(err, ErrMailBurnerLimit) {
+	if _, err := create("golf.example"); err != nil {
 		t.Fatalf("with no limits answering: %v", err)
-	}
-	if after, _ := world.gate.counts(); after != actions {
-		t.Fatal("a creation with no limits reached the gate")
 	}
 }
 
@@ -513,7 +515,9 @@ func TestMailBurnerLocalPartAndSite(t *testing.T) {
 	}
 	// an approval names the whole site, so two sites of one name are two, and every page of a site is one
 	for site, want := range map[string]string{
-		"https://gist.github.com/login": "github.com", "GitHub.com": "github.com", "github.io": "github.io",
+		"https://news.shop.test/login": "shop.test", "Shop.TEST": "shop.test", "shop.example": "shop.example",
+		// a registry's own suffix is no site of anybody's, and stands as it was given
+		"com.mx":                      "com.mx",
 		"https://news.shop.test:8443": "shop.test", "a shop": "a shop", ".": ".",
 	} {
 		if got := mailBurnerSite(site); got != want {

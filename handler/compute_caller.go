@@ -31,7 +31,8 @@
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
 // there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
-// An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
+// An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
+// asks for before each web search; it accepts none.
 // Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
 
 package handler
@@ -62,7 +63,8 @@ type ComputeApiCaller struct {
 	Credential ComputeApiCredential
 	// A signed-in network login on the web, never a client or API key.
 	WebSignedIn bool
-	// The network's credential came by an API key, not by the person's own login. No compute:buy grant reaches it.
+	// The network's credential came by an API key, not by the person's own login. No compute:buy grant reaches it, and
+	// it buys nothing for a network that keeps its own storage (BuysSignedIn).
 	ApiKey    bool
 	NetworkId operator.Id
 	// The calling sidecar; nil for the network's credential.
@@ -147,14 +149,24 @@ func (self *ComputeApiCaller) hasRight(right sidecar.MemberRights) bool {
 
 // Whether the caller may buy credits, redeem a promotion code and set auto-renew (§9.10): who manages billing, or a
 // member the policy grants compute:buy, from a person's surface; never an agent, MCP, a tagged sidecar or an enclave.
+// Where the network keeps its own storage only the person's own sign-in buys (§14.3): a device's token names nobody
+// there, and a key may be an agent's.
 func (self *ComputeApiCaller) MayBuy() bool {
-	if !self.personSurface() || self.Role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+	if !self.personSurface() || self.Role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED || self.Community && self.ApiKey {
 		return false
 	}
 	if self.managesBilling() {
 		return true
 	}
 	return computeBuyGrant != nil && computeBuyGrant(self)
+}
+
+// Whether the caller is a device of a network that keeps its own storage, whose token names nobody: it never buys, and
+// a person at it buys with their own sign-in (§14.3). It grants nothing. The device itself knows whether it is tagged
+// or an agent's.
+func (self *ComputeApiCaller) BuysSignedIn() bool {
+	return self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil && self.MemberId == nil &&
+		!self.Tagged && !self.Enclave && !self.DelegationAdmitted
 }
 
 // Whether the caller sees the network's charges, statements and spend view: an Owner, Billing admin, Admin, Network

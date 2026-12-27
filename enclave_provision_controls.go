@@ -34,6 +34,19 @@ func (self *EnclaveProvisioner) controlProvider(ctx context.Context, target Encl
 	return "", ErrEnclaveSettingsConflict
 }
 
+// Refuses a person's bare start of the network's mail indexer: the server gives its key only behind an approval, or to its
+// keeper after a loss (§11.10), so it starts again through a review and its approval (EnclaveLaunchSpec.StartId).
+func (self *EnclaveProvisioner) startNeedsApproval(ctx context.Context, target EnclaveLifecycleTarget) error {
+	read, err := self.store.Read(ctx, target.EnclaveId)
+	if err != nil {
+		return err
+	}
+	if read.File == nil || read.File.Role == "indexer" {
+		return ErrSidecarGateDenied
+	}
+	return nil
+}
+
 // Keep a private copy of the installed controls. An absent own-cloud
 // operation stays unavailable even where the broker supports its peer.
 func (self *EnclaveProvisioner) bindLifecycle() {
@@ -88,6 +101,9 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 				return EnclaveLifecycleTarget{}, ErrEnclaveNoProvider
 			}
 			return prior.RequestStart(ctx, target)
+		}
+		if err := self.startNeedsApproval(ctx, target); err != nil {
+			return EnclaveLifecycleTarget{}, err
 		}
 		return self.restart(ctx, target, EnclaveStartPerson)
 	}

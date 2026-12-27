@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -669,7 +670,7 @@ func TestReplaceAsAnotherAccountRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the record's account: %v", err)
 	}
-	if len(replacing.Revoked) != 1 || replacing.Revoked[0].Outcome != sidecar.ConnectionRevokeEnded || len(replacing.Pages) != 0 {
+	if len(replacing.Revoked) != 1 || replacing.Revoked[0].Outcome != sidecar.ConnectionRevokeEnded || len(replacing.Pages) != 0 || !replacing.Ended {
 		t.Fatalf("what the replacement began: %+v", replacing.Revoked)
 	}
 	entry := result.Entry.Connection.Token(clientId)
@@ -692,7 +693,7 @@ func TestReplaceAsAnotherAccountRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacing, result, err = connect.replace(lifecycle, microsoft.Entry.RepoId, connect.microsoft, testConnectUser)
-	if err != nil || len(replacing.Revoked) != 0 || len(replacing.Pages) != 1 || replacing.Pages[0].Url != "https://myapps.microsoft.example" ||
+	if err != nil || len(replacing.Revoked) != 0 || replacing.Ended || len(replacing.Pages) != 1 || replacing.Pages[0].Url != "https://myapps.microsoft.example" ||
 		result.Event.Kind != sidecar.ConnectionEventReplaced || result.Entry.Connection.Tokens[0].Generation != 2 {
 		t.Fatalf("Microsoft's replacement: %+v %v", replacing, err)
 	}
@@ -814,6 +815,76 @@ func TestReplaceRevokesEveryToken(t *testing.T) {
 		Authorizer: &testRevokingAuthorizer{testConnectAuthorizer: testConnectAuthorizer{connect: connect, user: testConnectOtherUser}}})
 	if _, _, err := connect.replace(otherPhone.Lifecycle(), repoId, connect.google, testConnectOtherUser); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeAccountMismatch {
 		t.Fatalf("a phone of another account: %v", err)
+	}
+}
+
+// AuthorizationClient, whose account picker fails with pickErr while that is set.
+type testPickerAuthorizer struct {
+	*testRevokingAuthorizer
+	pickErr error
+}
+
+func (self *testPickerAuthorizer) Authorize(ctx context.Context, request *sidecar.ConnectAuthorizeRequest) (*sidecar.ConnectAuthorization, error) {
+	if self.pickErr != nil {
+		return nil, self.pickErr
+	}
+	return self.testRevokingAuthorizer.Authorize(ctx, request)
+}
+
+// On an Android phone the account picker comes after every old sign-in ended. The person who closes it, or for whom it
+// fails, is told that they ended: the connection works on none of their devices, and stays listed, until they pick an
+// account. Where the phone's own grant could not be ended, nothing says that every old sign-in was.
+func TestReplaceAndroidTellsThatTheOldSignInsEnded(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	token := testConnectCurrentToken(t, connect.google, 0)
+	authorizer := &testPickerAuthorizer{testRevokingAuthorizer: &testRevokingAuthorizer{testConnectAuthorizer: testConnectAuthorizer{connect: connect, user: testConnectUser}}}
+	android := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid, Authorizer: authorizer})
+	connect.share(repoId, desktop, android)
+	lifecycle := android.Lifecycle()
+	connect.world.Revoke(connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid}), nil)
+	lifecycle.Step(ctx)
+
+	authorizer.err = errors.New("Google Play services did not answer")
+	_, _, err := connect.replace(lifecycle, repoId, connect.google, testConnectUser)
+	if reply := sidecar.NewDaemonConnectionRefusalReply(err); !errors.Is(err, sidecar.ErrConnectionNotRevoked) || errors.Is(err, sidecar.ErrConnectionReplaceEnded) ||
+		reply == nil || reply.OldEnded || reply.Refusal.Code != sidecar.DaemonConnectionCodeNotRevoked {
+		t.Fatalf("the phone's grant stands: %v", err)
+	}
+	authorizer.err = nil
+
+	for _, c := range []struct {
+		pickErr error
+		code    string
+	}{
+		{pickErr: sidecar.ErrConnectDeclined, code: sidecar.DaemonConnectionCodeDeclined},
+		{pickErr: errors.New("the picker did not open"), code: sidecar.DaemonConnectionCodeUnavailable},
+	} {
+		authorizer.pickErr = c.pickErr
+		_, _, err := connect.replace(lifecycle, repoId, connect.google, testConnectUser)
+		if !errors.Is(err, sidecar.ErrConnectionReplaceEnded) || !errors.Is(err, c.pickErr) {
+			t.Fatalf("%v came back as %v", c.pickErr, err)
+		}
+		if reply := sidecar.NewDaemonConnectionRefusalReply(err); reply == nil || !reply.OldEnded || reply.Refusal.Code != c.code {
+			t.Fatalf("%v is told as %+v", c.pickErr, reply)
+		}
+		if !testGrant(t, connect.google, token).Ended || len(connect.world.Connection(repoId).Tokens) != 0 {
+			t.Fatalf("%v: an old sign-in stands", c.pickErr)
+		}
+		if offers := testOffers(t, ctx, lifecycle); !slices.Equal(offers, []string{"personal stood"}) {
+			t.Fatalf("%v: listed as %v", c.pickErr, offers)
+		}
+	}
+
+	authorizer.pickErr = nil
+	replacing, _, err := connect.replace(lifecycle, repoId, connect.google, testConnectUser)
+	if err != nil || !replacing.Usable || !replacing.Ended {
+		t.Fatalf("signed in again: %+v, %v", replacing, err)
+	}
+	if offers := testOffers(t, ctx, lifecycle); len(offers) != 0 {
+		t.Fatalf("signed in again, and still offered: %v", offers)
 	}
 }
 

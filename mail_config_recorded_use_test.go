@@ -54,12 +54,12 @@ func TestMailConfigARecordedUseMakesNoAddress(t *testing.T) {
 	}
 
 	// a category's use, which made a label and no address
-	category, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "github", Site: "github.com", MailboxRepoId: testMailConfigMailboxId})
+	category, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "bakery", Site: "bakery.test", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}
 	gate.effectRef = mailConfigEffectRef(1, category.Label)
-	lookup, err := create("github")
+	lookup, err := create("bakery")
 	notMade("an address after a category's use", lookup != nil, err)
 
 	// an address's own use: it answers the address while it stands, and nothing once it is deleted
@@ -79,11 +79,11 @@ func TestMailConfigARecordedUseMakesNoAddress(t *testing.T) {
 	// an address's use, which made no label
 	burner, err := recorded.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "ada", Site: "ada.example", MailboxRepoId: testMailConfigMailboxId})
 	notMade("a category after an address's use", burner != nil, err)
-	rotation, err := recorded.config.RotateBurnerRecord(ctx, &MailRotateBurnerArgs{Label: category.Label, Name: "github"})
+	rotation, err := recorded.config.RotateBurnerRecord(ctx, &MailRotateBurnerArgs{Label: category.Label, Name: "bakery"})
 	notMade("a rotation after an address's use", rotation != nil, err)
 	// the use that made the category itself rotated nothing
 	gate.effectRef = mailConfigEffectRef(1, category.Label)
-	rotation, err = recorded.config.RotateBurnerRecord(ctx, &MailRotateBurnerArgs{Label: category.Label, Name: "github"})
+	rotation, err = recorded.config.RotateBurnerRecord(ctx, &MailRotateBurnerArgs{Label: category.Label, Name: "bakery"})
 	notMade("a rotation after its category's use", rotation != nil, err)
 	if burner, err := phone.config.Burner(ctx, category.Label); err != nil || burner.Successor != "" {
 		t.Fatalf("the category names a successor: %+v, %v", burner, err)

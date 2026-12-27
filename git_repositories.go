@@ -12,7 +12,8 @@
 //	list    the names, and beside them every other git repository this device can open, by its title in the team's
 //	        directory, or by its id alone. A deleted one leaves its name free
 //	team    in a team the directory shows a repository only where the person said so. Otherwise it holds the private
-//	        marker, without the name
+//	        marker, without the name, or a note in the person's vault keeps the choice until there is a directory
+//	        (git_repository_unshown.go)
 //
 // Safe for concurrent use: makeLock makes one repository at a time on this device, held across its I/O and taken before
 // writeLock.
@@ -241,14 +242,25 @@ type gitRepositoryOpen struct {
 	write bool
 }
 
+// What keeps the person's choice for a new repository.
+type gitRepositoryChoice int
+
+const (
+	// Nothing: the team may see it, or there is none.
+	gitRepositoryShown gitRepositoryChoice = iota
+	// The directory's private marker: the team isn't shown it.
+	gitRepositoryMarked
+	// A note in the person's vault, which becomes the marker once a directory stands (git_repository_unshown.go).
+	gitRepositoryNoted
+)
+
 // What the names need of the network.
 type gitRepositoryNetwork interface {
 	// Brings the state to the log's newest entry.
 	refresh(ctx context.Context) error
 	standing(repoId Id) (gitRepositoryStanding, error)
-	// Whether a new repository takes the private marker, for one the team is shown or isn't, once this device could
-	// write that marker.
-	private(ctx context.Context, team bool) (bool, error)
+	// What keeps the choice for a new repository that the team is shown or isn't, once this device could write it.
+	private(ctx context.Context, team bool) (gitRepositoryChoice, error)
 	// Whether there is a team, as far as this device knows without asking.
 	hasTeam() bool
 	create(ctx context.Context, args *EvsCreateRepoArgs) error
@@ -289,7 +301,7 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	if err := self.network.refresh(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
 	}
-	private, err := self.network.private(ctx, args.Team)
+	choice, err := self.network.private(ctx, args.Team)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +316,7 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	if err != nil {
 		return nil, err
 	}
-	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: row.Name, Private: private, Confirmed: true}
+	create := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: row.Name, Private: choice == gitRepositoryMarked, unshown: choice == gitRepositoryNoted, Confirmed: true}
 	if standing == gitRepositoryAbsent {
 		create.proposedRepoId = &row.RepoId
 	} else {
@@ -556,29 +568,36 @@ func (self *gitRepositorySidecarNetwork) standing(repoId Id) (gitRepositoryStand
 	return gitRepositoryLive, nil
 }
 
-// See gitRepositoryNetwork. A device tells a team by its directory, else by api's tier: without either answer nothing is
-// made, since a team's first directory would announce the repository by its name.
-func (self *gitRepositorySidecarNetwork) private(ctx context.Context, team bool) (bool, error) {
+// See gitRepositoryNetwork. A device tells a team by its directory, else by api's tier. While members' requests are off it
+// readies no directory: a repository that the team isn't shown is noted, also where api doesn't answer, and one that it is
+// shown is refused in a team. While they are on, nothing is made without either answer.
+func (self *gitRepositorySidecarNetwork) private(ctx context.Context, team bool) (gitRepositoryChoice, error) {
+	choice := gitRepositoryMarked
+	if team {
+		choice = gitRepositoryShown
+	}
 	if self.directory() {
-		return !team, nil
+		return choice, nil
 	}
+	requests := self.sidecar.settings.Directory.AccessRequests
 	isTeam, err := self.sidecar.teamTier(ctx)
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
-	}
-	if !isTeam {
+	switch {
+	case err == nil && !isTeam:
 		if team {
-			return false, ErrGitRepositoryNoTeam
+			return gitRepositoryShown, ErrGitRepositoryNoTeam
 		}
-		return false, nil
-	}
-	if team && !self.sidecar.settings.Directory.AccessRequests {
+		return gitRepositoryShown, nil
+	case !team && !requests:
+		return gitRepositoryNoted, nil
+	case err != nil:
+		return gitRepositoryShown, fmt.Errorf("%w: %w", ErrGitRepositoryNetwork, err)
+	case !requests:
 		// nothing files a first directory for it, so the choice would be lost
-		return false, ErrDirectoryPrivateNeedsDirectory
+		return gitRepositoryShown, ErrDirectoryPrivateNeedsDirectory
 	}
 	// either choice is kept by the directory's entry alone, so it stands before the repository does; a repository that is
 	// resumed isn't asked for it on its own
-	return !team, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
+	return choice, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
 }
 
 // Whether the team's directory stands.
@@ -602,8 +621,22 @@ func (self *gitRepositorySidecarNetwork) create(ctx context.Context, args *EvsCr
 	if client == nil {
 		return ErrGitNotConnected
 	}
-	_, err := client.CreateRepo(ctx, args)
-	return err
+	create := func(ctx context.Context) error {
+		_, err := client.CreateRepo(ctx, args)
+		return err
+	}
+	if !args.unshown {
+		return create(ctx)
+	}
+	repoId := cmp.Or(args.proposedRepoId, args.ResumeRepoId)
+	if repoId == nil {
+		return fmt.Errorf("%w: a note names its repository", errInvalidSettings)
+	}
+	vault, err := self.sidecar.unshownRepoVault()
+	if err != nil {
+		return err
+	}
+	return createUnshownRepo(ctx, vault, *repoId, self.sidecar.repoGoneForGood, create)
 }
 
 // See gitRepositoryNetwork.

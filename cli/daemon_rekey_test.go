@@ -8,9 +8,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -96,11 +96,10 @@ func TestUrEvsRekeyWritesARepoAgainAfterAReaderLeft(t *testing.T) {
 			if progress.State != sidecar.GkmRekeyStateRunning {
 				return progress
 			}
-			select {
-			case <-world.ctx.Done():
+			if world.ctx.Err() != nil {
 				t.Fatalf("the job did not end: %+v", progress)
-			case <-time.After(10 * time.Millisecond):
 			}
+			runtime.Gosched()
 		}
 	}
 	progress := finished()

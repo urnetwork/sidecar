@@ -159,7 +159,7 @@ func TestMailListShowsWhatWaitsInAGrace(t *testing.T) {
 	}
 	world.client.stateLock.Unlock()
 	first := world.ingest.depositMessage(testMailIngestMessage("First", "for the network to pay"))
-	world.ingest.depositMessage(testMailIngestMessage("Second", "waiting too"))
+	world.ingest.depositMessage(testMailIngestMessage("Second", "your sign-in code is 482913"))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := world.client.Attach(&SidecarEnv{Ctx: ctx, Identity: &SidecarIdentity{NetworkId: world.client.networkId}}); err != nil {
@@ -181,6 +181,11 @@ func TestMailListShowsWhatWaitsInAGrace(t *testing.T) {
 	if len(page.Waiting) != 2 || page.WaitingMore || len(page.Messages) != 0 || !page.Waiting[0].Waiting ||
 		page.Waiting[0].Trust != string(MailTrustUntrusted) || len(world.ingest.messagePaths()) != 0 {
 		t.Fatalf("the first page %+v, paths %v", page, world.ingest.messagePaths())
+	}
+	for _, message := range page.Waiting {
+		if message.Subject == "" || message.From == "" || message.Snippet != "" || message.Code != "" {
+			t.Errorf("a message that waits says %+v", message)
+		}
 	}
 	if page := list(&MailListArgs{Folder: MailFolderInbox, Limit: 1}); len(page.Waiting) != 1 || !page.WaitingMore {
 		t.Errorf("a page of one: %+v", page)

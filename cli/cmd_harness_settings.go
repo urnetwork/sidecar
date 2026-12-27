@@ -86,7 +86,7 @@ func (self *urHarnessSettings) lines() []string {
 		instructions = fmt.Sprintf("%d bytes", len(self.defaults.Text))
 	}
 	return []string{
-		line("When a harness session is busy", busy),
+		line("When a session is busy", busy),
 		line("Hedge slow first tokens", hedge),
 		line("A run's deadline where it has none", deadline),
 		line("The longest deadline an agent proposes", proposal),
@@ -186,7 +186,7 @@ func newUrHarnessSettingsChange(options docopt.Opts, now *urHarnessSettings) (*u
 		if hedge != "" {
 			next.Hedge = sidecar.HarnessHedge(hedge)
 		}
-		busyDiffers := differs("When a harness session is busy", string(now.defaults.Parallel.WhenBusy), string(next.WhenBusy))
+		busyDiffers := differs("When a session is busy", string(now.defaults.Parallel.WhenBusy), string(next.WhenBusy))
 		if hedgeDiffers := differs("Hedge slow first tokens", string(now.defaults.Parallel.Hedge), string(next.Hedge)); hedgeDiffers || busyDiffers {
 			change.parallel = &next
 		}

@@ -160,6 +160,9 @@ message SidecarIdentityBinding {
   bool browser = 8; // owner decision 1436
 }
 message SignedSidecarIdentityBinding { bytes body = 1; bytes client_signature = 2; bytes identity_signature = 3; }
+// A renewal of a share's signer with nobody at the device, which ProjectionHeader's fence tells in a comment (§17.9;
+// decisions 1434, 1438).
+message ConfigShareRenewal { bytes share_id = 1; bytes replaced_file_sha256 = 2; }
 
 // sidecar/protocol/bridge/bridge.proto
 // Forwarding's setup messages between an app's VPN component and its sidecar role, DESIGN-DETAILS 4.2.2's proto
@@ -738,7 +741,7 @@ message EnclaveSetupStatement {
 message EnclaveEvidenceRequest { bytes nonce = 1; }
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6;
+  bool harness_serving = 5; bool cards_taken_over = 6; bool input_known = 7; bool took_tainted = 8;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -889,16 +892,16 @@ message InferInvokeUsage {
 // sidecar/protocol/websearch.proto
 // DESIGN-COMPUTE.md §21.5's, §21.8's and §6.3's search messages that it names without fields: the broker's answer to
 // an authorize, the device's daily outcomes, the search signer's API, which the broker alone calls, and the catalog's
-// search section, numbered in the order written (SRCH-M13-01). §21.5's four fenced messages are its own fence's.
+// search section, numbered in the order written (SRCH-M13-01). §21.5's five fenced messages are its own fence's.
 message ComputeSearchAuthorizeResponse { bytes sealed_authorization = 1; }
 message ComputeSearchOutcomesRequest { SearchOutcomes outcomes = 1; }
 enum SearchSignRefusal {
   SEARCH_SIGN_REFUSAL_UNSPECIFIED = 0; SEARCH_SIGN_REFUSAL_PAYEE_REFUSED = 1; SEARCH_SIGN_REFUSAL_NONCE_REUSED = 2;
   SEARCH_SIGN_REFUSAL_RATE_LIMITED = 3; SEARCH_SIGN_REFUSAL_UNSETTLED_CAP = 4; SEARCH_SIGN_REFUSAL_DAY_CAP = 5;
   SEARCH_SIGN_REFUSAL_CEILING = 6; SEARCH_SIGN_REFUSAL_LISTS_STALE = 7; SEARCH_SIGN_REFUSAL_STOPPED = 8;
-  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9;
+  SEARCH_SIGN_REFUSAL_SEAL_INVALID = 9; SEARCH_SIGN_REFUSAL_ENGINE_CLOSED = 10;
 }
-message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; }
+message SearchSignRequest { bytes ticket = 1; uint64 amount = 2; int64 minute_s = 3; bytes sealed_payee = 4; string engine = 5; }
 message SearchSignResponse { bytes sealed_authorization = 1; SearchSignRefusal refusal = 2; bytes payee = 3; }
 enum SearchSignerReportKind {
   SEARCH_SIGNER_REPORT_KIND_UNSPECIFIED = 0; SEARCH_SIGNER_REPORT_KIND_SETTLED = 1; SEARCH_SIGNER_REPORT_KIND_LAPSED = 2;
@@ -1157,6 +1160,10 @@ message ProgramShareBody {
   int64 revoked_millis = 12;
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
+
+// sidecar/protocol/acl.proto
+// How far a grant to use one agent of a teammate goes (decision 1490)
+enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
 `
 
 // This file's compute entries outside compute's own files (testComputeProtoFiles, whose declarations here need no
@@ -1201,8 +1208,7 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
-	// a Team's own roles, and which features a base's rows turn on (§7.5, §7.9)
-	{message: "ProjectionHeader", field: testFenceField{name: "auth_features", number: 12, typeName: "uint32"}, question: "owner decision 1315"},
+	// a Team's own roles (§7.5, §7.9)
 	{message: "ProjectionRows", field: testFenceField{name: "role_rights", number: 12, typeName: "RoleRightsRow", repeated: true}, question: "owner decision 1286"},
 	// an Owner's recovery by their code alone, and how long a report keeps it from that
 	{message: "ProposalRow", field: testFenceField{name: "alone", number: 10, typeName: "bool"}, question: "owner decision 1392"},
@@ -1216,6 +1222,9 @@ var testFenceAdditions = []struct {
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
 	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 11, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	// sharing with another network: the block its targets were chosen in, and who asked for it
+	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
+	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 15, typeName: "bytes"}, question: "§17.9; decision 1434"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

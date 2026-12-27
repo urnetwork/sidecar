@@ -200,6 +200,7 @@ func mcpDnsWrite(ctx context.Context, call *McpCall, kind sidecar.SidecarActionK
 		return nil, errMcpDnsHeld
 	}
 	outcome := action.Outcome
+	call.noteUse(outcome)
 	switch {
 	case outcome == nil:
 		return nil, errMcpDnsUncertain

@@ -53,7 +53,7 @@ func TestGitHostViewJoins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for text, keyId := range map[string]Id{"git@code.example:acme/app.git": work.KeyId, "ssh://git@git.own.example:2222/srv/tools": home.KeyId} {
-		if err := phone.setup.AllowAddress(ctx, true, text, keyId); err != nil {
+		if err := phone.setup.AllowAddress(ctx, true, text, keyId, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,6 +74,19 @@ func TestGitHostViewJoins(t *testing.T) {
 	}
 	if len(view.Repositories) != 2 || view.Repositories[0].Address != "git@code.example:acme/app.git" || view.Repositories[1].KeyId != home.KeyId {
 		t.Errorf("the repositories: %+v", view.Repositories)
+	}
+	// their cloud computers' agents, once the person says so, and until they say otherwise
+	yes, no := true, false
+	for _, step := range []struct {
+		says   *bool
+		wanted bool
+	}{{&yes, true}, {nil, true}, {&no, false}, {nil, false}} {
+		if err := phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", Id{}, step.says); err != nil {
+			t.Fatal(err)
+		}
+		if repository := laptop.view(t).Repositories[0]; repository.CloudComputers != step.wanted || repository.KeyId != work.KeyId {
+			t.Errorf("after %+v: %+v", step, repository)
+		}
 	}
 
 	// a team that turns outside hosts off: what stands is still shown
@@ -163,7 +176,7 @@ func TestGitHostSetupChanged(t *testing.T) {
 	}
 	key := phone.makeKey(t, "work")
 	expect("a key", 1, nil)
-	expect("a repository", 1, phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", key.KeyId))
+	expect("a repository", 1, phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", key.KeyId, nil))
 	expect("no repository", 0, phone.setup.RemoveRepository(ctx, true, "code.example/acme/other"))
 	expect("a removed repository", 1, phone.setup.RemoveRepository(ctx, true, "code.example/acme/app"))
 	expect("a removed key", 1, phone.setup.RemoveKey(ctx, true, key.KeyId))
@@ -174,7 +187,7 @@ func TestGitHostViewUnreadKey(t *testing.T) {
 	world, _, _, phone, laptop := newTestGitHostViews(t)
 	ctx := t.Context()
 	good, bad := phone.makeKey(t, "good"), phone.makeKey(t, "bad")
-	if err := phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", good.KeyId); err != nil {
+	if err := phone.setup.AllowAddress(ctx, true, "git@code.example:acme/app.git", good.KeyId, nil); err != nil {
 		t.Fatal(err)
 	}
 	record := world.file(bad.KeyId, gitHostKeyFileName)

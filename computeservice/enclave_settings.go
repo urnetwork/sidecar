@@ -25,6 +25,9 @@ type EnclaveOrchestratorSettings struct {
 	// Between two passes over every room under way, running or not yet gone: its timeout, the provider's own word on it,
 	// and a destruction left unfinished. Each pass takes at most SweepMaxCount and goes on from there.
 	UpkeepInterval time.Duration
+	// The most times a keeper starts the network's indexer enclave again within the window: 2 in any 7 days.
+	IndexerKeeperStartMaxCount int
+	IndexerKeeperStartWindow   time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
@@ -38,5 +41,8 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		SweepMaxCount:       128,
 		BalanceStopInterval: time.Second,
 		UpkeepInterval:      30 * time.Second,
+
+		IndexerKeeperStartMaxCount: 2,
+		IndexerKeeperStartWindow:   7 * 24 * time.Hour,
 	}
 }

@@ -240,9 +240,16 @@ func (self *AgentTaintedSend) Outcome(outcome *SidecarOutcome) (*AgentSendResult
 	case outcome == nil:
 		return nil, ErrSidecarGateDenied
 	case outcome.State == ApprovalOutcomeDone:
-		// done before, in another call: the reference is its path, which the copy or the landing repo holds
-		return &AgentSendResult{Message: self.prepared.message, RepoId: self.prepared.repoId, Path: string(outcome.EffectRef),
-			DepositRepoId: self.prepared.depositRepoId, Duplicate: true}, nil
+		// done before, in another call: the reference is its path, which the copy or the landing repo holds, and which
+		// names the thread and the message that went; this call's own were never written
+		message := *self.prepared.message
+		if thread, id, ok := ParseAgentMessagePath(string(outcome.EffectRef)); ok {
+			message.Thread, message.Id, message.Seq = thread, id, 0
+		}
+		sent := &AgentSendResult{Message: &message, RepoId: self.prepared.repoId, Path: string(outcome.EffectRef),
+			DepositRepoId: self.prepared.depositRepoId, Duplicate: true}
+		sent.SentTime, _ = outcome.DoneBefore()
+		return sent, nil
 	}
 	return nil, fmt.Errorf("agents: the message's use is %s, so it is never sent again here", outcome.State)
 }

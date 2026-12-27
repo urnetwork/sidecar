@@ -19,6 +19,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -326,7 +327,7 @@ func TestARestoreOfTheSameChangeAsksAgain(t *testing.T) {
 	}
 
 	env.work.hookedWrite("toolu_2", "committed.txt", "edited\n")
-	if out := apply(first); !restoredOnce(out) {
+	if out := apply(first); !restoredOnce(out) || !out.AppliedBefore || out.AppliedTime != env.clock.Now().UTC().Format(time.RFC3339) {
 		t.Errorf("the first call's retry %+v", out)
 	}
 	if got := string(env.work.read("committed.txt")); got != "edited\n" {
@@ -350,7 +351,7 @@ func TestARestoreOfTheSameChangeAsksAgain(t *testing.T) {
 		t.Error("the second restore asks with the first one's action, which its decision would answer")
 	}
 	env.network.approve()
-	if out := apply(second); !restoredOnce(out) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
+	if out := apply(second); !restoredOnce(out) || out.AppliedBefore || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
 		t.Fatalf("the second restore %+v", out)
 	}
 	if entries := env.writer.restores(); len(entries) != 2 || bytes.Equal(entries[0].GetPreviewId(), entries[1].GetPreviewId()) {

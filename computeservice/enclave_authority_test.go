@@ -18,6 +18,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -410,5 +411,86 @@ func TestEnclaveTermsValid(t *testing.T) {
 		if terms.valid() {
 			t.Fatalf("terms without a %s", name)
 		}
+	}
+}
+
+// The network's indexer enclave is an Owner's or Admin's to start, from their own untagged device: with an approval, or as
+// its keeper. A Member's, a tagged device's and a Community one is refused, and so is a start without an approval that
+// isn't a keeper's, whose room would get no key.
+func TestEnclaveAuthorityIndexer(t *testing.T) {
+	fixture := newTestEnclaveAuthority(t)
+	enclaveId := sidecar.NewEnclaveId()
+	launch := func(start uint32, incarnation uint64) EnclaveBrokerCheck {
+		check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, start, incarnation, enclaveId)}
+		check.Launch.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		if incarnation > 1 {
+			check.Route = ComputeRouteEnclaveStart
+			check.Current = &EnclaveRecord{Ref: EnclaveIncarnation{NetworkId: fixture.caller.NetworkId, EnclaveId: enclaveId, Incarnation: incarnation - 1},
+				Role: check.Launch.Role}
+		}
+		return check
+	}
+	as := func(change func(*ComputeCaller)) *ComputeCaller {
+		caller := *fixture.caller
+		change(&caller)
+		return &caller
+	}
+	owner := as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_OWNER })
+	admin := as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_ADMIN })
+	for name, caller := range map[string]*ComputeCaller{"an Owner": owner, "an Admin": admin} {
+		for _, check := range []EnclaveBrokerCheck{launch(sidecar.EnclaveStartApproved, 1), launch(sidecar.EnclaveStartApproved, 2), launch(sidecar.EnclaveStartKeeper, 2)} {
+			if err := fixture.AuthorizeEnclave(t.Context(), caller, check); err != nil {
+				t.Errorf("%s, start %d: %v", name, check.Launch.StartAuthority, err)
+			}
+		}
+		if fixture.AuthorizeEnclave(t.Context(), caller, launch(sidecar.EnclaveStartPerson, 2)) == nil {
+			t.Errorf("%s started an indexer enclave without an approval", name)
+		}
+		fixture.state.capable = false
+		if fixture.AuthorizeEnclave(t.Context(), caller, launch(sidecar.EnclaveStartKeeper, 2)) == nil {
+			t.Errorf("%s: a keeper that may not approve", name)
+		}
+		fixture.state.capable = true
+	}
+	for name, caller := range map[string]*ComputeCaller{
+		"no role":              fixture.caller,
+		"a Member":             as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_MEMBER }),
+		"a Network admin":      as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN }),
+		"an IT admin":          as(func(caller *ComputeCaller) { caller.Role = bridge.MemberRole_MEMBER_ROLE_IT_ADMIN }),
+		"a tagged device":      as(func(caller *ComputeCaller) { *caller = *owner; caller.TagIds = []sidecar.Id{sidecar.NewId()} }),
+		"an enclave's sidecar": as(func(caller *ComputeCaller) { *caller = *owner; caller.EnclaveIncarnation = true }),
+		"an unconsented one":   as(func(caller *ComputeCaller) { *caller = *owner; caller.Consented = false }),
+		"Community":            as(func(caller *ComputeCaller) { *caller = *owner; caller.Community = true }),
+	} {
+		for _, check := range []EnclaveBrokerCheck{launch(sidecar.EnclaveStartApproved, 1), launch(sidecar.EnclaveStartKeeper, 2)} {
+			if fixture.AuthorizeEnclave(t.Context(), caller, check) == nil {
+				t.Errorf("%s started an indexer enclave, start %d", name, check.Launch.StartAuthority)
+			}
+		}
+	}
+
+	// the same host, chip, image and price as any room of the shape
+	check := launch(sidecar.EnclaveStartApproved, 1)
+	stored, err := sidecartest.EnclaveLaunchApproval(fixture.caller.NetworkId, &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(),
+		Incarnation: 1, Provider: sidecar.EnclaveProviderCathedral, Shape: "cpu-2", PricePerHour: 1}, check.Launch.Role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.Launch.Action = stored.Bytes
+	agents := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, Launch: fixture.launch(t, sidecar.EnclaveStartApproved, 1, sidecar.NewEnclaveId())}
+	offer, err := fixture.EnclaveOffer(t.Context(), owner, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := fixture.EnclaveOffer(t.Context(), owner, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offer.PricePerHourNanoUsd != same.PricePerHourNanoUsd || *offer.Shape != *same.Shape || *offer.Terms != *same.Terms {
+		t.Errorf("an indexer's room is offered as %+v, an agents' as %+v", offer, same)
+	}
+	fixture.held = testEnclavePolicy(t, fixture.engine.clock.Now(), "")
+	if offer, err := fixture.EnclaveOffer(t.Context(), owner, check); err == nil {
+		t.Errorf("offered %+v under a policy that pins no host", offer)
 	}
 }

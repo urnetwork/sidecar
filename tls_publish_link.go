@@ -1,8 +1,9 @@
 //go:build !sidecar_http && !ios_extension
 
-// The link of a publication for whoever has it, --audience link on http (DESIGN.md, 13.10; tls_link.go has the token and
-// its check).
+// The link of a publication for whoever has it, --audience link on http (DESIGN.md, 13.10; tls_link.go has its check).
 //
+//	is     32 random bytes, no signed token: a token is some 4,700 characters long, more than most chats send. Only the
+//	       publication's front knows it, by its hash; the publisher keeps the link in memory for the person to copy
 //	made   once the endpoint stands, under the grant that the front enforces, until that grant's end or, under one with
 //	       no end, for PublishLinkCertificateLifetime. The person's yes was to this audience, so a link needs no other
 //	one    a publication has one at a time. The person may ask for a new one, which ends the one before: its cookies and
@@ -50,6 +51,7 @@ func (self *tlsPublisher) newLink(name string) (string, error) {
 	return self.newLinkWithLock(name)
 }
 
+// See newLink. The caller holds linkLock, so that one link of a name is made at a time.
 func (self *tlsPublisher) newLinkWithLock(name string) (string, error) {
 	publish := self.lives()[name]
 	if publish == nil {
@@ -116,7 +118,7 @@ func (self *sidecarTlsPublishEndpoint) makeLink(address string, longest time.Dur
 		return "", fmt.Errorf("%w: the grant in force is no link's", ErrTlsPublishUnavailable)
 	}
 	for _, grantId := range grant.GrantIds {
-		// as the front checks a token's signer (verifyLink)
+		// as the front checks it at each request (linkUntil)
 		own := front.policy.PublishGrantOf(front.sidecarId, grantId, target.Name, target.host(), now)
 		if own == nil || own.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK {
 			continue
@@ -125,16 +127,12 @@ func (self *sidecarTlsPublishEndpoint) makeLink(address string, longest time.Dur
 		if until.IsZero() {
 			until = now.Add(longest)
 		}
-		token, err := NewTlsLinkToken(grantId, target.ServerNames[0], until)
+		secret, link, err := newTlsFrontLink(grantId, target.ServerNames[0], until)
 		if err != nil {
 			return "", err
 		}
-		signed, err := SignTlsLinkToken(token, self.sign)
-		if err != nil {
-			return "", err
-		}
-		front.setLink(token.GetNonce())
-		return tlsLinkUrlAt(address, signed), nil
+		front.setLink(link)
+		return tlsLinkUrlAt(address, secret), nil
 	}
 	return "", fmt.Errorf("%w: no grant of this device's own", ErrTlsPublishUnavailable)
 }

@@ -632,9 +632,9 @@ var failsOnRows = []failsOnRow{
 		plantedTests: []string{"TestSizeFailsOnSidecarHttpOverItsGoal", "TestSizeFailsOnSidecarHttpOverItsMissGate"},
 	},
 	{
-		row: "size", item: "from M13a, the sidecar_page js leg past its gate, the size spike's measured stripped size plus 10% (§18.10; owner decision 794), or a program that ur.io loads beside it past its own, or with more data segments than a browser takes",
-		checkoutTest: "TestPageLegGateIsTheSpikePlusItsMargin",
-		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate", "TestSizeFailsOnAPageProgramOverItsGate", "TestSizeFailsOnSidecarPageWithTooManySegments"},
+		row: "size", item: "from M13a, the sidecar_page js leg, or the program that runs in its place, past the owner's limit of 200 MB (§18.10; owner decision 1492), or a program that ur.io loads beside it past its own, or with the code of such a program in it, or with more data segments than a browser takes",
+		checkoutTest: "TestPageLegLimitIsTheOwners",
+		plantedTests: []string{"TestSizeFailsOnSidecarPageOverItsGate", "TestSizeFailsOnAPageProgramOverItsGate", "TestSizeFailsOnCodeOfAnotherProgramInTheMain", "TestSizeFailsOnSidecarPageWithTooManySegments"},
 	},
 }
 

@@ -111,6 +111,9 @@ type MailUnsubscribeResult struct {
 	State string `json:"state"`
 	// The list's HTTP status, 0 where none was read.
 	Status int `json:"status,omitempty"`
+	// When the list was asked, in unix milliseconds, where the approval's use was done before this call: it was not
+	// asked now.
+	AskedBeforeMillis int64 `json:"asked_before_ms,omitempty"`
 }
 
 // The client's unsubscribe parts: kind 30's effect keys and its Lookup's registration, and a test's way out.
@@ -363,6 +366,9 @@ func mailUnsubscribeOutcome(outcome *SidecarOutcome) (*MailUnsubscribeResult, er
 		result, ok := mailUnsubscribeParseRef(outcome.EffectRef)
 		if !ok {
 			return nil, ErrMailUnsubscribeUncertain
+		}
+		if at, before := outcome.DoneBefore(); before {
+			result.AskedBeforeMillis = at.UnixMilli()
 		}
 		return result, nil
 	case outcome.State == ApprovalOutcomeNotDone:

@@ -46,6 +46,8 @@ type PendingAccessRequest struct {
 	RequestId          Id
 	RequesterSidecarId Id
 	Access             *PageApprovalAccess
+	// What the key origin's sheet says of it (accessRequestFacts), nil for one that this device can't say.
+	Facts []*ApprovalLine
 }
 
 // The requests for access as the channel reads and decides them.
@@ -65,8 +67,9 @@ func (self *PageApprovalChannel) accessItems(ctx context.Context) []PageApproval
 	for _, request := range self.access.pending(ctx) {
 		item := PageApprovalItem{Id: request.RequestId.String(), Kind: SidecarApprovalAccessRequest,
 			SidecarId: request.RequesterSidecarId.String(), MemberId: request.Access.MemberId, Access: request.Access,
-			Decisions: []string{SidecarDecisionDeny}, Presence: presenceState}
-		if presenceState == PagePresenceReady {
+			Facts: request.Facts, Decisions: []string{SidecarDecisionDeny}, Presence: presenceState}
+		// nobody approves what the sheet can't say
+		if presenceState == PagePresenceReady && len(request.Facts) != 0 {
 			item.Decisions = []string{SidecarDecisionApprove, SidecarDecisionDeny}
 		}
 		items = append(items, item)
@@ -89,7 +92,7 @@ func (self *PageApprovalChannel) accessRun(item PageApprovalItem, decision PageA
 	recheck = func(ctx context.Context) error {
 		requests := self.access.pending(ctx)
 		i := slices.IndexFunc(requests, func(request *PendingAccessRequest) bool { return request.RequestId == decision.ApprovalId })
-		if i < 0 || pageApprovalDigest(requests[i].Access) != pageApprovalDigest(item.Access) {
+		if i < 0 || pageApprovalDigest(requests[i].Access) != pageApprovalDigest(item.Access) || pageApprovalDigest(requests[i].Facts) != pageApprovalDigest(item.Facts) {
 			return ErrSidecarApprovalUnknown
 		}
 		return nil

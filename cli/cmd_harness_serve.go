@@ -46,7 +46,7 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		ingest.Close(stop)
 		daemon.RemoveSidecar(identity.NetworkId)
 	})
-	if err := installUrMcpCatalog(dispatch, server, ingest, ""); err != nil {
+	if err := installUrMcpCatalog(dispatch, server, ingest, "", nil); err != nil {
 		closeHost()
 		return nil, err
 	}

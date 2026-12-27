@@ -103,6 +103,11 @@ func (self *testSearchSignerWorld) Seal(payTo sidecar.WebSearchAddress, nonce []
 	return self.seal(payTo, nonce, amount)
 }
 
+// The device's seal on engine (see sealOn).
+func (self *testSearchSignerWorld) SealOn(engine string, payTo sidecar.WebSearchAddress, nonce []byte, amount uint64) ([]byte, *sidecar.WebSearchAnswerKey) {
+	return self.sealOn(engine, payTo, nonce, amount)
+}
+
 // A sign that must sign (see mustSign).
 func (self *testSearchSignerWorld) MustSign(ticket []byte, amount uint64, sealed []byte, key *sidecar.WebSearchAnswerKey) *protocol.ComputeSearchAuthorization {
 	_, authorization := self.mustSign(ticket, amount, sealed, key)

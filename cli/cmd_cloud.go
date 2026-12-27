@@ -199,7 +199,7 @@ func (self *urCloudAct) delete(ctx context.Context) error {
 		return self.deleteUnfinished(ctx)
 	}
 	facts, err := self.facts(ctx)
-	if urCloudErrorCode(err) == sidecar.CloudCodeSignIn {
+	if urCloudAsksSignIn(err) {
 		if err := self.signIn(ctx); err != nil {
 			return err
 		}
@@ -263,7 +263,7 @@ func (self *urCloudAct) deleteUnfinished(ctx context.Context) error {
 			self.cli.printf("deleted\n")
 			return nil
 		}
-		if code := urCloudErrorCode(err); code != sidecar.CloudCodeSignIn && code != sidecar.CloudCodeAccessRemoved || params.Removed {
+		if !urCloudAsksSignIn(err) && urCloudErrorCode(err) != sidecar.CloudCodeAccessRemoved || params.Removed {
 			return err
 		}
 		if asks == 0 {
@@ -444,6 +444,12 @@ func urCloudFactLines(facts *sidecar.CloudStackFacts, claim *sidecar.CloudStackC
 		lines = append(lines, "The network's store is on "+facts.StoreHolderId.String()+". If that device is this server, the store goes with it unless you move it first.")
 	}
 	return lines
+}
+
+// Whether err is that the person has to sign in to the cloud: nobody is signed in here, or the cloud ended the sign-in.
+func urCloudAsksSignIn(err error) bool {
+	code := urCloudErrorCode(err)
+	return code == sidecar.CloudCodeSignIn || code == sidecar.CloudCodeSignInEnded
 }
 
 // The code a refusal of the daemon's cloud methods starts with, "" for any other error.

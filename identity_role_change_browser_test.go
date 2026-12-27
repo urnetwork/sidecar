@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -32,9 +33,10 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	}
 
 	// one signature by the log's rules, and one that this device's lack of a presence key leaves uncovered
-	asked := []sidecar.HarnessSave{}
+	asked, said := []sidecar.HarnessSave{}, []string{}
 	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
 		asked = append(asked, step.Save)
+		said = append(said, testSaveFactsText(step.Facts))
 		return nil
 	})
 	roles := map[sidecar.Id]bridge.MemberRole{world.sam: bridge.MemberRole_MEMBER_ROLE_AUDITOR, world.dana: bridge.MemberRole_MEMBER_ROLE_ADMIN}
@@ -45,6 +47,14 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	}
 	if !slices.Equal(asked, []sidecar.HarnessSave{sidecar.HarnessSaveTeamChange, sidecar.HarnessSaveTeamChange}) {
 		t.Errorf("asked for %v", asked)
+	}
+	// each question says who gets which role, from the statement and the signed policy, and never the address that was said
+	for memberId, role := range map[sidecar.Id]string{world.sam: "auditor", world.dana: "admin"} {
+		if !slices.ContainsFunc(said, func(text string) bool {
+			return strings.Contains(text, "member="+memberId.String()) && strings.Contains(text, "role=role_"+role) && strings.Contains(text, "was=role_member")
+		}) {
+			t.Errorf("nothing says that %s becomes %s: %q", memberId, role, said)
+		}
 	}
 	for memberId := range roles {
 		if role := client.State().Member(memberId).GetRole(); role != bridge.MemberRole_MEMBER_ROLE_MEMBER {
@@ -65,6 +75,21 @@ func TestARoleIsChangedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	if role := client.State().Member(world.sam).GetRole(); role != bridge.MemberRole_MEMBER_ROLE_AUDITOR {
 		t.Errorf("the role is %s", role)
 	}
+}
+
+// The lines of a save as text: id=its values.
+func testSaveFactsText(facts []*sidecar.ApprovalLine) string {
+	texts := []string{}
+	for _, line := range facts {
+		for _, value := range line.Values {
+			if value.Kind == sidecar.ApprovalValueWord {
+				texts = append(texts, line.Id+"="+value.Id)
+			} else {
+				texts = append(texts, line.Id+"="+value.Text)
+			}
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 func TestATeamIsDeletedInABrowserOnlyWithAnOwnersKey(t *testing.T) {

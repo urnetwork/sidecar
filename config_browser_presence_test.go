@@ -97,7 +97,7 @@ func TestAPhonesPasskeyInABrowserCountsFromTheKeyOriginAlone(t *testing.T) {
 			name   string
 			device testConfigDevice
 			counts bool
-		}{{"in the browser", browser, place.inBrowser}, {"on the phone", net.phone, place.countersigns}} {
+		}{{name: "in the browser", device: browser, counts: place.inBrowser}, {name: "on the phone", device: net.phone, counts: place.countersigns}} {
 			want := SpendRefusalSignature
 			if c.counts {
 				want = ""
@@ -140,7 +140,7 @@ func TestABrowserSignsNothingTouchedOnUrIosPage(t *testing.T) {
 					evidence, signature := key.assert(t, place.assertion, message)
 					evidence.KeyId, evidence.Signature = key.keyId, signature
 					return evidence, nil
-				}, func([]byte) *bridge.KeyRow { return row })
+				}, func([]byte) *bridge.KeyRow { return row }, nil)
 			if (err == nil) != want || err != nil && !errors.Is(err, ErrSidecarActPresence) {
 				t.Errorf("a touch at %s, in a browser %t: %v", place.name, isBrowser, err)
 			}

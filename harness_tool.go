@@ -143,9 +143,11 @@ type HarnessCall struct {
 	// how many of a repository's skills its guidance names
 	guidanceSkillCount int
 	run                *HarnessRun
-	agentId            Id
-	agentName          string
-	profile            HarnessProfile
+	// whom the agent worked for as the call began, nil for whom it works for now (harness_guest_tools.go)
+	work      *harnessWork
+	agentId   Id
+	agentName string
+	profile   HarnessProfile
 	// The call's model arguments before any interactive reply, token or
 	// credential substitution by the service.
 	dispatchHash []byte
@@ -185,6 +187,10 @@ type HarnessCall struct {
 	tier string
 	// Whether the call presented an action to the gate: the O tier's before-hook, or the tool's own Authorize.
 	gated atomic.Bool
+	// Whether an approved action was done in this call, and when one it asked for was done before it, in Unix
+	// milliseconds, 0 for none (noteUse).
+	usedNow          atomic.Bool
+	usedBeforeMillis atomic.Int64
 }
 
 // What a call is built from.
@@ -311,6 +317,32 @@ func (self *HarnessCall) Workspace() *harnessWorkspace {
 	return self.workspace
 }
 
+// Keeps whether an action the gate passed for this call was done in it or before it.
+func (self *HarnessCall) noteUse(outcome *SidecarOutcome) {
+	if self == nil || outcome == nil || outcome.State != ApprovalOutcomeDone {
+		return
+	}
+	if at, before := outcome.DoneBefore(); before {
+		self.usedBeforeMillis.Store(at.UnixMilli())
+		return
+	}
+	self.usedNow.Store(true)
+}
+
+// What the model reads before the result of a call with an action that was done before it and not again; "" for every
+// other.
+func (self *HarnessCall) usedBeforeNote() string {
+	millis := self.usedBeforeMillis.Load()
+	if millis == 0 {
+		return ""
+	}
+	at := approvalRecordedTimeText(time.UnixMilli(millis))
+	if self.usedNow.Load() {
+		return "Not all done now: one of this call's actions was already done at " + at + " and was not done again.\n"
+	}
+	return "Not done again: this same action was already done at " + at + ", and nothing was done now. Its answer from then:\n"
+}
+
 // What the gate's effect came to, for an O call; nil for the rest.
 func (self *HarnessCall) Outcome() *SidecarOutcome {
 	return self.outcome
@@ -374,6 +406,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	defer call.files.Store(nil)
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
+	}
+	if err := call.guestRefusal(spec.Name, args); err != nil {
+		return nil, err
 	}
 	if err := CheckHumanInput(call.toolName, args); err != nil {
 		return nil, err
@@ -542,6 +577,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	}
 	details, keep := harnessToolDetails(spec, result.Details)
 	result.Details = details
+	result.Text = call.usedBeforeNote() + result.Text
 	return &harnessToolCallResult{taintJob: taintJob, result: result, keep: keep, files: call.files.Swap(nil)}, nil
 }
 

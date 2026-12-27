@@ -120,10 +120,18 @@ func harnessRunBudgetBinds(entry *InferCatalogEntry) bool {
 // call's end must settle or release; an *InferError where a budget lacks room for the call's worst case or the run's
 // budget cannot be checked, nothing held then.
 func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*harnessRunBudgetHold, *InferError) {
+	if refused := self.guestModelRefusal(selection); refused != nil {
+		failure := &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget, Budget: ComputeBudgetNameGuest,
+			Period: ComputeBudgetPeriodRun.String(), Message: refused.Error()}
+		if selection != nil {
+			failure.Model = selection.Name
+		}
+		return nil, failure
+	}
 	if selection == nil || !harnessRunBudgetBinds(selection.Entry) {
 		return nil, nil
 	}
-	chain := self.runBudgetChain()
+	chain := self.callBudgetChain()
 	if len(chain) == 0 {
 		return nil, nil
 	}
@@ -185,6 +193,11 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 			if room := ledger.Room(own); room < worstCase {
 				return nil, short(room, worstCase)
 			}
+		}
+		if harnessGuestShort(ledger, chain, worstCase) {
+			failure := refuse(fmt.Sprintf("the spending limit of the teammate this work is for has no room for the call's worst case of %d nano-USD", worstCase))
+			failure.Budget = ComputeBudgetNameGuest
+			return nil, failure
 		}
 		return nil, refuse("the budget of a run this one was launched from has no room for the call's worst case")
 	}

@@ -393,6 +393,57 @@ func (self *ConfigState) EnclaveIncarnations(enclaveTagId Id) []Id {
 	return sidecarIds
 }
 
+// An unrevoked incarnation of the network's indexer enclave, as its admission shows it.
+type ConfigIndexerIncarnation struct {
+	SidecarId Id
+	// Neither parked, suspended nor past its not_after.
+	Standing bool
+	// Every device that signed the admission.
+	SignerIds []Id
+}
+
+// The incarnations of enclaveId, unrevoked, in admission order, where it is an indexer enclave; none for an agents' one.
+// Each is an Owner's or Admin's own signed act that names the role: the log takes such an admission only from their
+// devices, never from a Delegation, a recovery key or the incarnation itself, and only under a tag that they claimed
+// (checkEnclaveAdmission). It names the enclave, not which of its incarnations.
+func (self *ConfigState) IndexerIncarnations(enclaveId Id, nowMs int64) ([]ConfigIndexerIncarnation, error) {
+	tagId := EnclaveIdTagAtom(enclaveId)
+	sidecarIds := self.EnclaveIncarnations(tagId)
+	if claim := self.tagClaims[tagId]; len(sidecarIds) == 0 || claim == nil || !claim.GetAdmins() {
+		return nil, nil
+	}
+	acl, err := self.Acl()
+	if err != nil {
+		return nil, err
+	}
+	incarnations := []ConfigIndexerIncarnation{}
+	for _, sidecarId := range sidecarIds {
+		row := self.sidecars[sidecarId]
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		if !ok || admission.Agents || admission.EnclaveTagId != tagId {
+			return nil, fmt.Errorf("%w: a row under an indexer enclave's tag that is no incarnation of it", ErrConfigRule)
+		}
+		_, standing := self.standingSidecar(sidecarId, nowMs)
+		incarnation := ConfigIndexerIncarnation{SidecarId: sidecarId, Standing: standing && !acl.suspendNames(sidecarId)}
+		for _, signer := range row.GetAdmissionSigners() {
+			signerId, err := IdFromBytes(signer)
+			if err != nil {
+				return nil, fmt.Errorf("%w: an indexer enclave's admission signed by no device", ErrConfigRule)
+			}
+			incarnation.SignerIds = append(incarnation.SignerIds, signerId)
+		}
+		incarnations = append(incarnations, incarnation)
+	}
+	return incarnations, nil
+}
+
+// Whether the sidecar stands at nowMs: admitted, neither revoked, parked nor past its not_after, and no active Suspend
+// stops it or its person.
+func (self *ConfigState) SidecarStanding(sidecarId Id, nowMs int64) bool {
+	_, standing := self.standingSidecar(sidecarId, nowMs)
+	return standing && !self.Suspended(sidecarId)
+}
+
 // A SponsorSet naming a bit-3 incarnation (configCheckSponsorSet's hook): refused, so its access never passes to another
 // member (§11.4). A bit-3 row exists only under the enclaves feature.
 func configCheckEnclaveSponsorSet(row *bridge.SidecarRow) error {

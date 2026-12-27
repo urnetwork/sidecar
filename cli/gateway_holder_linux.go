@@ -1,5 +1,6 @@
-// The gateway port's holder on Linux (gateway_holder.go): /proc/net/tcp or tcp6 for the listening socket's uid and
-// inode, then /proc/<pid>/fd for the process holding that inode, which only this user's processes show.
+// The gateway port's holder on Linux (gateway_holder.go): the calling thread's own tcp or tcp6 table for the listening
+// socket's uid and inode, then /proc/<pid>/fd for the process holding that inode, which only this user's processes show.
+// /proc/net would be the first thread's, which may be in a container's network just then (enclaveContainerInNetns).
 
 package cli
 
@@ -18,9 +19,9 @@ func urGatewayPortHolder(settings *sidecar.GatewaySettings) func(address string)
 	return func(address string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), settings.HolderLookupTimeout)
 		defer cancel()
-		table := "/proc/net/tcp"
+		table := "/proc/thread-self/net/tcp"
 		if strings.HasPrefix(address, "[") {
-			table = "/proc/net/tcp6"
+			table = "/proc/thread-self/net/tcp6"
 		}
 		file, err := os.Open(table)
 		if err != nil {

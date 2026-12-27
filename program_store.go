@@ -172,6 +172,7 @@ func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPu
 type programSaveTerms struct {
 	vaultId Id
 	content []byte
+	facts   []*ApprovalLine
 }
 
 // An optional review checks the current member and newest signed predecessor under
@@ -191,7 +192,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 	if err != nil || terms == nil {
 		return ref, err
 	}
-	saving.content = terms.content
+	saving.content, saving.facts = terms.content, terms.facts
 	if err := gate.confirm(ctx, terms.vaultId); err != nil {
 		return nil, err
 	}
@@ -331,7 +332,7 @@ func (self *ProgramStore) putConfirmed(ctx context.Context, args *ProgramPutArgs
 		if err != nil {
 			return nil, nil, err
 		}
-		terms = &programSaveTerms{vaultId: vaultId, content: content}
+		terms = &programSaveTerms{vaultId: vaultId, content: content, facts: programSaveFacts(&program, body)}
 	}
 	if priorHealth != nil {
 		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, self.settings.TemplateMaxByteCount)

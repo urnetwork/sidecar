@@ -1,5 +1,7 @@
-// The far end of a runner's connection on Linux (gateway_run_peer.go): the client socket in /proc/net/tcp or tcp6, its
-// local address the connection's remote one, then the process of this user holding its inode.
+// The far end of a runner's connection on Linux (gateway_run_peer.go): the client socket in the kernel's tcp or tcp6
+// table, its local address the connection's remote one, then the process of this user holding its inode. The table is
+// the calling thread's own: /proc/net is the first thread's, which may be in another network (gateway_holder_linux.go
+// reads it so too).
 
 package cli
 
@@ -20,7 +22,7 @@ func urGatewayRunPeer(settings *sidecar.GatewaySettings) func(conn net.Conn) (in
 		ctx, cancel := context.WithTimeout(context.Background(), settings.HolderLookupTimeout)
 		defer cancel()
 		inode := ""
-		for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		for _, table := range []string{"/proc/thread-self/net/tcp", "/proc/thread-self/net/tcp6"} {
 			file, err := os.Open(table)
 			if err != nil {
 				continue

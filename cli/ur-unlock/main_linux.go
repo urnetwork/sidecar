@@ -6,13 +6,15 @@
 //
 //	the ask      Ask(purpose, name, detail) on the system bus. purpose is one of actions: a saved login's password,
 //	             code, notes, passkey (a sign-in with it), passkey_new, or the login's own end, login_end with its
-//	             address and login_trash without, whose name is the site and detail the
-//	             account, or device_link, whose name is the device's and detail its short id or empty, or a request's:
-//	             approve, approve_outside or mail_receive, whose name is what the request does and detail its code, a
-//	             space and the agent's name or nothing, or one of ur's keys': first_pass, which takes neither, or
-//	             recovery_code, whose name is the network's. The caller is who the bus says it is, never who the message
-//	             says, and polkit asks that caller's own user for that user's own password (auth_self, kept for no later
-//	             ask)
+//	             address and login_trash without, whose name is the site and detail the account, or device_link,
+//	             whose name is the device's and detail its short id or empty, or a request's: approve, approve_lasting,
+//	             approve_key, approve_start, each also with _outside, or mail_receive, whose name is what the request
+//	             does and detail its code, a space and the agent's name or nothing, or one of ur's keys': first_pass,
+//	             which takes neither, or recovery_code, whose name is the network's, or device_admit, another device let
+//	             into the network, whose detail is how the number that the person compared begins, two groups of five
+//	             digits, or the device's short id, or key_add, this computer's first approval key there, whose name is
+//	             the network's. The caller is who the bus says it is, never who the message says, and polkit asks that
+//	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
 //	             them are the policy file's
 //	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
@@ -26,6 +28,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -68,28 +71,33 @@ const (
 	// The person gave their password, just now and for this ask.
 	answerYes = "yes"
 	answerNo  = "no"
-	// Nothing in the person's session shows polkit's prompts.
+	// Nothing in the person's session shows polkit's prompts, or the computer has no polkit.
 	answerNoAgent = "no_agent"
 	// This system's rules allow it without asking the person, which proves nothing.
 	answerNeverAsks = "never_asks"
 	// A prompt of this user's is open.
 	answerBusy = "busy"
-	// polkit is not there, or failed.
+	// polkit failed.
 	answerFailed = "failed"
 )
 
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
-// The first pass over all of ur's keys on this computer, a recovery code of a network, a network's first set-up, the move of
-// its storage to URnetwork, and going on without the device that did the moving, also with folders that are given up.
+// The first pass over all of ur's keys on this computer, a recovery code of a network, another device let into one, this
+// computer's first approval key there, a network's first set-up, the move of its storage to URnetwork, and going on without
+// the device that did the moving, also with folders that are given up.
 const (
 	purposeFirstPass          = "first_pass"
 	purposeRecoveryCode       = "recovery_code"
+	purposeDeviceAdmit        = "device_admit"
+	purposeKeyAdd             = "key_add"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
 	purposeStorageMoveWithout = "storage_move_without"
 	purposeStorageMoveLeave   = "storage_move_leave"
+	// The logins and the mail that a removed device had deleted, deleted for good.
+	purposeRemovedDelete = "removed_delete"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -110,19 +118,25 @@ var actions = map[string]string{
 	"approve_lasting_outside": "network.ur.unlock.approve-lasting-outside",
 	"approve_key":             "network.ur.unlock.approve-key",
 	"approve_key_outside":     "network.ur.unlock.approve-key-outside",
+	"approve_start":           "network.ur.unlock.approve-start",
+	"approve_start_outside":   "network.ur.unlock.approve-start-outside",
 
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
+	purposeDeviceAdmit:  "network.ur.unlock.device-admit",
+	purposeKeyAdd:       "network.ur.unlock.key-add",
 	purposeNetworkStart: "network.ur.unlock.network-start",
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
+	purposeRemovedDelete:      "network.ur.unlock.removed-delete",
 }
 
 // The purposes that are a request's.
 var requestPurposes = map[string]bool{
-	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true, "mail_receive": true,
+	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true,
+	"approve_start": true, "approve_start_outside": true, "mail_receive": true,
 }
 
 // polkit's answer (CheckAuthorization).
@@ -173,12 +187,24 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove:
+	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeKeyAdd:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name)}
-	case purposeStorageMoveWithout:
+	case purposeDeviceAdmit:
+		mark := ""
+		switch {
+		case isNumber(detail):
+			mark = "number begins " + detail
+		case isShortId(detail):
+			mark = "ID begins " + detail
+		}
+		if !says(name) || mark == "" {
+			return answerFailed, nil
+		}
+		details = map[string]string{"network": quoted(name), "mark": mark}
+	case purposeStorageMoveWithout, purposeRemovedDelete:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}
@@ -199,9 +225,13 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 	defer self.end(user)
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	defer cancel()
+	var absent dbus.Error
 	// a yes before anyone was asked is not the person's
 	result, err := self.check(ctx, string(caller), action, nil, 0)
 	switch {
+	case errors.As(err, &absent) && absent.Name == "org.freedesktop.DBus.Error.ServiceUnknown":
+		// a server without polkit, which the packages do without: nothing here could ever ask
+		return answerNoAgent, nil
 	case err != nil:
 		return answerFailed, nil
 	case result.IsAuthorized:
@@ -296,6 +326,12 @@ func isCode(text string) bool {
 // Whether text is a short id: eight lowercase hexadecimal digits.
 func isShortId(text string) bool {
 	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
+}
+
+// Whether text is how a number that a person compares begins: two groups of five digits.
+func isNumber(text string) bool {
+	first, second, _ := strings.Cut(text, " ")
+	return len(first) == 5 && len(second) == 5 && strings.Trim(first+second, "0123456789") == ""
 }
 
 // Whether text has anything a person can read. What clean makes of the rest is question marks, which name nothing.

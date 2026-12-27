@@ -87,7 +87,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				}
 			}
 		case InferQuotaReasonBudget:
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil {
+			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && failure.Budget != ComputeBudgetNameGuest {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}
@@ -147,7 +147,11 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		case HarnessFailureAddCredit:
 			// the app's purchase sheet takes it from here; the choice stands until the person retries
 		case HarnessFailureRaiseBudget:
-			if err := self.raiseBudget(ctx, failure); err == nil {
+			raiseCtx := ctx
+			if response.started {
+				raiseCtx = withPersonStartInRun(ctx, self.run.Id(), SidecarActionComputeBudgetRaise)
+			}
+			if err := self.raiseBudget(raiseCtx, failure); err == nil {
 				return true, nil
 			} else if ctx.Err() != nil {
 				return false, self.aborted()

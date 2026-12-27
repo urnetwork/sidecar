@@ -49,6 +49,8 @@ const (
 	ComputeRefusalTermsChanged = "terms_changed"
 	// The route asks for an Owner or an Admin.
 	ComputeRefusalRoleRequired = "role_required"
+	// The device is none that reads or accepts the terms: it signed in with a network key, or isn't admitted.
+	ComputeRefusalCredentialRefused = "credential_refused"
 )
 
 // The web search clause as the server publishes it now.

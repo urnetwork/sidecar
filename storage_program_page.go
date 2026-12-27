@@ -644,6 +644,9 @@ type storageProgramLog struct {
 	SignedGenesis []byte                  `json:"signed_genesis,omitempty"`
 	Entries       [][]byte                `json:"entries,omitempty"`
 	Rows          []*storageProgramLogRow `json:"rows,omitempty"`
+	// The signing keys that the state's rows name by hash: a log that starts at a base applied none of the entries that
+	// brought them. Each is found by its own hash alone, so none is taken on the store's word.
+	Keys [][]byte `json:"keys,omitempty"`
 }
 
 // One row of a log, with its hash.
@@ -686,6 +689,10 @@ func (self *storageProgramHeldStore) LogState(ctx context.Context) (*ConfigState
 func (self *storageProgramLog) state(networkId Id) (*ConfigState, error) {
 	settings := DefaultConfigLogSettings()
 	settings.SigningKeys = newConfigSigningKeyStoreOn(nil, nil, nil)
+	for _, publicKey := range self.Keys {
+		// what is no key is in no row
+		_, _ = settings.SigningKeys.Keep(publicKey)
+	}
 	retained := &ConfigRetained{SignedGenesis: self.SignedGenesis, Entries: self.Entries, Rows: map[[32]byte][]byte{}}
 	for _, row := range self.Rows {
 		if len(row.Sha256) == 32 {

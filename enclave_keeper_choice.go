@@ -89,7 +89,9 @@ func enclaveKeeperChoice(choice string) (Id, error) {
 }
 
 // The same current signer rules apply whether the person is assigning this
-// device or another. A network indexer may move between its administrators.
+// device or another. The keeper reads the enclave's settings file, which only
+// its member's own devices can. A network indexer's keeper has to be an
+// Owner's or Admin's as well.
 func (self *EnclaveKeeperSettings) admitted(state *ConfigState, deviceId Id, actor *EnclaveLaunchReview) bool {
 	if state.Parked(deviceId) || state.Suspended(deviceId) {
 		return false
@@ -103,10 +105,7 @@ func (self *EnclaveKeeperSettings) admitted(state *ConfigState, deviceId Id, act
 	if err != nil || acl == nil || !acl.ConfigSigner(deviceId, memberId) {
 		return false
 	}
-	if actor.Role == "indexer" {
-		return configRoleAdmitsMembers(state.Member(memberId).GetRole())
-	}
-	return memberId == actor.MemberId
+	return memberId == actor.MemberId && (actor.Role != "indexer" || configRoleAdmitsMembers(state.Member(memberId).GetRole()))
 }
 
 // These terms concern a future restart. They grant no right to start now or
@@ -115,10 +114,10 @@ func (self *EnclaveKeeperSettings) terms(next Id, indexer bool) string {
 	if next == (Id{}) {
 		return "Unattended restarts are off."
 	}
-	terms := "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop. "
 	if indexer {
-		return terms + fmt.Sprintf("Only permitted machines are eligible, with at most %d new machines each week. Owners and Admins are notified.", self.local.store.settings.KeeperNewMachineMaxPerWeek)
+		return fmt.Sprintf("If the provider loses this computer, or the balance stopped it and is topped up, the keeper starts a new one by itself, at most %d times a week. Owners and Admins are told each time. It cannot undo a stop.", self.local.store.settings.KeeperNewMachineMaxPerWeek)
 	}
+	terms := "The keeper may restart after a provider-confirmed loss or a suspension top-up. It cannot undo a stop. "
 	return terms + "Only a previously used chip or an A2 machine is eligible."
 }
 

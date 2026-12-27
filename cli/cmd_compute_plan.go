@@ -146,7 +146,8 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("Change your subscription in %s.\n", store)
 			return nil
 		}
-		if !plans.MayBuy {
+		signedIn := !plans.MayBuy && plans.BuysSignedIn
+		if !plans.MayBuy && !signedIn {
 			return &urComputeRefusalError{code: "may_not_buy"}
 		}
 		if !plans.SalesOpen {
@@ -155,23 +156,26 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			}
 			return &urComputeRefusalError{code: "sales_closed"}
 		}
+		sale := &urComputeSale{network: network, plans: plans, args: &sidecar.ComputeCheckoutArgs{Tier: tier}}
+		if signedIn {
+			if may, err := sale.mayOpen(ctx, cli); !may {
+				return err
+			}
+			return runUrComputeSaleAsPerson(ctx, cli, sale, func(person *urComputePerson) error {
+				if err := person.plans.PlanRefusal(); err != nil {
+					return urComputePersonRefusal(err)
+				}
+				return urComputeSubscribe(ctx, cli, sale, person.plans.Review(tier), person.checkout)
+			})
+		}
 		review := plans.Review(tier)
 		if review == nil {
-			return errors.New("the current tier price or network is unavailable")
+			return errUrComputeNoReview
 		}
-		sale := &urComputeSale{network: network, plans: plans, args: &sidecar.ComputeCheckoutArgs{Tier: tier}}
 		if may, err := sale.mayOpen(ctx, cli); !may {
 			return err
 		}
-		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
-		confirmed, err := confirmOnTty(cli, prompt)
-		if err != nil {
-			return err
-		}
-		if !confirmed {
-			return errors.New("subscription change declined")
-		}
-		return urComputeCheckout(ctx, cli, sale, review)
+		return urComputeSubscribe(ctx, cli, sale, review, sale.deviceCheckout)
 	}
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, plans)
@@ -215,6 +219,24 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return printUrComputePrices(cli, plans.PriceList)
 	}
 	return nil
+}
+
+var errUrComputeNoReview = errors.New("the current tier price or network is unavailable")
+
+// Asks the person about the plan as it is, and takes it.
+func urComputeSubscribe(ctx context.Context, cli *urCli, sale *urComputeSale, review *sidecar.ComputeTierReview, ask urComputeCheckoutAsk) error {
+	if review == nil {
+		return errUrComputeNoReview
+	}
+	prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), review.Tier.Name(), urComputeCredits(review.MonthNanoUsd))
+	confirmed, err := confirmOnTty(cli, prompt)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return errors.New("subscription change declined")
+	}
+	return urComputeCheckout(ctx, cli, sale, review, ask)
 }
 
 // The plan's price. A paid plan the server gave no price for says so.
@@ -268,25 +290,36 @@ func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if row.BlockNanoUsd > 0 {
 		cli.printf("This month  %d blocks of %s, %s of %s\n", row.PeriodBlocksNanoUsd/row.BlockNanoUsd, sidecar.ComputeMoneyText(row.BlockNanoUsd), sidecar.ComputeMoneyText(row.PeriodBlocksNanoUsd), sidecar.ComputeMoneyText(row.CapNanoUsd))
 	}
+	if row.SetupRefused != "" {
+		cli.printf("%s.\n", urComputePaygoRefusedText(row.SetupRefused))
+	}
 	cli.printf("Manage on the web  %s\n", urComputeCommandSettings.PaygoUrl)
 	cli.printf("Or here: ur compute paygo on, ur compute paygo off\n")
 	return nil
 }
 
-// A crypto invoice shows only how and when to pay. The wallet remains
-// under the person's control.
-func urComputeBuyInvoice(ctx context.Context, cli *urCli, sale *urComputeSale) error {
-	usd, asset := sale.args.Credits, sale.asset
+// Asks for an invoice, as urComputeCheckoutAsk does for a checkout.
+type urComputeInvoiceAsk func(ctx context.Context, cli *urCli) (*sidecar.ComputeInvoice, error)
+
+func (self *urComputeSale) deviceInvoice(ctx context.Context, cli *urCli) (*sidecar.ComputeInvoice, error) {
+	usd, asset := self.args.Credits, self.asset
 	quantity, err := sidecar.ComputeInvoiceQuantity(sidecar.DefaultComputeClientSettings(), usd, asset)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	args := &sidecar.DaemonComputeInvoiceParams{Network: sale.network, Usd: usd, Asset: asset}
+	args := &sidecar.DaemonComputeInvoiceParams{Network: self.network, Usd: usd, Asset: asset}
 	var body json.RawMessage
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodComputeInvoice, args, false, &body); err != nil {
-		return err
+		return nil, err
 	}
-	row, err := sidecar.ReadComputeInvoice(body, asset, quantity)
+	return sidecar.ReadComputeInvoice(body, asset, quantity)
+}
+
+// A crypto invoice shows only how and when to pay. The wallet remains
+// under the person's control.
+func urComputeBuyInvoice(ctx context.Context, cli *urCli, sale *urComputeSale, ask urComputeInvoiceAsk) error {
+	usd := sale.args.Credits
+	row, err := ask(ctx, cli)
 	if err != nil {
 		var refused *sidecar.SidecarApiError
 		if errors.As(err, &refused) && refused.Code != "" {

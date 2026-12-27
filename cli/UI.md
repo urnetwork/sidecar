@@ -310,6 +310,40 @@ ur keychain recovery-rotate     makes them later, or replaces them
   `off` lets the cache take them again. `ur storage status` names each repository kept so.
 - Refused on the store's holder, which has everything already, and on a hosted network.
 
+## ur storage conflicts (§11.11's queue row; T45; owner decision 1466)
+
+- What was written on this device while the storage's device was away stays here when it can't be stored, until the person
+  decides: because the file changed there too, or because the storage refused it for good, when a share ended or a rule changed,
+  say. `ur storage status` counts both kinds; `ur storage conflicts` lists each with when it was written here and, for a file with
+  two versions, when and by which device it changed there, or else why it was refused. Where the other version can't be read
+  now, its line says so.
+- `ur storage conflicts save <id> <dir>` saves the versions there are as files in a folder, never over a file that is there.
+  Nothing changes in the network.
+- `ur storage conflicts take <id> mine | theirs | both`, for a file with two versions, shows both and asks y/N on the terminal,
+  saying what is given up: mine keeps theirs among the old versions, unless the file keeps none; theirs deletes the only copy of
+  this device's; both writes this device's beside the other as "name (copy)". If the file changed again meanwhile nothing is
+  done, and it says to look again.
+- `ur storage conflicts delete <id>`, for a refused one, asks the same way and deletes the only copy. There is no way to send it
+  again: the storage said no for good.
+- Only the person gets these: an agent's shell is refused all of them.
+
+## ur takeout (owner decisions 1497 and 1500)
+
+```text
+ur takeout <folder>                copies everything a person has into files that open with ordinary programs
+ur takeout <folder> --with-logins  saved logins too, as plain text
+ur takeout --status                how far it is, or how the last one ended
+ur takeout --cancel                stops it; the same command goes on with it
+```
+
+- It counts first, and says what goes in, what stays out and why, what room it takes and that the copy isn't encrypted. Then
+  it asks on /dev/tty, and the daemon asks for this computer's unlock.
+- A computer that can't ask for its unlock takes the word `takeout`, typed, and gives no saved logins.
+- The copy gets a folder of its own in <folder>. The daemon does the work: it goes on when the command ends, and the same
+  command finds it again, or goes on with one that stopped.
+- It works for every network, wherever its storage is, and also after its plan ended.
+- Only the person starts it: a script has no terminal to be asked on, and an agent is refused.
+
 ## ur storage restore (§11.13; owner decision 1271)
 
 ```text
@@ -455,6 +489,13 @@ ur mail waiting [--json] [--network=<net>]
                                     this person's mail that has not gone out yet, the newest first
 ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
+ur mail deletions [--json] [--network=<net>]
+                                    the logins and mail that removed devices had deleted, which nobody can check: all of
+                                    it is still there, a line for each device
+ur mail deletions delete <device> [--network=<net>]
+                                    deletes one device's for good, asked on /dev/tty and then by the computer's unlock
+ur mail deletions keep <device> [--network=<net>]
+                                    keeps them, asked on /dev/tty; this computer doesn't ask about them again
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be
@@ -482,7 +523,8 @@ ur mail read <message> [--json] [--network=<net>]
 ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
                                     the files it carries, or those named, into a folder
 ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
-                                    recent mail, or all of it
+                                    recent mail, or all of it. Mail without a search index is searched by its senders,
+                                    recipients, subjects and the start of each message; it says what it left out
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--attach=<path>]... [--network=<net>]
                                     says before it reads the text when mail can't go to the internet, and why
@@ -972,6 +1014,37 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
   neither list nor end one.
 - `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
   it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+
+## ur admin idp (§7.6)
+
+```text
+ur admin idp [list] [--device]          the Team's identity providers, which one is used, and who is left outside
+ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]
+ur admin idp secret <idp_id> [--device]
+                                        a new client secret
+ur admin idp remove <idp_id> [--device]
+ur admin idp require (on|off) [--device]
+                                        whether the Team takes its provider's sign-ins alone
+ur admin idp readmit <member> --network=<name>
+                                        somebody back in to that Team whom a removed provider left outside
+ur admin idp repair [--network=<name>]  an Owner whom the provider keeps out: what can be repaired
+ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]
+ur admin idp repair require off [--network=<name>]
+```
+
+- The first five are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
+  The changes are an Owner's alone; an Admin may list. `ur` says on /dev/tty what a change does and asks first, and
+  refuses a change that an agent's program asks for.
+- A client secret is typed on /dev/tty and never shown. The command that the person agrees to holds a commitment to it, and
+  the secret follows once they agreed.
+- `require on` works once that Owner signed in through the provider themselves within seven days.
+- `remove` says whom it leaves outside. `readmit` lets one of them back in, by address or id: an Owner or an Admin signs in
+  on /dev/tty, reads who comes back to which Team, and says yes. While the Team still takes only another provider's
+  sign-in, that is done in an app or on ur.io, since the terminal's own sign-in is refused.
+- `repair` is for the Owner of a Team that takes its provider's sign-in alone while the provider doesn't work. They sign in
+  their own way on /dev/tty. The server refuses that and lets them do these three things, each once, for ten minutes; a
+  removal and `require off` only while no other Owner can sign in. `ur` keeps nothing of it. `--network` names the Team
+  where it isn't the person's own network.
 
 ## ur team leave and ur team delete (§7.5; owner decisions 1430, 1431, 1435)
 

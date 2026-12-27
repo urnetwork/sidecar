@@ -128,6 +128,8 @@ func TestStorageJoinGoesBackToAFileSavedMeanwhile(t *testing.T) {
 		saved = true
 		return func() error {
 			device.installFollower(sidecar)
+			// the follower that opens again on the own store installs its log's authority
+			device.ownIsland(island)
 			follower, handle := sidecar.ConfigFollower(), sidecar.CurrentStore()
 			if ref := handle.Ref(); ref.Mode != StorageModeIsland {
 				t.Errorf("the clients open again on %+v", ref)

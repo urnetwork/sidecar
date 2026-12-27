@@ -205,6 +205,11 @@ type ComputeSearchPolicy struct {
 	Modes []string
 	// 0 for the broker's own cap.
 	DayMax uint32
+	// Nil for every engine (decision 1498).
+	Engines []string
+	// The one engine the person's own settings hold their searches to, empty for the signed list's order. Set as refused
+	// is.
+	chosen string
 	// Why no search may go out now though the network has it on: Not private is off, by the person's switch or the
 	// network's, or their settings don't read. Set for a device's own searches (webSearchSidecarNetworkPolicy).
 	refused error
@@ -221,6 +226,7 @@ func (self *ComputePolicyView) Search() *ComputeSearchPolicy {
 	}
 	search.Modes = slices.Clone(self.block.Search.Modes)
 	search.DayMax = self.block.Search.DayMax
+	search.Engines = slices.Clone(self.block.Search.Engines)
 	return search
 }
 

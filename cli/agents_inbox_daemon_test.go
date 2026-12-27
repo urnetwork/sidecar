@@ -1,9 +1,10 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
-// Messages between agents on a daemon as ur starts it, with a scripted model: a message reaches its agent's next turn, or
-// waits until the run is open again, and starts nothing by itself (agents_harness_inbox.go, agents_upkeep.go); and one
-// from another member's agent is read where the network's rules allow its sender (agents_deposit.go). And the list of a
-// day's agents in the record (record_inventory.go).
+// Messages to agents on a daemon as ur starts it, with a scripted model: an agent's message reaches the next turn, or
+// waits until the run is open again, and starts nothing by itself, while the person's own starts a turn of an idle agent
+// (owner decision 1477; agents_harness_inbox.go, agents_upkeep.go); and one from another member's agent is read where the
+// network's rules allow its sender (agents_deposit.go). And the list of a day's agents in the record
+// (record_inventory.go).
 
 package cli
 
@@ -35,7 +36,10 @@ type testAgentsDaemon struct {
 	engines *enginenet.Engines
 	model   *computetest.ScriptedModel
 	running *sidecar.Sidecar
-	vaultId sidecar.Id
+	// another device of the person's
+	other    *sidecar.Sidecar
+	configId sidecar.Id
+	vaultId  sidecar.Id
 }
 
 func newTestAgentsDaemon(t *testing.T) *testAgentsDaemon {
@@ -50,11 +54,11 @@ func newTestAgentsDaemon(t *testing.T) *testAgentsDaemon {
 	}
 	t.Cleanup(restoreRouter)
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
-	daemon := &testAgentsDaemon{t: t, world: world, engines: engines, model: model, running: pairs[0].writer}
+	daemon := &testAgentsDaemon{t: t, world: world, engines: engines, model: model, running: pairs[0].writer, other: pairs[0].reader}
 	t.Cleanup(func() { world.net.Clock().Advance(sidecar.DefaultHarnessSettings().WorkUpdateMinInterval) })
 	daemon.vaultId = world.awaitVault(engines, daemon.running, pairs[0].reader)
 	daemon.prepare()
-	testAgentsConfigRepo(t, world, daemon.running)
+	daemon.configId = testAgentsConfigRepo(t, world, daemon.running)
 	return daemon
 }
 
@@ -106,6 +110,11 @@ func (self *testAgentsDaemon) prepare() {
 	if err := record.PrepareDirectWrites(self.world.ctx); err != nil {
 		self.t.Fatal(err)
 	}
+}
+
+// Lets a second pass at the daemon, whose storage works on a real disk.
+func (self *testAgentsDaemon) passSecond() {
+	testPassStep(self.world.ctx, self.world.net.Clock(), time.Second)
 }
 
 func (self *testAgentsDaemon) client() *sidecar.AgentsClient {
@@ -188,18 +197,16 @@ func (self *testAgentsDaemon) hears(agent sidecar.HarnessAgent, text string) []b
 		if read := self.prompt(agent, fmt.Sprintf("Anything new? (%d)", count)); bytes.Contains(read, []byte(text)) {
 			return read
 		}
-		self.world.net.Clock().Advance(time.Second)
-		select {
-		case <-self.world.ctx.Done():
+		if self.world.ctx.Err() != nil {
 			self.t.Fatalf("no turn read %q", text)
-		case <-time.After(50 * time.Millisecond):
 		}
+		self.passSecond()
 	}
 }
 
 func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	daemon := newTestAgentsDaemon(t)
-	ctx, clock := daemon.world.ctx, daemon.world.net.Clock()
+	ctx := daemon.world.ctx
 	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "fix", Model: computetest.ScriptedModelDefaultName})
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +219,18 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	const first = "the limiter fails on Mondays"
 	daemon.send(&sidecar.AgentSendArgs{From: "asker", To: "fix", Body: first})
 	before := len(daemon.model.Calls())
-	for range 20 {
-		// long enough for the message to be held for the run
-		clock.Advance(time.Second)
-		time.Sleep(20 * time.Millisecond)
+	for {
+		held, err := sidecar.HarnessHeldMessageCountForTest(daemon.running)
+		if err != nil || ctx.Err() != nil {
+			t.Fatalf("the message is not held for the run: %v, %v", err, ctx.Err())
+		}
+		if held != 0 {
+			break
+		}
+		daemon.passSecond()
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if calls := len(daemon.model.Calls()); calls != before {
 		t.Fatalf("a message woke an idle agent, which made %d calls", calls-before)
@@ -260,6 +275,185 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	}
 }
 
+// Passes time until done, in steps that leave a message young (SkillSettings.OfflineAfter).
+func (self *testAgentsDaemon) await(what string, done func() bool) {
+	self.t.Helper()
+	for !done() {
+		self.world.net.Clock().Advance(250 * time.Millisecond)
+		select {
+		case <-self.world.ctx.Done():
+			self.t.Fatalf("waited too long for %s", what)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Fails where the model has had other than count calls after time enough for a message to be handed over.
+func (self *testAgentsDaemon) calls(what string, count int) {
+	self.t.Helper()
+	for range 60 {
+		self.world.net.Clock().Advance(250 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if calls := len(self.model.Calls()); calls != count {
+		self.t.Fatalf("%s: the model has had %d calls, not %d", what, calls, count)
+	}
+}
+
+// The person writes to agent by hand, on device, and the turn that this starts reads it.
+func (self *testAgentsDaemon) says(device *sidecar.Sidecar, agent sidecar.HarnessAgent, body string) {
+	self.t.Helper()
+	client, err := device.AgentsClient()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	before := len(self.model.Calls())
+	if err := self.model.Script(&computetest.ScriptedTurn{Text: []string{"Then there are five."}}); err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := client.SendAsPerson(self.world.ctx, &sidecar.AgentPersonSendArgs{To: agent.Name(), Body: body}); err != nil {
+		self.t.Fatal(err)
+	}
+	self.await("a turn on the person's message", func() bool { return before < len(self.model.Calls()) })
+	if err := agent.WaitForIdle(self.world.ctx); err != nil {
+		self.t.Fatal(err)
+	}
+	calls := self.model.Calls()
+	read, err := json.Marshal(calls[len(calls)-1].Request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if count := bytes.Count(read, []byte(body)); count != 1 {
+		self.t.Fatalf("the turn read %q %d times", body, count)
+	}
+}
+
+// The person writes to an idle agent from this device: it answers in a turn of its own, once. One that they stopped says
+// so to who writes to it, and reads the message at its next prompt.
+func TestThePersonsMessageStartsATurnOfAnIdleAgent(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx := daemon.world.ctx
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "helper", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon.prompt(agent, "Count the shirts.")
+	daemon.says(daemon.running, agent, "and without the brown ones?")
+	daemon.calls("a message that was answered", 2)
+	if agent.Run().Tainted() {
+		t.Fatal("the person's own message tainted the run")
+	}
+
+	agent.AbortAs(sidecar.HarnessPersonOrigin())
+	daemon.await("the list to say that the agent was stopped", func() bool {
+		list, err := daemon.client().List(ctx, &sidecar.AgentListArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(list.Agents, func(entry *sidecar.AgentListEntry) bool { return entry.Name == "helper" && entry.Stopped })
+	})
+	const late = "and the red ones?"
+	sent, err := daemon.client().SendAsPerson(ctx, &sidecar.AgentPersonSendArgs{To: "helper", Body: late})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sent.RecipientStopped {
+		t.Fatalf("the person who writes to a stopped agent hears only that it is %q", sent.RecipientState)
+	}
+	daemon.calls("a message to a stopped agent", 2)
+	if read := daemon.prompt(agent, "Go on."); bytes.Count(read, []byte(late)) != 1 {
+		t.Fatal("the prompt after a stop did not read what waited")
+	}
+	daemon.says(daemon.running, agent, "and the blue ones?")
+}
+
+// The same from another device of theirs, which writes to the agent's inbox as every device does.
+func TestThePersonsMessageFromAnotherDeviceStartsATurn(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx := daemon.world.ctx
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "helper", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon.prompt(agent, "Count the shirts.")
+	me, err := daemon.client().RegisterMe(ctx, &sidecar.AgentRegisterMeArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helperRepoId, err := daemon.client().AgentRepo(ctx, "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := daemon.other.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var readErr error
+	daemon.await("the other device to read the agents", func() bool {
+		if _, readErr = client.Card(ctx, "helper"); readErr == nil {
+			return true
+		}
+		// no hint reaches the devices of this world, by which the first would hear that another waits for a key
+		for _, repoId := range []sidecar.Id{daemon.configId, me.AgentsRepoId, me.InboxRepoId, helperRepoId} {
+			if err := daemon.world.handKey(daemon.running, daemon.other, repoId); err != nil {
+				readErr = errors.Join(readErr, err)
+			}
+		}
+		return false
+	})
+	daemon.says(daemon.other, agent, "and without the brown ones?")
+	daemon.calls("a message that was answered", 2)
+}
+
+// A stop holds over a restart of the daemon: the list says so again from there, a message starts no turn and is read at the
+// next prompt, and that prompt ends it.
+func TestAStoppedAgentStaysStoppedOverARestartOfTheDaemon(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx := daemon.world.ctx
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "helper", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon.prompt(agent, "Count the shirts.")
+	// when the status was written that the list reads, "" for one that says nothing of a stop
+	stopped := func() string {
+		list, err := daemon.client().List(ctx, &sidecar.AgentListArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(list.Agents, func(entry *sidecar.AgentListEntry) bool { return entry.Name == "helper" && entry.Stopped })
+		if index < 0 {
+			return ""
+		}
+		return list.Agents[index].Updated
+	}
+	agent.AbortAs(sidecar.HarnessPersonOrigin())
+	before := ""
+	daemon.await("the list to say that the agent was stopped", func() bool {
+		before = stopped()
+		return before != ""
+	})
+	daemon.world.net.Clock().Advance(2 * time.Second)
+	agent = daemon.restart(agent.Id())
+	daemon.await("the daemon that started again to say so too", func() bool {
+		now := stopped()
+		return now != "" && now != before
+	})
+	const late = "and the red ones?"
+	sent, err := daemon.client().SendAsPerson(ctx, &sidecar.AgentPersonSendArgs{To: "helper", Body: late})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sent.RecipientStopped {
+		t.Fatalf("the person who writes to a stopped agent hears only that it is %q", sent.RecipientState)
+	}
+	daemon.calls("a message to a stopped agent", 1)
+	if read := daemon.prompt(agent, "Go on."); bytes.Count(read, []byte(late)) != 1 {
+		t.Fatal("the prompt after a stop did not read what waited")
+	}
+	daemon.says(daemon.running, agent, "and the blue ones?")
+}
+
 // The person ends an agent at work by the daemon's method, as ur agents revoke calls it once they said yes: its run
 // stops, its key is gone and it leaves the list.
 func TestThePersonEndsAnAgentAtWork(t *testing.T) {
@@ -274,6 +468,19 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// what the list says of whether the agent can be ended here
+	requireHere := func(expected bool) {
+		t.Helper()
+		list, err := daemon.client().List(ctx, &sidecar.AgentListArgs{IncludeRetired: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(list.Agents, func(entry *sidecar.AgentListEntry) bool { return entry.Name == "fix" })
+		if index < 0 || list.Agents[index].Here != expected {
+			t.Fatalf("the list says something else than that fix works here: %t", expected)
+		}
+	}
+	requireHere(true)
 	methods := urAgentsMethods(&urDaemonNetwork{})
 	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == sidecar.DaemonMethodAgentsRevoke })
 	if index < 0 || !methods[index].Confirm {
@@ -326,6 +533,7 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if after, err := daemon.client().Card(ctx, "fix"); err != nil || !after.Card.IsRetired() {
 		t.Fatalf("the ended agent is in the list: %v", err)
 	}
+	requireHere(false)
 }
 
 // An agent that worked long and left its reminders unanswered has a summary written for it, with what the person last asked
@@ -367,12 +575,10 @@ func TestASummaryWrittenForAnAgentHasItsFacts(t *testing.T) {
 			}
 			return
 		}
-		clock.Advance(time.Second)
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			t.Fatalf("no summary was written: %+v, %v", read, err)
-		case <-time.After(20 * time.Millisecond):
 		}
+		daemon.passSecond()
 	}
 }
 
@@ -399,12 +605,10 @@ func (self *testAgentsDaemon) inventories(count int) []*protocol.InventoryBody {
 			}
 			return bodies
 		}
-		self.world.net.Clock().Advance(time.Second)
-		select {
-		case <-self.world.ctx.Done():
+		if self.world.ctx.Err() != nil {
 			self.t.Fatalf("%d inventories, not %d", len(entries), count)
-		case <-time.After(20 * time.Millisecond):
 		}
+		self.passSecond()
 	}
 }
 
@@ -540,12 +744,10 @@ func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
 			}
 			return
 		}
-		world.net.Clock().Advance(time.Second)
-		select {
-		case <-world.ctx.Done():
+		if world.ctx.Err() != nil {
 			t.Fatalf("the message is not in the inbox: %v", err)
-		case <-time.After(20 * time.Millisecond):
 		}
+		testPassStep(world.ctx, world.net.Clock(), time.Second)
 	}
 }
 

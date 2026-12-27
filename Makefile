@@ -49,8 +49,8 @@ leaktest:
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg
 # stripped and packed; check/size_page_test.go the sidecar_page leg, ur.io's page Worker's main from the sibling
-# sdk, stripped, against the size spike's figure plus its margin (§18.10), and the programs that ur.io loads
-# beside it, each against its own. The ios_extension leg needs Xcode.
+# sdk, stripped and packed, and the program that runs in its place, against the owner's limit (§18.10), and the
+# programs that ur.io loads beside it, each against its own. The ios_extension leg needs Xcode.
 size:
 	$(GO) test -count=1 -v -timeout $(TEST_TIMEOUT) -tags sidecar_check,sidecar_size -run '^(TestSizeGate|TestPageLegSizeGate|TestPageProgramSizeGate)' ./check
 

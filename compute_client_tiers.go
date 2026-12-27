@@ -84,17 +84,25 @@ func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
 	if err := self.planCall(ctx, "/compute/tiers", "compute_tiers", nil, answer); err != nil {
 		return nil, err
 	}
-	order := []string{"community", "network_pro", "mini", "pro", "ultra", "team"}
-	if len(answer.Plans) != len(order) || answer.NetworkPlan == "" || answer.Paygo == nil || len(answer.PriceList) == 0 || answer.PriceList[0] != '{' || !json.Valid(answer.PriceList) {
-		return nil, computeReplyError("GET /compute/tiers", "incomplete network or catalog")
-	}
-	for i, plan := range answer.Plans {
-		if plan == nil || plan.Plan != order[i] || plan.MonthNanoUsd < 0 || plan.ComputeCredits < 0 || plan.GrantNanoUsd < 0 ||
-			plan.IncludedSeats < 0 || plan.SeatMonthNanoUsd < 0 || plan.SeatYearNanoUsd < 0 || plan.TransferTibNanoUsd < 0 {
-			return nil, computeReplyError("GET /compute/tiers", "invalid plan or order")
-		}
+	if err := answer.check(); err != nil {
+		return nil, err
 	}
 	return answer, nil
+}
+
+// The answer to one who is signed in, whole.
+func (self *ComputeTiers) check() error {
+	order := []string{"community", "network_pro", "mini", "pro", "ultra", "team"}
+	if len(self.Plans) != len(order) || self.NetworkPlan == "" || self.Paygo == nil || len(self.PriceList) == 0 || self.PriceList[0] != '{' || !json.Valid(self.PriceList) {
+		return computeReplyError("GET /compute/tiers", "incomplete network or catalog")
+	}
+	for i, plan := range self.Plans {
+		if plan == nil || plan.Plan != order[i] || plan.MonthNanoUsd < 0 || plan.ComputeCredits < 0 || plan.GrantNanoUsd < 0 ||
+			plan.IncludedSeats < 0 || plan.SeatMonthNanoUsd < 0 || plan.SeatYearNanoUsd < 0 || plan.TransferTibNanoUsd < 0 {
+			return computeReplyError("GET /compute/tiers", "invalid plan or order")
+		}
+	}
+	return nil
 }
 
 // Open a Stripe subscription or change it in place. A plan another store

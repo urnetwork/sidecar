@@ -86,6 +86,8 @@ type DaemonMailOnApprovalSendMade struct {
 	SendId Id `json:"send_id"`
 	// Each distinct recipient, with MailSendOutcome's word.
 	Recipients []*DaemonMailOnApprovalRecipient `json:"recipients,omitempty"`
+	// When this same mail was sent, in unix milliseconds, where the gate answered from its record: nothing was sent now.
+	SentBeforeMillis int64 `json:"sent_before_ms,omitempty"`
 }
 
 // One recipient of a send that was made.

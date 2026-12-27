@@ -88,6 +88,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.removed-delete">
+    <description>Delete what a removed device had deleted</description>
+    <message>URnetwork was asked to delete for good all the saved logins and the mail that the removed device $(device) had deleted. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.device-link">
     <description>Open agent sessions on another device</description>
     <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>
@@ -158,6 +168,26 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.approve-start">
+    <description>Approve one request of yours that lasts</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve-start-outside">
+    <description>Approve one request of yours that lasts, asked for beside content from outside</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". It was asked for beside content from outside. Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.mail-receive">
     <description>Receive mail on this computer</description>
     <message>ur was asked to let this computer $(act), $(asker) (request $(code)). This lasts until you stop receiving mail on this computer, in the app or with "ur mail disable". Unlock only if you have read this request in the app or with "ur approve".</message>
@@ -181,6 +211,26 @@
   <action id="network.ur.unlock.recovery-code">
     <description>Make a recovery code</description>
     <message>ur was asked to make a recovery code for the network $(network), in the place of any older one. Whoever has the code can sign a device in as you. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.device-admit">
+    <description>Let another device into your network</description>
+    <message>ur was asked to let another device into the network $(network), the one whose $(mark). Whoever has that device can then act there. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.key-add">
+    <description>Add an approval key on this computer</description>
+    <message>ur was asked to add an approval key on this computer for the network $(network). Whoever has the key can approve as you here, and let in other devices. Unlock only if you asked for this just now.</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

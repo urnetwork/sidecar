@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
 	"slices"
@@ -45,6 +46,8 @@ type testDirectoryClientOptions struct {
 	sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error)
 	// DirectoryClientArgs.HoldUnasked; off by default
 	holdUnasked bool
+	// DirectoryClientArgs.UnshownRepos; none by default
+	unshownRepos func(ctx context.Context) (map[sidecar.Id]bool, error)
 	// no network and no signer, so the client judges and writes no card or repo file
 	unbound bool
 }
@@ -93,6 +96,7 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 		ReadOnly:        readOnly,
 		RepoDisplayName: options.repoDisplayName,
 		HoldUnasked:     options.holdUnasked,
+		UnshownRepos:    options.unshownRepos,
 		NetworkId:       networkId,
 		Sign:            sign,
 	})

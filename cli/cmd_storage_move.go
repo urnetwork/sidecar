@@ -109,7 +109,7 @@ func urStorageMoveWaitsText(migration *sidecar.DaemonStorageMigration) string {
 		case sidecar.StorageMoveStageSwitch:
 			return "This computer is changing over, which takes about a minute. You can read everything. What you write now is saved here and sent afterwards."
 		case sidecar.StorageMoveStageTogether:
-			return "Bringing your sessions, agents and mail together."
+			return "Bringing your sessions and mail together."
 		}
 		return ""
 	case sidecar.StorageMoveWaitCredit:

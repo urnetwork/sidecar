@@ -44,7 +44,8 @@ type testEnclaveEgressTun struct {
 	fail error
 }
 
-func (self *testEnclaveEgressTun) SetDefaultEgress(ctx context.Context, on bool) error {
+func (self *testEnclaveEgressTun) SetEgress(ctx context.Context, mode EnclaveEgressMode) error {
+	on := mode == EnclaveEgressAuto || mode == EnclaveEgressExits
 	if on && self.fail != nil {
 		self.log.add("tun failed")
 		return self.fail
@@ -148,6 +149,9 @@ func TestEnclaveEgressModes(t *testing.T) {
 		"its own row":                      {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}, {Subject: incarnationId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: []Id{exitId}}}, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "sidecar:" + hex.EncodeToString(exitId.Bytes())}},
 		"direct":                           {specs: []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(enclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressDirect}},
 		"direct required":                  {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes(), RequireDefaultEgress: true}}, file: direct, want: EnclaveEgressState{Mode: EnclaveEgressExits, Exit: "tag:" + hex.EncodeToString(exitTag.Bytes()), RequireDefaultEgress: true}},
+		"none in the file":                 {specs: []*BridgeLedgerEgress{{Subject: EnclaveTagAtom(), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: exitTag.Bytes()}}, file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"none in the file, no row":         {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressNone)}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
+		"exits in the file, no row":        {file: &EnclaveSettingsFile{Egress: "tag:exit"}, want: EnclaveEgressState{Mode: EnclaveEgressNone}},
 		"direct unkeyed":                   {file: &EnclaveSettingsFile{Egress: string(EnclaveEgressDirect), EgressOffEffectKey: "not a key"}, want: EnclaveEgressState{Mode: EnclaveEgressAuto}},
 	} {
 		state := EnclaveEgressStateOf(enclaveEgressSpecOf(c.specs, enclaveId, incarnationId), c.file)
@@ -401,6 +405,35 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 	if err := newTestEnclaveEgress(t, pending).Direct(context.Background(), &EnclaveEgressDirectRequest{EnclaveId: enclaveId, IncarnationId: incarnationId, Incarnation: 1}); !errors.As(err, &pendingErr) ||
 		pending.file.Egress == string(EnclaveEgressDirect) {
 		t.Errorf("a pending direct: %v", err)
+	}
+}
+
+// A filer that a person's approval did not reach.
+type testEnclaveEgressRefusing struct{ *testEnclaveEgressWorld }
+
+func (self *testEnclaveEgressRefusing) SetEgress(context.Context, *BridgeFileOrigin, *BridgeEgressRequest) (*BridgeFiling, error) {
+	return nil, &ApprovalPendingError{ApprovalId: NewId()}
+}
+
+// An enclave made with no internet has it in its file alone, since the config holds no row for auto: it stays none until
+// a wider mode was filed, and the file takes that mode only then.
+func TestEnclaveEgressLeavesTheFilesNoneOnceFiled(t *testing.T) {
+	enclaveId := NewEnclaveId()
+	world := &testEnclaveEgressWorld{file: &EnclaveSettingsFile{Version: 1, EnclaveId: enclaveId, Role: "agents", Egress: string(EnclaveEgressNone)}}
+	request := &EnclaveEgressRequest{EnclaveId: enclaveId, Mode: EnclaveEgressAuto, TookTainted: true}
+	refusing, err := NewEnclaveEgress(&EnclaveEgressArgs{Gate: world, Filer: &testEnclaveEgressRefusing{world}, Settings: world})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := refusing.Set(t.Context(), &BridgeFileOrigin{}, request); err == nil || world.file.Egress != string(EnclaveEgressNone) {
+		t.Fatalf("before it was approved the file says %q (%v)", world.file.Egress, err)
+	}
+	world.raceNext = false
+	if _, err := newTestEnclaveEgress(t, world).Set(t.Context(), &BridgeFileOrigin{}, request); err != nil {
+		t.Fatal(err)
+	}
+	if world.file.Egress != string(EnclaveEgressAuto) || len(world.filed) != 1 || !world.filed[0].TookTainted {
+		t.Fatalf("the file says %q after %+v", world.file.Egress, world.filed)
 	}
 }
 

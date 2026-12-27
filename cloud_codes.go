@@ -17,6 +17,9 @@ const (
 	CloudCodeNotOffered = "CLOUD_NOT_OFFERED"
 	// This device holds no credential for the cloud: the setup sign-in runs first (cloud.sign_in_begin).
 	CloudCodeSignIn = "CLOUD_SIGN_IN"
+	// The cloud ended the setup sign-in while something was done under it, as Google does with all of an account's sign-ins
+	// to sidecar at once: what stands stays as it is, and the act goes on after another sign-in.
+	CloudCodeSignInEnded = "CLOUD_SIGN_IN_ENDED"
 	// The VM's sidecar holds the network's store: its delete waits for the store to move, or for the person to confirm
 	// deleting it with the VM.
 	CloudCodeHoldsStore = "CLOUD_HOLDS_STORE"
@@ -46,6 +49,8 @@ const (
 	CloudCodeUnchecked = "CLOUD_UNCHECKED"
 	// The privacy tier of the enclave is off, by the person's switch or their network's (§59.5).
 	CloudCodeTierOff = "CLOUD_TIER_OFF"
+	// As many devices as the plan allows at once are in use, and the computer would be one more (owner decision 1515).
+	CloudCodeDeviceLimit = "CLOUD_DEVICE_LIMIT"
 	// The cloud holds no server of the stack where the person's sign-in looked.
 	CloudCodeNotThere = "CLOUD_NOT_THERE"
 	// The server doesn't carry sidecar's own label for the stack, so it is deleted in the cloud's console alone.

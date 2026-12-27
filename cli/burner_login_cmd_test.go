@@ -144,6 +144,16 @@ func TestUrBurnerDone(t *testing.T) {
 	if code := testUrRun(cli, "burner", "done", "shop.example"); code != urExitFailed {
 		t.Errorf("a step that failed: exit %d", code)
 	}
+	output()
+	// an end that was cut off, and an answer that can't be read: neither passes for nothing done
+	for _, lost := range []any{&sidecar.DaemonMailLoginEndReply{}, "no reply"} {
+		logins.replies[sidecar.DaemonMethodMailLoginEnd] = lost
+		tty.lines = append(tty.lines, "y")
+		code := testUrRun(cli, "burner", "done", "shop.example")
+		if _, stderr := output(); code != urExitFailed || !strings.Contains(stderr, "it may have") && !strings.Contains(stderr, "It may have") || !strings.Contains(stderr, "ur burner trash show it") {
+			t.Errorf("no answer: exit %d, %q", code, stderr)
+		}
+	}
 }
 
 // Trash lists its logins, and one of them is put back by its name where one has it.

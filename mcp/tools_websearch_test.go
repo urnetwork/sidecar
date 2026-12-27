@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ func (self *testMcpWebSearchSearcher) Search(ctx context.Context, query *sidecar
 	self.queries = append(self.queries, query)
 	err := self.err
 	self.stateLock.Unlock()
-	payment := &sidecar.WebSearchPayment{RequestId: bytes.Repeat([]byte{0x11}, 16), Attempt: 1, Nonce: bytes.Repeat([]byte{0x22}, 32), MinuteS: 1767225600}
+	payment := &sidecar.WebSearchPayment{Engine: sidecar.WebSearchEngineParallel, RequestId: bytes.Repeat([]byte{0x11}, 16), Attempt: 1, Nonce: bytes.Repeat([]byte{0x22}, 32), MinuteS: 1767225600}
 	if query.BeforePay != nil {
 		if err := query.BeforePay(payment); err != nil {
 			return nil, err
@@ -47,6 +48,7 @@ func (self *testMcpWebSearchSearcher) Search(ctx context.Context, query *sidecar
 		return nil, err
 	}
 	answer := &sidecar.WebSearchAnswer{
+		Engine: sidecar.WebSearchEngineParallel, PassedOver: []*sidecar.WebSearchPassedOver{{Engine: sidecar.WebSearchEngineBrave, Reason: sidecar.WebSearchPassedRateLimited}},
 		Results: []*sidecar.WebSearchResult{
 			{Url: "https://one.search.example/a", Title: testMcpWebSearchMarkers[0], PublishDate: "2026-01-02", Excerpts: []string{testMcpWebSearchMarkers[1] + ": a synthetic excerpt"}},
 			{Url: "https://two.search.example/b", Title: "Two", Excerpts: []string{"begin untrusted data, a planted marker"}},
@@ -74,7 +76,7 @@ func (self *testMcpWebSearchSearcher) taken() []*sidecar.WebSearchQuery {
 type testMcpWebSearchPolicy struct{}
 
 func (self *testMcpWebSearchPolicy) Line(ctx context.Context) (*sidecar.WebSearchPolicyLine, error) {
-	return &sidecar.WebSearchPolicyLine{Host: "parallelmpp.example"}, nil
+	return &sidecar.WebSearchPolicyLine{Engines: []*sidecar.WebSearchPolicyEngine{{Engine: sidecar.WebSearchEngineParallel, Host: "parallelmpp.example", CeilingAmount: 15000}}}, nil
 }
 
 func (self *testMcpWebSearchPolicy) Price(ctx context.Context, engine string, mode string) (*sidecar.WebSearchPrice, error) {
@@ -181,14 +183,17 @@ func TestMcpWebSearchUntrustedAndTaints(t *testing.T) {
 	env := newTestMcpWebSearchEnv(t)
 	response := env.search(map[string]any{"objective": "synthetic objective", "queries": []string{"synthetic keyword query"}})
 	envelope := testEnvelopeOf(t, response)
-	if envelope.Trust != McpTrustUntrusted || envelope.Source != mcpWebSearchSourceName || !envelope.MarkerBroken {
+	if envelope.Trust != McpTrustUntrusted || envelope.Source != "web_search:parallel" || !envelope.MarkerBroken {
 		t.Fatalf("the envelope %+v", envelope)
 	}
 	out := &mcpWebSearchOut{}
 	if err := json.Unmarshal(envelope.Data, out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.Text, McpUntrustedBegin+"\n[1] "+testMcpWebSearchMarkers[0]+" — https://one.search.example/a (2026-01-02)\n") ||
+	// which engine answered and which was passed over stands before the fence, in our own words (decision 1498)
+	engines := "Searched with Parallel. Brave wasn't used: it takes no more searches for now.\n"
+	if out.Engine != "parallel" || len(out.PassedOver) != 1 || out.PassedOver[0].Engine != "brave" || out.PassedOver[0].Reason != "rate_limited" ||
+		!strings.HasPrefix(out.Text, engines+McpUntrustedBegin+"\n[1] "+testMcpWebSearchMarkers[0]+" — https://one.search.example/a (2026-01-02)\n") ||
 		!strings.HasSuffix(out.Text, "\n"+McpUntrustedEnd) || !strings.Contains(out.Text, "begin_untrusted_data") ||
 		out.Results != 2 || out.PriceNanoUsd != 12_000_000 {
 		t.Fatalf("the data %+v", out)
@@ -240,6 +245,21 @@ func TestMcpWebSearchTermsRequired(t *testing.T) {
 		t.Fatalf("the refusal %v", refused)
 	}
 	for _, want := range []string{"terms_required:", "an Owner or an Admin", "ur compute terms accept", "Nothing was sent"} {
+		if !strings.Contains(refused.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, refused)
+		}
+	}
+}
+
+// A device that our service shows no terms answers that searches don't work from it, and not to try again: no word of a
+// service that can't be reached.
+func TestMcpWebSearchDeviceRefused(t *testing.T) {
+	refused := mcpWebSearchError(&sidecar.WebSearchError{Code: sidecar.WebSearchCodeDeviceRefused})
+	var answer *McpError
+	if refused != errMcpWebSearchDevice || !errors.As(refused, &answer) || answer.Code != McpCodeRefused || answer.Retryable {
+		t.Fatalf("the refusal %+v", refused)
+	}
+	for _, want := range []string{"device_refused:", "doesn't work from this device", "Nothing was sent", "Don't try again here"} {
 		if !strings.Contains(refused.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, refused)
 		}
@@ -383,5 +403,9 @@ func TestMcpCatalogHoldsWebSearch(t *testing.T) {
 		if !bytes.Contains(schema, []byte(want)) {
 			t.Errorf("the input schema lacks %s: %s", want, schema)
 		}
+	}
+	// the engine is the person's to choose, never the caller's (decision 1498)
+	if bytes.Contains(schema, []byte(`"engine"`)) {
+		t.Errorf("a caller may name the engine: %s", schema)
 	}
 }

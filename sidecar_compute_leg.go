@@ -116,6 +116,11 @@ func (self *Sidecar) enclaveMailOpen() bool {
 	return false
 }
 
+// See the file header: it opens none at any provider.
+func (self *Sidecar) enclaveMailOpenAt(provider string) bool {
+	return false
+}
+
 // DESIGN-COMPUTE §12's, which these legs do not run (ssh_settings.go on the others).
 type SshSettings struct{}
 

@@ -55,7 +55,9 @@ type Sidecar struct {
 	idleLocked bool
 	resumes    bool
 	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
-	networkEnds    []func()
+	networkEnds []func()
+	// The requests that a take back of a lasting approval waits on in this process (finishStandingEnd).
+	standingEnds   sync.Map
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens
@@ -160,6 +162,8 @@ type Sidecar struct {
 	networkStartTold atomic.Value
 	// The store refused the network the person asked this device to start (NetworkStartRefused).
 	networkStartRefusal atomic.Bool
+	// The start of a network by this process, whose first recovery code needs no unlock (identity_recovery_first.go).
+	firstCode sidecarFirstCode
 	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
 	onlyDeviceTold atomic.Value
 	// What the host heard last of this device's wait to be let in (identity_waiting.go).
@@ -190,6 +194,7 @@ type Sidecar struct {
 
 	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
 	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
+	savePress    atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) error]
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
@@ -436,6 +441,23 @@ type SidecarOutcome struct {
 	automatic *approvalAutoReceipt
 	// The effect's error in this call; nil on a retry that found a recorded outcome. Never stored.
 	Err error
+	// When the ledger recorded this outcome, where the call was answered from it: nothing was done now. Zero where the
+	// effect ran for this call.
+	RecordedTime time.Time
+}
+
+// When what a done outcome names was done, where that was before this call, which then did nothing: what a tool's
+// answer says, so nobody is told that it was done now.
+func (self *SidecarOutcome) DoneBefore() (time.Time, bool) {
+	if self == nil || self.State != ApprovalOutcomeDone || self.RecordedTime.IsZero() {
+		return time.Time{}, false
+	}
+	return self.RecordedTime, true
+}
+
+// A time as an answer to a model or a program names it.
+func approvalRecordedTimeText(at time.Time) string {
+	return at.UTC().Format(time.RFC3339)
 }
 
 // A kind's Lookup (§16.6's spend step 5): from the stored action and its effect key alone, so a restart reconciles a
@@ -815,7 +837,7 @@ type SidecarEvent struct {
 	// Index alarms, history_drop, evs_conflict, evs_alarm, evs_gap.
 	RefId *Id
 	// Index alarms: the alarmed path; history_drop: its first listed path, §18.5's Drops listing
-	// all; evs_conflict: the local conflict ref; evs_alarm: the path, where one is named; listeners_alarm: the
+	// all; evs_conflict: the local conflict ref, or the kept change's file; evs_alarm: the path, where one is named; listeners_alarm: the
 	// ignored file, s/<sidecar_id>.
 	Path string
 	// history_drop.
@@ -826,11 +848,12 @@ type SidecarEvent struct {
 	NotBefore time.Time
 	// search_alarm.
 	SearchAlarm SidecarSearchAlarm
-	// access_request, access_decided: the directory request; directory_erasure: its erasure request.
+	// access_request, access_decided: the directory request; directory_erasure: its erasure request; evs_conflict: the
+	// queued change that is kept (EvsUnsettledChange.QueueId), nil for a git update's conflict ref.
 	RequestId *Id
 	// access_decided: approved, denied, cancelled or expired; directory_erasure: pending or done; listeners_alarm
 	// (DESIGN-COMPUTE §26.6's writers and admins rows): why the viewer ignored a device's file or its removal,
-	// listeners_view.go's ListenersAlarmReason.
+	// listeners_view.go's ListenersAlarmReason; evs_conflict: why a queued change wasn't saved, an EvsUnsettledReason.
 	Outcome string
 	// mail_send: the send, whose outcomes §18.5's GetSendResult reads.
 	SendId *Id
@@ -1082,6 +1105,33 @@ type AgentProvenanceSignature struct {
 	Cert      []byte
 }
 
+// One line of an approval page.
+type ApprovalLine struct {
+	// An ApprovalLine* id, or an ApprovalField* one where the two say the same; empty for a field this build has no form
+	// for, which an app shows under Name.
+	Id string `json:"id,omitempty"`
+	// The field as the terminal names it: send.text.
+	Name string `json:"name"`
+	// Which entry of several it belongs to, from 1: the second file's path. 0 where there is one.
+	Entry int `json:"entry,omitempty"`
+	// What the field holds, in order: several for a list. A text of several lines is one value.
+	Values []*ApprovalNoteValue `json:"values"`
+	// Words an agent or somebody else wrote, which keep their mark: a message's text, the agent's reason.
+	Outside bool `json:"outside,omitempty"`
+	// Only support asks for it.
+	Support bool `json:"support,omitempty"`
+}
+
+// One value of a note.
+type ApprovalNoteValue struct {
+	// The name the note's words give it: count. For content the line it stands on, an ApprovalField* id: url, host.
+	Id string `json:"id"`
+	// An ApprovalValue* kind.
+	Kind   string `json:"kind_id"`
+	Text   string `json:"text,omitempty"`
+	Number int64  `json:"number,omitempty"`
+}
+
 // A save the person confirms, by the name a host tells them what it is with.
 type HarnessSave string
 
@@ -1090,6 +1140,8 @@ type HarnessSaveStep struct {
 	Save HarnessSave
 	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
 	Accepts string
+	// What it does, line by line (harness_save_facts.go). Nobody is asked for a step without.
+	Facts []*ApprovalLine
 }
 
 // A migration's state (§18's SidecarMigration.state).

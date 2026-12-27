@@ -90,7 +90,8 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 // A new private launch borrows turn cancellation only until the remote
 // acknowledges it. Its parent lifetime and the original wrap-up still bind it.
 func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) (bool, error) {
-	if self.harness.hosts == nil || self.lifeCtx == nil || !self.portableStep(step) {
+	if self.harness.hosts == nil || self.lifeCtx == nil || !self.portableStep(step) || len(self.currentWork().guests) != 0 {
+		// a guest's limit counts on this device alone (harness_guest_budget.go)
 		return false, nil
 	}
 	reader, err := harnessCompileReader(spec.AnswerSchema, self.harness.settings.ReaderValueCount)

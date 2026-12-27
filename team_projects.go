@@ -96,6 +96,7 @@ type teamProjectNames struct {
 	devices map[Id]string
 }
 
+// The names as the config has them now. A read that fails leaves the devices without theirs.
 func (self *Sidecar) teamProjectNames(ctx context.Context) *teamProjectNames {
 	devices, err := self.computeConfigSidecarNames(ctx)
 	if err != nil {
@@ -181,7 +182,11 @@ func (self *Sidecar) AnnounceRepoToTeam(ctx context.Context, args *DirectoryRepo
 	if client == nil {
 		return nil, ErrDirectoryNone
 	}
-	return client.AnnounceRepo(ctx, args)
+	write, err := client.AnnounceRepo(ctx, args)
+	if err == nil && !args.Private {
+		self.dropUnshownNote(ctx, args.RepoId)
+	}
+	return write, err
 }
 
 // The team's projects, by name. ErrDirectoryNone where offersTeamProjects says no, but for one repo by its id: whom its
@@ -233,6 +238,8 @@ type teamProjectsView struct {
 	offered  bool
 }
 
+// The projects of items that args ask for, by name. A repo asked for by its id that nobody announced is there for who
+// administers it.
 func (self *teamProjectsView) projects(items []*DirectoryItem, args *TeamProjectsArgs) []*TeamProject {
 	projects := []*TeamProject{}
 	for _, item := range items {

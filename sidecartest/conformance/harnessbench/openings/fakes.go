@@ -456,8 +456,8 @@ var toolFakes = map[string]*toolFake{
 	"tls_unpublish": {source: "tls:unpublish", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"status": "not_published"}
 	}},
-	"web_search": {source: "web_search:parallel", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"text": call.fence("1. Lamps, compared\nhttps://lamp.example/compared\nWhich lamp burns longest."), "results": 1, "price_nano_usd": 5000000}
+	"web_search": {source: "web_search:brave", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
+		return fakeObject{"text": "Searched with Brave.\n" + call.fence("[1] Lamps, compared — https://lamp.example/compared\nWhich lamp burns longest."), "engine": "brave", "results": 1, "price_nano_usd": 6000000}
 	}},
 
 	// the tools of the Harness that ur's MCP server hasn't

@@ -14,6 +14,9 @@ func pageCanAsk(record DeviceSealRecord) bool {
 	if key, ok := record.(*ProviderKeyRecord); ok {
 		return key != nil && providerKeyPagePurpose(key.Key)
 	}
+	if key, ok := record.(*GitHostKeyRecord); ok {
+		return key != nil && gitHostKeyPagePurpose(key.Key)
+	}
 	connection, ok := record.(*Connection)
 	if !ok || connection == nil || connection.checkSealed() != nil {
 		return false

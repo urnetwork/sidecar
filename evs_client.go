@@ -183,6 +183,7 @@ type EvsRepoCreated struct {
 	Private     bool
 	GroupInbox  bool
 	Confirmed   bool
+	unshown     bool
 }
 
 // One network's client of evs.
@@ -449,6 +450,9 @@ type EvsCreateRepoArgs struct {
 	// the announcement, so no device announces the repo on its own. Asked of EvsClientArgs.PrivateCreate before the
 	// RepoCreate is filed, which refuses while the network's directory does not stand (QD-748).
 	Private bool
+	// The person said that the team isn't shown it, and a note in their vault keeps that until a directory's private marker
+	// does (git_repository_unshown.go): nothing announces it at its creation.
+	unshown bool
 	// The role filed in RepoCreate: group or admin, a mail inbox, which a group's directory item announces with requests
 	// closed and no roles offered; or team, the Team inbox (DESIGN-COMPUTE §20.4), a config writer's under the
 	// agent_repos feature.
@@ -550,6 +554,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 			Private:       args.Private,
 			GroupInbox:    args.inboxRole() == protocol.RepoInbox_REPO_INBOX_GROUP || args.inboxRole() == protocol.RepoInbox_REPO_INBOX_ADMIN,
 			Confirmed:     args.Confirmed,
+			unshown:       args.unshown,
 		}
 		if err := self.args.RepoCreated(ctx, created); err != nil {
 			return repo, fmt.Errorf("evs: the repo's directory item: %w", err)

@@ -98,6 +98,7 @@ type computePolicyValueFaults struct {
 	faults []string
 }
 
+// Notes one fault.
 func (self *computePolicyValueFaults) add(format string, args ...any) {
 	self.faults = append(self.faults, fmt.Sprintf(format, args...))
 }

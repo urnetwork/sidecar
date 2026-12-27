@@ -148,6 +148,8 @@ type mailViewMonth struct {
 	flags   *mailFlagMerger
 	// Passed over while building.
 	unreadable int
+	// The group repos that the references name and that this device couldn't read.
+	unreadGroupIds []Id
 	// What its messages say of files, and whom the person wrote to, where the view keeps them (mail_file_names.go);
 	// nil elsewhere.
 	files  map[Id]*mailFileRow
@@ -485,6 +487,7 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 			store, err := self.args.Groups(ctx, repoId)
 			if err != nil {
 				viewMonth.unreadable += 1
+				viewMonth.unreadGroupIds = append(viewMonth.unreadGroupIds, repoId)
 				continue
 			}
 			source := uint16(len(viewMonth.sources))
@@ -492,6 +495,7 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 			if err := self.readKeys(ctx, viewMonth, store, source, func(id Id) bool { return references[id] == repoId }); err != nil {
 				viewMonth.keys = viewMonth.keys[:keyCount]
 				viewMonth.unreadable += 1
+				viewMonth.unreadGroupIds = append(viewMonth.unreadGroupIds, repoId)
 				continue
 			}
 			viewMonth.sources = append(viewMonth.sources, repoId)

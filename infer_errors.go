@@ -171,6 +171,7 @@ func (self ProviderWords) MarshalJSON() ([]byte, error) {
 	return harnessPiMarshal(self.Shown())
 }
 
+// Takes the words back from the JSON string that MarshalJSON wrote.
 func (self *ProviderWords) UnmarshalJSON(data []byte) error {
 	text := ""
 	if err := json.Unmarshal(data, &text); err != nil {

@@ -31,6 +31,10 @@ const (
 	DaemonMethodMailLoginEndState  = "mail.login_end.state"
 	DaemonMethodMailLoginTrash     = "mail.login_trash"
 	DaemonMethodMailLoginPutBack   = "mail.login_put_back"
+	// The logins and the mail that a removed device had deleted and nobody can check, and the person's answer about one
+	// device, to delete them after the computer's unlock or to keep them (mail_unchecked_daemon.go).
+	DaemonMethodMailUnchecked       = "mail.unchecked"
+	DaemonMethodMailUncheckedAnswer = "mail.unchecked.answer"
 )
 
 var (
@@ -113,7 +117,33 @@ type DaemonMailLoginTrashParams struct {
 	MemberReviewScope
 }
 
-// The answer of a login's end: the review, or the steps, or why there is neither.
+// mail.unchecked's params.
+type DaemonMailUncheckedParams struct {
+	MemberReviewScope
+}
+
+// mail.unchecked.answer's params: the removed device, what the person was shown (MailUncheckedReview.Review) and what they
+// answered.
+type DaemonMailUncheckedAnswerParams struct {
+	MemberReviewScope
+	// the scope's own sidecar_id is this device
+	SidecarId Id                  `json:"removed_sidecar_id"`
+	Review    string              `json:"review"`
+	Answer    MailUncheckedAnswer `json:"answer"`
+}
+
+// The rows, or what became of the answer, or why there is neither. None of the three answers a delete that was cut off: it may
+// have been done.
+type DaemonMailUncheckedReply struct {
+	Reviews  []*MailUncheckedReview `json:"reviews,omitempty"`
+	Answered *MailUncheckedAnswered `json:"answered,omitempty"`
+	// See DaemonMailSecretReply. changed: the row isn't what the person was shown any more.
+	Refused       PersonUnlockReason `json:"refused,omitempty"`
+	LostNetworkId *Id                `json:"lost_network_id,omitempty"`
+}
+
+// The answer of a login's end: the review, or the steps, or why there is neither. None of the three answers an end that was
+// cut off: it may have been done.
 type DaemonMailLoginEndReply struct {
 	Review *MailLoginEndReview `json:"review,omitempty"`
 	State  *MailLoginEndState  `json:"state,omitempty"`

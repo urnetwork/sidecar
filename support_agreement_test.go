@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -81,9 +82,13 @@ func TestSupportAsksForNothingBeforeThePersonAgreed(t *testing.T) {
 	if !testSupportTopicHeld(next) {
 		t.Error("a new generation does not hold the topic")
 	}
-	for guard := time.Now().Add(testScaled(30 * time.Second)); !testSupportTopicHeld(fixture); time.Sleep(time.Millisecond) {
-		if guard.Before(time.Now()) {
+	deadline := time.After(testScaled(30 * time.Second))
+	for !testSupportTopicHeld(fixture) {
+		select {
+		case <-deadline:
 			t.Fatal("the generation that ran before does not hold the topic")
+		default:
+			runtime.Gosched()
 		}
 	}
 }

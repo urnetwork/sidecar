@@ -66,9 +66,44 @@ type evsExportPath struct {
 // A tree's state: every file path, by its names joined with a NUL, which no name holds.
 type evsExportState map[string]*evsExportPath
 
-// Writes git's loose objects and refs into a bare repository. It keeps nothing per object: the repository's files
-// answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
+// Writes git's objects and refs into a repository. It keeps nothing per object: the repository's files answer what it
+// holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
 type evsGitObjectWriter struct {
+	files evsGitObjectFiles
+	// the directory the repository is in, "" for one in a scratch store
+	dir string
+}
+
+// Where the objects and refs of an export's repository stand: a directory (evsGitDirectoryFiles), or a sealed scratch
+// store of this device, for an export that leaves it as one file (evs_export_bundle.go). Each object is a loose
+// object's bytes, zlib's stream of its header and content.
+type evsGitObjectFiles interface {
+	// A new object, whose oid is known once it is written.
+	create() (evsGitObjectFile, error)
+	// An object's bytes; ErrEvsGitObjectMissing for one that isn't there.
+	open(oid EvsGitOid) (io.ReadCloser, error)
+	has(oid EvsGitOid) bool
+	setRef(gitRef string, oid EvsGitOid) error
+	// Makes what was written a repository.
+	finish() error
+	// Takes away what an export that didn't end wrote.
+	discard()
+	// An empty place for objects beside this one, and what removes it whole.
+	beside() (files evsGitObjectFiles, remove func() error, err error)
+}
+
+// An object on its way in.
+type evsGitObjectFile interface {
+	io.Writer
+	// Puts it in under oid, its pack type and its content's size told with it. An object that stands there already
+	// stays.
+	commit(oid EvsGitOid, packType byte, size int64) error
+	// Drops it. After commit it does nothing.
+	abort()
+}
+
+// A bare repository in a directory of this system's, its objects loose.
+type evsGitDirectoryFiles struct {
 	dir string
 	// the repository's own files and directories that weren't there before it, each after the one that holds it
 	made []string
@@ -80,6 +115,15 @@ var evsGitRepositoryDirectories = []string{"objects", "refs/heads", "refs/tags",
 // The objects store and refs of a new bare repository at dir, which must hold nothing of one. It is a repository once
 // finish wrote its HEAD, so what a killed export leaves is none.
 func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
+	files, err := newEvsGitDirectoryFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &evsGitObjectWriter{files: files, dir: dir}, nil
+}
+
+// See newEvsGitObjectWriter.
+func newEvsGitDirectoryFiles(dir string) (*evsGitDirectoryFiles, error) {
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
 		return nil, fmt.Errorf("%w: the target holds a repository already", ErrEvsExport)
 	}
@@ -89,7 +133,7 @@ func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 			return nil, fmt.Errorf("%w: the target holds part of a repository, as an export that was cut off leaves it; delete it or name another", ErrEvsExport)
 		}
 	}
-	writer := &evsGitObjectWriter{dir: dir}
+	writer := &evsGitDirectoryFiles{dir: dir}
 	for _, sub := range []string{"", "config", "HEAD", "objects", "refs", "refs/heads", "refs/tags", "refs/notes"} {
 		if _, err := os.Lstat(filepath.Join(dir, sub)); errors.Is(err, fs.ErrNotExist) {
 			writer.made = append(writer.made, filepath.Join(dir, sub))
@@ -105,7 +149,7 @@ func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 }
 
 // Makes what was written a repository: its config, and last its HEAD, naming main.
-func (self *evsGitObjectWriter) finish() error {
+func (self *evsGitDirectoryFiles) finish() error {
 	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
 	if err := os.WriteFile(filepath.Join(self.dir, "config"), []byte(config), 0o644); err != nil {
 		return err
@@ -115,7 +159,7 @@ func (self *evsGitObjectWriter) finish() error {
 
 // Takes away what an export that didn't end wrote, so that another may go to its place: only what this writer made, and
 // what is in the directories it found empty.
-func (self *evsGitObjectWriter) discard() {
+func (self *evsGitDirectoryFiles) discard() {
 	for _, sub := range evsGitRepositoryDirectories {
 		entries, _ := os.ReadDir(filepath.Join(self.dir, sub))
 		for _, entry := range entries {
@@ -127,6 +171,99 @@ func (self *evsGitObjectWriter) discard() {
 	}
 }
 
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) create() (evsGitObjectFile, error) {
+	temp, err := os.CreateTemp(filepath.Join(self.dir, "objects"), "tmp-")
+	if err != nil {
+		return nil, err
+	}
+	return &evsGitDirectoryFile{files: self, temp: temp}, nil
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) open(oid EvsGitOid) (io.ReadCloser, error) {
+	file, err := os.Open(self.path(oid))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrEvsGitObjectMissing
+	}
+	return file, err
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) has(oid EvsGitOid) bool {
+	_, err := os.Stat(self.path(oid))
+	return err == nil
+}
+
+// See evsGitObjectFiles.
+func (self *evsGitDirectoryFiles) setRef(gitRef string, oid EvsGitOid) error {
+	path := filepath.Join(self.dir, filepath.FromSlash(gitRef))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(hex.EncodeToString(oid[:])+"\n"), 0o644)
+}
+
+// Beside the repository, on its file system; never inside it, so nothing of it is left in the export.
+func (self *evsGitDirectoryFiles) beside() (evsGitObjectFiles, func() error, error) {
+	dir, err := os.MkdirTemp(filepath.Dir(self.dir), ".ur-export-originals-")
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := newEvsGitDirectoryFiles(dir)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, nil, err
+	}
+	return files, func() error { return os.RemoveAll(dir) }, nil
+}
+
+func (self *evsGitDirectoryFiles) path(oid EvsGitOid) string {
+	hexOid := hex.EncodeToString(oid[:])
+	return filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:])
+}
+
+// A loose object under a name of its own until its oid is known.
+type evsGitDirectoryFile struct {
+	files *evsGitDirectoryFiles
+	temp  *os.File
+}
+
+func (self *evsGitDirectoryFile) Write(p []byte) (int, error) {
+	return self.temp.Write(p)
+}
+
+// See evsGitObjectFile.
+func (self *evsGitDirectoryFile) commit(oid EvsGitOid, packType byte, size int64) error {
+	if self.files.has(oid) {
+		return nil
+	}
+	path := self.files.path(oid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := self.temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(self.temp.Name(), path)
+}
+
+// See evsGitObjectFile.
+func (self *evsGitDirectoryFile) abort() {
+	self.temp.Close()
+	os.Remove(self.temp.Name())
+}
+
+// Makes what was written a repository.
+func (self *evsGitObjectWriter) finish() error {
+	return self.files.finish()
+}
+
+// Takes away what an export that didn't end wrote.
+func (self *evsGitObjectWriter) discard() {
+	self.files.discard()
+}
+
 // Writes an object of kind whose content is in memory, answering its oid.
 func (self *evsGitObjectWriter) write(kind string, content []byte) (EvsGitOid, error) {
 	return self.writeFrom(kind, bytes.NewReader(content), int64(len(content)))
@@ -135,13 +272,16 @@ func (self *evsGitObjectWriter) write(kind string, content []byte) (EvsGitOid, e
 // Writes an object of kind and size from content, streamed through zlib, answering its oid. An object already
 // written is not written again.
 func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size int64) (EvsGitOid, error) {
-	temp, err := os.CreateTemp(filepath.Join(self.dir, "objects"), "tmp-")
+	packType, err := evsGitPackType(kind)
 	if err != nil {
 		return EvsGitOid{}, err
 	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
-	compressor := zlib.NewWriter(temp)
+	file, err := self.files.create()
+	if err != nil {
+		return EvsGitOid{}, err
+	}
+	defer file.abort()
+	compressor := zlib.NewWriter(file)
 	digest := sha1.New()
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
 	digest.Write(header)
@@ -157,21 +297,7 @@ func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size i
 		return EvsGitOid{}, err
 	}
 	oid := EvsGitOid(digest.Sum(nil))
-	if self.has(oid) {
-		return oid, nil
-	}
-	hexOid := hex.EncodeToString(oid[:])
-	objectDir := filepath.Join(self.dir, "objects", hexOid[:2])
-	if err := os.MkdirAll(objectDir, 0o755); err != nil {
-		return EvsGitOid{}, err
-	}
-	if err := temp.Close(); err != nil {
-		return EvsGitOid{}, err
-	}
-	if err := os.Rename(temp.Name(), filepath.Join(objectDir, hexOid[2:])); err != nil {
-		return EvsGitOid{}, err
-	}
-	return oid, nil
+	return oid, file.commit(oid, packType, size)
 }
 
 // export's object sink and source (EvsGitObjectSink, EvsGitObjectSource): loose objects, each readable once
@@ -203,11 +329,7 @@ func (self *evsGitObjectWriter) Flush(ctx context.Context) error {
 // A loose object's kind and bytes, its header and its hash checked: ErrEvsGitObjectMissing for one not written. It
 // holds the object whole, so a blob's content is read through CopyBlob.
 func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid) (string, []byte, error) {
-	hexOid := hex.EncodeToString(oid[:])
-	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil, ErrEvsGitObjectMissing
-	}
+	file, err := self.files.open(oid)
 	if err != nil {
 		return "", nil, err
 	}
@@ -235,11 +357,7 @@ func (self *evsGitObjectWriter) ReadGitObject(ctx context.Context, oid EvsGitOid
 // ErrEvsGitObjectInvalid for an object of another kind, ErrEvsExport for one that does not inflate or is not its oid,
 // and out's own error as it is; out may hold the bytes of an object that then fails its check, which the caller drops.
 func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out io.Writer) (int64, error) {
-	hexOid := hex.EncodeToString(oid[:])
-	file, err := os.Open(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, ErrEvsGitObjectMissing
-	}
+	file, err := self.files.open(oid)
 	if err != nil {
 		return 0, err
 	}
@@ -299,9 +417,7 @@ func (self *evsGitObjectWriter) CopyBlob(ctx context.Context, oid EvsGitOid, out
 
 // Whether an object is in the repository.
 func (self *evsGitObjectWriter) has(oid EvsGitOid) bool {
-	hexOid := hex.EncodeToString(oid[:])
-	_, err := os.Stat(filepath.Join(self.dir, "objects", hexOid[:2], hexOid[2:]))
-	return err == nil
+	return self.files.has(oid)
 }
 
 // Points a ref, refs/heads/<b>, refs/tags/<t> or refs/notes/ur, at oid.
@@ -309,11 +425,7 @@ func (self *evsGitObjectWriter) setRef(gitRef string, oid EvsGitOid) error {
 	if !strings.HasPrefix(gitRef, "refs/") || strings.Contains(gitRef, "..") {
 		return fmt.Errorf("%w: a ref outside refs/", ErrEvsExport)
 	}
-	path := filepath.Join(self.dir, filepath.FromSlash(gitRef))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(hex.EncodeToString(oid[:])+"\n"), 0o644)
+	return self.files.setRef(gitRef, oid)
 }
 
 // Writes the trees of a state, nested directories first, and answers the root tree's oid. Every blob it names must

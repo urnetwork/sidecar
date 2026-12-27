@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 )
 
 // See pageAccessHost, over the network's directory.
@@ -11,6 +12,7 @@ type pageDirectoryAccessHost struct {
 	sidecar *Sidecar
 }
 
+// What the channel reads and decides requests by, on every leg that has a directory.
 func newPageAccessHost(running *Sidecar) pageAccessHost {
 	return &pageDirectoryAccessHost{sidecar: running}
 }
@@ -26,9 +28,17 @@ func (self *Sidecar) PendingAccessRequests(ctx context.Context) []*PendingAccess
 	if err != nil {
 		return nil
 	}
-	return pendingAccessRequestsOf(views, self.DirectoryRequestNames(ctx, views))
+	requests := pendingAccessRequestsOf(views, self.DirectoryRequestNames(ctx, views))
+	for _, view := range views {
+		i := slices.IndexFunc(requests, func(request *PendingAccessRequest) bool { return request.RequestId == view.RequestId })
+		if 0 <= i {
+			requests[i].Facts = self.accessRequestFacts(view.Request)
+		}
+	}
+	return requests
 }
 
+// The requests for a repo that this device may decide, in the page's form; names are those of views, one for each.
 func pendingAccessRequestsOf(views []*DirectoryRequestView, names []*DirectoryRequestNames) []*PendingAccessRequest {
 	requests := []*PendingAccessRequest{}
 	for i, view := range views {

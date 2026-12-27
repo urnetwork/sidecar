@@ -11,7 +11,6 @@ table inet ur_enclave {
 	chain forward {
 		type filter hook forward priority filter; policy drop;
 		tcp dport 25 drop
-		ct state established,related accept
 	}
 
 	chain output {
@@ -22,6 +21,8 @@ table inet ur_enclave {
 		meta mark 0x00007572 accept
 		udp sport 68 udp dport 67 accept
 		icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } drop
+		ip6 daddr { 64:ff9b::/96, 64:ff9b:1::/48, 2002::/16, fc00::/7, fe80::/10, ff00::/8 } drop
 		accept
 	}
 

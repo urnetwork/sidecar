@@ -90,6 +90,7 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 		}
 		return NewAclGrantFiler(self, engine).Revoke(ctx, grantId, SidecarActConfirmed, check)
 	}))
+	self.addStandingStarts(approvals)
 	return approvals, nil
 }
 

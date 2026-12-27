@@ -1962,6 +1962,7 @@ On a Community network's local store (owner decision 816) the same routes run ov
 **A new repository (owner decision 1176; in the core and in `ur`, 2026-12-24; no app has the button yet, and a fault still keeps `ur`'s daemon from making one).**
 - *Where.* “New repository” on the Storage page of every app; `ur repo create <name> [--team]`; or `ur git init ur://<net>` in the person's own shell, which takes the folder's name.
 - *What the person gives.* A name, and in a team whether the team sees it. The default there is private: the directory then holds a private marker and no name. “Show it to the team” lets teammates see the repository in the directory and ask for access, and gives nobody access. In a personal network there is nothing to choose.
+- *Without a directory.* A device whose directory is switched off makes the repository all the same (owner decision 1487; in the core). That the team isn't shown it is then a note in the person's vault: a file for each repository, `harness/unshown-repos/<repo id>`, with no name in it, written before the repository is filed. No teammate and no agent's tool writes there. Once a directory stands, the first of the person's own devices with the right to sync writes the private marker in its place. The note goes when the person shows the repository to the team, or, once it is deleted and can't be restored, with the next note. “Show it to the team” is refused until a directory can hold it. In a personal network nothing is noted.
 - *Which devices.* Any of the person's own that may write: a phone, a computer or a browser. Not a cloud computer, a tagged server or a device that only reads. The device that makes the repo becomes its admin (§8.8).
 - *Whose act.* The person's own, as the calls of 5.8 are. A program below an agent's is refused. So is an agent's git tool in the first version, and it tells the agent that the person can make one, and where. `ur`'s daemon serves `git_repositories.list` and `git_repositories.create`, the second as a Confirm method (5.8).
 - *When it fails.* A name the person already has is refused, with that repository's address. A full store, or a device that can't reach its network, refuses with the reason. A try that was cut short is finished by the next one with that name on the same device, so nothing is made twice. Another device can take over a name that was left unfinished for ten minutes. A deleted repository's name is free at once.
@@ -2146,7 +2147,7 @@ settings  a versioned file `settings` at ur/lfs's root, one path component of th
 
 **Mobile and wasm** run head mode: the evs core with its own git codec and delta code (about 1k lines) reads and writes single files on file-mode refs (git-mode refs are read-only in head mode) and commits only changed entries; mobile never diffs files over 1 MiB, runs at most 2 transfers, 2 segment uploads and 2 path-map uploads at once, closes map parts at 1 MiB, and fetches versionless content only on an explicit open, except the search index's, which follows the index's fetch policy; iOS and Android builds set these phone values (§18.4; owner decision 815). A browser Worker keeps the desktop's evs values but runs one upload of each kind at a time, segments, path-map parts and push parts, since Go's js/wasm fetch transport reads a request body whole before it sends it, and every js leg takes §18.4's caps, which fit the Worker's heap budget (§18.8; owner decision 815). They write their own index entries in the push that changes a document, keep the latest buckets of the repos they sync, fetch the all partition under §18.4's policy, and merge only when out of slots or on Wi-Fi while charging (11.14).
 
-**Drops.** Every cache and partial mirror applies an executed drop, one whose window has passed with no cancel and that evs reports done (11.7): it deletes from its sealed store the segments and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, the restore points of the same file of the same repo and ref, and the other decrypted local copies §5.9 lists; D-CORE-19), and never a git store, which holds no file-mode ref (owner decision 1373; DESIGN-COMPUTE §52.2), keeping statements and served entry versions. Content small enough to travel in the push record itself, up to about 16 KB, isn't deleted: the storage keeps it encrypted and no longer serves it (11.7), and a full mirror keeps it with the record. Another device's cache holds the small content of the versions it has opened, and nothing removes that at a drop yet (2026-12-23). A device offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). A device deletes nothing while evs only observes the drop (§19.11's `observe`, the default), or before evs reports it done, since a push that crossed the drop may still land and name what it lists. So a drop made to start now reaches a device a day or more after it was signed, at the device's next sync. It also takes a list of the repo's heads that evs marks whole, and every version up to those heads. A ref that the list leaves out, and that the mirror holds or the device has pinned, counts as one that may still use the content. One case can't be known: a ref this device has never seen, left out of a list that evs calls whole. **Not wired yet (2026-12-23):** no program hands a mirror's drops to its device, so an executed drop deletes nothing on any device yet. A full mirror applies no drop to its own copies. Until a re-seed can take a version back without its content (11.13), it keeps, sealed, content that its owner has dropped, although evs itself has deleted it. No program keeps such a mirror yet. Restore points will still keep every copy then, until each records which evs file it is a copy of (DESIGN-COMPUTE §52.10). `ur history` (11.7) sits beside `ur evs`.
+**Drops.** Every cache and partial mirror applies an executed drop, one whose window has passed with no cancel and that evs reports done (11.7): it deletes from its sealed store the segments and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, the restore points of the same file of the same repo and ref, and the other decrypted local copies §5.9 lists; D-CORE-19), and never a git store, which holds no file-mode ref (owner decision 1373; DESIGN-COMPUTE §52.2), keeping statements and served entry versions. Content small enough to travel in the push record itself, up to about 16 KB, isn't deleted: the storage keeps it encrypted and no longer serves it (11.7), and a full mirror keeps it with the record. Another device's cache holds the small content of the versions it has opened, and nothing removes that at a drop yet (2026-12-23). A device offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). A device deletes nothing while evs only observes the drop (§19.11's `observe`, the default), or before evs reports it done, since a push that crossed the drop may still land and name what it lists. So a drop made to start now reaches a device a day or more after it was signed, at the device's next sync. It also takes a list of the repo's heads that evs marks whole, and every version up to those heads. A ref that the list leaves out, and that the mirror holds or the device has pinned, counts as one that may still use the content. One case can't be known: a ref this device has never seen, left out of a list that evs calls whole. **Not wired yet (2026-12-23):** no program hands a mirror's drops to its device, so an executed drop deletes nothing on any device yet, with one exception: on the device that made it, and where the file itself is deleted, this device's own kept version of that file and its older unsent writes of it go once evs reports the drop done (owner decision 1469; `evs_queue_drop.go`): exactly those that the dry run named and counted and that are still here as it named them, so what was made or changed after the dry run stays. A full mirror applies no drop to its own copies. Until a re-seed can take a version back without its content (11.13), it keeps, sealed, content that its owner has dropped, although evs itself has deleted it. No program keeps such a mirror yet. Restore points will still keep every copy then, until each records which evs file it is a copy of (DESIGN-COMPUTE §52.10). `ur history` (11.7) sits beside `ur evs`.
 
 **The cache and the write queue (owner decision 816; D-EVS-76).** In local mode a device whose current store another device holds keeps a cache: its sealed mirror (11.4, §5.9), extended to keep whatever the device reads and writes in that store, head mode's reads included, so there is no second mirror; the holder reads its own store and keeps none. The pushes it has made and not yet delivered, its write queue, stay in the journal above. The cache's cap and eviction are a local store's: on a hosted store a device's mirror keeps the rules above as written.
 
@@ -2166,15 +2167,49 @@ erased    what an ERASE names leaves the cache when its device next connects, an
           which no holder has yet (11.12's after row); the rest of the repo's cache reads offline again once that is
           done, and not while the device knows of an ERASE it has not applied
 queue     a push made while the holder is unreachable is accepted locally and kept in the journal, a shared ref's
-          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered in the
-          order made once the holder answers, a revocation its device signed going ahead of every other write
+          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered once
+          the holder answers, a repo's in the order made, a revocation its device signed going ahead of every other write
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
-          gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          gets PATH_CONFLICT (11.20's Write) and is kept as the kept row says, and merges stay the device's own
+waits     what can pass ends no change (owner decision 1458): the holder or evs answering 503, 429 or 507, a cap or a
+          disk that is full, a payment that is due, a token or a key missing for the moment, a rotation that waits, a
+          stop of sealing, a locked device. The change waits, its rounds a growing pause apart, 30 s to 5 min, and a
+          round starts at once when the holder comes back, the device is unlocked or the holder says it has room again.
+          The status says why where one cause holds all of them up: the storage is full, or this device is locked.
+          Only a failure nothing explains is counted, and ends the change EVS_QUEUE_FAILED at the eighth
+behind    a change that waits holds up only what must come after it (owner decision 1464). What the whole store or the
+          device meets stops the round: the holder away, no room, 429 or 503 of the store itself, a locked device, no
+          token, another store in use, a revocation that goes first, a stop of the network's own log. Anything else,
+          as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
+          answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
+          stop of one group's sealing holds that group's repos. Within a round a request that is asked to wait goes
+          again a few times at most, as a read does. Each held repo is tried again after a pause of its own,
+          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
+          what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
+          an order across repos: a built Go app's program goes to the project's repo, and the record that names it to
+          the person's vault after it. Where the record lands first, another device doesn't run the program until the
+          file is there: it takes no file but the one whose hash the record names
+kept      what was written here and ended in a conflict, or was refused for good (403 SCOPE, a repo that is gone, a
+          request the store never takes), stays on this device with its content until the person decides, over restarts,
+          past the time an outcome is kept and past a share's end (owner decisions 1458, 1466 and 1480): a file in a repo
+          where people keep files, a message to send that was refused, and a deposit. evs_conflict names it with the
+          reason, the storage status counts it, and one list has them all, on the app's Storage page and in
+          `ur storage conflicts`: mine, theirs or both for a file that changed there too, and for a refused one another
+          try or a deletion, each the person's own act, and either saved as a file first. Another try never writes over a
+          newer version: one that meets it becomes a file with two versions. A deposit that was sent and whose outcome
+          can't be told any more may arrive twice when it is sent again, which the list says beside it. Where opening a
+          file is recorded at the store (§9.8), no copy is offered. A content that doesn't read on this device ends
+          nothing at once: it is tried again as an unexplained failure is, and then kept with what there is of it. A
+          record's change waits until it lands, a git-mode update moves to its conflict branch, a message in a conflict
+          is planned again from the copy that MAIL has, and what a device writes by itself, as a setting or a listener's
+          file, is written anew and not kept
+room      what waits and what is kept count together against one limit, 8 GiB, on phones 4 GiB and in a browser 1 GiB.
+          A write past it is refused where it is made, EVS_QUEUE_FULL, and nothing of it is kept; a queue that holds
+          nothing takes one write of any size
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -2189,8 +2224,9 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           as one change. Deliver them in one push. A conflict refuses the entire change (§14.5, QD-1885,
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
-          status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations
+          status` and §18's Storage().Status (its queued count, why they wait, how many weren't saved, and whether the
+          holder is reachable); it is never the migration bar, which shows only for 11.13.1's migrations. The question
+          before a sign-out counts both, since they go with this device's data
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export
@@ -3352,7 +3388,10 @@ designate an Owner designates the store indexer from one of their devices, the d
           step (join, below), one paired with the designating device with no second comparison, its pairing's standing
           for the join's, the rest by the safety number (§7.9's retire row); each island's pairings end as it moves
           in, its merge re-admitting none of the member devices it was paired with, which join by themselves (11.12's
-          config merge), and no device pairs while the network has a network store
+          config merge), and no device pairs while the network has a network store; while no store takes in what
+          another one holds, a device designates itself alone, by `ur indexer add --store` on the computer that becomes
+          the store: storage.designate refuses any other subject before anything is signed and says why, and the mail
+          setup of §15.4 isn't offered (owner decision 1473)
 enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store only on a persistent volume that outlives
           incarnations and is reattached to each new one, its admission carrying capability bit 4, persistent_disk,
           which the admitting device sets once the evidence verifies and without which readers refuse its designation
@@ -4380,8 +4419,11 @@ coverage  a content version newer than the index's coverage is not yet searchabl
           opened document with its row; every writer of a ref writes its index, so an agent could otherwise hide a
           document or plant hits
 off       a ref with no index: hosts with the text scan it (exact, linear), phones and browsers match names and,
-          for mail, i/'s fields, and the result says "index off"; an index in a newer format turns search off for
-          that ref, status "update"; no search reaches a secret, config or mailcfg repo; an owner-bound repo's
+          for mail, i/'s fields, and the result says "index off"; mail is searched so on every host, by i/'s
+          entries of the messages the person's inbox lists, newest first and up to a bound, and the result says
+          what it left out: the text past a message's start, mail older than it got, mail it couldn't read; an
+          index in a newer format turns search off for that ref, status "update"; no search reaches a secret,
+          config or mailcfg repo; an owner-bound repo's
           reader that is not one of its owner's consented devices (an EvsShare subject, the audit reader) deposits
           §16.8's read receipt naming the index files before it decrypts them
 ```

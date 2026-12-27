@@ -12,6 +12,11 @@ func (self *Sidecar) OpenPageMemberReplica(ctx context.Context) (*MemberReplica,
 	return self.openMemberReplica(ctx, true)
 }
 
+// Nothing: this leg runs no component.
+func (self *MemberReplica) attachEvs() error {
+	return nil
+}
+
 // The browser opens its replica after enrollment. Its owner closes the follower with the network.
 func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func(), error) {
 	return nil, follower.followIdentity(self.Identity())

@@ -291,7 +291,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	}
 	evidence, err = NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
 		Bootstrap: self.args.Joined.BootstrapBytes, Formats: self.args.Formats,
-		Quote: self.args.Quote, Readiness: self.Readiness, room: self.args.Joined.room,
+		Quote: self.args.Quote, Readiness: self.Readiness, TookTainted: self.TaintedInput, room: self.args.Joined.room,
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},

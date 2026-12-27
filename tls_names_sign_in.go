@@ -141,6 +141,7 @@ func (self *Sidecar) setTlsSignIn(ctx context.Context, params *DaemonTlsSetSignI
 	}, nil
 }
 
+// Notes that api ended the charges of the name params gives, whose grant it names in hex.
 func (self *Sidecar) endTlsCharges(params *DaemonTlsChargesEndedParams) error {
 	host, port, err := tlsNameParts(params.Name)
 	if err != nil {

@@ -192,6 +192,30 @@ func (self *MailClient) trashRepoIds(state *AclState, authority MailEraseAuthori
 	return repoIds
 }
 
+// The repo's eraser as this device uses it, its journal and its dates in the mail component's store.
+func (self *MailClient) repoEraser(binding *MailBinding, parts mailClientParts, authority MailEraseAuthority, repoId Id) (*MailEraser, error) {
+	journal, err := self.store.Directory(mailTrashJournalDirectoryPrefix+repoId.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	dates, err := self.store.Directory(mailTrashDatesDirectoryPrefix+repoId.String(), "")
+	if err != nil {
+		return nil, err
+	}
+	return parts.eraser(repoId, &MailEraserArgs{
+		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, TrashDates: dates, Clock: self.clock,
+		ServerTime: binding.ServerTime, HostedStorage: binding.HostedStorage, Log: self.log,
+		Progress: func(erasure *SidecarErasure) {
+			if binding.Event == nil {
+				return
+			}
+			if event, err := newSidecarErasureEvent(repoId, erasure); err == nil {
+				binding.Event(event)
+			}
+		},
+	})
+}
+
 // One repo's open erasures finished and its trash shredded, as one work item: the erasure that ended it short of done,
 // waiting for its allowance or for another device's turn, nil where none did, and how many messages it could not erase
 // whole. An open erasure of a month that does not read is passed over as such a month is, its error returned at the end.
@@ -206,26 +230,7 @@ func (self *MailClient) shredRepoTrash(ctx context.Context, binding *MailBinding
 		defer stop()
 		ctx = itemCtx
 	}
-	journal, err := self.store.Directory(mailTrashJournalDirectoryPrefix+repoId.String(), "")
-	if err != nil {
-		return nil, 0, err
-	}
-	dates, err := self.store.Directory(mailTrashDatesDirectoryPrefix+repoId.String(), "")
-	if err != nil {
-		return nil, 0, err
-	}
-	eraser, err := parts.eraser(repoId, &MailEraserArgs{
-		SidecarId: self.sidecarId, Authority: authority, Purge: &mailTrashPurge{client: self}, Journal: journal, TrashDates: dates, Clock: self.clock,
-		ServerTime: binding.ServerTime, HostedStorage: binding.HostedStorage, Log: self.log,
-		Progress: func(erasure *SidecarErasure) {
-			if binding.Event == nil {
-				return
-			}
-			if event, err := newSidecarErasureEvent(repoId, erasure); err == nil {
-				binding.Event(event)
-			}
-		},
-	})
+	eraser, err := self.repoEraser(binding, parts, authority, repoId)
 	if err != nil {
 		return nil, 0, err
 	}

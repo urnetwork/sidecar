@@ -127,6 +127,8 @@ type enclaveAttempt struct {
 	identity []byte
 	keys     *protocol.EnclavePublicKeys
 	target   EnclaveLifecycleTarget
+	// Whether this attempt makes the enclave's settings file, which a refusal then takes back.
+	first bool
 }
 
 // Revalidate the sponsor and freshness ticket on every sensitive step.
@@ -241,6 +243,7 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 		file = &EnclaveSettingsFile{Version: enclaveSettingsVersion, EnclaveId: review.EnclaveId, Name: review.Name, Shape: review.Shape,
 			Role: review.Role, Provider: review.Provider, Egress: review.Egress,
 			Accepted: enclaveAcceptedTerms(ctx, review, self.device.clock.Now().UnixMilli())}
+		a.first = true
 	} else {
 		if file == nil || len(file.Incarnations) == 0 || file.Name != review.Name || file.Provider != review.Provider || file.Role != review.Role || file.Egress != review.Egress || file.Shape != review.Shape || file.Label != "" {
 			return nil, ErrEnclaveSettingsConflict
@@ -250,6 +253,9 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 			// the start this device saved never reached the broker: the same number again, and no try was used
 			file.Incarnations = file.Incarnations[:len(file.Incarnations)-1]
 			tries = previous.Tries
+			if accepted := enclaveAcceptedTerms(ctx, review, self.device.clock.Now().UnixMilli()); accepted != nil {
+				file.Accepted = accepted
+			}
 		} else if previous.Incarnation != review.Incarnation-1 {
 			return nil, ErrEnclaveSettingsConflict
 		} else if previous.Step != EnclaveStepRunning {
@@ -302,19 +308,24 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.Role = self.role
 	request.Bootstrap = self.state.Bootstrap
 	request.BootstrapSha256 = self.hash[:]
-	if v.Incarnation > 1 {
-		// Saved before the broker is asked: the machine is up to a minute old when it is first admitted, and a device
-		// that stops in between would otherwise know nothing of the incarnation the broker holds.
-		if _, err := self.save(ctx, EnclaveStepCreate); err != nil {
-			return errors.Join(ErrSidecarEffectNotDone, err)
-		}
-	}
-	view, err := p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
+	launch, err := p.client.roomLaunch(ctx, request, self.state.EffectKey, v.Incarnation > 1)
 	if err != nil {
 		return err
 	}
-	if !self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING {
-		return ErrEnclaveLaunchChanged
+	// Saved before the broker is asked, the first start too: the machine is up to a minute old when it is first admitted,
+	// and a device that stops in between would otherwise know nothing of the incarnation the broker holds.
+	if _, err := self.save(ctx, EnclaveStepCreate); err != nil {
+		return errors.Join(ErrSidecarEffectNotDone, err)
+	}
+	view, err := p.client.askRoom(ctx, launch)
+	if err == nil && (!self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING) {
+		err = ErrEnclaveLaunchChanged
+	}
+	if err != nil {
+		if dropErr := self.dropRefused(ctx, err); dropErr != nil {
+			return errors.Join(err, dropErr)
+		}
+		return err
 	}
 	if err = self.verify(ctx); err != nil {
 		stopped, stopErr := p.client.endRoom(ctx, v.EnclaveId, v.Incarnation, false)
@@ -330,6 +341,27 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 		return err
 	}
 	return self.observe(ctx)
+}
+
+// Takes back the settings file that this attempt made, where the broker refused the enclave's first start, so that no
+// card stays of an enclave that never was. Only where no machine can come of the request any more: the broker says that
+// this start has failed, or it refused in its own words and holds nothing. After a lost answer the file stays: the
+// person's list shows it, and a start or a removal settles it (nextIncarnation, dropUnplaced).
+func (self *enclaveAttempt) dropRefused(ctx context.Context, refusal error) error {
+	if !self.first {
+		return nil
+	}
+	view, err := self.host.client.Get(ctx, self.review.EnclaveId)
+	if err != nil {
+		var refused *ComputeServiceError
+		if !enclaveRoomUnknown(err) || !errors.As(refusal, &refused) {
+			return nil
+		}
+	} else if !self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_FAILED && view.State != protocol.EnclaveState_ENCLAVE_STATE_DELETED {
+		return nil
+	}
+	_, err = self.host.store.Remove(ctx, self.read)
+	return err
 }
 
 // Bind every broker answer to these review terms and this B.
@@ -415,6 +447,10 @@ func (self *enclaveAttempt) admitted() (bool, error) {
 // carries its text, the sponsor's harness configuration or a credential.
 func (self *enclaveAttempt) admit(ctx context.Context) error {
 	if err := self.current(ctx); err != nil {
+		return err
+	}
+	// another of the person's devices may have removed the enclave since: nothing is admitted for one that is gone
+	if _, err := self.unchanged(ctx); err != nil {
 		return err
 	}
 	p := self.host
@@ -503,18 +539,27 @@ func (self *enclaveAttempt) admit(ctx context.Context) error {
 	return nil
 }
 
+// The settings file, which must be as this attempt left it.
+func (self *enclaveAttempt) unchanged(ctx context.Context) (*EnclaveSettingsRead, error) {
+	actual, err := self.host.store.Read(ctx, self.review.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if actual.File == nil || actual.Version != self.read.Version || actual.base != self.read.base || actual.vaultId != self.read.vaultId {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	return actual, nil
+}
+
 // An admission change or a new signed file invalidates every observation.
 func (self *enclaveAttempt) subject(ctx context.Context) error {
 	ok, err := self.admitted()
 	if err != nil || !ok {
 		return ErrEnclaveAdmitSigner
 	}
-	actual, err := self.host.store.Read(ctx, self.target.EnclaveId)
+	actual, err := self.unchanged(ctx)
 	if err != nil {
 		return err
-	}
-	if actual.File == nil || actual.Version != self.read.Version || actual.base != self.read.base || actual.vaultId != self.read.vaultId {
-		return ErrEnclaveSettingsConflict
 	}
 	target, _, err := enclaveAdmittedTarget(actual.File, self.host.store.settings)
 	if err != nil || target != self.target {

@@ -106,11 +106,37 @@ func testFirstPassRefusal(t *testing.T, answered chan error) PersonUnlockReason 
 	}
 }
 
+// The prompt for another device names the network, and the device by how the number begins that the person compared, or by
+// its short id. One that says neither, or something else in their place, is not shown.
+func TestADevicesPromptNamesItsNumber(t *testing.T) {
+	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockDeviceAdmit, Network: "acme\" now", DeviceNumber: "01234 56789"}
+	if want := `let another device into the network "acme? now", the one whose number begins 01234 56789. Whoever has that device can then act there`; prompt.Words() != want || !prompt.whole() {
+		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
+	}
+	prompt.DeviceNumber, prompt.DeviceShortId = "", "018f3a7c"
+	if want := `let another device into the network "acme? now", the one whose ID begins 018f3a7c. Whoever has that device can then act there`; prompt.Words() != want || !prompt.whole() {
+		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
+	}
+	for _, unsaid := range []*PersonUnlockPrompt{
+		{Network: "acme"}, {DeviceNumber: "01234 56789"}, {Network: "acme", DeviceNumber: "0123456789"}, {Network: "acme", DeviceNumber: "your phone", DeviceShortId: "018f3a7c"},
+		{Network: "acme", DeviceNumber: "01234 5678x"}, {Network: "acme", DeviceShortId: "your phone"},
+	} {
+		unsaid.Purpose = PersonUnlockDeviceAdmit
+		if unsaid.whole() {
+			t.Errorf("a prompt with %q, %q and %q is one to answer", unsaid.Network, unsaid.DeviceNumber, unsaid.DeviceShortId)
+		}
+	}
+}
+
 // A recovery code's prompt names the network, in quotes that its name cannot close, and one that names none is not shown.
 func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	prompt := &PersonUnlockPrompt{Purpose: PersonUnlockRecoveryCode, Network: "acme\" now"}
 	if want := `make a recovery code for the network "acme? now", in the place of any older one. Whoever has the code can sign a device in as you`; prompt.Words() != want || !prompt.whole() {
 		t.Errorf("%q, whole %t", prompt.Words(), prompt.whole())
+	}
+	key := &PersonUnlockPrompt{Purpose: PersonUnlockKeyAdd, Network: "acme\" now"}
+	if want := `add an approval key on this computer for the network "acme? now". Whoever has the key can approve as you here, and let in other devices`; key.Words() != want || !key.whole() {
+		t.Errorf("%q, whole %t", key.Words(), key.whole())
 	}
 	start := &PersonUnlockPrompt{Purpose: PersonUnlockNetworkStart, Network: "acme\" now"}
 	if want := `set up Burner, Bot and Storage for the network "acme? now" on this computer, as its first device`; start.Words() != want || !start.whole() {
@@ -123,6 +149,13 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	without := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Device: "nas\" now"}
 	if want := `go on without the device "nas? now" and remove it from your network. What only that device has is lost`; without.Words() != want || !without.whole() {
 		t.Errorf("%q, whole %t", without.Words(), without.whole())
+	}
+	removed := &PersonUnlockPrompt{Purpose: PersonUnlockRemovedDelete, Device: "phone\" now"}
+	if want := `delete for good all the saved logins and the mail that the removed device "phone? now" had deleted`; removed.Words() != want || !removed.whole() {
+		t.Errorf("%q, whole %t", removed.Words(), removed.whole())
+	}
+	if (&PersonUnlockPrompt{Purpose: PersonUnlockRemovedDelete}).whole() {
+		t.Error("a deletion that names no device is one to answer")
 	}
 	leave := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveLeave, Device: "nas\" now"}
 	if leave.whole() {
@@ -146,7 +179,7 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if (&PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Network: "acme"}).whole() {
 		t.Error("a prompt that names no device is one to answer")
 	}
-	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockNetworkStart, PersonUnlockStorageMove} {
+	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockKeyAdd, PersonUnlockNetworkStart, PersonUnlockStorageMove} {
 		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n"}).whole() {
 			t.Errorf("a prompt for %s that names no network is one to answer", purpose)
 		}

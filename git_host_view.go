@@ -75,13 +75,16 @@ type GitHostRepositoryView struct {
 	Host       string `json:"host"`
 	KeyId      Id     `json:"key_id"`
 	AllowedMs  int64  `json:"allowed_ms"`
+	// The person's agents on their cloud computers may use it too.
+	CloudComputers bool `json:"cloud_computers,omitempty"`
 }
 
 // Everything the person set up.
 type GitHostSetupView struct {
 	// Why no agent can use an outside host here now, nil where it can: a team's switch, for one. The rest still shows.
 	Off *GitHostRefusal `json:"off,omitempty"`
-	// Whether this device can use a key and change what stands here. ur.io's page can't, nor a device that only reads.
+	// Whether this device can use a key and change what stands here. A device that only reads can't, nor a page of ur.io's
+	// that isn't one of the person's devices.
 	CanChange bool `json:"can_change"`
 	// The name on the person's commits, nil until they set it, and then what a page fills in for them to change or save.
 	Person    *GitPerson `json:"person,omitempty"`
@@ -148,6 +151,7 @@ const (
 	GitHostCodeNotFound        = "not_found"
 	GitHostCodeOff             = "off"
 	GitHostCodeOwnConnection   = "own_connection"
+	GitHostCodeOwnNever        = "own_connection_never"
 	GitHostCodeOwnOff          = "own_connection_off"
 	GitHostCodeOwnUnneeded     = "own_connection_unneeded"
 	GitHostCodePolicyUnread    = "policy_unread"
@@ -182,6 +186,7 @@ var gitHostRefusals = []gitRefusal{
 	{err: errGitHostKnown, code: GitHostCodeHostKnown, message: "This host's keys come with URnetwork, so there is nothing to confirm or remove."},
 	{err: ErrGitHostKeyUnknown, code: GitHostCodeHostUnknown, message: "Confirm this host's key first."},
 	{err: ErrGitHostOwnOff, code: GitHostCodeOwnOff, message: "Your team sends git through its own exit, which can't reach this host's port."},
+	{err: ErrGitHostOwnNever, code: GitHostCodeOwnNever, message: "A browser can't reach this host's port. An app on a phone or a computer can."},
 	{err: ErrGitHostOwnUnneeded, code: GitHostCodeOwnUnneeded, message: "This host's port is reached without the device's own connection."},
 	{err: ErrGitHostPort, code: GitHostCodeOwnConnection, message: "This host's port can be reached only by this device's own connection, which you have to allow for it."},
 	{err: ErrGitHostUnreachable, code: GitHostCodeUnreachable, message: "The host can't be reached."},
@@ -284,6 +289,7 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 		name, hostName := repository.Address.Name(), repository.Address.HostName()
 		view.Repositories = append(view.Repositories, &GitHostRepositoryView{
 			Repository: name, Address: repository.Address.Url(), Host: hostName, KeyId: repository.KeyId, AllowedMs: repository.AllowedMs,
+			CloudComputers: repository.CloudComputers,
 		})
 		if key := keys[repository.KeyId]; key != nil {
 			key.Repositories = append(key.Repositories, name)
@@ -372,8 +378,9 @@ func (self *GitHostSetup) RemoveNamedHost(ctx context.Context, confirmed bool, t
 // Puts a repository on the person's list by the address they typed, or gives one that is there another key. A zero
 // keyId keeps its key, else takes the one its host's other repositories use, else the only one. A host nobody confirmed
 // is refused, so nothing stands on the list that couldn't be opened. It is the person's own act, no answer to a request:
-// what waits on this device for the same repository is withdrawn, and goes on by the list.
-func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id) error {
+// what waits on this device for the same repository is withdrawn, and goes on by the list. cloudComputers says whether their
+// agents on their cloud computers may use it too, nil for as it stands: a new one's may not.
+func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id, cloudComputers *bool) error {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
 	}
@@ -397,7 +404,11 @@ func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text
 			return err
 		}
 	}
-	if err := self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers); err != nil {
+	cloud := held != nil && held.CloudComputers
+	if cloudComputers != nil {
+		cloud = *cloudComputers
+	}
+	if err := self.SetRepository(ctx, confirmed, address, keyId, cloud); err != nil {
 		return err
 	}
 	if self.added != nil {

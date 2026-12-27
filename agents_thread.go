@@ -105,9 +105,13 @@ type AgentSendResult struct {
 	DepositRepoId Id
 	// A retry found the message already landed.
 	Duplicate bool
+	// When it was sent, where the approval's use was done before this call; zero for any other.
+	SentTime time.Time
 	// The recipient's state from its status (§20.7: agent_send answers it), offline among them, so a sender can say when
 	// a reply may come; empty for a message to every agent.
 	RecipientState AgentState
+	// It was stopped, and reads the message at its next prompt: no message starts a turn of it.
+	RecipientStopped bool
 }
 
 // The message's id, from its key (§20.7's ids row).
@@ -426,7 +430,7 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
 		DepositRepoId: prepared.depositRepoId}
 	if prepared.stateOf != "" {
-		result.RecipientState = self.recipientState(ctx, prepared.place, prepared.stateOf)
+		result.RecipientState, result.RecipientStopped = self.recipientState(ctx, prepared.place, prepared.stateOf)
 	}
 	return result, nil
 }

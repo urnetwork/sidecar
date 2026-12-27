@@ -481,7 +481,7 @@ func urEvsHoldsLines(kind protocol.RepoKind, restore bool) []string {
 		}
 	}
 	return []string{
-		"This is a member's vault. It holds their chats and agent runs, approvals, programs and schedules, notes and settings.",
+		"This is a member's vault. It holds their chats and sessions, approvals, programs and schedules, notes and settings.",
 		"Deleting it takes all of that away on every device of theirs. They go on with a new, empty vault.",
 	}
 }

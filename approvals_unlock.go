@@ -74,6 +74,12 @@ func (self *Sidecar) approveWithUnlock(ctx context.Context, approver DaemonAppro
 	params *DaemonApprovalsUnlockParams) (*DaemonApprovalsUnlockReply, error) {
 	ctx, end := personUnlockWhileOpen(ctx, self, nil)
 	defer end()
+	defer func() {
+		// a daemon's desk does so itself, an app's knows no Sidecar
+		if desk.hasAsked() {
+			self.keepUnlockAsked()
+		}
+	}()
 	asking := &approvalsUnlockAsking{
 		approver:  approver,
 		desk:      desk,
@@ -226,6 +232,11 @@ func (self *approvalsUnlockAsking) prompt(ctx context.Context, asked *ApprovalUn
 	switch {
 	case asked.MailDomain != "":
 		prompt.Purpose = PersonUnlockMailReceive
+	case asked.Lasts && !asked.Key && asked.Outside:
+		prompt.Purpose = PersonUnlockApproveStartOutside
+	case asked.Lasts && !asked.Key:
+		// the unlock alone approves what lasts only where the person started it
+		prompt.Purpose = PersonUnlockApproveStart
 	case asked.Lasts && asked.Outside:
 		prompt.Purpose = PersonUnlockApproveLastingOutside
 	case asked.Lasts:

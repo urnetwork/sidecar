@@ -339,11 +339,15 @@ func TestADeviceOfKeyDeliveryHoldsItsHeadsFromItsStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	hints.Resync()
-	for deadline := time.Now().Add(sidecar.ScaledForTest(30 * time.Second)); ; time.Sleep(time.Millisecond) {
+	deadline := time.After(sidecar.ScaledForTest(30 * time.Second))
+	for {
+		_, passed := hints.Passes()
 		if _, held := late.client.GenHead(world.groupId); held {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-passed:
+		case <-deadline:
 			t.Fatal("the resync did not load what the device holds")
 		}
 	}

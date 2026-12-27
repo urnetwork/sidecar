@@ -59,6 +59,9 @@ func (self *evsQueue) joinWithLock(store SidecarStore, target *evsQueueRecord, w
 		}
 		joining[i] = &joined
 	}
+	if err := self.checkRoomWithLock(evsQueueRecordByteCount(&evsQueueRecord{Writes: joining})); err != nil {
+		return nil, err
+	}
 	// what a kill leaves to the next load (the file header's kill row)
 	staged := *target
 	staged.Joining = joining

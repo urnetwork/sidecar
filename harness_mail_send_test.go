@@ -132,7 +132,7 @@ func TestHarnessMailSendRelease(t *testing.T) {
 	for _, name := range []string{"member", "approved", "new", "changed", "unknown", "missing", "moved", "tainted", "no scope", "revoked", "pending", "expired", "override", "second gate", "cancelled",
 		"seven days", "expired after release", "expired at effect", "pause at effect", "pause limit", "before limit", "due at effect", "before due",
 		"scheduled", "same network outside scope", "changed agent", "stale standing", "mixed", "mixed missing member",
-		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry"} {
+		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry", "sent before"} {
 		testHarnessMailSendRelease(t, name)
 	}
 }
@@ -171,7 +171,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 	recipient := testMailIngestRecipient
 	mixed := name == "mixed" || name == "mixed missing member"
 	approved := name == "approved" || name == "revoked" || name == "revoked recipient at effect" || mixed
-	outside := approved || name == "new" || name == "second gate"
+	outside := approved || name == "new" || name == "second gate" || name == "sent before"
 	if outside {
 		recipient = "synthetic@outside.example"
 	}
@@ -298,6 +298,14 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 		}
 	}
 	switch name {
+	case "sent before":
+		// this same mail's use is on the gate's record
+		func() {
+			world.gate.stateLock.Lock()
+			defer world.gate.stateLock.Unlock()
+			world.gate.outcomes[string(action.Bytes)] = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: NewId().Bytes(),
+				RecordedTime: time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)}
+		}()
 	case "changed":
 		draft.Text += " changed"
 	case "unknown":
@@ -347,6 +355,13 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 	if blocked {
 		if err == nil || after != before || effects != uses || len(parts.snapshot()) != 0 || effect.answer() != nil {
 			t.Fatal("rejected draft took effect", err)
+		}
+		return
+	}
+	if name == "sent before" {
+		if err != nil || !strings.HasPrefix(result.result.Text, "Not done again: this same action was already done at 2026-12-26T15:04:05Z") ||
+			strings.Contains(result.result.Text, "Delivered") || after-before != 1 || effects != uses || len(parts.snapshot()) != 0 || effect.answer() != nil {
+			t.Fatalf("a mail sent before: %+v, %v, %d presentations, %d effects", result, err, after-before, effects-uses)
 		}
 		return
 	}

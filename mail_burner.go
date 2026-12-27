@@ -14,9 +14,9 @@
 //	         creates has none
 //	limits   with no server burner state, mail_burners_active and mail_burner_creates_per_day apply here, from GET
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
-//	         BurnerSettings.CreatesWindow. A limit not there to read refuses, never an unbounded creation; -1 is none,
-//	         as both read while the answer's enforced is false, so their refusals ship dark as api's do (§20.5;
-//	         owner decision 520), the limits still read so that an answer that does not come still refuses
+//	         BurnerSettings.CreatesWindow. Both are limits of the plan, so one that is not there to read refuses
+//	         nothing: a person within their plan goes on while api is away (owner decision 1496). -1 is none, as both
+//	         read while the answer's enforced is false (§20.5; owner decision 520)
 //	copy     before this member's first burner, CreateBurner answers §15.9's foreground-only copy while coverage is
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
@@ -67,8 +67,8 @@ var (
 	// What CreateBurner, Burn or PauseBurner was given is out of shape: no site, or no burner's address or label.
 	// Names no site or address.
 	ErrMailBurnerInvalid = errors.New("mail burner: invalid")
-	// A local burner limit refused the creation: the network is at mail_burners_active or mail_burner_creates_per_day,
-	// or the limit is not there to read. errors.As finds *MailBurnerLimitError naming which.
+	// A local burner limit refused the creation: the network is at mail_burners_active or
+	// mail_burner_creates_per_day. errors.As finds *MailBurnerLimitError naming which.
 	ErrMailBurnerLimit = errors.New("mail burner: at a limit")
 	// The burner was made but its vault entry was not written: the answer still names the burner, and Burn or the
 	// vault takes it from there.
@@ -79,7 +79,7 @@ var (
 type MailBurnerLimitError struct {
 	// The limit's key: mail_burners_active or mail_burner_creates_per_day.
 	Limit string
-	// Its value, 0 where it was not there to read, and the count it was held against.
+	// Its value and the count it was held against.
 	Value int64
 	Count int
 }
@@ -212,7 +212,11 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 func (self *MailClient) checkBurnerLimits(ctx context.Context, api MailApi, burners []*MailBurnerInfo, settings *MailBurnerSettings) error {
 	limits, err := api.Limits(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: the limits were not read: %w", ErrMailBurnerLimit, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		// limits of the plan that could not be read stop nobody
+		return nil
 	}
 	active := 0
 	createdRecently := 0
@@ -229,12 +233,11 @@ func (self *MailClient) checkBurnerLimits(ctx context.Context, api MailApi, burn
 		key   string
 		count int
 	}{{key: mailLimitBurnersActive, count: active}, {key: mailLimitBurnerCreatesPerDay, count: createdRecently}} {
-		// none while the limits are dark
-		value := quotaLocalLimit(limits, limit.key)
+		// none while the limits are dark, and for a key the answer lacks
+		value := quotaLocalPlanLimit(limits, limit.key)
 		switch {
 		case value == mailBurnerLimitUnboundedValue:
 		case value <= 0 || value <= int64(limit.count):
-			// a key an enforced answer lacks reads 0, not included: refused, never unbounded
 			return &MailBurnerLimitError{Limit: limit.key, Value: value, Count: limit.count}
 		}
 	}

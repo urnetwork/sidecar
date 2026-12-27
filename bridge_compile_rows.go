@@ -963,7 +963,8 @@ func (self *bridgeCompiler) egress() *bridge.BridgeRuleEgress {
 	return egress
 }
 
-// The egress spec S's exits come from: its own, else the first in atom id order of an atom S holds.
+// The egress spec S's exits come from, in AclState.EgressMode's order: its own, else tag:enclave's where S holds it, else
+// the first in atom id order of an atom S holds.
 func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 	specs := self.ledger.Egress()
 	for _, spec := range specs {
@@ -975,16 +976,22 @@ func (self *bridgeCompiler) egressSpec() *BridgeLedgerEgress {
 	if sidecarState == nil {
 		return nil
 	}
+	var first *BridgeLedgerEgress
 	for _, spec := range specs {
 		index, found := self.acl.atomIndexes[spec.Subject]
 		if !found {
 			continue
 		}
 		if _, holds := slices.BinarySearch(sidecarState.atoms, index); holds {
-			return spec
+			if spec.Subject == EnclaveTagAtom() {
+				return spec
+			}
+			if first == nil {
+				first = spec
+			}
 		}
 	}
-	return nil
+	return first
 }
 
 // The compute block's exits (DESIGN-COMPUTE §16.4, §22.4's Path row; QD-1478): each exit selector of fetch, connect,

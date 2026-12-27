@@ -61,6 +61,8 @@ type cloudProgramAnswer struct {
 	Credential *CloudCredential     `json:"credential,omitempty"`
 	Console    []byte               `json:"console,omitempty"`
 	Present    bool                 `json:"present,omitempty"`
+	// whose sign-in it is
+	Text string `json:"text,omitempty"`
 }
 
 // A setup sign-in as it crosses: what each side keeps of it stays there, under Id.
@@ -108,6 +110,7 @@ const (
 	cloudProgramEndSignIn       = "end_sign_in"
 	cloudProgramLeaveSignIn     = "leave_sign_in"
 	cloudProgramLeaveSetup      = "leave_setup"
+	cloudProgramSignedInAs      = "signed_in_as"
 )
 
 // The calls between the programs.
@@ -146,6 +149,7 @@ const (
 	cloudProgramSecretList   = "list"
 )
 
+// What the keychain gave: a value, that none is kept under the name, or the names that begin so.
 type cloudProgramSecretAnswer struct {
 	Value  []byte   `json:"value,omitempty"`
 	Absent bool     `json:"absent,omitempty"`
@@ -160,6 +164,7 @@ type cloudProgramSignAsk struct {
 	Message []byte `json:"message,omitempty"`
 }
 
+// The public key, the signature, or that the device has no key for the stack.
 type cloudProgramSignAnswer struct {
 	// the key as a SubjectPublicKeyInfo's DER, and an ASN.1 signature over Message's SHA-256
 	PublicKey []byte `json:"public_key,omitempty"`

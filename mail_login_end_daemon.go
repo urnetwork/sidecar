@@ -63,6 +63,7 @@ func (self *mailSecretDaemon) endLogin(ctx context.Context, call *DaemonCall) (a
 		return nil, ErrMailSecretInvalid
 	}
 	reply := &DaemonMailLoginEndReply{}
+	act := &mailSecretAct{}
 	refused, err := self.unlocked(ctx, call, &params.MemberReviewScope, func(ctx context.Context) (*PersonUnlockPrompt, error) {
 		review, err := client.ReviewLoginEnd(ctx, params.EntryId)
 		if err != nil {
@@ -80,19 +81,22 @@ func (self *mailSecretDaemon) endLogin(ctx context.Context, call *DaemonCall) (a
 			purpose = PersonUnlockLoginTrash
 		}
 		return &PersonUnlockPrompt{Purpose: purpose, Site: login.Site, Account: login.Account}, nil
-	}, func(ctx context.Context) error {
+	}, act.of(func(ctx context.Context) error {
 		var err error
 		reply.State, err = client.EndLogin(ctx, params.EntryId, &MailLoginEndArgs{Review: params.Review, Confirmed: true})
 		return err
-	})
+	}))
 	switch {
-	case errors.Is(err, ErrMailLoginEndChanged):
+	case errors.Is(err, ErrMailLoginEndChanged) || errors.Is(act.err, ErrMailLoginEndChanged):
 		return &DaemonMailLoginEndReply{Refused: PersonUnlockChanged}, nil
 	case reply.State != nil:
 		// it ran, whatever became of the app meanwhile
-		reply.Failed = err != nil
+		reply.Failed = act.err != nil
 		self.log.Infof("[mail]ended a login of its person, who unlocked for it")
 		return reply, nil
+	case act.lost(refused):
+		self.log.Infof("[mail]ending a login was cut off: what became of it isn't known here")
+		return &DaemonMailLoginEndReply{}, nil
 	case err != nil:
 		return nil, err
 	}

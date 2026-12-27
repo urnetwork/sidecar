@@ -13,7 +13,7 @@ import (
 	"os"
 )
 
-// What instance keeps of every network together. It makes nothing where nothing is. ErrDaemonRunning while a daemon has it:
+// What instance keeps. It makes nothing where nothing is. ErrDaemonRunning while a daemon has it:
 // that isn't left, it is in use.
 func SidecarInstanceLeft(instance string) (SidecarStateLeft, error) {
 	args, err := closedInstanceArgs(instance)
@@ -32,7 +32,7 @@ func SidecarInstanceLeft(instance string) (SidecarStateLeft, error) {
 
 // EraseSidecarStateLeft for instance, under its own lock: ErrDaemonRunning while a daemon has it, the person's own ur
 // included, which changed nothing. nil where nothing is.
-func EraseSidecarInstanceLeft(ctx context.Context, instance string, origin SidecarActOrigin) error {
+func EraseSidecarInstanceLeft(ctx context.Context, instance string, networkIds []Id, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActMode
 	}
@@ -48,15 +48,15 @@ func EraseSidecarInstanceLeft(ctx context.Context, instance string, origin Sidec
 		return err
 	}
 	defer lock.Close()
-	return eraseInstanceLeftWithLock(ctx, instance, origin)
+	return eraseInstanceLeftWithLock(ctx, instance, networkIds, origin)
 }
 
-func eraseInstanceLeftWithLock(ctx context.Context, instance string, origin SidecarActOrigin) error {
+func eraseInstanceLeftWithLock(ctx context.Context, instance string, networkIds []Id, origin SidecarActOrigin) error {
 	args, err := closedInstanceArgs(instance)
 	if err != nil || args == nil {
 		return err
 	}
-	return EraseSidecarStateLeft(ctx, args, "", origin)
+	return EraseSidecarStateLeft(ctx, args, "", networkIds, origin)
 }
 
 // The state of instance while no daemon has it, nil where it never ran. No key is read, so no key store is named.

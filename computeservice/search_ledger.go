@@ -4,7 +4,7 @@
 //
 //	ClauseAccepted  the compute terms' web search clause, which the network's projection carries, read through
 //	                BAL-M13-03's controller.ComputeSearchClauseAccepted; a network without it answers search_off
-//	                naming the fix, and while no build publishes the clause (G-SRCH-parallel) none has it
+//	                naming the fix, and while no build publishes the clause none has it
 //	SearchCap       §9.11's search cap (controller.ComputeSearchCap), which no day_max passes
 //	SearchCount     the network's search rows since a time, which rebuilds {cmpr_<network_id>}'s day after a loss
 //	                (§9.7's lost cache)
@@ -57,6 +57,8 @@ type ComputeSearchHoldRequest struct {
 	PolicyNamesBudgets bool
 	// The catalog version the request named, which priced it (§9.6).
 	CatalogVersion int64
+	// The engine it pays, by its provider's code.
+	Provider ComputeProviderCode
 	// The authorization's value times the markup, rounded up to the search step (§21.8).
 	HoldNanoUsd int64
 }
@@ -154,6 +156,9 @@ func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSe
 		// a key the ledger would not derive for this search: nothing is held under it
 		return nil, errors.New("compute search: the hold's key is not D-BAL-14's for its search")
 	}
+	if !computeProviderCodeIsSearch(request.Provider) {
+		return nil, errors.New("compute search: the hold's provider is no search engine")
+	}
 	budgets := self.budgetLines(request.Tagged, request.PolicyNamesBudgets)
 	lines, err := budgets(ctx, &controller.ComputeBudgetSubjects{
 		NetworkId: request.NetworkId, Kind: model.ComputeChargeKindWebSearch, SidecarId: request.SidecarId,
@@ -180,7 +185,7 @@ func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSe
 		AgentId:        request.AgentId,
 		MemberId:       request.MemberId,
 		CatalogVersion: &catalogVersion,
-		Provider:       int16(ComputeProviderCodeParallel),
+		Provider:       int16(request.Provider),
 		HoldNanoUsd:    request.HoldNanoUsd,
 		ReserveNanoUsd: request.HoldNanoUsd,
 		Lines:          lines,

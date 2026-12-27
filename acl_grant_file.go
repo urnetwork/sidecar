@@ -579,7 +579,7 @@ func (self *AclGrantFiler) registerRequested() func() {
 	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.Lookup)
 	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
 		action, err := ParseStoredCanonicalAction(canonical)
-		if err != nil || action.Action.GetVersion() != canonicalActionVersionHarnessGrant {
+		if err != nil || !canonicalActionAsksForAgents(action.Action.GetVersion()) {
 			return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 		}
 		return self.Lookup(ctx, canonical, key)

@@ -194,6 +194,7 @@ func (self *Sidecar) reconcileOpen() {
 		return
 	}
 	self.instance.finishStartOverReceipt(*networkId, secrets)
+	self.noteNetworkName(networkRecord, byJwt)
 	if !runGeneration || (foreground != nil && !foreground.allowsItem()) {
 		if self.runningGeneration() == nil {
 			self.publishPausedEnrollment(identity.Generation)

@@ -175,8 +175,12 @@ func runUrConnectionsReplace(ctx context.Context, cli *urCli, network string, la
 	}
 	question := fmt.Sprintf("End every sign-in to %s at %s, on all your devices, and sign in again as %s? Your browser opens its page.", name,
 		sidecar.HarnessSanitizeLine(view.Service), sidecar.HarnessSanitizeLine(view.Account))
-	if view.Page != "" {
-		cli.printf("%s ends no single sign-in. Remove the app there first: %s\n", sidecar.HarnessSanitizeLine(view.Service), sidecar.HarnessSanitizeLine(view.Page))
+	if view.KeepsOld {
+		cli.printf("%s ends no single sign-in. Remove the app in your account there first", sidecar.HarnessSanitizeLine(view.Service))
+		if view.Page != "" {
+			cli.printf(": %s", sidecar.HarnessSanitizeLine(view.Page))
+		}
+		cli.printf("\n")
 		question = fmt.Sprintf("Removed it there, and sign in to %s again as %s? Your browser opens its page.", name, sidecar.HarnessSanitizeLine(view.Account))
 	}
 	yes, err := confirmOnTty(cli, question)

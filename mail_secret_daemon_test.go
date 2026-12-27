@@ -63,6 +63,11 @@ type testMailSecretVault struct {
 	// what the end of the login does, and the ends asked for
 	loginEnd *MailLoginEndReview
 	ended    []MailLoginEndArgs
+	// what a removed device had deleted, and the person's answers
+	unchecked []*MailUncheckedReview
+	answered  []MailUncheckedAnswerArgs
+	// called as either act begins; its error ends the act with no answer
+	acting func() error
 }
 
 func (self *testMailSecretVault) SecretLogin(ctx context.Context, entryId Id) (*MailSecretLogin, error) {
@@ -163,6 +168,11 @@ func (self *testMailSecretVault) ReviewLoginEnd(ctx context.Context, entryId Id)
 }
 
 func (self *testMailSecretVault) EndLogin(ctx context.Context, entryId Id, args *MailLoginEndArgs) (*MailLoginEndState, error) {
+	if self.acting != nil {
+		if err := self.acting(); err != nil {
+			return nil, err
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ended = append(self.ended, *args)
@@ -179,6 +189,24 @@ func (self *testMailSecretVault) TrashedVaultEntries(ctx context.Context) ([]*Ma
 
 func (self *testMailSecretVault) PutBackVaultEntry(ctx context.Context, entryId Id) error {
 	return nil
+}
+
+func (self *testMailSecretVault) UncheckedDeletions(ctx context.Context) ([]*MailUncheckedReview, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.unchecked), nil
+}
+
+func (self *testMailSecretVault) AnswerUncheckedDeletions(ctx context.Context, args *MailUncheckedAnswerArgs) (*MailUncheckedAnswered, error) {
+	if self.acting != nil {
+		if err := self.acting(); err != nil {
+			return nil, err
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answered = append(self.answered, *args)
+	return &MailUncheckedAnswered{LoginCount: 2, MessageCount: 3, MessageLeftCount: 1}, nil
 }
 
 func (self *testMailSecretVault) reads() (int, int) {

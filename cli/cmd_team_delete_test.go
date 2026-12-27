@@ -44,13 +44,14 @@ func TestUrTeamDelete(t *testing.T) {
 			answers: map[string]string{route: `{"deleted_network_id":"` + testUrPersonNetworkId.String() + `"}`}, says: "didn't say that the Team was deleted"},
 	} {
 		// each case has a test network of its own, which ends with it
-		t.Run(test.name, func(t *testing.T) {
+		func() {
 			target := &testUrAccountDeleteTarget{
 				testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
 				networkIds:        []sidecar.Id{testUrPersonNetworkId, teamId},
 			}
 			daemon := startTestControlDaemon(t, target, nil)
-			hosted := newTestUrHosted(t)
+			hosted, end := startTestUrHosted(t)
+			defer end()
 			for _, networkId := range target.networkIds {
 				if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 					t.Fatal(err)
@@ -86,6 +87,6 @@ func TestUrTeamDelete(t *testing.T) {
 				(!strings.Contains(shown, "Deleting acme removes its data and ends access for every member. Everyone keeps their own account.") || !strings.Contains(shown, "1 session here has work that isn't saved")) {
 				t.Errorf("%s: the person read %q", test.name, shown)
 			}
-		})
+		}()
 	}
 }

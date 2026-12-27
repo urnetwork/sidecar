@@ -153,7 +153,7 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 		return nil, ErrHumanInputUnavailable
 	}
 	signed, err := self.owner.signPresenceCountersigned(humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, body,
-		self.check, approverPresenceKey(authority, now, member))
+		self.check, approverPresenceKey(authority, now, member), nil)
 	if err != nil || ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= request.NotAfterMs {
 		return nil, ErrHumanInputDeclined
 	}

@@ -134,6 +134,9 @@ func urHistoryPreviewLines(preview *sidecar.EvsDropPreview) []string {
 		fmt.Sprintf("frees %d bytes; %d bytes stay shared with versions that are kept, %d bytes stay in small files",
 			preview.FreedBytes, preview.SharedBytes, preview.InlineBytes),
 		fmt.Sprintf("%d bytes stay in packs, %d bytes are too young to delete yet; each version's signer, time and hash stay", preview.PackedBytes, preview.YoungBytes))
+	if 0 < preview.UnsentCount {
+		lines = append(lines, fmt.Sprintf("%d change(s) of deleted files, written on this device and never stored, go too once the drop runs; nobody else has them", preview.UnsentCount))
+	}
 	if 1 < len(preview.Batches) {
 		lines = append(lines, fmt.Sprintf("in %d DROP pushes, one command", len(preview.Batches)))
 	}

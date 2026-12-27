@@ -482,7 +482,10 @@ func setHarnessTuned(ctx context.Context, store *MemberHarnessConfig, model stri
 	}
 	// going back only takes the person's own settings away: the ones the release signed count again
 	saving := &harnessSaving{save: HarnessSaveModels, content: append([]byte(harnessTunedKey+":"+model+":"), edit.Value...),
-		needed: func(*MemberHarnessConfigRead) bool { return row != nil }}
+		needed: func(*MemberHarnessConfigRead) bool { return row != nil },
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.model(ApprovalLineModel, model, "").setTo(harnessTunedKey, edit.Value)
+		})}
 	_, err := store.Update(ctx, args.of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		return []*MemberHarnessConfigEdit{edit}, nil
 	})

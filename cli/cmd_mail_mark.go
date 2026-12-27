@@ -134,6 +134,9 @@ func runUrMailUnsubscribe(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if where != "" {
 		return &urExitError{code: urExitFailed, err: fmt.Errorf("the list wasn't asked yet: run %s, then this command again", where)}
 	}
+	if 0 < reply.AskedBeforeMillis {
+		cli.printf("the list isn't asked again: it was asked on %s\n", urMailTime(uint64(reply.AskedBeforeMillis)))
+	}
 	words, ok := urMailUnsubscribeWords[reply.State]
 	if !ok {
 		return &urExitError{code: urExitFailed, err: errors.New("the list refused to unsubscribe you: ur mail block refuses its mail")}

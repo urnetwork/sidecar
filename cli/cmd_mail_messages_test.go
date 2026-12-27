@@ -435,7 +435,7 @@ func TestUrMailSearchNamesMessages(t *testing.T) {
 		asked = append(asked, params)
 	}
 	if len(asked) != 2 || asked[0].Query != "ferry times" || asked[0].Filters == nil || asked[0].Filters.PathPrefix != "m/" || !asked[0].Latest || asked[0].More ||
-		asked[0].Untrusted != "include" || asked[0].Cursor != "" || asked[1].Cursor != "next" {
+		asked[0].Untrusted != "include" || !asked[0].Mail || asked[0].Scope != "" || asked[0].Cursor != "" || asked[1].Cursor != "next" {
 		t.Fatalf("asked %+v", asked)
 	}
 
@@ -444,8 +444,40 @@ func TestUrMailSearchNamesMessages(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	stdout, stderr := terminal.output()
-	if len(search.calls) != 3 || !strings.Contains(string(search.calls[2].params), `"more":true`) || stdout != "no messages\n" || !strings.Contains(stderr, "not all mail was searched") {
+	if len(search.calls) != 3 || !strings.Contains(string(search.calls[2].params), `"more":true`) || stdout != "no messages in what was searched\n" || !strings.Contains(stderr, "not all mail was searched") {
 		t.Errorf("a search cut short made %d calls and printed %q and %q", len(search.calls), stdout, stderr)
+	}
+
+	// mail without an index, a group that couldn't be read, and all of it searched
+	search.results = []*sidecar.SearchToolResult{{
+		Coverage: []*sidecar.SearchToolCoverage{
+			{RepoId: "mailbox", State: sidecar.SearchExcludedUnbuilt, LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 1793923200000}},
+			{RepoId: "group", State: sidecar.SearchExcludedUnbuilt, Mail: true},
+		},
+		Status: sidecar.SearchToolStatus{Complete: true},
+	}}
+	if code := testUrRun(cli, "mail", "search", "ferry times"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	stdout, stderr = terminal.output()
+	if stdout != "no messages in what was searched\n" || !strings.Contains(stderr, "the start of each message were searched") ||
+		!strings.Contains(stderr, "mail from before 2026-1") || !strings.Contains(stderr, "some mail could not be read") || strings.Contains(stderr, "ur mail search searches it") {
+		t.Errorf("mail without an index: %q and %q", stdout, stderr)
+	}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--json"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	stdout, _ = terminal.output()
+	reply = &urMailSearchReply{}
+	if err := json.Unmarshal([]byte(stdout), reply); err != nil || reply.LeftOut == nil || !reply.LeftOut.Text || !reply.LeftOut.Unread || reply.LeftOut.BeforeMillis != 1793923200000 {
+		t.Errorf("the reply: %+v, %v", reply, err)
+	}
+	search.results = []*sidecar.SearchToolResult{{Coverage: []*sidecar.SearchToolCoverage{{RepoId: "mailbox", State: "searched"}}, Status: sidecar.SearchToolStatus{Complete: true}}}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--older"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if stdout, stderr = terminal.output(); stdout != "no messages\n" || stderr != "" {
+		t.Errorf("all of the mail searched: %q and %q", stdout, stderr)
 	}
 }
 
@@ -461,10 +493,12 @@ type testUrMailSends struct {
 	// ends a wait
 	approved chan struct{}
 	outcomes []string
+	// when this same message was sent, 0 for now
+	sentBefore int64
 }
 
 func (self *testUrMailSends) reply() *sidecar.DaemonMailOnApprovalReply {
-	made := &sidecar.DaemonMailOnApprovalSendMade{SendId: sidecar.Id{0x71}}
+	made := &sidecar.DaemonMailOnApprovalSendMade{SendId: sidecar.Id{0x71}, SentBeforeMillis: self.sentBefore}
 	for _, outcome := range self.outcomes {
 		made.Recipients = append(made.Recipients, &sidecar.DaemonMailOnApprovalRecipient{Address: outcome + "@sender.example", Outcome: outcome})
 	}
@@ -633,6 +667,23 @@ func TestUrMailSaysWhenTheInternetOpens(t *testing.T) {
 			if !strings.Contains(status, words) || !strings.Contains(stderr, words) {
 				t.Errorf("%s: no %q in the status %q or after the send %q", name, words, status, stderr)
 			}
+		}
+	}
+}
+
+// The same message once more, which the gate answers from its record: ur says that nothing was sent now, and when it was.
+func TestUrMailSendSaysWhenItWasSentBefore(t *testing.T) {
+	at := time.Date(2026, 12, 26, 15, 4, 0, 0, time.Local)
+	for _, test := range []struct {
+		sentBefore int64
+		says       string
+	}{{says: "sent\n"}, {sentBefore: at.UnixMilli(), says: "not sent again: this same message was already sent on 2026-12-26 15:04\n"}} {
+		sends := &testUrMailSends{sentBefore: test.sentBefore}
+		cli, terminal := startTestUrMailTerminal(t, newTestUrMailTerminalClient(), sends.methods(), "y")
+		cli.stdin = strings.NewReader("Hello")
+		code := testUrRun(cli, "mail", "send", "--to=bo@acme.root.example")
+		if stdout, stderr := terminal.output(); code != urExitOk || stdout != test.says {
+			t.Errorf("sent before %d: exit %d, %q %q", test.sentBefore, code, stdout, stderr)
 		}
 	}
 }

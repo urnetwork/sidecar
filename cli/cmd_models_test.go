@@ -414,6 +414,41 @@ func TestUrModelsSetMcpMail(t *testing.T) {
 	}
 }
 
+// The engine web searches may ask is confirmed on /dev/tty with what it means, sent as its word, and printed (decision
+// 1498).
+func TestUrModelsSetSearchEngine(t *testing.T) {
+	stand := &testUrModelsStand{replies: map[string][]any{
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto"}},
+		sidecar.DaemonMethodModelsSet:      {&sidecar.InferModelsSettings{SearchEngine: "parallel"}},
+	}}
+	cli, output, tty := testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code != urExitOk {
+		t.Fatalf("a confirmed set: %d %s", code, output.stderr)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, "search_engine: auto (Brave, then Parallel) -> parallel (Parallel only)") {
+		t.Errorf("the change shown on /dev/tty: %q", shown)
+	}
+	calls, confirmed, params := stand.recorded()
+	last := len(calls) - 1
+	set := &sidecar.DaemonModelsSetParams{}
+	if calls[last] != sidecar.DaemonMethodModelsSet || !confirmed[last] || json.Unmarshal(params[last], set) != nil ||
+		set.SearchEngine == nil || *set.SearchEngine != "parallel" {
+		t.Errorf("sent %s %v %s", calls[last], confirmed[last], params[last])
+	}
+	count := len(calls)
+	cli, output, _ = testUrModelsCli(t, stand, "yes")
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=other"}); code == urExitOk ||
+		!strings.Contains(output.stderr.String(), "--search-engine is auto, brave or parallel") {
+		t.Errorf("another engine: %d %s", code, output.stderr)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != count {
+		t.Error("a refused word reached the daemon")
+	}
+	if lines := strings.Join(urModelsSettingsLines(&sidecar.InferModelsSettings{SearchEngine: "brave"}), "\n") + "\n"; !strings.Contains(lines, "search_engine: brave (Brave only)\n") {
+		t.Errorf("printed %s", lines)
+	}
+}
+
 // Under a harness the daemon refuses the set, confirmed or not, and the key's writer is never reached.
 func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{}}}}
@@ -422,7 +457,7 @@ func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--tee-only=on"}); code == urExitOk {
 		t.Fatal("a set under a harness succeeded")
 	}
-	if !strings.Contains(output.stderr.String(), "harness") {
+	if !strings.Contains(output.stderr.String(), errUrModelsSetUnderHarness.Error()) {
 		t.Errorf("under a harness says %q", output.stderr)
 	}
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
