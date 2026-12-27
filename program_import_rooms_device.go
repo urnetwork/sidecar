@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // How a person's device comes to host imports: whatever source launches its enclaves (EnclaveClientSettings.Provision)
 // gets the rooms around it where it says which room image an import would start from, and nothing else turns them on.

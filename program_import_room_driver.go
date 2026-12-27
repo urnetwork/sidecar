@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The one harness agent of an import's room (§43.11), as the room starts and watches it. The room starts it once the
 // import is installed and sealed, or restored and found to match its seal; the driver runs the harness headless in the

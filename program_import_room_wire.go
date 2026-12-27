@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What an import's owner and its enclave say to each other (§43.7 to §43.11): one data-class stream for each call,
 // opened by the person's own device to the enclave's daemon, never by the enclave and never to the container. The

@@ -375,8 +375,6 @@ type urDaemonNetwork struct {
 	stop func(running *sidecar.Sidecar)
 	// the networks' bridges and the instance's ur tun (bridge_wire.go), nil for a target with none
 	bridges *urBridgeDaemon
-	// between an indexer's launch and the process its Owner or Admin signed in to (cmd_enclave_key.go)
-	enclaveKeys *sidecar.EnclaveKeyRelay
 
 	// what callerUnderHarness reads a caller's process names from; nil is the system's
 	processes sidecar.ProcessTable
@@ -1424,9 +1422,6 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// a daemon its service manager keeps running may keep an enclave (DESIGN-COMPUTE §11.7)
 	settings.Enclave.AlwaysOn = urDaemonAlwaysOn(options)
 	settings.Enclave.UnitInstalled = func() (bool, error) { return daemonUnitInstalled(ctx, cli) }
-	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
-	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
-	settings.Enclave.Client.IndexerKeys = enclaveKeys
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
@@ -1695,7 +1690,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		defer closeLocalInference()
 	}
 	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: tlsacme.Settings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, enclaveKeys: enclaveKeys, tuning: tunes}
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if gateway != nil {
 		network.gatewayCalls = gateway.RunningCalls
 	}

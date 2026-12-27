@@ -35,9 +35,9 @@
 // "serving code measured: no" where §4.5 says so; and a direct model's host, receiver and target as its adapter would
 // sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
 // (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
-// name publishes nothing. ENC's shapes and SRCH's search ids join as sections, each built by its area's own builder
-// (computeCatalogRegisterSection); the shapes, which a launch takes at the price listed, follow every hour's reads
-// (computeCatalogRegisterHourlySection).
+// name publishes nothing. SRCH's search ids join as a section, built by its area's own builder
+// (computeCatalogRegisterSection). An enclave's machines are no part of it: a device lists and prices them from the price
+// list that a create is held to (enclaveSellerTerms).
 //
 // Each version is a compute_catalog_version row (MG-C2, INFER's part; compute-plan-catalog-versions, QD-1237): public
 // prices and no user data, under compute-7, so every broker instance answers alike, and the version a request was
@@ -50,7 +50,6 @@
 package computeservice
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -63,7 +62,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -299,17 +297,15 @@ type ComputeCatalogSectionArgs struct {
 	Now    time.Time
 }
 
-// Builds one area's section of a version, its own message's bytes, from that area's file: ENC's shapes, SRCH's search
-// ids. An error leaves the section out of the version, the models published regardless, and so does a nil body, which
-// says there is nothing to list.
+// Builds one area's section of a version, its own message's bytes, from that area's file: SRCH's search ids. An error
+// leaves the section out of the version, the models published regardless, and so does a nil body, which says there is
+// nothing to list.
 type ComputeCatalogSectionBuilder func(ctx context.Context, args *ComputeCatalogSectionArgs) ([]byte, error)
 
 // One section's registration.
 type computeCatalogSection struct {
 	name  string
 	build ComputeCatalogSectionBuilder
-	// Built again at each hour's reads, not only by the day's full build (computeCatalogHourlySections).
-	hourly bool
 }
 
 // The registered sections, in name order once built. Written only during the package's init.
@@ -325,13 +321,6 @@ func computeCatalogRegisterSection(name string, build ComputeCatalogSectionBuild
 		panic(fmt.Errorf("compute catalog section %q registered twice or without a builder", name))
 	}
 	computeCatalogSections = append(computeCatalogSections, &computeCatalogSection{name: name, build: build})
-}
-
-// Registers a section whose rows follow each hour's reads: what a seller no longer offers, or offers at another price,
-// is gone from the list within the hour, since nobody can take it at the price listed.
-func computeCatalogRegisterHourlySection(name string, build ComputeCatalogSectionBuilder) {
-	computeCatalogRegisterSection(name, build)
-	computeCatalogSections[len(computeCatalogSections)-1].hourly = true
 }
 
 // The bytes of the section name in answer, nil for none.
@@ -374,37 +363,6 @@ func (self *computeCatalogBuildArgs) sections() []*computeCatalogSection {
 	sorted := slices.Clone(sections)
 	sort.Slice(sorted, func(i int, j int) bool { return sorted[i].name < sorted[j].name })
 	return sorted
-}
-
-// answer, a prune of the standing version, with each hourly section built from the hour's reads. Answers the sections
-// whose bytes changed and the faults; a section that does not build stands as it is.
-func computeCatalogHourlySections(ctx context.Context, answer *protocol.InferCatalogAnswer, args *computeCatalogBuildArgs) ([]string, []string) {
-	changed := []string{}
-	faults := []string{}
-	for _, section := range args.sections() {
-		if !section.hourly {
-			continue
-		}
-		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
-		if err != nil {
-			faults = append(faults, fmt.Sprintf("the %s section did not build: %s", section.name, err))
-			continue
-		}
-		if bytes.Equal(body, computeCatalogSectionBody(answer, section.name)) {
-			continue
-		}
-		changed = append(changed, section.name)
-		answer.Sections = slices.DeleteFunc(answer.Sections, func(standing *protocol.InferCatalogSection) bool {
-			return standing.GetName() == section.name
-		})
-		if body != nil {
-			answer.Sections = append(answer.Sections, &protocol.InferCatalogSection{Name: section.name, Body: body})
-			slices.SortFunc(answer.Sections, func(a *protocol.InferCatalogSection, b *protocol.InferCatalogSection) int {
-				return strings.Compare(a.GetName(), b.GetName())
-			})
-		}
-	}
-	return changed, faults
 }
 
 // What a build reads.
@@ -1435,11 +1393,7 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		for _, reason := range reasons {
 			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
 		}
-		sections, faults := computeCatalogHourlySections(ctx, pruned, buildArgs)
-		for _, fault := range faults {
-			self.log.Warningf("[compute] compute_provider_prices kept a section as it stood: %s", fault)
-		}
-		if changed || 0 < len(sections) {
+		if changed {
 			answer = pruned
 		}
 	}

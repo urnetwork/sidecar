@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An import's room on an enrolled enclave's own Sidecar: the daemon outside the container gives it what starts its
 // containers, and this file the rest: who may call it, its public reads through the enclave's exits, and the person's

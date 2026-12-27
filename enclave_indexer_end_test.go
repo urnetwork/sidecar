@@ -23,7 +23,7 @@ import (
 // The Owner's device over the net's own log, with a broker that has no row of any enclave left.
 type testIndexerEnd struct {
 	*testMailEnclaveNet
-	host      *enclaveRoomHost
+	host      *enclaveBrokerSource
 	authority *storageJoinTestAuthority
 	api       *testDeltaApi
 	// how many of the device's posts the log has
@@ -53,7 +53,10 @@ func newTestIndexerEnd(t *testing.T) *testIndexerEnd {
 		func(request *http.Request) (*http.Response, error) {
 			return testEnclaveClientReply(http.StatusNotFound, "application/json", []byte(`{"code":"not_found"}`)), nil
 		})
-	test.host = &enclaveRoomHost{device: device, client: client}
+	test.host = &enclaveBrokerSource{device: device, clock: device.clock, view: client.Get, state: device.verifiedConfigState,
+		settings: func(ctx context.Context, enclaveId Id) (*EnclaveSettingsRead, error) {
+			return &EnclaveSettingsRead{EnclaveId: enclaveId, Version: 1}, nil
+		}}
 	return test
 }
 
@@ -180,6 +183,53 @@ func TestRemovingTheMailComputerLetsAnotherBeSetUp(t *testing.T) {
 	test.letIn("the next mail incarnation", nextId)
 	test.mustPost(test.owner, setType, test.designation(nextId, true))
 	test.everyReaderAgrees()
+}
+
+// A machine that ended is revoked before the next one is let in, as lost only on the broker's word that its seller lost
+// it, and one that still runs, or a view of an earlier one, revokes nothing.
+func TestAnEndedMailComputerIsRevokedForItsReason(t *testing.T) {
+	test := newTestIndexerEnd(t)
+	enclaveId := testConfigId("the mail enclave")
+	view := &protocol.EnclaveView{EnclaveId: enclaveId.Bytes(), Provider: EnclaveProviderCathedral}
+	test.host.view = func(context.Context, Id) (*protocol.EnclaveView, error) { return view, nil }
+	target := EnclaveLifecycleTarget{EnclaveId: enclaveId}
+	for index, each := range []struct {
+		name    string
+		seen    uint64
+		state   protocol.EnclaveState
+		failure string
+		want    bridge.SidecarRevokeReason
+		fails   error
+	}{
+		{name: "running", seen: 1, state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, fails: ErrEnclaveLaunchChanged},
+		{name: "stopping", seen: 1, state: protocol.EnclaveState_ENCLAVE_STATE_STOPPING, fails: ErrEnclaveLaunchChanged},
+		{name: "an earlier one", seen: 0, state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, fails: ErrEnclaveSettingsConflict},
+		{name: "stopped", seen: 1, state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, want: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED},
+		{name: "failed", seen: 1, state: protocol.EnclaveState_ENCLAVE_STATE_FAILED, want: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED},
+		{name: "lost", seen: 1, state: protocol.EnclaveState_ENCLAVE_STATE_FAILED, failure: EnclaveFailureLost, want: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST},
+		{name: "a later one runs", seen: 2, state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, want: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED},
+	} {
+		incarnation := test.letIn("the mail incarnation "+string(rune('a'+index)), enclaveId)
+		test.read()
+		target.SidecarId, target.Incarnation = incarnation.sidecarId, uint64(index)+1
+		view.Incarnation, view.State, view.Failure = uint64(index)+each.seen, each.state, each.failure
+		posts := len(test.api.postsSoFar())
+		if err := test.host.settlePredecessor(t.Context(), target); !errors.Is(err, each.fails) {
+			t.Errorf("%s: %v", each.name, err)
+		}
+		signed := test.api.postsSoFar()[posts:]
+		if each.fails != nil {
+			if len(signed) != 0 {
+				t.Errorf("%s: %d acts were signed", each.name, len(signed))
+			}
+			continue
+		}
+		post, revoke := &bridge.Signed{}, &bridge.SidecarRevoke{}
+		if len(signed) != 1 || proto.Unmarshal(signed[0], post) != nil || proto.Unmarshal(post.GetBody(), revoke) != nil || revoke.GetReason() != each.want {
+			t.Errorf("%s: %d acts, for %s", each.name, len(signed), revoke.GetReason())
+		}
+		test.take(1)
+	}
 }
 
 // Which start of the mail computer names it: the first that is let in, whatever its number. A later one goes on under the

@@ -264,6 +264,8 @@ func urEnclaveBootSettings(cli *urCli, log sidecar.Logger) (*sidecar.SidecarSett
 	settings.Instance = cli.instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = true
+	// its person's templates are installed and checked here, by the same offer as their devices show
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	if err := cli.serviceUrls(settings); err != nil {
 		return nil, err
 	}

@@ -32,7 +32,6 @@ package sidecar
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -177,8 +176,9 @@ func computePolicyDisplayIdentities(policy *ComputePolicy) []computePolicyDispla
 	for _, custody := range policy.Custody {
 		identities = append(identities, computePolicyDisplayIdentity{identity: custody.Provider, where: "the custody line of " + custody.Provider})
 	}
-	for _, provider := range slices.Sorted(maps.Keys(policy.enclaves)) {
-		identities = append(identities, computePolicyDisplayIdentity{identity: provider, where: "the enclaves line of " + provider})
+	if len(policy.Enclaves) != 0 {
+		// the one provider the line can name
+		identities = append(identities, computePolicyDisplayIdentity{identity: EnclaveProviderCathedral, where: "the enclaves line of " + EnclaveProviderCathedral})
 	}
 	for _, disclosure := range policy.Disclosures {
 		family, slug, _ := strings.Cut(disclosure.Id, ":")
