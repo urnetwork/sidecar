@@ -80,10 +80,11 @@ type urRecordEraseReply struct {
 	Items   []*urRecordEraseItem `json:"items"`
 	Missing []sidecar.Id         `json:"missing,omitempty"`
 	// What erasing session history cuts beside its entries: nodes left without their item, model calls whose context
-	// it cuts, and runs that continue it.
-	SameAs []sidecar.Id `json:"same_as,omitempty"`
-	Calls  []sidecar.Id `json:"calls,omitempty"`
-	Runs   []sidecar.Id `json:"runs,omitempty"`
+	// it cuts, and runs that continue it. Helpers are the runs of its helpers, which it doesn't touch.
+	SameAs  []sidecar.Id `json:"same_as,omitempty"`
+	Calls   []sidecar.Id `json:"calls,omitempty"`
+	Runs    []sidecar.Id `json:"runs,omitempty"`
+	Helpers []sidecar.Id `json:"helpers,omitempty"`
 	// an erasure's; empty for a plan
 	ErasureId *sidecar.Id  `json:"erasure_id,omitempty"`
 	Erased    []sidecar.Id `json:"erased,omitempty"`
@@ -162,7 +163,7 @@ func (self *urDaemonNetwork) recordErasePlan(ctx context.Context, params *urReco
 	if err != nil {
 		return nil, err
 	}
-	reply.SameAs, reply.Calls, reply.Runs = impact.SameAs, impact.Calls, impact.Runs
+	reply.SameAs, reply.Calls, reply.Runs, reply.Helpers = impact.SameAs, impact.Calls, impact.Runs, impact.Helpers
 	return reply, nil
 }
 
@@ -255,6 +256,9 @@ func printUrRecordErasePlan(out interface{ Write([]byte) (int, error) }, reply *
 	}
 	for _, runId := range reply.Runs {
 		fmt.Fprintf(out, "  run %s continues or forks from this run: its path reads erased there\n", runId)
+	}
+	for _, runId := range reply.Helpers {
+		fmt.Fprintf(out, "  run %s is of a helper that worked for this run: it stays whole, and ur record erase --run=%s erases it\n", runId, runId)
 	}
 	fmt.Fprintf(out, "Each body's key goes for good; headers and chains stay. Copies in other logs are not reached.\n")
 }
