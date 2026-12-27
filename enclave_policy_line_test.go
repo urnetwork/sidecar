@@ -58,6 +58,54 @@ func TestEnclavePolicyLineReadsStrictly(t *testing.T) {
 	}
 }
 
+// A change set written in the draft's names is refused with the names that took their place, whichever of the two it
+// holds, and no other unknown member is taken for them.
+func TestEnclavePolicyLineNamesTheDraft(t *testing.T) {
+	image := `"images":[{"version":"1.4.0","sha256":"` + strings.Repeat("4a", 32) + `","expires_ms":1800000000000}]`
+	for name, raw := range map[string]string{
+		"the draft":  `{"cathedral":{"host":"host-1","amd_chip_id":"00c41b0000000001",` + image + `}}`,
+		"its host":   strings.Replace(testEnclavePolicyLine, "dedicated_host", "host", 1),
+		"its images": strings.Replace(testEnclavePolicyLine, "room_images", "images", 1),
+	} {
+		line, err := ParseEnclavePolicyLine([]byte(raw), nil)
+		if line != nil || !errors.Is(err, ErrEnclavePolicyPins) {
+			t.Fatalf("%s: %+v, %v", name, line, err)
+		}
+		for _, say := range []string{"names of a draft", "dedicated_host", "room_images", "payload_root_sha256"} {
+			if !strings.Contains(err.Error(), say) {
+				t.Errorf("%s: %q does not say %q", name, err, say)
+			}
+		}
+	}
+	_, err := ParseEnclavePolicyLine([]byte(strings.Replace(testEnclavePolicyLine, "amd_chip_id", "chip", 1)), nil)
+	if err == nil || strings.Contains(err.Error(), "draft") {
+		t.Errorf("another unknown member: %v", err)
+	}
+}
+
+// A policy that revokes the pinned chip pins no room, so no device makes one there and no broker either, while its line
+// still stands. The same id revoked as another maker's names another chip.
+func TestEnclavePolicyChipRevoked(t *testing.T) {
+	policy := &ComputePolicy{Version: 1, Enclaves: json.RawMessage(testEnclavePolicyLine)}
+	revoke := func(kind string, id string) {
+		policy.Revoked.Chips = []*ComputePolicyChip{{Kind: kind, Id: id}}
+	}
+	for _, other := range []string{"00c41b0000000002", "00c41b00000000"} {
+		revoke(ComputePolicyChipAmdChipId, other)
+		if _, err := policy.CathedralPins(nil); err != nil {
+			t.Fatalf("another chip's revocation: %v", err)
+		}
+	}
+	revoke(ComputePolicyChipIntelPpid, "00c41b0000000001")
+	if _, err := policy.CathedralPins(nil); err != nil {
+		t.Fatalf("another maker's chip: %v", err)
+	}
+	revoke(ComputePolicyChipAmdChipId, "00c41b0000000001")
+	if pins, err := policy.CathedralPins(nil); pins != nil || !errors.Is(err, ErrEnclavePolicyPins) || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("the pinned chip's revocation: %+v, %v", pins, err)
+	}
+}
+
 // The line's image i, with its payload root and end where root is not empty.
 func testEnclaveRoomImageJson(version string, root string, expiresMs int64) string {
 	image := `{"version":"` + version + `","sha256":"` + strings.Repeat("4a", 32) + `"`
