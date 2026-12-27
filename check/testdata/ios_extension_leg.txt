@@ -164,6 +164,7 @@ config_replay.go
 config_replay_indexed.go
 config_retain.go
 config_rights.go
+config_role_follow.go
 config_role_names.go
 config_rows_only.go
 config_seal.go
@@ -175,6 +176,7 @@ config_unrecorded.go
 config_versioning.go
 config_writer.go
 daemon_proc_table.go
+device_let_in.go
 directory_auth.go
 directory_client.go
 directory_component.go

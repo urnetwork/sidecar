@@ -138,7 +138,10 @@ func installTestUrComputeAct(t *testing.T, answer func(command *sidecar.AdminCom
 	t.Helper()
 	runs := &[]testUrComputeActRun{}
 	previous := urComputeRunAct
-	urComputeRunAct = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool) ([]byte, error) {
+	urComputeRunAct = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
+		if sign != nil {
+			t.Errorf("%s: a compute act carries a device's statement", command.Path)
+		}
 		*runs = append(*runs, testUrComputeActRun{command: command, beside: beside, network: network, device: device})
 		body, err := answer(command)
 		return []byte(body), err

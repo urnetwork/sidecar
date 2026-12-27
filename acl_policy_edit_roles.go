@@ -377,3 +377,29 @@ func aclPolicyEditRoleRights(state *ConfigState, edits []*AclPolicyEdit) []*AclP
 	}
 	return refusals
 }
+
+// Whom the plan adds to the group of a role that the log lets follow a group at the sign-in provider: the devices take the
+// role again from whoever left that group (directory_roles_leave.go). One warning for each such role.
+func aclPolicyFollowWarnings(state *ConfigState, policy *AclPolicy, plan *AclPolicyEditPlan) []*AclPolicyWarning {
+	warnings := []*AclPolicyWarning{}
+	for _, role := range policy.Roles {
+		if role.BuiltIn != "" || role.Group == "" || !state.RoleFollowsGroup(ConfigFollowRole{RoleId: role.Id}, role.Directory) {
+			continue
+		}
+		memberIds := []Id{}
+		for _, change := range plan.Changes {
+			if change.Act != AclPolicyEditPersonAdd || change.Group != role.Group {
+				continue
+			}
+			for _, person := range plan.People {
+				if strings.EqualFold(person.Email, change.Email) && !slices.Contains(memberIds, person.MemberId) {
+					memberIds = append(memberIds, person.MemberId)
+				}
+			}
+		}
+		if len(memberIds) != 0 {
+			warnings = append(warnings, &AclPolicyWarning{Id: AclPolicyWarnFollows, Members: memberIds, Texts: []string{DirectoryGroupShown(role.Directory)}})
+		}
+	}
+	return warnings
+}

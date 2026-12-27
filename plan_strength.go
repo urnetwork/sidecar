@@ -27,7 +27,7 @@ type PlanModelStrength struct {
 // The strength a run on the model starts in, whether the bench measured it, and whether the row is well formed. The
 // zero row is an unlisted model's: strong and not measured.
 func (self PlanModelStrength) harness() (HarnessStrength, bool, bool) {
-	return inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, self.Frontier, "")
+	return inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, self.Frontier)
 }
 
 // The definition's row for one exact model id, or the zero row.

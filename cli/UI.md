@@ -1053,9 +1053,9 @@ ur admin group-roles follow <role> <group> [--network=<name>]
                                         the role follows the group from then on
 ur admin group-roles unfollow <role> [--network=<name>]
                                         it follows none any more; whoever has it keeps it
-ur admin group-roles give (--all | <person>...) [--network=<name>]
+ur admin group-roles give (--all | <person>...) [--lose-inboxes] [--network=<name>]
                                         gives the people named the role of their group
-ur admin group-roles take <person>... [--network=<name>]
+ur admin group-roles take <person>... [--lose-inboxes] [--network=<name>]
                                         takes it from somebody who left, where that takes a person's word
 ```
 
@@ -1148,7 +1148,8 @@ ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
 ```text
 ur admin auth-keys [list] [--network=<net>]
                                         the keys that bring devices in: every one for an Owner or Admin, else one's own
-ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]
+ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--name=<name>]
+                          [--role=<role> | --tag=<tag>] [--pre-approved] [--network=<net>]
                                         a key for `ur connect --token`: a day and one device, unless it says more
 ur admin auth-keys revoke <auth_key_id> [--network=<net>]
 ```
@@ -1157,6 +1158,13 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
   neither list nor end one.
 - `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
   it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+- `--role` and `--tag` make the key's devices a role's or a tag's, not a person's. The person has to own the tag.
+  `--pre-approved` lets them in without a question. This device signs that, for as many devices and as long as the key says,
+  and `revoke` ends it first. A network whose storage is on one device has no such keys.
+- `--name` is what the key is called in the network's encrypted config. The server doesn't know it. The list shows the
+  names, and how many devices each key still lets in, where `ur` runs on a device of that network. `ur devices` says of
+  each device what let it in: another device of the same person, somebody of the Team, or a key by its name, its maker and
+  its role.
 
 ## ur admin idp (§7.6)
 

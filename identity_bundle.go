@@ -385,6 +385,7 @@ func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *Sidec
 	ctx, cancel := context.WithTimeout(ctx, settings.PostTimeout)
 	defer cancel()
 	deadline := self.clock.Now().Add(settings.PostTimeout)
+	self.noteAuthKeyRefused(false)
 	for wait := settings.RetryInterval; ; wait = min(2*wait, settings.RetryMaxInterval) {
 		testHookBarrier("identity.post.before", id)
 		_, err := enrollApi.PostConfigDelta(ctx, pending.signed)
@@ -396,6 +397,7 @@ func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *Sidec
 			if dropErr := secrets.Delete(sidecarPendingStatementPrefix + id); dropErr != nil {
 				return dropErr
 			}
+			self.noteAuthKeyRefused(true)
 			return fmt.Errorf("%w: %w", ErrSidecarBundleRefused, err)
 		}
 		if sidecarLogIsLocal(err) || !self.clock.Now().Add(wait).Before(deadline) {
@@ -409,6 +411,14 @@ func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *Sidec
 			return nil
 		case <-self.clock.After(wait):
 		}
+	}
+}
+
+// Keeps, for as long as this process runs, whether the auth key's admission was refused, and tells whoever shows where the
+// device stands: it waits for a person then, and the page says why.
+func (self *Sidecar) noteAuthKeyRefused(refused bool) {
+	if self.authKeyRefused.Swap(refused) != refused {
+		self.tellWaiting()
 	}
 }
 
@@ -434,6 +444,9 @@ func (self *Sidecar) repostAdmission(ctx context.Context) {
 		standing, err := self.pendingStands(pending)
 		if err == nil && standing {
 			_, err = self.postPendingInOrder(ctx, pending)
+		}
+		if errors.Is(err, ErrSidecarActRefused) {
+			self.tellWaiting()
 		}
 		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[identity]the auth key's admission stays pending: %s", err)

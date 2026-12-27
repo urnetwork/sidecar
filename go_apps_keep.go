@@ -48,6 +48,8 @@ type GoAppPlaces struct {
 	Places []*GoAppPlace `json:"places"`
 	// what each of them would publish, as the run here does
 	Names []*GoAppName `json:"names,omitempty"`
+	// the file has never run on any device: what the person sees before it does, whose yes RunOn's is too. Digest covers it
+	Review *GoAppReview `json:"review,omitempty"`
 }
 
 // One request to publish that the person's yes to another device covers.
@@ -65,45 +67,78 @@ func goAppPublishSummary(name string, sha256 string) string {
 	return "The Go app " + strconv.Quote(name) + ", file " + sha256[:min(16, len(sha256))] + ", serves this name itself."
 }
 
-// Where a Go app that runs here can be kept running.
+// Where else a Go app can run: the file that runs here, or the last one built where none does. From every app, a page in a
+// browser too.
 func (self *GoApps) Places(ctx context.Context, key string) (*GoAppPlaces, error) {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return nil, err
 	}
-	if self.theHost().InPage {
-		return nil, goAppRefusal(GoAppRefusedPage, "nothing is kept running from a page in a browser", nil)
+	record, err := self.record(ctx, key)
+	if err != nil {
+		return nil, err
 	}
-	live := self.live(key)
-	if live == nil {
-		return nil, goAppRefusal(GoAppRefusedGone, "it doesn't run here now", nil)
+	places, _, err := self.placesOf(ctx, record)
+	if err != nil {
+		return nil, err
+	}
+	if places.Review != nil {
+		// after the digest, which a device's new name doesn't change
+		review := *places.Review
+		review.Permissions = self.shownPermissions(ctx, &GoAppGrants{Permissions: review.Permissions})
+		places.Review = &review
+	}
+	return places, nil
+}
+
+// The places of a Go app, with the file that would run there.
+func (self *GoApps) placesOf(ctx context.Context, record *goAppRecord) (*GoAppPlaces, *GoAppFile, error) {
+	key, places, file := record.Key, &GoAppPlaces{Places: []*GoAppPlace{}}, record.File
+	if live := self.live(key); live != nil {
+		file, places.Names = live.file, live.run.names()
+	} else {
+		review, err := self.review(ctx, record)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !review.Seen {
+			places.Review = review
+		}
 	}
 	devices, err := self.parts.places(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	statuses, err := self.statuses(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	places := &GoAppPlaces{Places: []*GoAppPlace{}, Names: live.run.names()}
 	shown := []string{}
 	for _, device := range devices {
 		place := *device
 		for _, status := range statuses[goAppFileName(key)] {
-			place.Running = place.Running || status.DeviceId == place.DeviceId && status.EndedAtMillis == 0 && status.FileSha256 == live.file.Sha256
+			place.Running = place.Running || status.DeviceId == place.DeviceId && status.EndedAtMillis == 0 && status.FileSha256 == file.Sha256
 		}
 		places.Places = append(places.Places, &place)
 		shown = append(shown, place.DeviceId.String(), place.DeviceName)
 	}
-	places.Digest = goAppDigest(key, live.file.Sha256, shown, places.Names)
-	return places, nil
+	places.Digest = goAppDigest(key, file.Sha256, shown, places.Names, places.Review)
+	return places, file, nil
 }
 
-// Runs the same file on another device too, with the names it publishes here. It answers once that device runs it, or
-// with why it doesn't; while the device takes long it stays on the list, and the run there is shown as waiting. check is
-// the presence check that deciding its request may ask for.
-func (self *GoApps) RunOn(ctx context.Context, key string, deviceId Id, digest string, check SidecarPresenceCheck) error {
-	places, err := self.Places(ctx, key)
+// Runs the file that Places showed on another device too, with the names it publishes here. Where it has never run, the
+// yes is the one of Run as well, and keeps the permissions of permissionKeys that the file before had. It answers once
+// that device runs it, or with why it doesn't; while the device takes long it stays on the list, and the run there is
+// shown as waiting. In a browser it takes the person's presence key. check is the presence check that deciding its request
+// may ask for.
+func (self *GoApps) RunOn(ctx context.Context, key string, deviceId Id, digest string, permissionKeys []string, check SidecarPresenceCheck) error {
+	if err := goAppPersonCalls(ctx); err != nil {
+		return err
+	}
+	record, err := self.record(ctx, key)
+	if err != nil {
+		return err
+	}
+	places, runs, err := self.placesOf(ctx, record)
 	if err != nil {
 		return err
 	}
@@ -111,21 +146,35 @@ func (self *GoApps) RunOn(ctx context.Context, key string, deviceId Id, digest s
 		return goAppRefusal(GoAppRefusedChanged, "the Go app or the devices changed since they were shown", nil)
 	}
 	at := slices.IndexFunc(places.Places, func(place *GoAppPlace) bool { return place.DeviceId == deviceId })
-	live := self.live(key)
-	if at < 0 || live == nil {
-		return goAppRefusal(GoAppRefusedGone, "that device or the Go app isn't there any more", nil)
+	if at < 0 {
+		return goAppRefusal(GoAppRefusedGone, "that device isn't there any more", nil)
 	}
 	if !places.Places[at].Online {
 		return goAppRefusal(GoAppRefusedDeviceOffline, "that device is off", nil)
+	}
+	kept, err := places.keptPermissions(permissionKeys)
+	if err != nil {
+		return err
+	}
+	saving := goAppRunOnSaving(key, runs.Sha256, deviceId, kept)
+	saving.facts = goAppRunOnFacts(record.Name, self.parts.names(), deviceId, kept)
+	confirm := self.parts.confirmSave(saving)
+	if places.Review != nil {
+		if err := self.acceptFile(ctx, key, runs, kept, confirm); err != nil {
+			return err
+		}
 	}
 	now := self.parts.clock.Now()
 	expected := []*goAppExpectedPublish{}
 	for _, name := range places.Names {
 		expected = append(expected, &goAppExpectedPublish{deviceId: deviceId, agentId: goAppAgentId(key), name: name.Name, audience: name.Audience,
-			expiresMillis: name.ExpiresMillis, summary: goAppPublishSummary(live.run.name, live.file.Sha256)})
+			expiresMillis: name.ExpiresMillis, summary: goAppPublishSummary(record.Name, runs.Sha256)})
 	}
 	if 0 < len(expected) {
-		if _, err := self.changeGrants(ctx, key, live.file.Sha256, func(grants *GoAppGrants) error {
+		if _, err := self.changeGrants(ctx, key, runs.Sha256, func(grants *GoAppGrants) error {
+			if err := confirm(ctx); err != nil {
+				return err
+			}
 			for _, publish := range expected {
 				grants.put(&GoAppPermission{Key: goAppPermissionKey(goAppAreaTls, publish.name, &deviceId), Area: goAppAreaTls, Thing: publish.name, Name: publish.name,
 					Access: GoAppAccessAllow, DeviceId: &deviceId, Audience: publish.audience, ExpiresMillis: publish.expiresMillis, AtMillis: now.UnixMilli()})
@@ -136,8 +185,15 @@ func (self *GoApps) RunOn(ctx context.Context, key string, deviceId Id, digest s
 		}
 	}
 	if _, err := self.changeRecord(ctx, key, func(record *goAppRecord) error {
+		if err := confirm(ctx); err != nil {
+			return err
+		}
+		if places.Review != nil {
+			// the one that the next file is compared with
+			record.Ran = runs
+		}
 		record.Keep = slices.DeleteFunc(record.Keep, func(keep *goAppKeep) bool { return keep.DeviceId == deviceId })
-		file := *live.file
+		file := *runs
 		file.Source = nil
 		record.Keep = append(record.Keep, &goAppKeep{DeviceId: deviceId, File: &file, AtMillis: now.UnixMilli()})
 		return nil
@@ -145,7 +201,18 @@ func (self *GoApps) RunOn(ctx context.Context, key string, deviceId Id, digest s
 		return err
 	}
 	self.notify(key, false)
-	return self.awaitPlace(ctx, key, deviceId, live.file.Sha256, now, expected, check)
+	return self.awaitPlace(ctx, key, deviceId, runs.Sha256, now, expected, check)
+}
+
+// Of the permissions that the file before had, those the person keeps.
+func (self *GoAppPlaces) keptPermissions(permissionKeys []string) ([]*GoAppPermission, error) {
+	if self.Review == nil {
+		if 0 < len(permissionKeys) {
+			return nil, goAppRefusal(GoAppRefusedChanged, "a permission to keep isn't there any more", nil)
+		}
+		return nil, nil
+	}
+	return self.Review.keptPermissions(permissionKeys)
 }
 
 // Waits for the other device to run the file under all its names, deciding its requests to publish on the way.
@@ -256,7 +323,11 @@ func (self *GoApps) writeStatus(ctx context.Context, key string) {
 // app closes.
 func (self *GoApps) follow() {
 	changed := make(chan struct{}, 1)
-	wake := func() {
+	wake := func(logOnly bool) {
+		if logOnly {
+			self.logsMoved()
+			return
+		}
 		self.notify("", false)
 		select {
 		case changed <- struct{}{}:
@@ -268,6 +339,7 @@ func (self *GoApps) follow() {
 	wait := self.parts.settings.StatusInterval
 	for self.ctx.Err() == nil {
 		err := self.reconcile(self.ctx, first)
+		self.wakeLogAnswers("")
 		if err == nil && first {
 			first = false
 			watched = self.parts.watch(self.ctx, wake)

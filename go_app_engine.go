@@ -178,6 +178,12 @@ type GoAppBuilderLimit interface {
 	GoAppCannotBuild() string
 }
 
+// A GoAppBuilder whose download of the compiler doesn't come through the store that the app came from, and which that
+// store hasn't checked: the person is told so before they say yes to it.
+type GoAppBuilderOutsideStore interface {
+	GoAppToolsOutsideStore() bool
+}
+
 // A folder's files in memory, by path, as fs.FS.
 type goAppFiles map[string][]byte
 

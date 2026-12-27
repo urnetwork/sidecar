@@ -98,6 +98,8 @@ type DaemonDevice struct {
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
+	// MemberDevice.LetIn.
+	LetIn *DeviceLetIn `json:"let_in,omitempty"`
 	// MemberDevice.KeepsFilesFrom.
 	KeepsFilesFromMs int64 `json:"keeps_files_from_ms,omitempty"`
 }
@@ -333,6 +335,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
+			LetIn:        device.LetIn,
 
 			KeepsFilesFromMs: daemonDevicesMs(device.KeepsFilesFrom),
 		})

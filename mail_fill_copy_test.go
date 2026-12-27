@@ -12,6 +12,7 @@ import (
 	"crypto/ecdh"
 	cryptorand "crypto/rand"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -152,6 +153,50 @@ func TestMailFillCopyHoldsWhatFills(t *testing.T) {
 	world.parts.authority.set(world.device, world.member, false)
 	if _, err := world.client.FillCopy(ctx, &MailFillCopyArgs{Keys: keys.keys}); !errors.Is(err, ErrMailVaultNotConsented) {
 		t.Fatalf("a device without consent: %v", err)
+	}
+}
+
+// A login saved before its site's address came to another network is in no copy for that address, and one with no other site
+// is in none at all. The next copy after the address moved isn't the same as the one before.
+func TestMailFillCopyLeavesOutAnAddressThatCameToAnotherNetwork(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	ctx := t.Context()
+	vault, err := world.client.Vault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]time.Time{}
+	clock := &mailFillMovedClock{current: world.clock.Now()}
+	vault.fillMoved = newMailFillMoved(func() string { return "root.example" }, func(ctx context.Context) (map[string]time.Time, error) {
+		return moved, nil
+	}, clock)
+	const site, below, other, outside = "https://ravenwood.root.example", "https://shop.ravenwood.root.example", "https://ravens.root.example", "https://shop.example"
+	for title, urls := range map[string][]string{"some": {site, below, other, outside}, "only": {site}} {
+		if _, err := world.client.PutVaultEntry(ctx, &protocol.VaultEntry{Title: title, Username: "pat", Password: "synthetic " + title, Urls: urls}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := newMailFillCopyTestKeys(t)
+	before, err := world.client.FillCopy(ctx, &MailFillCopyArgs{Keys: keys.keys})
+	if err != nil || before.LoginCount != 2 {
+		t.Fatalf("before the address moved: %+v, %v", before, err)
+	}
+	if login := testFillLogin(t, keys.open(before), "some"); !slices.Equal(login.Origins, []string{site, below, other, outside}) {
+		t.Fatalf("before the address moved: %q", login.Origins)
+	}
+	moved = map[string]time.Time{"ravenwood.root.example": world.clock.Now().Add(time.Hour)}
+	clock.current = clock.current.Add(mailFillMovedAge)
+	after, err := world.client.FillCopy(ctx, &MailFillCopyArgs{Keys: keys.keys, Known: before.Mark})
+	if err != nil || after.Unchanged || after.LoginCount != 1 {
+		t.Fatalf("after the address moved: %+v, %v", after, err)
+	}
+	if login := testFillLogin(t, keys.open(after), "some"); !slices.Equal(login.Origins, []string{other, outside}) {
+		t.Fatalf("after the address moved: %q", login.Origins)
+	}
+	for _, identity := range after.Identities {
+		if strings.Contains(fmt.Sprintf("%+v", identity), "ravenwood") {
+			t.Fatal("the system is still told of the address that moved")
+		}
 	}
 }
 

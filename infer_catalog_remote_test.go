@@ -634,8 +634,6 @@ func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
 		{fields: `, "frontier": true`, want: HarnessStrengthWeak, frontier: true},
 		{fields: `, "frontier": true, "harness": "strong", "measured": true`, want: HarnessStrengthStrong, frontier: true, measured: true},
 		{fields: `, "harness": "weak", "measured": true, "measured_on": "2026-12-14"`, want: HarnessStrengthWeak, measured: true, date: "2026-12-14"},
-		{fields: `, "harness_mode": "guided"`, want: HarnessStrengthStrong, measured: true},
-		{fields: `, "harness_mode": "lean"`, want: HarnessStrengthWeak, measured: true},
 	} {
 		document := testAttestPolicyEdit(t, pin, pin+row.fields)
 		policy, err := testAttestVerifyDocument(t, document)
@@ -650,8 +648,7 @@ func TestRemoteCatalogHarnessStrengthFromSignedRows(t *testing.T) {
 	}
 	for _, fields := range []string{
 		`"measured": true`, `"harness": "weak"`, `"harness": "strong", "frontier": true`,
-		`"harness_mode": "lean", "harness": "weak", "measured": true`, `"harness_mode": "weak"`,
-		`"harness_mode": "lean", "measured": false`, `"harness_mode": "guided", "frontier": false`,
+		`"harness_mode": "lean"`, `"harness_mode": "guided"`,
 		`"frontier": "true"`, `"measured_on": "2026-12-14"`, `"harness": "strong", "measured": true, "measured_on": "2026-02-30"`,
 	} {
 		testAttestWantFormatRefusal(t, fields, testAttestPolicyEdit(t, pin, pin+", "+fields))

@@ -9,6 +9,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"slices"
 )
@@ -31,6 +32,8 @@ type DaemonAuthKeyNamesParams struct {
 type DaemonAuthKeyName struct {
 	AuthKeyId Id     `json:"auth_key_id"`
 	Name      string `json:"name"`
+	// The Delegation that a pre-approved key's devices are let in by, in hex; absent for any other key.
+	DelegationId string `json:"delegation_id,omitempty"`
 }
 
 // admin.auth_keys.names' reply, in the order of the ids: empty before the device holds a verified config.
@@ -43,6 +46,8 @@ type DaemonAuthKeyNameParams struct {
 	Network   string `json:"network,omitempty"`
 	AuthKeyId Id     `json:"auth_key_id"`
 	Name      string `json:"name,omitempty"`
+	// A pre-approved key's Delegation, in hex: its devices show the name too.
+	DelegationId string `json:"delegation_id,omitempty"`
 }
 
 // The daemon's methods over the auth keys' names. The one that names a key is a Confirm one, so neither MCP nor a hook's
@@ -57,9 +62,9 @@ func DaemonAuthKeyNameMethods() []*DaemonMethod {
 					return nil, errDaemonAuthKeyParams
 				}
 				reply := &DaemonAuthKeyNamesReply{Names: []*DaemonAuthKeyName{}}
-				names, _ := call.Sidecar.AuthKeyNames()
-				for authKeyId, name := range names {
-					reply.Names = append(reply.Names, &DaemonAuthKeyName{AuthKeyId: authKeyId, Name: name})
+				named, _ := call.Sidecar.AuthKeysNamed()
+				for authKeyId, key := range named {
+					reply.Names = append(reply.Names, &DaemonAuthKeyName{AuthKeyId: authKeyId, Name: key.Name, DelegationId: hex.EncodeToString(key.DelegationId)})
 				}
 				slices.SortFunc(reply.Names, func(a *DaemonAuthKeyName, b *DaemonAuthKeyName) int {
 					return cmp.Compare(a.AuthKeyId.String(), b.AuthKeyId.String())
@@ -76,7 +81,11 @@ func DaemonAuthKeyNameMethods() []*DaemonMethod {
 				if err := decodeDaemonDevicesParams(call, params); err != nil || params.AuthKeyId == (Id{}) {
 					return nil, errDaemonAuthKeyParams
 				}
-				return nil, call.Sidecar.SetAuthKeyName(ctx, params.AuthKeyId, params.Name, SidecarActConfirmed)
+				delegationId, err := hex.DecodeString(params.DelegationId)
+				if err != nil {
+					return nil, errDaemonAuthKeyParams
+				}
+				return nil, call.Sidecar.SetPreApprovedAuthKeyName(ctx, params.AuthKeyId, delegationId, params.Name, SidecarActConfirmed)
 			},
 		},
 	}

@@ -2891,8 +2891,9 @@ func (x *ConfigName) GetName() string {
 // What the network's admins call one of its auth keys, which no server stores or sees.
 type ConfigAuthKeyName struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AuthKeyId     []byte                 `protobuf:"bytes,1,opt,name=auth_key_id,json=authKeyId,proto3" json:"auth_key_id,omitempty"` // 16 B, api's network_auth_key id
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                              // text a person typed, never an authorization input
+	AuthKeyId     []byte                 `protobuf:"bytes,1,opt,name=auth_key_id,json=authKeyId,proto3" json:"auth_key_id,omitempty"`        // 16 B, api's network_auth_key id
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                     // text a person typed, never an authorization input
+	DelegationId  []byte                 `protobuf:"bytes,3,opt,name=delegation_id,json=delegationId,proto3" json:"delegation_id,omitempty"` // 32 B, the Delegation that a pre-approved key's devices were let in by, whose rows
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2939,6 +2940,13 @@ func (x *ConfigAuthKeyName) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *ConfigAuthKeyName) GetDelegationId() []byte {
+	if x != nil {
+		return x.DelegationId
+	}
+	return nil
 }
 
 // What the network's admins call one of its repos. A policy names a repo by its label (ConfigLabelTable), never by this.
@@ -4583,10 +4591,11 @@ const file_protocol_config_proto_rawDesc = "" +
 	"ConfigName\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x01 \x01(\fR\tsidecarId\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"G\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"l\n" +
 	"\x11ConfigAuthKeyName\x12\x1e\n" +
 	"\vauth_key_id\x18\x01 \x01(\fR\tauthKeyId\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"=\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
+	"\rdelegation_id\x18\x03 \x01(\fR\fdelegationId\"=\n" +
 	"\x0eConfigRepoName\x12\x17\n" +
 	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"J\n" +
