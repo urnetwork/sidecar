@@ -34,7 +34,7 @@ func newTestOneWay(t *testing.T) *testOneWay {
 	t.Helper()
 	settings := DefaultSidecarSettings()
 	settings.Enclave.Client.Provision = EnclaveBrokerProvision
-	device := &Sidecar{settings: settings, clock: NewRealClock(), identity: &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId()}}
+	device := &Sidecar{settings: settings, clock: RealClock{}, identity: &SidecarIdentity{NetworkId: NewId(), SidecarId: NewId()}}
 	test := &testOneWay{device: device}
 	store := &EnclaveSettingsStore{}
 	test.source = &enclaveBrokerSource{
