@@ -7,8 +7,7 @@
 //
 // Fail closed: every host whose config follower stands hosts §16's gate by one path (SidecarConfigFollower's
 // HostApprovals, approval_host.go), ur daemon and an app's own core alike (owner decision 1423). A host that follows its
-// config and hosts none may supply it privately to one native SDK mail call (QD-2025). The network's mail enclave hosts
-// none either: its own gate passes its receiver's listen alone (enclave_indexer_listen_gate.go). Without any, before the
+// config and hosts none may supply it privately to one native SDK mail call (QD-2025). Without either, before the
 // follower stands and after it closed, sidecarGateDeny refuses every action. A refusal is logged by its kind and its
 // reason (approval_refusal.go), never by what it was to do.
 // A kind whose network policy the device reads itself
