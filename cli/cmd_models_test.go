@@ -451,27 +451,28 @@ func TestUrModelsSetSearchEngine(t *testing.T) {
 
 // A search engine whose privacy tier is off is said with every choice and can't be chosen alone (decision 1557).
 func TestUrModelsSearchEngineTierOff(t *testing.T) {
-	brave, parallel := sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	const brave, parallel = sidecar.WebSearchEngineBrave, sidecar.WebSearchEngineParallel
+	const light, open = sidecar.ModelTierLight, sidecar.ModelTierNotPrivate
 	for _, c := range []struct {
 		engine string
-		off    []string
+		off    map[string]sidecar.ModelTier
 		want   string
 	}{
-		{engine: "auto", off: []string{parallel}, want: "auto (Brave only: the other's privacy tier is off)"},
-		{engine: "auto", off: []string{brave}, want: "auto (Parallel only: the other's privacy tier is off)"},
-		{engine: "auto", off: []string{brave, parallel}, want: "auto (no web search: the privacy tiers of its engines are off)"},
-		{engine: parallel, off: []string{parallel}, want: "parallel (no web search: Parallel's privacy tier is off)"},
-		{engine: brave, off: []string{parallel}, want: "brave (Brave only)"},
+		{engine: "auto", off: map[string]sidecar.ModelTier{parallel: open}, want: "auto (Brave only: Parallel is off while Not private is off)"},
+		{engine: "auto", off: map[string]sidecar.ModelTier{brave: light}, want: "auto (Parallel only: Brave is off while Privacy light is off)"},
+		{engine: "auto", off: map[string]sidecar.ModelTier{brave: light, parallel: open}, want: "auto (no web search: Brave is off while Privacy light is off, Parallel is off while Not private is off)"},
+		{engine: parallel, off: map[string]sidecar.ModelTier{parallel: open}, want: "parallel (no web search: Parallel is off while Not private is off)"},
+		{engine: brave, off: map[string]sidecar.ModelTier{parallel: open}, want: "brave (Brave only)"},
 	} {
 		if lines := urModelsSettingsLines(&sidecar.InferModelsSettings{SearchEngine: c.engine, SearchEnginesOff: c.off}); !slices.Contains(lines, "search_engine: "+c.want) {
 			t.Errorf("%s with %v off is printed as %q", c.engine, c.off, lines)
 		}
 	}
 	stand := &testUrModelsStand{replies: map[string][]any{
-		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto", SearchEnginesOff: []string{parallel}}},
+		sidecar.DaemonMethodModelsSettings: {&sidecar.InferModelsSettings{SearchEngine: "auto", SearchEnginesOff: map[string]sidecar.ModelTier{parallel: open}}},
 	}}
 	cli, output, _ := testUrModelsCli(t, stand, "yes")
-	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code == urExitOk || !strings.Contains(output.stderr.String(), "ur models tiers") {
+	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--search-engine=parallel"}); code == urExitOk || !strings.Contains(output.stderr.String(), "Parallel is off while Not private is off. ur models tiers turns it on") {
 		t.Errorf("an engine whose tier is off: %d %s", code, output.stderr)
 	}
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {
