@@ -186,12 +186,25 @@ type EnclaveProviderAnswer struct {
 	None bool `json:"none"`
 	// the person's own agents' enclave takes templates, whatever None says of imports
 	Templates bool `json:"templates,omitempty"`
+	// a skill or a program can be imported, which no release can yet (ImportsProvided): until one can, None says it
+	Imports bool `json:"imports,omitempty"`
 }
 
-// Whether nobody provides an enclave for a template or an import to this device yet: exactly while
-// EnclaveClientSettings.Provision is nil. Each runs in an enclave of its own that its provider must also fill, which the
-// device's own rooms (Rooms) don't do, so until then neither can be installed, and an app says so in place of the review
-// (DESIGN-UI D-UI-131). It contacts no one, and says nothing of whether a provider answers.
+// What an app asks before it offers to install a template or an import (DESIGN-UI D-UI-131).
+func (self *Sidecar) EnclaveProvider() *EnclaveProviderAnswer {
+	return &EnclaveProviderAnswer{None: self.NoEnclaveProvider(), Templates: self.TemplatesProvided(), Imports: self.ImportsProvided()}
+}
+
+// Whether this device can import a skill or a program into an enclave of its own. No release has a provider that fills
+// one yet (programImportProvisionSource).
+func (self *Sidecar) ImportsProvided() bool {
+	return false
+}
+
+// Whether nobody provides an enclave for an import to this device yet: exactly while EnclaveClientSettings.Provision is
+// nil. It runs in an enclave of its own that its provider must also fill, which the device's own rooms (Rooms) don't do,
+// so until then none can be installed, and an app says so in place of the review (DESIGN-UI D-UI-131). A template needs
+// no such provider: see TemplatesProvided. It contacts no one, and says nothing of whether a provider answers.
 func (self *Sidecar) NoEnclaveProvider() bool {
 	return self == nil || self.settings == nil || self.settings.Enclave == nil || self.settings.Enclave.Client == nil ||
 		self.settings.Enclave.Client.Provision == nil

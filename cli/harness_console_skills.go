@@ -58,8 +58,8 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
-// What stands in place of a review while nobody provides the enclaves that a
-// template or an import runs in.
+// What stands in place of a review while nobody provides the enclave that an import
+// runs in, or the daemon can't run a template.
 const urNotYet = "This isn't available yet."
 
 // A card names the exact source, tree and hourly price. A changed release

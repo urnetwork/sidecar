@@ -54,7 +54,7 @@ func enclaveProviderMethod(underHarness func(context.Context, *DaemonCall) bool,
 		if err != nil {
 			return nil, err
 		}
-		return &EnclaveProviderAnswer{None: member.NoEnclaveProvider(), Templates: member.TemplatesProvided()}, nil
+		return member.EnclaveProvider(), nil
 	}}
 }
 

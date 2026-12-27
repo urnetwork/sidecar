@@ -44,6 +44,13 @@ func TestPageHasTheToolsForEnclavesAndSpending(t *testing.T) {
 	}
 }
 
+// A page rents a room for agents, and can't install a template in it (DESIGN-UI D-UI-131).
+func TestPageInstallsNoTemplate(t *testing.T) {
+	if answer := *(&Sidecar{settings: DefaultSidecarSettings()}).EnclaveProvider(); answer != (EnclaveProviderAnswer{None: true}) {
+		t.Errorf("a page answers %+v", answer)
+	}
+}
+
 // Without the room's host every enclave tool would answer that nobody rents one.
 func TestPageRentsARoomByItself(t *testing.T) {
 	if provisionEnclaveRooms == nil {
