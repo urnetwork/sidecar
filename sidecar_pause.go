@@ -22,6 +22,8 @@ const (
 	SidecarWindowPicker         = "picker"
 	// for as long as a mail outside the network is being sent (MailClient.OutsideSending)
 	SidecarWindowSend = "send"
+	// for as long as a session of the person's is at work (Harness.SessionsAtWork)
+	SidecarWindowWork = "work"
 )
 
 // The one-network app lifecycle methods in the control protocol.
@@ -186,7 +188,7 @@ func (self *Sidecar) ForegroundPaused() bool {
 // function releases just that grant and is safe to call again. Continuous hosts return nil for both.
 func (self *Sidecar) OpenForegroundWindow(kind string, budgetMillis int64) (<-chan struct{}, func(), error) {
 	switch kind {
-	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker, SidecarWindowSend:
+	case SidecarWindowBackgroundSync, SidecarWindowWake, SidecarWindowFill, SidecarWindowPicker, SidecarWindowSend, SidecarWindowWork:
 	default:
 		return nil, nil, ErrSidecarWindowKind
 	}

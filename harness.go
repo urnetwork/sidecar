@@ -562,6 +562,7 @@ type Harness struct {
 	kept harnessKept
 	// closed when the app first sets its host
 	hostSet  chan struct{}
+	atWork   harnessAtWork
 	hostOnce sync.Once
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck

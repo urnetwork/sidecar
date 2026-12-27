@@ -34,7 +34,7 @@ type HarnessHost interface {
 	WorkspaceDirectory() string
 	// Whether the app runs on a phone, whose workspace cap is the phone's.
 	Mobile() bool
-	// Whether the app is in the foreground now: agents answer only then.
+	// Whether the app is in the foreground now, or works on with the OS's leave: agents answer only then.
 	Foreground() bool
 }
 
@@ -146,6 +146,9 @@ func (self *Harness) HostForegroundChanged(ctx context.Context) {
 		return agents
 	}()
 	for _, agent := range agents {
+		if !agent.foreground() {
+			continue
+		}
 		// a run that is still ending reads the foreground once more when it has ended
 		if err := agent.Resume(ctx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.log != nil {
 			self.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
