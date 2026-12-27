@@ -682,6 +682,8 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		sessionId:    sidecar.NewId(),
 		strictExp:    args.StrictExp,
 		adminRefused: adminRefused,
+		tagged:       authKey.tagged,
+		ephemeral:    authKey.ephemeral,
 		createTime:   now,
 	})
 	closeCode := ""

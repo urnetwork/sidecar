@@ -18,7 +18,8 @@
 // A network whose log is in a local store (SetLocalStore) takes §7.8's Community rule in place of the source, as
 // server's exchangeCommunityGrant does (D-ACL-26, D-TEAM-38): no admission checked and no projection read; sockets,
 // dns, certs, mail and compute tokens to an active client bound to a sidecar, never a forwarding one, with no scope, no
-// member and proj_v 0; and no evs or gkm audience, which only a downgrade's grace issues, and this api holds none.
+// member and proj_v 0; support's, the feedback audience, with the scopes and the member that the client's enrollment
+// gives it (exchangeLocalStoreFeedback); and no evs or gkm audience, which only a downgrade's grace issues, and this api holds none.
 // Until a test installs a source the api grants no scope at all: a request for any scope is refused invalid_scope, and
 // a request for none gets a token that grants nothing but names its client. That is the fake's own stand-in for a
 // world with no gate; server's exchange with no source installed asks a projection source over no gate, which answers
@@ -447,9 +448,16 @@ var fakeApiCommunityAudiences = map[string]bool{
 // server's exchangeCommunityGrant's order: an audience outside the Community row, evs's or gkm's, is refused
 // invalid_target; any scope invalid_scope, since no rows grant one; a forwarding client invalid_scope, its exchange
 // being the config's r at evs and gkm alone; and a client bound to no sidecar invalid_grant, being no sidecar client.
-// Any other gets a token naming its sidecar, with no scope, no member and proj_v 0.
+// Any other gets a token naming its sidecar, with no scope, no member and proj_v 0; support's has both (the file header).
 func (self *FakeApi) exchangeLocalStore(client *fakeApiClient, audience string, scopes []string, sidecarId *sidecar.Id, now time.Time) (*fakeApiExchangeResult, error) {
-	if !fakeApiCommunityAudiences[audience] {
+	grant := &sidecar.AclFeedbackGrant{}
+	if audience == "feedback" {
+		var err error
+		if grant, err = self.exchangeLocalStoreFeedback(client, scopes, sidecarId); err != nil {
+			return nil, err
+		}
+		scopes = nil
+	} else if !fakeApiCommunityAudiences[audience] {
 		return nil, fmt.Errorf("%w: a local store's network takes no %s audience", errFakeApiInvalidTarget, audience)
 	}
 	if 0 < len(scopes) {
@@ -467,8 +475,13 @@ func (self *FakeApi) exchangeLocalStore(client *fakeApiClient, audience string, 
 		ClientId:  connect.Id(client.clientId),
 		SidecarId: &claimId,
 		Audience:  audience,
+		Scopes:    slices.Clone(grant.Scopes),
 		IssuedAt:  now,
 		ExpiresAt: now.Add(self.settings.ServiceTokenTimeout),
+	}
+	if grant.MemberId != (sidecar.Id{}) {
+		memberId := connect.Id(grant.MemberId)
+		principal.MemberId = &memberId
 	}
 	if err := principal.Validate(); err != nil {
 		return nil, fmt.Errorf("service token: %w", err)
@@ -478,7 +491,41 @@ func (self *FakeApi) exchangeLocalStore(client *fakeApiClient, audience string, 
 		IssuedTokenType: fakeApiExchangeIssuedTokenType,
 		TokenType:       "Bearer",
 		ExpiresIn:       int64(self.settings.ServiceTokenTimeout / time.Second),
+		Scope:           strings.Join(grant.Scopes, " "),
 	}, nil
+}
+
+// Support's grant on a network that keeps its own storage, as server's exchangeCommunityFeedback makes it from its
+// record of the client: every scope for a member's device in its member's thread, send and its own items for a tagged
+// client in its sponsor's, and nothing for a forwarding client, an ephemeral device or a client bound to no sidecar. The
+// member of either is the network's owner, unless the client names another.
+func (self *FakeApi) exchangeLocalStoreFeedback(client *fakeApiClient, scopes []string, sidecarId *sidecar.Id) (*sidecar.AclFeedbackGrant, error) {
+	if client.forwardOnly || sidecarId == nil || (client.ephemeral && !client.tagged) {
+		return nil, fmt.Errorf("%w: no client that writes to support", ErrFakeApiInvalidGrant)
+	}
+	memberId := client.memberId
+	if memberId == (sidecar.Id{}) {
+		memberId = client.userId
+	}
+	if memberId == (sidecar.Id{}) {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			memberId = self.core.ownerUserIds[client.networkId]
+		}()
+	}
+	if memberId == (sidecar.Id{}) {
+		return nil, fmt.Errorf("%w: no member", ErrFakeApiInvalidGrant)
+	}
+	sender := sidecar.AclFeedbackSenderDevice
+	if client.tagged {
+		sender = sidecar.AclFeedbackSenderTagged
+	}
+	grant := sidecar.AclFeedbackSenderGrant(sender, memberId, scopes)
+	if len(grant.Scopes) == 0 {
+		return nil, fmt.Errorf("%w: none of support's scopes", ErrFakeApiInvalidScope)
+	}
+	return grant, nil
 }
 
 // Writes RFC 6749 §5.2's error envelope, never cached, as server's oauth handlers do.

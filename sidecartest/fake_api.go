@@ -128,6 +128,9 @@ type fakeApiClient struct {
 	forwardOnly      bool
 	declaresNoEgress bool
 	pageReader       bool
+	// its auth key's marks, which server's owner row of the client keeps
+	tagged    bool
+	ephemeral bool
 	// the parent of a child client, zero for a top-level one
 	sourceClientId sidecar.Id
 	// whose client it is, which its tokens and its children's name: zero for the network's owner as SetPersonalOwner or
