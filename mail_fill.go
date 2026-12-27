@@ -10,12 +10,12 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 	"golang.org/x/net/idna"
 )
@@ -77,30 +77,9 @@ type MailFillCredential struct {
 // never matches. Normalize IDNs and one trailing root dot before comparing.
 func mailFillOrigin(value string, stored bool) string {
 	if stored {
-		value = strings.TrimSpace(value)
-		if !strings.Contains(value, "://") {
-			value = "https://" + value
-		}
+		return fill.StoredOrigin(value)
 	}
-	if strings.Contains(value, "\\") || !stored && strings.ContainsAny(value, "#?") {
-		return ""
-	}
-	u, err := url.Parse(value)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" || !stored && (u.RawPath != "" || u.Path != "" && u.Path != "/") {
-		return ""
-	}
-	if strings.Contains(u.Host, ":") && u.Port() != "443" {
-		return ""
-	}
-	host, err := idna.Lookup.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
-	if err != nil || strings.HasSuffix(host, ".") {
-		return ""
-	}
-	host = strings.ToLower(host)
-	if _, ok := mailRegistrableDomain(host); !ok {
-		return ""
-	}
-	return "https://" + host
+	return fill.Origin(value)
 }
 
 // Reject broad or ambiguous searches before opening the local or paired vault.
