@@ -83,6 +83,9 @@ type TlsNameChoicesParams struct {
 	Name string `json:"name,omitempty"`
 }
 
+// What TlsNameChoices.LongestMs and an asked or shown ExpiresMs are for a name that stays until the person ends it.
+const TlsNameNoEndMs = int64(AclMaxExpiryNone / time.Millisecond)
+
 // What a port can be given.
 type TlsNameChoices struct {
 	// A TlsNameProblem* id, empty for none. With one of the port's nothing else is set.
@@ -95,7 +98,8 @@ type TlsNameChoices struct {
 	Host string `json:"host,omitempty"`
 	// What follows a name's first label: .<network>.<root>.
 	HostSuffix string `json:"host_suffix,omitempty"`
-	// Who may be let in by the network's rules, the nearest first, and the longest any of them holds.
+	// Who may be let in by the network's rules, the nearest first, and the longest any of them holds: TlsNameNoEndMs where
+	// a name may stay until the person ends it.
 	Audiences []string `json:"audiences,omitempty"`
 	LongestMs int64    `json:"longest_ms,omitempty"`
 	// This computer holds no certificate yet, so its first one puts the network's name, NetworkHost, into the public
@@ -112,7 +116,8 @@ type TlsNamePublishParams struct {
 	Service   string `json:"service,omitempty"`
 	Name      string `json:"name"`
 	Audience  string `json:"audience"`
-	ExpiresMs int64  `json:"expires_ms"`
+	// How long it is to last, TlsNameNoEndMs for until the person ends it.
+	ExpiresMs int64 `json:"expires_ms"`
 }
 
 // tls.name_stop's, tls.name_link's and tls.name_forget's params.
@@ -146,7 +151,7 @@ type TlsName struct {
 	// As TlsNameChoices.Service.
 	Service  string `json:"service,omitempty"`
 	Audience string `json:"audience"`
-	// When it ends, ms since the epoch; 0 for a standing name.
+	// When it ends, ms since the epoch; 0 for a standing name, and for one that stays until the person ends it.
 	UntilMs int64 `json:"until_ms,omitempty"`
 	// How long was asked for, which the same sheet offers again.
 	ExpiresMs int64 `json:"expires_ms,omitempty"`

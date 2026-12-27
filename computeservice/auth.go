@@ -72,6 +72,8 @@ const (
 	ComputeAuthFeatureMailRules ComputeAuthFeatures = 32
 	// A network's own roles and the rights they give.
 	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
+	// The default policy's rule for a public name with no end.
+	ComputeAuthFeaturePublishUntilEnded ComputeAuthFeatures = 512
 )
 
 // The features this release of the broker implements, an identifier set and no tunable. It is every one the root
@@ -84,12 +86,14 @@ const (
 //	                     (computeRouteUnbuilt)
 //	implicit_tag_owners  nothing: it decides who may admit a tagged device, which the log reader judges
 //	mail_rules           nothing: no route here is a mailbox's
+//	publish_until_ended  nothing: no route here publishes a name
 //	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
 //	                     here (enclaveManager)
 //
 // server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
-	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles
+	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles |
+	ComputeAuthFeaturePublishUntilEnded
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {

@@ -6,8 +6,9 @@
 //	                                          unless --port names 8443, 8883 or 5671; --audience members (the default),
 //	                                          members-device, link, public, accounts or invited; --tcp for a raw stream,
 //	                                          with --audience public or link; --alpn=<id>[,<id>] the ALPN ids served;
-//	                                          --expires how long the grant lasts; --proxy-protocol to have the target
-//	                                          sent PROXY v2
+//	                                          --expires how long the grant lasts, or none for until --stop, which the
+//	                                          Community plan and a network's first days don't have; --proxy-protocol to
+//	                                          have the target sent PROXY v2
 //	    --sign-in                             the one switch (owner decision 811): visitors sign in with URnetwork,
 //	                                          under accounts or --audience's choice, every route required until
 //	                                          routes are set
@@ -125,7 +126,9 @@ func parseUrBridgePublicTls(publish string, port string, expires string, audienc
 	if params.Port, err = parseUrBridgePublicTlsPort(port); err != nil {
 		return nil, err
 	}
-	if expires != "" {
+	if expires == "none" {
+		params.ExpiresMs = sidecar.TlsNameNoEndMs
+	} else if expires != "" {
 		duration, err := time.ParseDuration(expires)
 		if err != nil || duration <= 0 {
 			return nil, usage
@@ -371,9 +374,12 @@ func printUrBridgePublicTls(cli *urCli, publish *sidecar.DaemonTlsPublishStatus)
 	if publish.ClientCertificateFile != "" {
 		cli.printf("client certificate and key  %s\n", publish.ClientCertificateFile)
 	}
-	if 0 < publish.ExpiresMs {
+	switch {
+	case 0 < publish.ExpiresMs:
 		cli.printf("expires    %s\n", time.UnixMilli(publish.ExpiresMs).UTC().Format(time.RFC3339))
-	} else {
+	case publish.GrantId != "":
+		cli.printf("expires    when you end it with --stop\n")
+	default:
 		cli.printf("expires    with its standing grant\n")
 	}
 	cli.printf("audience   %s\n", publish.Audience)

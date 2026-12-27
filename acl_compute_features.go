@@ -6,9 +6,10 @@
 //	reserve   ServiceSettings.auth_features (11) and ProjectionSettings.auth_features (3), uint32 bits: agent_repos 1,
 //	          compute_policy 2, listeners 4, enclaves 8, implicit_tag_owners 16 (AuthFeature; QD-1754, QD-1801, whose
 //	          activation is a reviewed act of its own, never a first head's default nor TurnOnAuthFeature's: see
-//	          acl_compile_implicit_tags.go), mail_rules 32 (acl_mail_rules.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability
-//	          bit 3, beside them, which admissions refuse as an unknown bit before the base that turns enclaves on
-//	          (config_enclave.go, which registers it)
+//	          acl_compile_implicit_tags.go), mail_rules 32 (acl_mail_rules.go), publish_until_ended 512
+//	          (acl_publish_rules.go); SIDECAR_CAPABILITY_ENCLAVE (8), capability bit 3, beside them, which
+//	          admissions refuse as an unknown bit before the base that turns enclaves on (config_enclave.go, which
+//	          registers it)
 //	compile   each base's rows carry ProjectionSettings.auth_features from its head's ServiceSettings
 //	          (ConfigProjectionSettings), and a network's first head sets every feature its creating release
 //	          implements (BootstrapNetwork); bits only accumulate: a base whose rows clear a bit the base before set is
@@ -89,6 +90,8 @@ const (
 	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
 	// give or take Billing admin, and an Owner's to make or remove an Owner.
 	AuthFeatureTeamRoles AuthFeature = 64
+	// The default policy's rule for a public name with no end (acl_publish_rules.go). 128 and 256 are other formats'.
+	AuthFeaturePublishUntilEnded AuthFeature = 512
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -103,11 +106,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureMailRules, name: "mail_rules"},
 	{feature: AuthFeatureTeamRoles, name: "team_roles"},
+	{feature: AuthFeaturePublishUntilEnded, name: "publish_until_ended"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles | AuthFeaturePublishUntilEnded
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"

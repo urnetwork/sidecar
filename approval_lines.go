@@ -857,6 +857,10 @@ func approvalLineValue(form approvalLineForm, field protoreflect.FieldDescriptor
 			if form.kind == ApprovalValueAmount {
 				shown.Text = approvalCurrencyUsd
 			}
+			if form.kind == ApprovalValueTime && form.unset == ApprovalWordNoEnd && AclGrantHasNoEnd(number) {
+				// a grant with no end names a time in the year 2200
+				return &ApprovalNoteValue{Id: form.unset, Kind: ApprovalValueWord, Text: strings.ReplaceAll(form.unset, "_", " ")}
+			}
 			return shown
 		}
 	case ApprovalValueCode:

@@ -1,0 +1,7 @@
+// publish_until_ended's implicit fragment (§13.9): in a network with no document a device may ask to publish a name with
+// no end, and with any time below that. The same people approve it as in the implicit document's first request, whose
+// week still stands beside it. It compiles after the frozen implicit document only once a base turns
+// publish_until_ended on, so every release compiles the same rows before that base.
+{ "requests": [
+    { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*"], "allow": ["publish", "listen"],
+      "approver": ["autogroup:admin"], "maxExpiry": "none" } ] }

@@ -47,6 +47,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -138,7 +139,8 @@ type TlsPublishSettings struct {
 	// --proxy-protocol: the visitor's address reaches the service, as a PROXY v2 header on raw and a Forwarded
 	// header on http.
 	ProxyProtocol bool
-	// --expires: how long the grant asked for lasts. 0 takes the rule's default, or ExpiresAt.
+	// --expires: how long the grant asked for lasts. 0 takes the rule's default, or ExpiresAt. AclMaxExpiryNone asks for
+	// one with no end.
 	Expires time.Duration
 	// The grant's end as a time, which a tool's call names (RFC 3339), so the call made again asks the same end where
 	// a time from now would ask a later one each call. Zero takes Expires; both set is refused.
@@ -172,7 +174,7 @@ type TlsPublishResult struct {
 	ServerNames []string
 	// The grant the publish runs under where its approval activated one; empty under a standing grant.
 	GrantId []byte
-	// When the grant ends. Zero for a standing name.
+	// When the grant ends. Zero for a standing name, and for a grant with no end.
 	Expires  time.Time
 	Audience string
 	AppMode  string
@@ -213,6 +215,8 @@ type tlsPublishBackend interface {
 	ensureCertificate(ctx context.Context) error
 	// The daemon's API and MCP ports, which the probe refuses.
 	daemonPorts() []int
+	// The longest a name holds on the network's plan and in its first days, 0 for no bound beyond the rules'.
+	planLongest(ctx context.Context) time.Duration
 	// Records a probe's refusal.
 	recordProbeRefusal(refusal TlsProbeRefusal)
 	// Sidecar.Listen and NewTlsFront on it: the endpoint, serving.
@@ -511,12 +515,27 @@ func tlsPublishRequestRule(state *AclState, sidecarId Id, plan *tlsPublishPlan, 
 		return nil, 0, fmt.Errorf("%w: %w", errTlsPublishAsk, err)
 	}
 	ask.RuleId = nil
-	match, err := MatchAclRequest(state, ask, now)
+	rule, longest, err := longestAclRequest(state, ask, now)
 	if err != nil {
 		return nil, 0, err
 	}
-	_, longestMs := aclRequestGrantEnd(match.Rule, 0, now.UnixMilli())
-	return slices.Clone(match.Rule.GetRuleId()), time.Duration(longestMs) * time.Millisecond, nil
+	return slices.Clone(rule.GetRuleId()), longest, nil
+}
+
+// The end of a grant asked at now to last for length: AclGrantNoEnd's for AclMaxExpiryNone, which asks for no end.
+func tlsPublishEnd(now time.Time, length time.Duration) time.Time {
+	if length == AclMaxExpiryNone {
+		return AclGrantNoEnd(now)
+	}
+	return now.Add(length)
+}
+
+// When a publish's grant ends, as TlsPublishResult.Expires says it: zero for a grant with no end.
+func tlsPublishExpires(expiresMs int64) time.Time {
+	if AclGrantHasNoEnd(expiresMs) {
+		return time.Time{}
+	}
+	return time.UnixMilli(expiresMs).UTC()
 }
 
 // The names visitors reach host by: <host>.<label>.<root>, or <label>.<root> for @, and each alias's.
@@ -725,7 +744,17 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 	case !settings.ExpiresAt.IsZero():
 		request.ExpiresMs = settings.ExpiresAt.UnixMilli()
 	case 0 < settings.Expires:
-		request.ExpiresMs = now.Add(settings.Expires).UnixMilli()
+		request.ExpiresMs = tlsPublishEnd(now, settings.Expires).UnixMilli()
+	}
+	if request.ExpiresMs != 0 {
+		// the rules may give more than the network's plan holds a name for: nobody is asked for what no server opens
+		if bound := self.backend.planLongest(ctx); bound != 0 && now.Add(bound).UnixMilli() < request.ExpiresMs {
+			longest := fmt.Sprintf("%d days", int(bound/(24*time.Hour)))
+			if bound < 48*time.Hour {
+				longest = fmt.Sprintf("%d hours", int(bound/time.Hour))
+			}
+			return nil, fmt.Errorf("%w: the network's plan, or its first days, let a public name last %s at most", ErrTlsPublishInvalid, longest)
+		}
 	}
 	// the port and the ALPN ids ride the request, so the approval is of this target and these protocols
 	detail := plan.detail()
@@ -769,9 +798,7 @@ func (self *tlsPublisher) grant(ctx context.Context, plan *tlsPublishPlan, serve
 			result.GrantId = grantId
 		}
 	}
-	if expiresMs := stored.Action.GetExpiresMillis(); expiresMs != 0 {
-		result.Expires = time.UnixMilli(expiresMs).UTC()
-	}
+	result.Expires = tlsPublishExpires(stored.Action.GetExpiresMillis())
 	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_RAW {
 		result.Url = serverNames[0] + ":" + strconv.Itoa(plan.port)
 	} else if plan.port == 443 {
@@ -1120,6 +1147,34 @@ func (self *sidecarTlsPublishBackend) grantEffect(action *StoredCanonicalAction)
 		settings = DefaultSidecarTlsSettings()
 	}
 	return self.args.Grants.landedEffect(action, self.config, settings.PublishGrantLandTimeout)
+}
+
+// See tlsPublishBackend.
+func (self *sidecarTlsPublishBackend) planLongest(ctx context.Context) time.Duration {
+	return self.sidecar.publishPlanLongest(ctx)
+}
+
+// The longest a public name of this network holds, as the sockets service holds its registration
+// (TlsNamespaceHooks.publishLifetimeCap): a day in the network's first days, whatever its plan, a week on Community, and
+// 0, no bound, above it. A plan that can't be read counts as Community.
+func (self *Sidecar) publishPlanLongest(ctx context.Context) time.Duration {
+	var limits *QuotaLimits
+	if self.sidecarApi != nil {
+		limits, _ = self.sidecarApi.Limits(ctx)
+	}
+	return self.aclWriterSettings().publishPlanLongest(limits, self.clock.Now())
+}
+
+// See Sidecar.publishPlanLongest: limits is nil for a plan that can't be read.
+func (self *SidecarAclWriterSettings) publishPlanLongest(limits *QuotaLimits, now time.Time) time.Duration {
+	defaults := DefaultSidecarSettings().AclWriter
+	switch {
+	case limits != nil && limits.FirstDaysEndTime != nil && now.Before(*limits.FirstDaysEndTime):
+		return cmp.Or(max(self.FirstDaysPublishMaxExpiry, 0), defaults.FirstDaysPublishMaxExpiry)
+	case limits == nil || limits.Tier == "free":
+		return cmp.Or(max(self.CommunityPublishMaxExpiry, 0), defaults.CommunityPublishMaxExpiry)
+	}
+	return 0
 }
 
 // See tlsPublishBackend: AclEngine.ActiveGrant on the grant filer's engine, for this sidecar. False with no filer or
