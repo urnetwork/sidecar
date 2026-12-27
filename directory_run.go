@@ -248,6 +248,8 @@ type directoryRun struct {
 	Moderated bool `json:"moderated,omitempty"`
 	// Exact terminal item still owed to the directory after interruption.
 	PendingTerminal *protocol.Announcement `json:"pending_terminal,omitempty"`
+	// Its person shows it to the team (directory_run_shown.go), so Held doesn't hold it, and no hook changes what it says.
+	Shown bool `json:"shown,omitempty"`
 	// Kept in memory only: when it last moved, and whether an entry waits for its start delay.
 	movedMillis int64
 	startDue    bool
@@ -435,7 +437,7 @@ func (self *DirectoryRuns) load() error {
 		return nil
 	}
 	for _, run := range runs {
-		if self.held && run.PendingTerminal == nil {
+		if self.held && !run.Shown && run.PendingTerminal == nil {
 			// announced before they were held: it is renewed no more, and lapses
 			continue
 		}
@@ -523,6 +525,10 @@ func (self *DirectoryRuns) Started(start *DirectoryRunStart) error {
 	}
 	if err := self.load(); err != nil {
 		return err
+	}
+	if run, ok := self.runOf(start.RunId); ok && run.Shown && run.open() {
+		// the team sees what its person chose to show, and nothing more of the run
+		return nil
 	}
 	announcementId, err := self.newId()
 	if err != nil {
@@ -1159,7 +1165,7 @@ func (self *DirectoryRuns) scheduleRenew() {
 			return false
 		}
 		for _, run := range self.runIdRuns {
-			if run.open() && !run.Moderated {
+			if run.open() && !run.Moderated && !run.Shown {
 				return true
 			}
 		}
@@ -1215,8 +1221,8 @@ func (self *DirectoryRuns) renew() {
 		defer self.stateLock.Unlock()
 		runIds := []Id{}
 		for runId, run := range self.runIdRuns {
-			// a run whose item an erasure took renews nothing
-			if run.open() && !run.Moderated && nowMillis-run.movedMillis <= self.settings.MovedWindow.Milliseconds() {
+			// a run whose item an erasure took renews nothing, and one that is shown renews with Show
+			if run.open() && !run.Moderated && !run.Shown && nowMillis-run.movedMillis <= self.settings.MovedWindow.Milliseconds() {
 				runIds = append(runIds, runId)
 			}
 		}
