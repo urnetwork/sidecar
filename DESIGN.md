@@ -28469,7 +28469,7 @@ This section owns tiers, prices, limits with their enforcement points and counte
 | Fact | Citation |
 |---|---|
 | Two tiers via `Tier(pro bool)`; Pro iff an in-window `transfer_balance.pro=true`, cached 60 s and 5 s. Free: 2 concurrent top-level clients, 30 GiB/day; Pro: 1,000, 10 TiB/month, $5 ($0.50 regional); data packs $3/TiB | server/model/pro.go:429; server/model/pro_model.go:15-30, :54-55; config/all/pro.yml:86-107, :173-175, :211-224 |
-| Concurrent-client enforcement is off until after the 2026-11-06/07 app release; on, it also refuses a 101st active top-level client; the peer list turns off above 100 top-level clients active in 14 days; provide-intent clients are exempt from all three; children never count | config 5daa281; config/all/pro.yml:54-57; server/model/network_client_model.go:46-51, :757-779; server/model/network_client_limit_model.go:73-91; server/model/peer_model.go:413, :450-487 |
+| Concurrent-client enforcement is off until after the 2026-11-06/07 app release; on, it also refused a 101st active top-level client until owner decision 1530; the peer list turns off above 100 top-level clients active in 14 days; provide-intent clients are exempt from all three; children never count | config 5daa281; config/all/pro.yml:54-57; server/model/network_client_model.go:46-51, :757-779; server/model/network_client_limit_model.go:73-91; server/model/peer_model.go:413, :450-487 |
 | Escrow and the Redis admission keyset draw a payer's balances by end time, start time and balance id, settlement's read by end time, none by `grant_kind` (NULL on older balances); only settlement debits, paying providers from each balance's revenue in that order; Network and FriendsAndFamily escrow nothing; Redis reservations over-admit on loss and lease 24 h | server/model/subscription_model.go:1782-1796, :3967-3987; server/model/subscription_redis_selection.go:377-394; server/db_migrations.go:9578; server/model/subscription_settlement_calculation.go:85-102; server/controller/connect_controller.go:1241-1250, :1296-1318; server/model/subscription_redis_admission.go:19-24, :38 |
 
 Missing: Team, seats, sidecar limits, a service debit, metered billing.
@@ -28499,9 +28499,6 @@ free:                                   # pro: and team: carry the same sidecar:
     # Hosted bytes included without credit: 0 / 10 GB / 10 GB a paid seat, and 10 GB with every compute
     # plan (owner decisions 1341 and 1365, being built, 2026-12-25; its key's name to come). Above them use the storage price in DESIGN-COMPUTE.md
     # 48.12 and the retention reserve in 20.7. A local cap is set by its device.
-    top_level_client_limit: 100         # 100 / 100 / 100: 20.8's create cap on top-level clients, read in place
-                                        # of LimitTopLevelClientIdsPerNetwork; network_top_level_client_limit
-                                        # rows still override it
     config_admissions: 50               # 50 / 500 / 5,000 admissions in the config (§7.9), member devices
                                         # and agents alike, with no member-device cap; whichever device
                                         # admits a page Worker, an admin's included, revokes its member's
@@ -29000,7 +28997,7 @@ A top-level no-egress mint requires `strict_exp`. The lifetime declaration affec
 
 **A device counts once (owner decision 1515, 2026-12-26, changing [4](#od-4) and [786](#od-786)).** Only a connected device costs URnetwork anything, so one limit holds, `concurrent_clients`, and sessions and their agents are never counted. A device is one top-level client; everything that runs on it with that client or as its child counts nothing more. The app and a separately signed-in `ur` on one computer are two, unless `ur` was paired with the app and is its child. A device past the limit is refused at sign-in and at its connection, and is told which limit it is, how many are connected and what helps; one that is connected already is never thrown out. A computer in the cloud is refused before it costs anything. A device that went without closing its connection counts for up to 5 minutes more.
 
-| Client | `concurrent_clients` | 100 create cap, peer valve | counted as a sidecar, refusing nobody |
+| Client | `concurrent_clients` | an Embed plan's create cap, peer valve | counted as a sidecar, refusing nobody |
 |---|---|---|---|
 | App device client | counts | counts | — |
 | Sidecar child of a device client | — (its device counts once) | — | counts |
@@ -29013,7 +29010,9 @@ A top-level no-egress mint requires `strict_exp`. The lifetime declaration affec
 
 **Egress windows** ([owner decision 797](#od-797)). The window clients `SidecarEgress` mints for a sidecar's compute tools, web fetch's `auto` egress, web search, calendars, connected services and the direct inference path (DESIGN-COMPUTE.md §22.4, §22.7), carry no no-egress claim: api's window mint marks an egress window apart from a bridge window and the JWT carries the mark, so connect needs no query, and such a window may take Public contracts, paid from the network's transfer balance as any Public contract is. It is a child of the sidecar's client, counted with it once as the table's row has it, a public-exit user the free tier's concurrent cap does not count, while the sidecar's own client keeps its declaration and its exemptions from the create cap and the peer list; each window's own claim says what it is, so the refusal stays exact for everything else. Built by the compute plan's track fetch-m13-01 in api's window mint, the JWT and connect's contract gate (server 36aaad9a1, `POST /network/auth-client`'s `egress_window`; sidecar 4606df10, `SidecarEgress` minting its windows so), every other window still inheriting its sidecar's declaration.
 
-**Peer list.** Declared clients get a new peer category, unlisted and without peer subscriptions like isolated clients (server/model/peer_model.go:59-76), which the create cap's and peer valve's `NOT EXISTS` clauses (20.3) also skip. Other clients' create cap moves into pro.yml per tier, as `top_level_client_limit` (20.4), read in place of `LimitTopLevelClientIdsPerNetwork`, a `network_top_level_client_limit` row still overriding it.
+**Peer list.** Declared clients get a new peer category, unlisted and without peer subscriptions like isolated clients (server/model/peer_model.go:59-76), which the peer valve's and an Embed plan's create cap's `NOT EXISTS` clauses (20.3) also skip.
+
+**No limit of signed-in devices (owner decisions 1530 and 1539, 2026-12-27).** A network signs in as many devices as it likes, on every plan: the 100 that every plan had is gone, and only `concurrent_clients` counts. A network with more than 100 top-level clients active in 14 days still has no peer list, but its connected devices count and are held to its plan like any network's: they register unlisted, one entry each, and the gate counts by the size of the sets, never by reading them through. Before, such a network's devices were neither counted nor refused. **A network on an Embed plan stays as it was:** its `network_top_level_client_limit` row caps how many top-level clients it has, and is its limit of connected ones too while its peer list is on; past 100 active devices its connected ones, hosted proxies included, are neither counted nor refused.
 
 ### 20.9 Team billing and abuse limits
 
