@@ -62,6 +62,9 @@ func mailBurnerRotationValid(label string, burner *protocol.MailBurner) bool {
 	if name := burner.GetName(); name != "" && !ValidMailLocalPart(name) {
 		return false
 	}
+	if !mailBurnerSpareValid(burner) {
+		return false
+	}
 	for _, other := range []string{burner.GetPredecessor(), burner.GetSuccessor()} {
 		if other == "" {
 			continue
@@ -82,7 +85,7 @@ func mailBurnerRotationValid(label string, burner *protocol.MailBurner) bool {
 
 // Whether next's rotation fields may follow record's (the file header's format row).
 func mailBurnerRotationChangeAllowed(record *protocol.MailBurner, next *protocol.MailBurner) bool {
-	if record.GetPredecessor() != next.GetPredecessor() {
+	if record.GetPredecessor() != next.GetPredecessor() || !mailBurnerSpareChangeAllowed(record, next) {
 		return false
 	}
 	if record.GetName() != "" && record.GetName() != next.GetName() {
@@ -115,6 +118,7 @@ func (self *MailConfig) burnerInfo(label string, record *mailConfigRecord, now t
 		Successor:        record.burner.GetSuccessor(),
 		RotatedMillis:    record.burner.GetRotated(),
 		EndsMillis:       record.burner.GetEnds(),
+		SpareOf:          mailBurnerSpareOf(record.burner),
 	}
 }
 

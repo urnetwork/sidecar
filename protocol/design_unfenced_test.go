@@ -1223,6 +1223,8 @@ var testFenceAdditions = []struct {
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)
 	{message: "AclComputeRows", field: testFenceField{name: "tiers", number: 11, typeName: "string", repeated: true}, question: "DESIGN-COMPUTE.md §59.5"},
+	// an address made ahead for Apple's AutoFill extension, which runs where no Sidecar can (15.9; Q-UI-127)
+	{message: "MailBurner", field: testFenceField{name: "spare", number: 11, typeName: "bytes"}, question: "Q-UI-127"},
 	// sharing with another network: the block its targets were chosen in, and who asked for it
 	{message: "BridgeShareGrant", field: testFenceField{name: "block", number: 10, typeName: "BridgeIpv4Prefix"}, question: "§17.9; decision 1434"},
 	{message: "AclRule", field: testFenceField{name: "maker_sidecar_id", number: 15, typeName: "bytes"}, question: "§17.9; decision 1434"},

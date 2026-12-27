@@ -89,6 +89,7 @@ var testMailMessageFields = map[string][]string{
 	"MailBurner": {
 		"1 bytes mailbox", "2 MailBurnerState state", "3 bool replying", "4 uint64 created", "5 bytes effect_key",
 		"6 string name", "7 string predecessor", "8 string successor", "9 uint64 rotated", "10 uint64 ends",
+		"11 bytes spare",
 	},
 	"MailBurned": {"1 bytes network_id", "2 bytes sidecar_id", "3 repeated string labels", "4 bool taken_back"},
 	"IndexEntry": {

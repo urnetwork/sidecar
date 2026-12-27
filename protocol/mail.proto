@@ -192,6 +192,8 @@ message MailBurner {               // mailcfg burner/<h>/<blabel>, created only 
   uint64 rotated = 9;              // when it was rotated, ms since the epoch; 0 until then
   uint64 ends = 10;                // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
                                    //   rotated itself for stop now; 0 until rotated
+  bytes spare = 11;                // made ahead for a site to come: the sidecar_id of the device that may give it out
+                                   //   while no Sidecar runs there (15.9); empty once a site has it, and never set again
 }
 
 message MailBurned {               // the body of a Signed, SIGNED_MAIL_BURNED, purpose mail-burned, by the device's

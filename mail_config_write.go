@@ -99,7 +99,9 @@ type MailCreateBurnerArgs struct {
 	MailboxRepoId Id
 	// Whether it has its own selector and records (§15.9).
 	Replying bool
-	Action   MailConfigActionArgs
+	// The device that it is made ahead for, zero for a site's (mail_burner_spare.go).
+	SpareOf Id
+	Action  MailConfigActionArgs
 }
 
 // An effect reference of this file: the record's creating version, or a removal's, big-endian, then a burner's
@@ -636,6 +638,9 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 		State:    protocol.MailBurnerState_MAIL_BURNER_LIVE,
 		Replying: args.Replying,
 		Created:  uint64(self.clock.Now().UnixMilli()),
+	}
+	if args.SpareOf != (Id{}) {
+		burner.Spare = args.SpareOf.Bytes()
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias, CategorySite: args.Site}
 	outcome, err := self.authorize(ctx, canonical, &mailConfigCreateBurnerEffect{config: self, burner: burner}, &args.Action)

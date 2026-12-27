@@ -115,6 +115,8 @@ const (
 	MailRemoteCallStoreCandidate    = "store_candidate"
 	MailRemoteCallFillLogins        = "fill_logins"
 	MailRemoteCallFillCredential    = "fill_credential"
+	MailRemoteCallFillCopy          = "fill_copy"
+	MailRemoteCallFillSave          = "fill_save"
 	MailRemoteCallVaultEntry        = "vault_entry"
 	MailRemoteCallVaultPut          = "vault_put"
 	MailRemoteCallVaultUpdate       = "vault_update"
@@ -204,7 +206,7 @@ func mailRemoteAppCallIsRead(call string) bool {
 func mailRemoteAppCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallBurnerCreate, MailRemoteCallBurn, MailRemoteCallBurnerPause, MailRemoteCallVaultPut, MailRemoteCallVaultUpdate,
-		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallUnchecked, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
+		MailRemoteCallVaultDelete, MailRemoteCallLoginEnd, MailRemoteCallUnchecked, MailRemoteCallOneTimeCodes, MailRemoteCallFillLogins, MailRemoteCallFillCredential, MailRemoteCallFillCopy, MailRemoteCallFillSave, MailRemoteCallStoreCandidate, MailRemoteCallGroupMemberAdd, MailRemoteCallGroupMemberRemove:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
@@ -833,7 +835,9 @@ func mailRemoteUnjsonReply(data []byte, value any) error {
 // burner_create's request: the site, and the effect key the paired device's gate reserved for the use, under which the
 // receiver's mailcfg draws the label (MailConfig.CreateBurnerRecord), so a retry finds the burner it made.
 type mailRemoteBurnerCreateRequest struct {
-	Site      string `json:"site"`
+	Site string `json:"site"`
+	// made ahead for the paired device (mail_burner_spare.go)
+	Spare     bool   `json:"spare,omitempty"`
 	EffectKey []byte `json:"effect_key"`
 }
 

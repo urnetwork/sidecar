@@ -1704,17 +1704,19 @@ func (x *MailAddress) GetEffectKey() []byte {
 }
 
 type MailBurner struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mailbox       []byte                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"` // the repo id mail for this label goes to
-	State         MailBurnerState        `protobuf:"varint,2,opt,name=state,proto3,enum=urnetwork.sidecar.MailBurnerState" json:"state,omitempty"`
-	Replying      bool                   `protobuf:"varint,3,opt,name=replying,proto3" json:"replying,omitempty"`                   // has its own selector and records (15.9)
-	Created       uint64                 `protobuf:"varint,4,opt,name=created,proto3" json:"created,omitempty"`                     // ms since the epoch
-	EffectKey     []byte                 `protobuf:"bytes,5,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"` // as MailAddress's, and the seed of the DRBG that drew this label
-	Name          string                 `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`                            // the local part its category's address keeps (15.9's Rotation); empty for none kept
-	Predecessor   string                 `protobuf:"bytes,7,opt,name=predecessor,proto3" json:"predecessor,omitempty"`              // the label this one replaced in its category; empty for a category's first
-	Successor     string                 `protobuf:"bytes,8,opt,name=successor,proto3" json:"successor,omitempty"`                  // the label that replaced this one; set once, with rotated and ends
-	Rotated       uint64                 `protobuf:"varint,9,opt,name=rotated,proto3" json:"rotated,omitempty"`                     // when it was rotated, ms since the epoch; 0 until then
-	Ends          uint64                 `protobuf:"varint,10,opt,name=ends,proto3" json:"ends,omitempty"`                          // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Mailbox     []byte                 `protobuf:"bytes,1,opt,name=mailbox,proto3" json:"mailbox,omitempty"` // the repo id mail for this label goes to
+	State       MailBurnerState        `protobuf:"varint,2,opt,name=state,proto3,enum=urnetwork.sidecar.MailBurnerState" json:"state,omitempty"`
+	Replying    bool                   `protobuf:"varint,3,opt,name=replying,proto3" json:"replying,omitempty"`                   // has its own selector and records (15.9)
+	Created     uint64                 `protobuf:"varint,4,opt,name=created,proto3" json:"created,omitempty"`                     // ms since the epoch
+	EffectKey   []byte                 `protobuf:"bytes,5,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"` // as MailAddress's, and the seed of the DRBG that drew this label
+	Name        string                 `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`                            // the local part its category's address keeps (15.9's Rotation); empty for none kept
+	Predecessor string                 `protobuf:"bytes,7,opt,name=predecessor,proto3" json:"predecessor,omitempty"`              // the label this one replaced in its category; empty for a category's first
+	Successor   string                 `protobuf:"bytes,8,opt,name=successor,proto3" json:"successor,omitempty"`                  // the label that replaced this one; set once, with rotated and ends
+	Rotated     uint64                 `protobuf:"varint,9,opt,name=rotated,proto3" json:"rotated,omitempty"`                     // when it was rotated, ms since the epoch; 0 until then
+	Ends        uint64                 `protobuf:"varint,10,opt,name=ends,proto3" json:"ends,omitempty"`                          // when it stops receiving and burns, ms since the epoch: rotated plus the keep, or
+	//   rotated itself for stop now; 0 until rotated
+	Spare         []byte `protobuf:"bytes,11,opt,name=spare,proto3" json:"spare,omitempty"` // made ahead for a site to come: the sidecar_id of the device that may give it out
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1817,6 +1819,13 @@ func (x *MailBurner) GetEnds() uint64 {
 		return x.Ends
 	}
 	return 0
+}
+
+func (x *MailBurner) GetSpare() []byte {
+	if x != nil {
+		return x.Spare
+	}
+	return nil
 }
 
 type MailBurned struct {
@@ -3912,7 +3921,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\amembers\x18\x03 \x03(\fR\amembers\x12\x18\n" +
 	"\acreator\x18\x04 \x01(\fR\acreator\x12\x1d\n" +
 	"\n" +
-	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xb7\x02\n" +
+	"effect_key\x18\x05 \x01(\fR\teffectKey\"\xcd\x02\n" +
 	"\n" +
 	"MailBurner\x12\x18\n" +
 	"\amailbox\x18\x01 \x01(\fR\amailbox\x128\n" +
@@ -3926,7 +3935,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"\x81\x01\n" +
+	" \x01(\x04R\x04ends\x12\x14\n" +
+	"\x05spare\x18\v \x01(\fR\x05spare\"\x81\x01\n" +
 	"\n" +
 	"MailBurned\x12\x1d\n" +
 	"\n" +

@@ -370,6 +370,7 @@ type MailClientArgs struct {
 // The mail on one device for one network. See the file header.
 type MailClient struct {
 	blocks    mailBlockCache
+	fillMark  mailFillMark
 	listRules mailListRuleParts
 	networkId Id
 	sidecarId Id
