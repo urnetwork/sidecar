@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
-// The network's mail goes to no enclave (§11.10) until its members see it at once and can check the reader themselves:
-// neither one of the network's own cloud, nor a brokered one, nor by a designation.
+// The network's mail goes only to an enclave of ours, under its own id, of which every member is told at once and which
+// each member's device looks at itself (§11.10; owner decisions 1491 and 1499): never to one in a person's own cloud, by
+// its sidecar's id, to an agents' enclave, or from a device that can't look.
 
 package sidecar
 
@@ -34,40 +35,54 @@ func testInstallIndexerVerification(t *testing.T, device *Sidecar) {
 	t.Cleanup(remove)
 }
 
-func TestTheNetworksMailGoesToNoEnclaveYet(t *testing.T) {
-	if DefaultEnclaveSettings().IndexerMail {
-		t.Fatal("an enclave may get the network's mail: every app and ur first show each member IndexerNotice, and install InstallEnclaveIndexerVerification")
-	}
+func TestTheNetworksMailNeedsTheDevicesOwnLook(t *testing.T) {
 	// each half alone keeps it closed
 	device := newSidecarBase(nil, cheapKeychainSettings())
 	device.settings.Enclave = DefaultEnclaveSettings()
+	device.settings.Enclave.IndexerMail = false
 	open := func(what string, want bool) {
 		t.Helper()
 		if device.enclaveMailOpen() != want {
 			t.Fatalf("%s: open is %t", what, !want)
 		}
 	}
-	open("as it is built", false)
-	device.settings.Enclave.IndexerMail = true
+	open("neither", false)
+	device.settings.Enclave = DefaultEnclaveSettings()
 	open("the setting alone", false)
 	testInstallIndexerVerification(t, device)
 	open("both", true)
 	device.settings.Enclave.IndexerMail = false
-	open("the member's own check alone", false)
+	open("the member's own look alone", false)
 }
 
-// By a designation: an enclave named by its own id or by its sidecar's gets no mail, and the network's search and an
-// ordinary device's mail are as they were.
-func TestADesignationGivesNoEnclaveTheNetworksMail(t *testing.T) {
+// The look that every Sidecar has opens it for a room of ours and for none in a person's own cloud.
+func TestADeviceLooksAtTheRoomsOfOurs(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	device, _ := testIndexerMember(t, net, net.owner)
+	if !device.enclaveMailOpen() || !device.enclaveMailOpenAt(EnclaveProviderCathedral) {
+		t.Error("closed for a room of ours")
+	}
+	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
+		if device.enclaveMailOpenAt(cloud) {
+			t.Errorf("open at %s", cloud)
+		}
+	}
+}
+
+// By a designation: an enclave gets the mail under its own id alone, and none with a disk of its own, which is one in a
+// person's own cloud. The network's search and an ordinary device's mail go as they did.
+func TestADesignationGivesTheMailToAnEnclaveByItsId(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	enclaveId := testConfigId("the network's enclave")
 	incarnation := net.incarnation("the network's incarnation")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(incarnation, enclaveId))
 	agents := net.incarnation("an agents' incarnation")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(agents, net.member, testConfigId("an agents' enclave")))
-	instance, _, _ := enrolledInstance(t)
-	device := newTestStorageSidecar(t, instance, net.owner.sidecarId)
-	device.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()})
+	ownCloudId := testConfigId("an enclave in the owner's cloud")
+	disk := net.incarnation("its incarnation")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(disk, []Id{EnclaveTagAtom(), EnclaveIdTagAtom(ownCloudId)}, false,
+		net.timeMs+7*24*60*60*1000, configCapabilityPersistentDisk))
+	device, _ := testIndexerMember(t, net, net.owner)
 	mail, search := protocol.IndexerService_INDEXER_SERVICE_MAIL, protocol.IndexerService_INDEXER_SERVICE_SEARCH
 	refused := func(what string, want bool, designation *IndexerDesignation) {
 		t.Helper()
@@ -78,9 +93,10 @@ func TestADesignationGivesNoEnclaveTheNetworksMail(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	refused("by its enclave", true, &IndexerDesignation{EnclaveId: &enclaveId, Services: []protocol.IndexerService{search, mail}})
+	refused("by its enclave", false, &IndexerDesignation{EnclaveId: &enclaveId, Services: []protocol.IndexerService{search, mail}})
 	refused("by its sidecar", true, &IndexerDesignation{SidecarId: incarnation.sidecarId, Services: []protocol.IndexerService{mail}})
 	refused("by an agents' enclave's sidecar", true, &IndexerDesignation{SidecarId: agents.sidecarId, Services: []protocol.IndexerService{mail}})
+	refused("one with a disk of its own", true, &IndexerDesignation{EnclaveId: &ownCloudId, Services: []protocol.IndexerService{mail}})
 	refused("search alone", false, &IndexerDesignation{EnclaveId: &enclaveId, Services: []protocol.IndexerService{search}})
 	devices := &IndexerDesignation{SidecarId: net.sponsorDevice.sidecarId, Services: []protocol.IndexerService{mail}}
 	refused("a device's mail", false, devices)
@@ -91,8 +107,9 @@ func TestADesignationGivesNoEnclaveTheNetworksMail(t *testing.T) {
 	}
 }
 
-// By a rented enclave: neither the machine's size, a price nor a request is made, and an agents' enclave is as it was.
-func TestARentedEnclaveGetsNoNetworkMail(t *testing.T) {
+// From a device that can't look at the reader itself: neither the machine's size, a price nor a request is made, and an
+// agents' enclave is as it was.
+func TestADeviceThatCantLookRentsNoEnclaveForTheMail(t *testing.T) {
 	test := newTestEnclaveLaunch(t, true)
 	test.launch.mailOpen = test.launch.device.enclaveMailOpen
 	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
