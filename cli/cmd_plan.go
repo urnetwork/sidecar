@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -19,26 +21,14 @@ import (
 // A login is named by the service. Neither a URL nor account credentials
 // are accepted in command arguments.
 const urPlanUsage = "  ur plan ls [--json] [--network=<net>]\n" +
-	"  ur plan connect (chatgpt | grok) [--network=<net>]\n" +
-	"  ur plan connect google [--on=<machine>] [--network=<net>]\n" +
-	"  ur plan disconnect <id> [--on=<machine>] [--network=<net>]\n" +
-	"  ur plan replace <id> [--network=<net>]\n" +
-	"  ur plan enclave <enclave-id> (on | off) [--network=<net>]\n" + urPlanGatewayUsage
-
-// Whether this build starts a plan's sign-in at all. Tests replace it.
-var urPlanSignInOn = func() bool {
-	return sidecar.DefaultPlanSettings().SignInOn
-}
+	"  ur plan connect (chatgpt | grok) [--another] [--network=<net>]\n" +
+	"  ur plan disconnect <id> [--network=<net>]\n" +
+	"  ur plan background <id> (on | off) [--network=<net>]\n" +
+	"  ur plan wait <id> (on | off) [--network=<net>]\n" +
+	"  ur plan retry <id> [--network=<net>]\n" + urPlanGatewayUsage
 
 // The daemon and UI share one account projection.
 func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	if (urOptionBool(options, "connect") || urOptionBool(options, "replace")) && !urPlanSignInOn() {
-		// said before anything is asked: no notice, no disclosure, no question. The daemon refuses the same act by itself
-		return sidecar.ErrPlanSigninDark
-	}
-	if urOptionBool(options, "enclave") {
-		return runUrPlanEnclave(ctx, cli, options)
-	}
 	if urOptionBool(options, "gateway") {
 		return runUrPlanGateway(ctx, cli, options)
 	}
@@ -52,31 +42,24 @@ func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return printUrComputeJson(cli, views)
 		}
 		if len(views) == 0 {
-			cli.printf("No personal plans connected.\n")
+			cli.printf("No plans can be connected here.\n")
 		}
 		for _, view := range views {
 			state := string(view.State)
-			if machine := view.Managed; machine != nil {
-				cli.printf("google  %s  %s  version %s  running %d  queued %d\n", sidecar.HarnessSanitizeLine(machine.ManagedHost), sidecar.HarnessSanitizeLine(machine.Account), sidecar.HarnessSanitizeLine(machine.Version), machine.Running, machine.Queued)
-				for _, limit := range machine.Limits {
-					cli.printf("  %s  %.0f%% of %s left, resets %s\n", sidecar.HarnessSanitizeLine(limit.Group), 100*limit.Left, sidecar.HarnessSanitizeLine(limit.Window), limit.Resets.UTC().Format(time.RFC3339))
-				}
-				if machine.Credits {
-					cli.printf("AI credits on: Google charges them past your plan's limit\n")
-				}
-				if machine.Workspace {
-					cli.printf("Your administrator sets the data terms for this Workspace account.\n")
-				}
-				if view.Waiting != "" {
-					cli.printf("  %s\n", sidecar.HarnessSanitizeLine(view.Waiting))
-				}
+			if view.Reason != "" {
+				state += " " + string(view.Reason)
+			}
+			if limit := view.Limit; limit != nil && 0 < limit.ResetAtMs {
+				state += " until " + time.UnixMilli(limit.ResetAtMs).UTC().Format(time.RFC3339)
+			} else if limit != nil {
+				state += ", no reset time given, tried again at " + time.UnixMilli(limit.RetryAtMs).UTC().Format(time.RFC3339)
+			}
+			if view.State == sidecar.PlanStateNone {
+				cli.printf("%s  not connected\n", sidecar.HarnessSanitizeLine(view.Id))
 				continue
 			}
-			if view.Waiting != "" {
-				state += " " + view.Waiting
-			}
-			if view.Limit != nil {
-				state += " until " + time.UnixMilli(view.Limit.ResetAtMs).UTC().Format(time.RFC3339)
+			if view.Background {
+				state += ", used for runs nobody started"
 			}
 			cli.printf("%s  %s  %s  exit %s  harnesses %s\n", sidecar.HarnessSanitizeLine(view.Id), sidecar.HarnessSanitizeLine(view.Account),
 				sidecar.HarnessSanitizeLine(state), sidecar.HarnessSanitizeLine(string(view.Exit)), sidecar.HarnessSanitizeLine(strings.Join(view.Harnesses, ", ")))
@@ -90,38 +73,47 @@ func runUrPlan(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "grok") {
 		args.Id = sidecar.PlanIdGrok
 	}
-	if urOptionBool(options, "google") {
-		args.Id = sidecar.PlanIdGoogle
-	}
-	args.Host = urOptionString(options, "--on")
-	if args.Id == sidecar.PlanIdGoogle && !urOptionBool(options, "replace") {
-		return runUrPlanGoogle(ctx, cli, args, urOptionBool(options, "disconnect"))
-	}
-	if args.Host != "" {
-		return errors.New("only Google AI uses a connected machine")
-	}
 	if args.Id != sidecar.PlanIdChatGpt && args.Id != sidecar.PlanIdGrok {
 		return errors.New("a plan is chatgpt or grok")
 	}
 	switch {
 	case urOptionBool(options, "disconnect"):
-		if err := urPlanConfirm(cli, "Disconnect "+args.Id+" on all your devices?"); err != nil {
+		if err := urPlanConfirm(cli, "Disconnect "+args.Id+" on this device?"); err != nil {
 			return err
 		}
-		var ended sidecar.PlanEnded
-		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPlanDisconnect, args, true, &ended); err != nil {
+		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPlanDisconnect, args, true, &struct{}{}); err != nil {
 			return err
 		}
 		cli.printf("Disconnected %s.\n", args.Id)
-		if ended.How == sidecar.PlanEndPage {
-			cli.printf("Remove the app on the company's connected apps page to end its access there.\n")
-		}
 		return nil
-	case urOptionBool(options, "replace"):
-		return urPlanSignin(ctx, cli, args, true)
+	case urOptionBool(options, "background"):
+		args.On = urOptionBool(options, "on")
+		question := "Stop using your " + args.Id + " plan for runs nobody started?"
+		if args.On {
+			question = "Let scheduled and automatic runs on this device use your " + args.Id + " plan while you're away? They count toward its limit."
+		}
+		return urPlanChange(ctx, cli, sidecar.DaemonMethodPlanBackground, args, question)
+	case urOptionBool(options, "wait"):
+		args.On = urOptionBool(options, "on")
+		question := "Ask each time your " + args.Id + " plan reaches its limit?"
+		if args.On {
+			question = "Always wait when your " + args.Id + " plan reaches its limit?"
+		}
+		return urPlanChange(ctx, cli, sidecar.DaemonMethodPlanWait, args, question)
+	case urOptionBool(options, "retry"):
+		return urPlanChange(ctx, cli, sidecar.DaemonMethodPlanRetry, args, "Try your "+args.Id+" plan again now?")
 	default:
-		return urPlanSignin(ctx, cli, args, false)
+		args.Another = urOptionBool(options, "--another")
+		return urPlanSignin(ctx, cli, args)
 	}
+}
+
+// One change of a login, confirmed on the controlling terminal.
+func urPlanChange(ctx context.Context, cli *urCli, method string, args *sidecar.DaemonPlanParams, question string) error {
+	if err := urPlanConfirm(cli, question); err != nil {
+		return err
+	}
+	return cli.callDaemon(ctx, method, args, true, &struct{}{})
 }
 
 // An absent terminal and any answer except yes refuse the act.
@@ -138,7 +130,7 @@ func urPlanConfirm(cli *urCli, question string) error {
 
 // The notice is first. Read the complete signed disclosure on the tty
 // and record acknowledgment of that version before beginning any flow.
-func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParams, replace bool) error {
+func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParams) error {
 	if args.Id == sidecar.PlanIdGrok {
 		if err := urPlanConfirm(cli, sidecar.PlanGrokNotice+"\nContinue?"); err != nil {
 			return err
@@ -155,13 +147,7 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 	if err := runUrDisclosuresAck(ctx, cli, args.Network, sidecar.PlanDisclosureId(args.Id)); err != nil {
 		return err
 	}
-	method := sidecar.DaemonMethodPlanConnect
-	question := "Connect your " + args.Id + " plan?"
-	if replace {
-		method = sidecar.DaemonMethodPlanReplace
-		question = "End this " + args.Id + " login on all your devices and sign in again?"
-	}
-	if err := urPlanConfirm(cli, question); err != nil {
+	if err := urPlanConfirm(cli, "Connect your "+args.Id+" plan on this device?"); err != nil {
 		return err
 	}
 	tty, err := cli.openTty()
@@ -171,14 +157,24 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 	defer tty.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Set once an address may be pasted. From then on this alone reads the terminal, so that a question and a pasted
+	// address never take each other's line.
+	var typed <-chan string
+	endPaste := func() {}
 	notified := func(name string, data json.RawMessage) {
 		var page sidecar.PlanPresentation
 		if name != sidecar.DaemonNotifyPlanSignin || json.Unmarshal(data, &page) != nil || page.Id != args.Id {
 			return
 		}
 		if page.Confirmation != "" && page.Standing != "" && page.New != "" {
-			question := fmt.Sprintf("Replace %s with %s on all devices?", sidecar.HarnessSanitizeLine(page.Standing), sidecar.HarnessSanitizeLine(page.New))
-			yes, err := confirmOnTty(cli, question)
+			question := fmt.Sprintf("Replace %s with %s on this device?", sidecar.HarnessSanitizeLine(page.Standing), sidecar.HarnessSanitizeLine(page.New))
+			yes, err := false, error(nil)
+			if typed == nil {
+				yes, err = confirmOnTty(cli, question)
+			} else {
+				endPaste()
+				yes, err = urPlanConfirmTyped(ctx, tty, typed, question)
+			}
 			if err != nil {
 				cancel()
 				return
@@ -197,36 +193,97 @@ func urPlanSignin(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanParam
 		if page.UserCode != "" {
 			fmt.Fprintln(tty, "Enter code", sidecar.HarnessSanitizeLine(page.UserCode))
 		}
-		if err := urConnectOpenBrowser(page.Url); err != nil {
+		away := os.Getenv("SSH_CONNECTION") != ""
+		if !away && urConnectOpenBrowser(page.Url) != nil {
+			away = true
 			fmt.Fprintln(tty, "Open this page in your browser.")
 		}
+		if away && page.RedirectUri != "" && typed == nil {
+			typed = urPlanTyped(ctx, tty)
+			var pasteCtx context.Context
+			pasteCtx, endPaste = context.WithCancel(ctx)
+			go urPlanPastedReturn(pasteCtx, tty, typed, page.RedirectUri)
+		}
 	}
-	if err := urCallDaemonFollowing(ctx, cli, method, args, true, &struct{}{}, notified); err != nil {
+	if err := urCallDaemonFollowing(ctx, cli, sidecar.DaemonMethodPlanConnect, args, true, &struct{}{}, notified); err != nil {
 		return err
 	}
 	cli.printf("Connected %s.\n", args.Id)
 	return nil
 }
 
-// Establish the person’s choice for one existing Cathedral enclave. Require
-// its stable id and a fresh controlling-terminal decision in either direction.
-func runUrPlanEnclave(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	id, err := sidecar.ParseId(urOptionString(options, "<enclave-id>"))
-	if err != nil {
-		return errors.New("choose one enclave by id")
+// The lines typed on tty, until ctx or the terminal ends.
+func urPlanTyped(ctx context.Context, tty urTty) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		for {
+			line, err := tty.readLine()
+			if err != nil {
+				return
+			}
+			select {
+			case lines <- strings.TrimSpace(line):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return lines
+}
+
+// confirmOnTty over the lines already being read.
+func urPlanConfirmTyped(ctx context.Context, tty urTty, typed <-chan string, question string) (bool, error) {
+	fmt.Fprintf(tty, "%s [y/N] ", question)
+	select {
+	case answer, ok := <-typed:
+		if !ok {
+			return false, errUrNoTty
+		}
+		answer = strings.ToLower(answer)
+		return answer == "y" || answer == "yes", nil
+	case <-ctx.Done():
+		return false, ctx.Err()
 	}
-	args := &sidecar.DaemonPlanEnclaveParams{Network: urOptionString(options, "--network"), Id: id.String(), On: urOptionBool(options, "on")}
-	question := fmt.Sprintf("Stop copying personal plan logins to enclave %s?", args.Id)
-	if args.On {
-		args.Warning = sidecar.PlanCathedralWarning
-		question = fmt.Sprintf("%s Copy your personal plan logins to enclave %s?", args.Warning, args.Id)
+}
+
+// The person signed in with a browser on another computer, as over SSH: the company's page sends that browser to an
+// address on this one, which it can't open. They paste the address, and it is opened here, where the sign-in waits. Any
+// other address is refused, and the sign-in still checks what it carries.
+func urPlanPastedReturn(ctx context.Context, tty urTty, typed <-chan string, redirectUri string) {
+	fmt.Fprintln(tty, "If that browser is on another computer, it ends on a page that doesn't load. Paste that page's address here:")
+	for {
+		address, ok := "", false
+		select {
+		case address, ok = <-typed:
+		case <-ctx.Done():
+		}
+		if !ok {
+			return
+		}
+		if address == "" {
+			continue
+		}
+		if !strings.HasPrefix(address, redirectUri+"?") {
+			fmt.Fprintln(tty, "That isn't the page's address. It starts with", sidecar.HarnessSanitizeLine(redirectUri))
+			continue
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			fmt.Fprintln(tty, "That address doesn't read. Copy it whole.")
+			continue
+		}
+		// straight to this computer, past any proxy
+		client := &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		response, err := client.Do(request)
+		if err != nil && ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(tty, "The sign-in isn't waiting any more. Run the command again.")
+			return
+		}
+		response.Body.Close()
+		return
 	}
-	yes, err := confirmOnTty(cli, question)
-	if err != nil {
-		return err
-	}
-	if !yes {
-		return errors.New("plan access is unchanged")
-	}
-	return cli.callDaemon(ctx, sidecar.DaemonMethodPlanEnclave, args, true, &struct{}{})
 }

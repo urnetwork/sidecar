@@ -98,7 +98,7 @@ func (self *InferCatalogEntry) planReviewFamily(policy *ComputePolicy) (family s
 		return "", ""
 	}
 	settings := self.plan.path.settings
-	if settings == nil || !settings.SignInOn {
+	if settings == nil {
 		return "", ""
 	}
 	definitions, err := ParsePlanDefinitions(policy.Plans, policy.Version, settings)

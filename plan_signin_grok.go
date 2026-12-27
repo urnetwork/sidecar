@@ -1,25 +1,26 @@
 //go:build !ios_extension && !sidecar_http
 
-// Signing in to Grok (DESIGN-COMPUTE §30.5's step 3; R-PLAN-1, D-PLAN-1; PLAN-M12-06; Q-PLAN-4 as QD-1771 keeps it, QD-1772):
-// the notice first, then the disclosure, then a short code the person types at xAI (RFC 8628's device authorization
-// grant). The checks every sign-in makes first are plan_signin.go's.
+// Signing in to Grok (DESIGN-COMPUTE §30.5's step 3; R-PLAN-1, D-PLAN-1; PLAN-M12-06): the notice first, then the
+// disclosure, then a short code the person types at xAI (RFC 8628's device authorization grant). The checks every sign-in
+// makes first are plan_signin.go's.
 //
-//	notice     before anything leaves the device, the screen shows PlanGrokNotice, the design's words: xAI's page names
-//	           Grok Build, not URnetwork, and xAI may block this or suspend the person's Grok account. A sign-in asked
-//	           without NoticeAccepted answers PlanNoticeRequiredError and sends nothing (TestGrokNoticeBeforeAnyRequest)
+//	notice     before anything leaves the device, the screen shows PlanGrokNotice, the design's words: xAI decides whether
+//	           other apps may use the plan. A sign-in asked without NoticeAccepted answers PlanNoticeRequiredError and
+//	           sends nothing (TestGrokNoticeBeforeAnyRequest)
+//	client     the client id and the scopes are the plans line's: the client xAI gave this app under its own name, never
+//	           one that belongs to another program. The line stands in the signed list once xAI has given it, and no
+//	           release carries one
 //	referrer   every request, the metadata's among them, names the plans line's referrer, so xAI sees that it comes from
 //	           URnetwork (TestGrokEachRequestNamesUrnetwork)
-//	client     the client id and the scopes are the plans line's (QD-1771: xAI's public client, as published apps use
-//	           it), so a policy can swap in URnetwork's own the day xAI gives one, and no release carries one
 //	code       the device shows the short code and xAI's address, which must be on the plan's signed hosts; the person
 //	           opens it in any browser, on any device, so a machine with no browser signs in too (TestGrokHeadless)
 //	pace       the device asks at the pace xAI's answer names (DeviceCodeIntervalDefault where it names none), each
 //	           slow_down adding DeviceCodeSlowDownStep for that ask and every later one (RFC 8628 section 3.5), for at most
 //	           the code's life and DeviceCodeWaitMax; a code that lapses, or a person who declines, ends the sign-in with
 //	           nothing kept
-//	answer     the ID token's iss, aud and sub checked, with no nonce (a device code carries none), then the login kept
-//	           (plan_signin.go); a 403, or the plans line's not_allowed code, is plan_not_allowed: the tier is not let in,
-//	           and signing in again does not help
+//	answer     the ID token's signature, iss, aud and sub checked, with no nonce (a device code carries none), then the
+//	           login kept (plan_signin.go); a 403, or the plans line's not_allowed code, is plan_not_allowed: the tier is
+//	           not let in, and signing in again does not help
 //
 // Safe for concurrent use. The flow's state and any held answer are
 // guarded separately. No state lock spans a network call.
@@ -79,12 +80,7 @@ type planDeviceAuthorization struct {
 // them, then asking xAI for a code: the caller shows UserCode and VerificationUri, then calls Wait, and Close in every
 // case.
 func (self *PlanSignin) BeginDeviceCode(ctx context.Context, args *PlanSigninArgs) (*PlanSigninDeviceCode, error) {
-	return self.beginDeviceCode(ctx, args, nil)
-}
-
-// BeginDeviceCode, for a Replace's target where one is named.
-func (self *PlanSignin) beginDeviceCode(ctx context.Context, args *PlanSigninArgs, replace *planReplaceTarget) (*PlanSigninDeviceCode, error) {
-	start, err := self.start(ctx, args, PlanSignInDeviceCode, replace)
+	start, err := self.start(ctx, args, PlanSignInDeviceCode)
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +88,16 @@ func (self *PlanSignin) beginDeviceCode(ctx context.Context, args *PlanSigninArg
 	if start.discovery.DeviceAuthorizationEndpoint == "" {
 		return nil, fmt.Errorf("%w: no device authorization endpoint", ErrPlanDiscovery)
 	}
-	hostId, err := self.hostId()
+	hostId, err := self.store.known.hostId()
 	if err != nil {
 		return nil, err
 	}
 	form := url.Values{}
 	form.Set("client_id", definition.SignIn.ClientId)
 	form.Set("scope", strings.Join(definition.SignIn.Scopes, " "))
+	if definition.SignIn.Resource != "" {
+		form.Set(planResourceName, definition.SignIn.Resource)
+	}
 	body, status, err := planPostForm(ctx, start.doer, start.discovery.DeviceAuthorizationEndpoint, form, self.settings, self.oauth(), self.clock)
 	if err != nil {
 		return nil, planRefusal(PlanCodeUnreachable, definition.Id, err, "the company's device code did not arrive")
@@ -108,10 +107,7 @@ func (self *PlanSignin) beginDeviceCode(ctx context.Context, args *PlanSigninArg
 			Error string `json:"error"`
 		}{}
 		if json.Unmarshal(body, &code) == nil && code.Error != "" {
-			if status == http.StatusForbidden || planErrorCode(code.Error, definition.Errors.NotAllowed) {
-				return nil, planRefusal(PlanCodeNotAllowed, definition.Id, nil, "the company does not let the account's plan in")
-			}
-			return nil, fmt.Errorf("%w: %s", ErrPlanSigninFailed, planRefusalWord(code.Error))
+			return nil, planSigninTokenError(definition, &connectTokenRefusal{status: status, code: code.Error})
 		}
 		return nil, planRefusal(PlanCodeUnreachable, definition.Id, nil, "the company's device code answered %d", status)
 	}
@@ -252,7 +248,7 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 			answer.clear()
 			return nil, ErrPlanSigninLapsed
 		}
-		identity, err := self.core.identity(answer, definition.SignIn.ClientId, "")
+		identity, err := self.core.identity(ctx, answer, definition.SignIn.ClientId, "")
 		if err != nil {
 			answer.clear()
 			return nil, err

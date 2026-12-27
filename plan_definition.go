@@ -27,39 +27,44 @@ var ErrPlanDefinitionRefused = errors.New("plan definition refused")
 const (
 	PlanIdChatGpt        = "chatgpt"
 	PlanIdGrok           = "grok"
-	PlanIdGoogle         = "google"
 	PlanSignInBrowser    = "browser"
 	PlanSignInDeviceCode = "device_code"
+	// The one name this app signs in under. No line may name another, so it never passes for somebody else's.
+	planAppName = "URnetwork"
 )
 
 // One provider plan. On is explicitly present even when false.
 type PlanDefinition struct {
-	// Managed tasks have no HTTP, sign-in client or refresh-token path.
-	Runtime       string            `json:"runtime,omitempty"`
-	LeastVersion  string            `json:"least_version,omitempty"`
-	Text          string            `json:"text,omitempty"`
-	Id            string            `json:"id"`
-	Name          string            `json:"name"`
-	On            *bool             `json:"on"`
-	SignIn        PlanSignIn        `json:"signin"`
-	Hosts         PlanHosts         `json:"hosts"`
-	Api           PlanApi           `json:"api"`
+	Id     string     `json:"id"`
+	Name   string     `json:"name"`
+	On     *bool      `json:"on"`
+	SignIn PlanSignIn `json:"signin"`
+	Hosts  PlanHosts  `json:"hosts"`
+	Api    PlanApi    `json:"api"`
+	// What holds for each model of the company's list that says nothing of it.
+	ModelDefaults PlanModelDefaults `json:"model_defaults,omitzero"`
 	Renewal       PlanRenewal       `json:"renewal"`
 	Errors        PlanErrorCodes    `json:"errors"`
 	Disclosure    string            `json:"disclosure"`
 	ModelFamilies []PlanModelFamily `json:"model_families,omitempty"`
 }
 
-// The public inputs for sign-in. Browser registration uses S256 and a name hint.
+// The public inputs for sign-in. Browser registration uses S256.
 // Device-code sign-in carries scopes and a referrer.
 type PlanSignIn struct {
-	Kind               string   `json:"kind"`
-	ClientId           string   `json:"client_id"`
-	Pkce               string   `json:"pkce,omitempty"`
-	RegisterAtFirstUse bool     `json:"register_at_first_use,omitempty"`
-	NameHint           string   `json:"name_hint,omitempty"`
-	Scopes             []string `json:"scopes,omitempty"`
-	Referrer           string   `json:"referrer,omitempty"`
+	Kind string `json:"kind"`
+	// The company's dynamic client, which issues one for each person, or the client it gave this app by its own name.
+	ClientId           string `json:"client_id"`
+	Pkce               string `json:"pkce,omitempty"`
+	RegisterAtFirstUse bool   `json:"register_at_first_use,omitempty"`
+	// The name the company shows the person: this app's own, as each line must say.
+	NameHint string   `json:"name_hint"`
+	Scopes   []string `json:"scopes,omitempty"`
+	// The scope without which the person did not allow the use of the plan.
+	PlanScope string `json:"plan_scope"`
+	// The API the tokens are for (RFC 8707), on the plan's API origin; empty for a company that names none.
+	Resource string `json:"resource,omitempty"`
+	Referrer string `json:"referrer,omitempty"`
 }
 
 // The two HTTPS origins a plan allows for credentials.
@@ -74,6 +79,15 @@ type PlanApi struct {
 	Models    PlanApiEndpoint `json:"models"`
 	Store     bool            `json:"store"`
 	Stream    bool            `json:"stream"`
+}
+
+// See PlanDefinition.ModelDefaults. OpenAI's list gives a model's name alone.
+type PlanModelDefaults struct {
+	ContextWindow int64 `json:"context_window,omitempty"`
+	MaxOutput     int64 `json:"max_output,omitempty"`
+	// The first is the one a new session takes.
+	Efforts []InferEffort `json:"efforts,omitempty"`
+	Images  bool          `json:"images,omitempty"`
 }
 
 // One method and absolute path on the API origin.
@@ -132,6 +146,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	on := *self.On
 	clone.On = &on
 	clone.SignIn.Scopes = slices.Clone(self.SignIn.Scopes)
+	clone.ModelDefaults.Efforts = slices.Clone(self.ModelDefaults.Efforts)
 	clone.ModelFamilies = slices.Clone(self.ModelFamilies)
 	clone.Errors.Limit = slices.Clone(self.Errors.Limit)
 	clone.Errors.NotAllowed = slices.Clone(self.Errors.NotAllowed)
@@ -142,7 +157,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 // Whether a request URL has one of the plan's signed origins. The caller checks each outbound request
 // and uses a transport that refuses redirects carrying credentials.
 func (self *PlanDefinition) AllowsUrl(target string) bool {
-	if self == nil || self.Id == PlanIdGoogle || self.On == nil || !*self.On {
+	if self == nil || self.On == nil || !*self.On {
 		return false
 	}
 	parsed, err := url.Parse(target)
@@ -205,13 +220,7 @@ func parsePlanDefinitions(raw []byte, policyVersion uint64, settings *PlanSettin
 
 // Checks the closed plan ids, sign-in modes, credential origins and response contracts. A refusal names its class.
 func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinitionsRefusal, error) {
-	if self != nil && self.Id == PlanIdGoogle {
-		if !googlePlanDefinition(self) {
-			return SupportLogPlanDefinitionsRefusalDefinition, errors.New("a managed Google plan requires agy, a least release and its own disclosure")
-		}
-		return 0, nil
-	}
-	if self == nil || self.On == nil || self.Disclosure != "plan:"+self.Id || !serviceClientPattern.MatchString(self.SignIn.ClientId) || self.Runtime != "" && self.Runtime != "direct" || self.LeastVersion != "" || self.Text != "" {
+	if self == nil || self.On == nil || self.Disclosure != "plan:"+self.Id || !serviceClientPattern.MatchString(self.SignIn.ClientId) {
 		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("enablement, public client id or disclosure is invalid")
 	}
 	for _, origin := range []string{self.Hosts.Issuer, self.Hosts.Api} {
@@ -225,14 +234,18 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 		self.Api.Models.Method != computePolicyMethodGet || !planApiPath(self.Api.Models.Path, "/models") {
 		return SupportLogPlanDefinitionsRefusalApi, errors.New("API requires safe Responses and Models paths, with storage off and streaming on")
 	}
+	defaults := &self.ModelDefaults
+	if defaults.ContextWindow < 0 || defaults.MaxOutput < 0 || defaults.ContextWindow < defaults.MaxOutput || !planEffortsValid(defaults.Efforts) {
+		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("what holds for a listed model doesn't read")
+	}
 	if self.Renewal.Kind != string(ServiceRotationStrict) || self.Renewal.GraceSeconds != 0 {
 		return SupportLogPlanDefinitionsRefusalRenewal, errors.New("renewal must be strict with zero grace")
 	}
 	switch self.Id {
 	case PlanIdChatGpt:
 		if self.Name != "ChatGPT" || self.SignIn.Kind != PlanSignInBrowser || self.SignIn.Pkce != "S256" ||
-			!self.SignIn.RegisterAtFirstUse || !serviceWords(self.SignIn.NameHint, settings.DefinitionMaxStringByteCount) || self.SignIn.Referrer != "" {
-			return SupportLogPlanDefinitionsRefusalSignIn, errors.New("ChatGPT needs browser registration with S256 and a name hint")
+			!self.SignIn.RegisterAtFirstUse || self.SignIn.Resource == "" || self.SignIn.Referrer != "" {
+			return SupportLogPlanDefinitionsRefusalSignIn, errors.New("ChatGPT needs browser registration with S256 and the API its tokens are for")
 		}
 		if self.Renewal.AccessTokenSeconds <= 0 || math.MaxInt64/int64(time.Second) < self.Renewal.AccessTokenSeconds {
 			return SupportLogPlanDefinitionsRefusalRenewal, errors.New("ChatGPT needs a positive access token lifetime in range")
@@ -240,11 +253,20 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 	case PlanIdGrok:
 		if self.Name != "Grok" || self.SignIn.Kind != PlanSignInDeviceCode || len(self.SignIn.Scopes) == 0 ||
 			!serviceWords(self.SignIn.Referrer, settings.DefinitionMaxStringByteCount) || self.SignIn.Pkce != "" ||
-			self.SignIn.RegisterAtFirstUse || self.SignIn.NameHint != "" || self.Renewal.AccessTokenSeconds != 0 {
+			self.SignIn.RegisterAtFirstUse || self.Renewal.AccessTokenSeconds != 0 {
 			return SupportLogPlanDefinitionsRefusalSignIn, errors.New("Grok needs device-code sign-in with scopes, a referrer and the response's token lifetime")
 		}
 	default:
 		return SupportLogPlanDefinitionsRefusalUnknownPlan, errors.New("unknown plan id")
+	}
+	if self.SignIn.NameHint != planAppName {
+		return SupportLogPlanDefinitionsRefusalSignIn, errors.New("a plan is signed in to under this app's own name alone")
+	}
+	if !slices.Contains(self.SignIn.Scopes, self.SignIn.PlanScope) || !slices.Contains(self.SignIn.Scopes, planOpenIdScope) {
+		return SupportLogPlanDefinitionsRefusalScopes, errors.New("the scopes ask for no account or no use of the plan")
+	}
+	if self.SignIn.Resource != "" && self.SignIn.Resource != self.Hosts.Api && !strings.HasPrefix(self.SignIn.Resource, self.Hosts.Api+"/") {
+		return SupportLogPlanDefinitionsRefusalSignIn, errors.New("the tokens are for an API that is not the plan's")
 	}
 	if !self.validPlanReviewFamilies() {
 		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model family")
@@ -266,6 +288,16 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 		}
 	}
 	return 0, nil
+}
+
+// Whether each of efforts is one this build knows, named once.
+func planEffortsValid(efforts []InferEffort) bool {
+	for index, effort := range efforts {
+		if !slices.Contains(inferEffortOrder, effort) || slices.Contains(efforts[:index], effort) {
+			return false
+		}
+	}
+	return true
 }
 
 // A literal absolute path on the API origin with the required endpoint name.

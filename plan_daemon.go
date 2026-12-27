@@ -33,46 +33,18 @@ func init() {
 	}
 }
 
-// A switch report is advisory. Change it only on the current login, leaving
-// any concurrent replacement and the other machines' reports alone.
-func (self *Sidecar) reportPlanSwitches(ctx context.Context, end *PlanEnd, deviceId, memberId Id, id string) error {
-	entry, err := end.login(ctx, memberId, id, false)
-	if err == ErrPlanNotConnected {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	grants, err := planLocalHarnesses(self)
-	if err != nil {
-		return err
-	}
-	_, err = end.ender.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
-		if connection.State == ConnectionStateRemoved || connection.Plan.Id != id {
-			return nil, ErrPlanNotConnected
-		}
-		reports := slices.DeleteFunc(connection.Plan.Reports, func(report PlanGatewayReport) bool { return report.DeviceId == deviceId })
-		if len(grants[id]) > 0 {
-			reports = append(reports, PlanGatewayReport{DeviceId: deviceId, Harnesses: slices.Clone(grants[id])})
-		}
-		connection.Plan.Reports = reports
-		return connection, nil
-	})
-	return err
-}
-
 // Only an account listing is a read. No plan method is a tool, MCP
 // capability, container socket handler or native-host relay.
 func DaemonPlanMethods() []*DaemonMethod {
 	methods := []*DaemonMethod{}
 	attempts := newDaemonConnectionAttempts()
-	for _, name := range []string{DaemonMethodPlanList, DaemonMethodPlanMachines, DaemonMethodPlanSetup, DaemonMethodPlanSandbox, DaemonMethodPlanConnect, DaemonMethodPlanReplace, DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanConfirm} {
+	for _, name := range []string{DaemonMethodPlanList, DaemonMethodPlanConnect, DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanBackground, DaemonMethodPlanRetry, DaemonMethodPlanConfirm} {
 		methods = append(methods, &DaemonMethod{Name: name, Network: true, Confirm: name != DaemonMethodPlanList, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			answer, err := daemonPlanAction(ctx, name, call, attempts)
 			return answer, PlanControlError(err)
 		}})
 	}
-	return append(methods, DaemonPlanGatewayMethod(), daemonPlanEnclaveMethod())
+	return append(methods, DaemonPlanGatewayMethod())
 }
 
 // Stop the sign-in and destroy its verifier as soon as the caller leaves.
@@ -101,16 +73,7 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, atte
 			return nil, ErrSidecarOtherMember
 		}
 	}
-	if args.Id == PlanIdGoogle && method == DaemonMethodPlanMachines {
-		if args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
-			return nil, ErrPlanSigninRefused
-		}
-		return call.Sidecar.GooglePlanMachines(ctx, SidecarActConfirmed)
-	}
-	if args.Id == PlanIdGoogle {
-		return call.Sidecar.GooglePlanControl(ctx, SidecarActConfirmed, method, &args)
-	}
-	if !planLoginIdKnown(args.Id) || args.Code != "" || args.Host != "" || args.SandboxEnabled != nil {
+	if !planLoginIdKnown(args.Id) {
 		return nil, ErrPlanSigninRefused
 	}
 	switch method {
@@ -120,16 +83,9 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, atte
 			return nil, err
 		}
 		return struct{}{}, plans.answerPlanAccount(args.Id, args.Confirmation, args.Replace)
-	case DaemonMethodPlanDisconnect, DaemonMethodPlanWait:
-		end, err := call.Sidecar.PlanEnd()
-		if err != nil {
-			return nil, err
-		}
-		if method == DaemonMethodPlanWait {
-			return struct{}{}, end.SetLimitWait(ctx, SidecarActConfirmed, args.Id, args.Wait)
-		}
-		return end.Disconnect(ctx, &PlanEndArgs{Origin: SidecarActConfirmed, PlanId: args.Id})
-	case DaemonMethodPlanConnect, DaemonMethodPlanReplace:
+	case DaemonMethodPlanDisconnect, DaemonMethodPlanWait, DaemonMethodPlanBackground, DaemonMethodPlanRetry:
+		return struct{}{}, call.Sidecar.ChangePlan(ctx, SidecarActConfirmed, method, args.Id, args.On)
+	case DaemonMethodPlanConnect:
 		if call.Notify == nil {
 			return nil, ErrPlanSigninRefused
 		}
@@ -140,8 +96,8 @@ func daemonPlanAction(ctx context.Context, method string, call *DaemonCall, atte
 		// its page stands open from its first notice on, and another one's ends it
 		leave := func() {}
 		defer func() { leave() }()
-		signin := &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: args.Id, Locale: args.Locale, NoticeAccepted: args.NoticeAccepted}
-		err := call.Sidecar.PresentPlanSignin(session, signin, method == DaemonMethodPlanReplace, func(page *PlanPresentation) (string, error) {
+		signin := &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: args.Id, Locale: args.Locale, NoticeAccepted: args.NoticeAccepted, Another: args.Another}
+		err := call.Sidecar.PresentPlanSignin(session, signin, func(page *PlanPresentation) (string, error) {
 			if page.Standing == "" {
 				replaced, left := attempts.open(call.Sidecar)
 				leave = left
@@ -213,21 +169,4 @@ func (self *sidecarPlans) answerPlanAccount(id, confirmation string, replace boo
 	}
 	decision <- replace
 	return nil
-}
-
-// The guarded local control method for the per-enclave choice.
-const DaemonMethodPlanEnclave = "plan.enclave"
-
-// Confirm and process ancestry are both required by the registering daemon.
-func daemonPlanEnclaveMethod() *DaemonMethod {
-	return &DaemonMethod{Name: DaemonMethodPlanEnclave, Network: true, Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-		var args DaemonPlanEnclaveParams
-		if call == nil || !call.Confirmed || call.Sidecar == nil || decodeDaemonSocketParams(call, &args) != nil {
-			return nil, ErrPlanSigninRefused
-		}
-		if err := call.Sidecar.SetPlanEnclaveCopy(ctx, SidecarActConfirmed, &args); err != nil {
-			return nil, PlanControlError(err)
-		}
-		return struct{}{}, nil
-	}}
 }
