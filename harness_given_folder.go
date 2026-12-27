@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// Folders of a phone that the person gives to their agents (DESIGN-COMPUTE.md §16.8). A phone's app lives in a box: what it
+// Folders of a phone that the person gives to their agents (DESIGN-COMPUTE.md §16.3). A phone's app lives in a box: what it
 // may open outside of it is what the person picked in the OS's own folder picker, of the phone itself or of another app
 // that offers its files. The OS answers such a pick with a bookmark, which opens that one folder again later and nothing
 // beside it.

@@ -1,6 +1,6 @@
 //go:build !ios_extension
 
-// The person's word for a change in a folder of their phone that they gave to their agents (DESIGN-COMPUTE.md §16.8;
+// The person's word for a change in a folder of their phone that they gave to their agents (DESIGN-COMPUTE.md §16.3;
 // harness_given_folder.go), a kind of version 5's device action (QD-1675):
 //
 //	36  given_folder_change  an agent replaces or deletes a file there that its own session didn't make
@@ -25,7 +25,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An agent's change of a file in a folder that the person gave (§16.8).
+// An agent's change of a file in a folder that the person gave (§16.3).
 const SidecarActionGivenFolderChange SidecarActionKind = 36
 
 const (
