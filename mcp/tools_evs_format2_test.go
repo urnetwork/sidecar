@@ -243,7 +243,8 @@ func TestVersioningFieldNeedsVersion2(t *testing.T) {
 
 // evs_drop_preview is a dry run and never a drop (D-MCP-32): an admin-scoped sidecar's call asks the repo's dry run of
 // the path and answers its figures and preview id, writing nothing and filing no action; a history that moved under
-// the walk answers list_match false alone; follow is refused; a sidecar §8 does not let administer the repo is
+// the walk answers list_match false alone; follow is passed on, each path found named, and one that the guard refuses
+// refuses the answer; a sidecar §8 does not let administer the repo is
 // refused before evs is asked.
 func TestPreviewNeverDrops(t *testing.T) {
 	env, _ := newTestFormat2EvsEnv(t)
@@ -286,8 +287,22 @@ func TestPreviewNeverDrops(t *testing.T) {
 	if moved.ListMatch || moved.PreviewId != "" || moved.Versions != 0 {
 		t.Fatalf("a moved history: %+v", moved)
 	}
-	wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", map[string]any{"repo": env.general.String(), "path": "notes.md", "follow": true}),
-		McpCodeInvalidArguments, "not built")
+	arguments["follow"] = true
+	earlier := "old/notes.md"
+	repo.preview = func(args *sidecar.EvsDropPreviewArgs) (*sidecar.EvsDropPreview, error) {
+		return &sidecar.EvsDropPreview{PreviewId: previewId.Bytes(), VersionCount: 5, Follow: true, Lineages: []*sidecar.EvsDropLineage{
+			{Path: "notes.md", DropPath: &protocol.EvsDropPath{Count: 3}},
+			{Path: earlier, LaterPath: "notes.md", DropPath: &protocol.EvsDropPath{Count: 2}},
+		}}, nil
+	}
+	followed := &mcpEvsDropPreviewOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", arguments), followed)
+	if !repo.previews[len(repo.previews)-1].Follow || len(followed.Paths) != 2 || *followed.Paths[1] != (mcpEvsDropPreviewPath{Path: earlier, LaterPath: "notes.md", Versions: 2}) ||
+		!slices.Contains(followed.Stays, sidecar.EvsDropFollowMoved) {
+		t.Fatalf("a followed dry run: %+v", followed)
+	}
+	earlier = ".ur-index/settings"
+	wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_drop_preview", arguments), McpCodeRefused, "")
 	// no tool of the catalog drops or cancels a drop: the dry run is the one drop tool
 	clock := env.clock
 	for _, name := range NewDaemonMcpCatalog(newTestMcpServer(newFakeMcpDaemon(), clock), nil).Names() {
