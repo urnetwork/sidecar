@@ -52,7 +52,6 @@ var closedInTheCore = map[string]string{
 
 	// another change turns it on or takes it out before the release
 	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
-	"gkmservice GkmServiceSettings.DraftMls":       "nothing: the code goes, since key deliveries are the one standard",
 }
 
 func TestEverythingClosedInTheCoreHasItsReason(t *testing.T) {
