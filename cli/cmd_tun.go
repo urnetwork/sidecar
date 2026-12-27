@@ -16,8 +16,9 @@
 //	ur tun down                               ends it, removing its routes
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
-//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto waits
-//	                                          for §22.9's browsers check (plan-BRIDGE-small-readings #18, QD-424)
+//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto is
+//	                                          refused, since §22.9's browsers check fails for Chromium
+//	                                          (plan-BRIDGE-small-readings #18, QD-424)
 //
 // down is a reading: §17.11 names no spelling for ending the tun, and the daemon holds it until something ends it.
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
