@@ -17,6 +17,7 @@ package sidecar
 import (
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -101,6 +102,26 @@ func (self *EvsRepo) ExportBundle(ctx context.Context, args *EvsExportBundleArgs
 		return nil, err
 	}
 	return result, buffered.Flush()
+}
+
+// An object's content as a stream, for a pack, which holds it to its size. Its oid was held when it was written.
+func (self *evsGitObjectWriter) openPacked(ctx context.Context, oid EvsGitOid) (*gitPackStream, error) {
+	file, err := self.files.open(oid)
+	if err != nil {
+		return nil, err
+	}
+	decompressor, err := zlib.NewReader(file)
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	inflated := bufio.NewReader(decompressor)
+	if _, err := inflated.ReadSlice(0); err != nil {
+		decompressor.Close()
+		file.Close()
+		return nil, fmt.Errorf("%w: a loose object that does not inflate", ErrEvsExport)
+	}
+	return &gitPackStream{Reader: inflated, Closer: file}, nil
 }
 
 // The bundle's refs, HEAD first, then its branch, then the others by name; a blank line ends them.
