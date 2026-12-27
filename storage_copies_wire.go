@@ -70,7 +70,8 @@ type StorageCopy struct {
 const (
 	StorageTakeOverNone    = ""
 	StorageTakeOverRunning = "running"
-	// it goes on by itself once this is over
+	// the copy took over, and the lost device is still in the network: StorageCopiesActTakeOver of the same device once more
+	// removes it, with the person's key
 	StorageTakeOverWaits = "waits"
 	StorageTakeOverDone  = "done"
 )
@@ -84,12 +85,14 @@ type StorageCopies struct {
 	HolderKind string `json:"holder_kind"`
 	HolderThis bool   `json:"holder_this"`
 	// when the holder last answered this device, 0 while it does, and whether it was removed from the network
-	AwaySinceMs   int64                `json:"away_since_ms"`
-	HolderRemoved bool                 `json:"holder_removed"`
-	Copies        []*StorageCopy       `json:"copies"`
-	TakeOver      string               `json:"take_over"`
-	TakeOverId    *Id                  `json:"take_over_id,omitempty"`
-	Progress      StorageBringProgress `json:"progress"`
+	AwaySinceMs   int64          `json:"away_since_ms"`
+	HolderRemoved bool           `json:"holder_removed"`
+	Copies        []*StorageCopy `json:"copies"`
+	TakeOver      string         `json:"take_over"`
+	TakeOverId    *Id            `json:"take_over_id,omitempty"`
+	// within waits, the lost device's name
+	TakeOverOldName string               `json:"take_over_old_name,omitempty"`
+	Progress        StorageBringProgress `json:"progress"`
 }
 
 // What a person does on the page (StorageCopiesAct.Act).

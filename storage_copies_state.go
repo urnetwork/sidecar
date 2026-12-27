@@ -885,6 +885,9 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		page.AwaySinceMs = now.Add(-*silentFor).UnixMilli()
 	}
 	record.fillTakeOver(page, now, identity.SidecarId)
+	if page.TakeOver == StorageTakeOverWaits {
+		page.TakeOverOldName = self.storageHolderConfigName(record.Drive.Ask.HolderId)
+	}
 	state, err := self.verifiedConfigState()
 	if err != nil || !storageJoinStateOf(state, inUse) {
 		// the network's devices are not known until its log was read
@@ -902,14 +905,6 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 		names = authority.ClientNames()
 	}
 	for _, sidecarId := range state.SidecarIds() {
-		if page.TakeOver == StorageTakeOverWaits && sidecarId == holderId && record.Drive != nil && record.Drive.CopyId == holderId {
-			// it took over, and removing the lost device needs the person's key: the same yes once more brings it
-			page.Copies = append(page.Copies, &StorageCopy{
-				SidecarId: sidecarId, Name: names[sidecarId], ThisDevice: sidecarId == identity.SidecarId, Kind: StorageHolderDevice, State: StorageCopyCurrent,
-				CurrentAtMs: record.Drive.AtMs, HeardAtMs: now.UnixMilli(), MissingKnown: true, MissingMark: record.Drive.Ask.TakeOverId.String(), CanTakeOver: owner,
-			})
-			continue
-		}
 		isDesignated := slices.Contains(designated, sidecarId)
 		if sidecarId == holderId || !isDesignated && !state.OwnersConsentedDevice(sidecarId, now) {
 			continue
