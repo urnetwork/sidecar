@@ -28,6 +28,11 @@
 //	          GetMailReceiverStatus); a Community receiver whose mail repos are in its own store reads that store's cap
 //	          instead (MailSessionArgs.StoreOwnsFull), so api's grace never refuses mail a local store would take
 //
+//	unpaid    a network whose log is with us, and that neither a plan nor credit pays for, is in no grace and takes no
+//	          mail either: evs refuses every deposit, so a sender's server is answered 451 and tries again, and what
+//	          had come in and was not yet ingested waits and is shown as above. It reads as a chosen downgrade's with
+//	          no end, and paying ends it
+//
 // The wizard's move of the mail repos, first of all repos (D-MAIL-21), lifts all of this on the device once its
 // EvsClient reaches the store they moved to. Paying lifts the grace, which QuotaLimits then no longer names.
 //
@@ -50,17 +55,21 @@ import (
 type MailGrace struct {
 	// StorageGraceKindLapse, StorageGraceKindChosen or StorageGraceKindChange.
 	Kind string
-	// When the hosted copies are deleted.
+	// When the hosted copies are deleted; zero where the network is in no grace and nothing pays.
 	End time.Time
 	// The mail repos this device reaches are the hosted store's, read-only for the grace.
 	Hosted bool
 }
 
 // The grace limits names, for mail repos this device reaches in the hosted store or not: nil outside one, as for an
-// end with no kind SidecarApi.Limits would have refused.
+// end with no kind SidecarApi.Limits would have refused. Where nothing pays for what is with us (storageLimitsUnpaid) it
+// is a chosen downgrade's without an end.
 func MailGraceOf(limits *QuotaLimits, hosted bool) *MailGrace {
 	kind, end, ok := storageGraceOf(limits)
 	if !ok {
+		if storageLimitsUnpaid(limits) {
+			return &MailGrace{Kind: StorageGraceKindChosen, Hosted: hosted}
+		}
 		return nil
 	}
 	return &MailGrace{Kind: kind, End: end, Hosted: hosted}

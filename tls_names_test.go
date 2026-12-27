@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -948,6 +949,24 @@ func TestHarnessNamesChangeIsAskedOfAPerson(t *testing.T) {
 	}
 	if said := parseApprovalName(world.gate.authorized[len(world.gate.authorized)-1].Summary); said == nil || said.service != "nginx" {
 		t.Fatalf("%+v", said)
+	}
+}
+
+// On a network that keeps its own log the sockets service refuses the address, once the grant stands: the name ends with the
+// same numbers, and its grant is taken back.
+func TestTlsNamesSayTheLimitTheirListenMet(t *testing.T) {
+	refusal := &QuotaRefusal{LimitKey: AclTlsEndpointsLimitKey, Limit: 20, Used: 20, Upgrade: true}
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	world.gate.serveErr = &net.OpError{Op: "listen", Net: "ur", Err: newSocketListenLimitError(refusal)}
+	world.backend.approve()
+	ended := world.until(t, TlsNameEnded)
+	if ended.Ended != TlsNameEndLimit || ended.Limit == nil || *ended.Limit != *refusal {
+		t.Fatalf("%+v, limit %+v", ended, ended.Limit)
+	}
+	testAwaitDone(t, "the grant to be taken back", func() bool { return len(world.revoked()) == 1 })
+	if world.served() != 0 || len(world.publisher.list()) != 0 {
+		t.Errorf("%d served, %d open", world.served(), len(world.publisher.list()))
 	}
 }
 

@@ -14,6 +14,7 @@ package sidecar
 
 import (
 	"fmt"
+	"net/http"
 	"syscall"
 	"time"
 
@@ -97,6 +98,27 @@ func socketFindError(refusal *SocketError) *SocketCodeError {
 		return &SocketCodeError{Err: ErrSocketUnavailable, RetryAfter: retryAfter}
 	}
 	return &SocketCodeError{Err: ErrSocketDenied}
+}
+
+// A listen that a limit of the network's plan denied, refusal the limit as the service named it: ErrSocketDenied, and api's
+// own refusal by a limit beside it, so whoever reads one of those reads this one too (tlsNames, ur). Its text is the
+// sentence a person reads of the limit.
+type socketListenLimitError struct {
+	limited *SidecarApiError
+}
+
+func newSocketListenLimitError(refusal *QuotaRefusal) *socketListenLimitError {
+	return &socketListenLimitError{
+		limited: &SidecarApiError{Route: "POST /socket/registrations", Status: http.StatusPaymentRequired, QuotaRefusal: refusal},
+	}
+}
+
+func (self *socketListenLimitError) Error() string {
+	return self.limited.Error()
+}
+
+func (self *socketListenLimitError) Unwrap() []error {
+	return []error{&SocketCodeError{Err: ErrSocketDenied}, self.limited}
 }
 
 // The error a listener's StreamReject is once a dialer has no ticket left to try (§9.6): busy, denied

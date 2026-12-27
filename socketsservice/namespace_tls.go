@@ -245,6 +245,10 @@ type TlsListenFacts struct {
 	// Under a standing's cap alone, the names that the network's own hosts lead to, tls/443/<owner>, each once: a page
 	// and its own host take one endpoint together, whether the page is live or not (owner decision 1544).
 	TlsEndpointHostNames []string `json:"tls_endpoint_host_names,omitempty"`
+	// What a new endpoint past TlsEndpoints is refused with: the limit as its person reads it, whose Used is what counts
+	// toward it beside the live names and TlsEndpointHostNames, an own host after a page's first under a standing's cap.
+	// nil from a source that does not say it, and then the refusal is the limit and the names alone.
+	TlsEndpointsRefusal *sidecar.QuotaRefusal `json:"tls_endpoints_refusal,omitempty"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
 	// The network's live certificates: its issued network_tls_cert rows not past not_after (cert-1), by what they
@@ -1000,7 +1004,12 @@ func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId con
 		return unread(fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err))
 	}
 	if limit <= int64(others)+int64(len(heldNames)) {
-		return tlsListenRefused("a new endpoint past tls_endpoints")
+		refusal := sidecar.QuotaRefusal{LimitKey: sidecar.AclTlsEndpointsLimitKey, Limit: limit}
+		if facts.TlsEndpointsRefusal != nil {
+			refusal = *facts.TlsEndpointsRefusal
+		}
+		refusal.Used += int64(others) + int64(len(heldNames))
+		return &SocketListenLimitError{Refusal: &refusal}
 	}
 	self.holdName(networkId, name, now)
 	return nil

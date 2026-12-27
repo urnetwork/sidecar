@@ -173,6 +173,9 @@ type SocketRegistrationsResult struct {
 	// one; empty for every other status. A ticket's MAC under it is what admits (§9.6's step 1; owner decision 821,
 	// D-SOCK-23), so the answer goes only over TLS with no X25519 fallback (§6.9).
 	LeaseTicketKeys [][]byte `json:"lease_ticket_keys"`
+	// The plan's limit that denied an entry, so its person reads which one: one per entry, in the page's order, as
+	// Statuses, nil for an entry that no limit denied, and none at all where no entry was denied by one.
+	QuotaRefusals []*QuotaRefusal `json:"quota_refusals,omitempty"`
 	// The urnetwork-edge network's id, which admission steps 3 and 6 compare a ticket's to.
 	UrnetworkEdge *connect.Id `json:"urnetwork_edge"`
 	// §20 has stopped new streams, so a listener answers quota (§9.6's step 5).

@@ -19,8 +19,8 @@ func (self *Sidecar) takeoutReadOnly() bool {
 	return takeoutPlanEnded(limits)
 }
 
-// A grace after a plan, or no plan and more with us than a network without one has room for: our servers take no more files
-// of it than its credit pays (DESIGN-SECOND-PASS.md section 48.11).
+// A grace after a plan, or no plan and more with us than is included: our servers take no more files of it than its credit
+// pays, and none where nothing pays, which includes nothing (DESIGN-SECOND-PASS.md section 48.11).
 func takeoutPlanEnded(limits *QuotaLimits) bool {
 	if _, _, ended := storageGraceOf(limits); ended {
 		return true
