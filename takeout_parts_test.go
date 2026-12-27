@@ -449,3 +449,40 @@ func TestTakeoutPlanEnded(t *testing.T) {
 		}
 	}
 }
+
+// A program's file is made anew once a session that its history has lost text, and not for a session that began or for one of
+// another program.
+func TestTakeoutProgramErased(t *testing.T) {
+	program, other := testConfigId("program"), testConfigId("other program")
+	agent, stranger := testConfigId("agent"), testConfigId("stranger")
+	cards := []*ProgramListAgent{{Program: program, AgentId: agent}, {Program: other, AgentId: stranger}}
+	first, second := testConfigId("first run"), testConfigId("second run")
+	runs := func(erased int, dropped int, strangers int) []*SessionRunSize {
+		return []*SessionRunSize{
+			{RunId: second, AgentId: &agent, FirstMillis: 2, ErasedCount: erased, DroppedCount: dropped}, {RunId: first, AgentId: &agent, FirstMillis: 1},
+			{RunId: testConfigId("stranger's run"), AgentId: &stranger, ErasedCount: strangers}, {RunId: testConfigId("no program's"), ErasedCount: 1},
+		}
+	}
+	whole := takeoutProgramErased(program, cards, runs(0, 0, 0))
+	for _, c := range []struct {
+		says string
+		runs []*SessionRunSize
+		same bool
+	}{
+		{says: "another program's session", runs: runs(0, 0, 3), same: true},
+		{says: "one that began", runs: append(runs(0, 0, 0), &SessionRunSize{RunId: testConfigId("third run"), AgentId: &agent, FirstMillis: 3}), same: true},
+		{says: "an erased text", runs: runs(1, 0, 0)},
+		{says: "a dropped text", runs: runs(0, 1, 0)},
+		{says: "a first session that is gone", runs: runs(0, 0, 0)[:1]},
+	} {
+		if now := takeoutProgramErased(program, cards, c.runs); (now == whole) != c.same {
+			t.Errorf("%s: %q, before it %q", c.says, now, whole)
+		}
+	}
+	// one part of a session first, which leaves the rest in the history, and the whole of it later
+	for _, more := range [][]*SessionRunSize{runs(2, 0, 0), runs(1, 1, 0)} {
+		if before, now := takeoutProgramErased(program, cards, runs(1, 0, 0)), takeoutProgramErased(program, cards, more); before == now {
+			t.Errorf("a session that lost more is still %q", now)
+		}
+	}
+}
