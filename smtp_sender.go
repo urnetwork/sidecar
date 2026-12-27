@@ -877,6 +877,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			retryState.retryOfSendId = connectionResult.SendId
 		}
 		outcome.TlsLevel = connectionResult.TlsLevel
+		outcome.Limit = connectionResult.Limit
 		if connectionResult.Proof != nil && connectionResult.Proof.CheckMailRecords && self.args.CheckMailRecords != nil {
 			self.args.CheckMailRecords()
 		}

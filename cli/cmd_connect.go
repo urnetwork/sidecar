@@ -87,6 +87,9 @@ func enrollThroughDaemon(ctx context.Context, cli *urCli, params *urEnrollParams
 			if rpcErr.Message == errUrNotInPreview.Error() {
 				return nil, errUrNotInPreview
 			}
+			if rest, ok := strings.CutPrefix(rpcErr.Message, errUrAtLimit.Error()); ok {
+				return nil, fmt.Errorf("%w%s", errUrAtLimit, rest)
+			}
 			// what follows it names a device to remove
 			if rest, ok := strings.CutPrefix(rpcErr.Message, errUrTeamUnpaid.Error()); ok {
 				return nil, fmt.Errorf("%w%s", errUrTeamUnpaid, rest)

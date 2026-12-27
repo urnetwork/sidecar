@@ -235,6 +235,9 @@ type SidecarPlatformClient struct {
 	SetAuth func(auth *connect.ClientAuth)
 	// Whether the client is connected now, and a channel that closes at the next change, armed before the read.
 	Connected func() (bool, <-chan struct{})
+	// When the client next tries, where the network had as many devices connected as its plan allows and it was turned
+	// away; false while it is not held off so. Nil for a platform that knows none.
+	DeviceLimitHold func() (retryTime time.Time, held bool)
 	// Ends the client and what connects it, and joins them, ctx bounding the wait.
 	CloseAndWait func(ctx context.Context) error
 }
@@ -275,6 +278,10 @@ func (self connectSidecarPlatform) OpenClient(ctx context.Context, args *Sidecar
 			// armed first, as ConnectedNotify asks
 			notify := transport.ConnectedNotify()
 			return transport.IsConnected(), notify
+		},
+		DeviceLimitHold: func() (time.Time, bool) {
+			status := transport.ClientLimitBackoff().Status()
+			return status.RetryTime, status.Exceeded
 		},
 		CloseAndWait: func(ctx context.Context) error {
 			return errors.Join(
@@ -531,6 +538,15 @@ func (self *sidecarConnectLeg) subprotocolStats() SidecarSubprotocolStats {
 	return generation.leg.subprotocolStats()
 }
 
+// When the running generation's client next tries, held off at the network's number of devices.
+func (self *sidecarConnectLeg) deviceLimitRetryAt() time.Time {
+	generation := self.sidecar.runningGeneration()
+	if generation == nil || generation.leg == nil {
+		return time.Time{}
+	}
+	return generation.leg.deviceLimitRetryAt()
+}
+
 // Closes each component once, and the client strategy. The last generation has ended.
 func (self *sidecarConnectLeg) close() {
 	components := func() []SidecarComponent {
@@ -615,6 +631,17 @@ func (self *sidecarConnectGeneration) install(byJwt string) {
 // The dispatcher's counters, as they stand.
 func (self *sidecarConnectGeneration) subprotocolStats() SidecarSubprotocolStats {
 	return self.subprotocol.Stats()
+}
+
+// The platform's hold, as it stands. See sidecarLegGeneration.
+func (self *sidecarConnectGeneration) deviceLimitRetryAt() time.Time {
+	if self.platformClient.DeviceLimitHold == nil {
+		return time.Time{}
+	}
+	if retryTime, held := self.platformClient.DeviceLimitHold(); held {
+		return retryTime
+	}
+	return time.Time{}
 }
 
 // Detaches every component, then closes the dispatcher, the client and its connection, and the api, joining each.

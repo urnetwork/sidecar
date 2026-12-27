@@ -7,8 +7,8 @@
 //   - the registrar carries a tls/ entry's stated expiry on every call, moves it at once under the same listen id and
 //     claim, and takes none on any other namespace;
 //   - a listener states the end of its own publish grant as this device's config reads it, the end of the listen grant
-//     it asked where that is sooner, and none where the config gives no publish grant in the mode it registers or one
-//     that never ends;
+//     it asked where that is sooner, SocketPublishNoEndMillis where neither ends, and none where the config gives
+//     no publish grant in the mode it registers;
 //   - a publish renewed, and then revoked, on this device reaches the service with the next call, at once.
 //
 // Synthetic values only.
@@ -18,6 +18,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -198,10 +199,17 @@ func TestSocketListenStatedExpiryReadsThisDevicesConfig(t *testing.T) {
 	if got := socketListenStatedExpireMillis(nil, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, sooner, now); got != 0 {
 		t.Errorf("no policy stated %d", got)
 	}
-	// a publish grant that never ends states none, even beside a listen grant that ends
+	// a publish grant that never ends says so, never as none, which is a publish with no grant; beside a listen grant
+	// that ends, the listen's end holds, so the address never outlives what the person approved
 	publish.change(func() { publish.rule.Expires = 0 })
-	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, sooner); got != 0 {
+	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}); got != SocketPublishNoEndMillis {
 		t.Errorf("a standing publish stated %d", got)
+	}
+	if got := stated("tls/443/blog", socketListenDefaultTlsAppMode, sooner); got != sooner.UnixMilli() {
+		t.Errorf("a standing publish beside a listen that ends stated %d, want %d", got, sooner.UnixMilli())
+	}
+	if ahead := time.UnixMilli(SocketPublishNoEndMillis).Sub(now); ahead <= 100*365*24*time.Hour || ahead == time.Duration(math.MaxInt64) {
+		t.Errorf("a publish with no end is stated %s ahead", ahead)
 	}
 	// a policy that is no engine's answers by the rule its MayPublish allowed on, and none without one
 	if got := socketListenStatedExpireMillis(publish.fixture.policy, sidecarId, "tls/443/blog", socketListenDefaultTlsAppMode, time.Time{}, now); got != 0 {
