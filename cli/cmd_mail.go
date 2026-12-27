@@ -239,7 +239,7 @@ type urMailStatusReply struct {
 	MailApps []*sidecar.MailAppConnection `json:"mail_apps,omitempty"`
 	// The receiver's MailClientReceiverStatus.OlderTlsSessionCount.
 	OlderTlsSessionCount uint64 `json:"older_tls_session_count,omitempty"`
-	// What the network's rules want before the person here can have an address, nil for nothing.
+	// Why the person here can have no address, nil where they can.
 	Rules *sidecar.MailRulesStatus `json:"rules,omitempty"`
 	// What another device began of turning mail on and never finished, nil for nothing.
 	Unfinished *urMailUnfinishedReply `json:"unfinished,omitempty"`
@@ -807,28 +807,15 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	return lines
 }
 
-// Why the person here can have no address yet, and what changes it; "" where nothing is in the way.
+// Why the person here can have no address, and what changes it; "" where nothing is in the way.
 func urMailRulesWords(rules *sidecar.MailRulesStatus) string {
-	const older = "this network is older than mail's rules, so nobody can have an address in it yet"
 	switch {
 	case rules == nil:
 		return ""
-	case rules.On:
-		return "this network's own policy gives you no address: an Owner or Admin adds a rule for mail:autogroup:self to it"
-	case rules.ServicesLack:
-		return older + ", and URnetwork's servers can't take the rules yet: try again later"
-	case !rules.MayTurnOn && !rules.Admin:
-		return older + ": an Owner or Admin turns them on, once"
+	case rules.Admin:
+		return "this network's own policy gives you no address: add a rule for mail:autogroup:self to it, with ur acl rule add"
 	}
-	words := older + ": ur admin settings --feature mail_rules turns them on, once"
-	if pausing := len(rules.PausingSidecarIds); 0 < pausing {
-		more := ""
-		if rules.PausingMore {
-			more = "at least "
-		}
-		words += fmt.Sprintf("; devices that stop until they are updated: %s%d", more, pausing)
-	}
-	return words
+	return "this network's own policy gives you no address: an Owner or Admin adds a rule for mail:autogroup:self to it"
 }
 
 // ur status's mail lines: the only or picked network's, once mail is on; nothing from a daemon that runs no mail.
