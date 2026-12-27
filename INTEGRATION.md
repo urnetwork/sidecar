@@ -22880,7 +22880,7 @@ has it case by case. That pass qualifies nothing: the qualifying counts come fro
 
 The 3 rows without a result there need a test program of Sidecar's own, which is made for the newest build alone; they
 passed the same day on builds 1040 and 1043 (`TestE2eUserSite2Download`, `TestE2eUserCache2`, `TestE2eUserScope13`).
-The 10 rows that failed have all passed since, on builds 1034 to 1042, which hold their repairs: 3 were faults of the
+The 10 rows that failed have all passed since, on builds 1031 to 1042, which hold their repairs: 3 were faults of the
 product (TOOL-3, FIND-4 and NET-1) and 7 of the tests. Build 1039 (server `a58b1014d`, sidecar `ebcbe2f1d`, sdk
 `e6ccee662`) ran 126 rows again, those the repairs touch among them: 125 passed, and NET-2's row, a fault of its test,
 passed on build 1041. So each of the 600 planned tests that have a row of their own has passed on every row it has, but
