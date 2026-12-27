@@ -720,7 +720,8 @@ func TestLostDevicesOfferReplaceOnceThroughFailedTries(t *testing.T) {
 	ctx := testConnectContext(t)
 	id := connect.connectGoogle(desktop, "personal").Entry.RepoId
 	first, second := connect.world.Device(nil), connect.world.Device(nil)
-	connect.share(id, desktop, first, second)
+	connect.share(id, desktop, first)
+	connect.share(id, desktop, second)
 	lifecycle := desktop.Lifecycle()
 	tries := func(what string, want int) {
 		t.Helper()

@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The laptop's settings, the person's stricter ones from the phone over them, and the thief's loose ones on top, written
@@ -531,4 +534,51 @@ func TestMemberMarksOfARemovedDeviceStay(t *testing.T) {
 	if file, _ := read.file().Key(harnessAutoMarksKey); string(file) != testSafetyMarksJson(1, 2, 3) {
 		t.Errorf("the file of their own holds %s", file)
 	}
+}
+
+// A thief dates a mark, and one for all, years ahead, which no approval of the person's could ever follow. From the
+// person's next write on both were said at that write, so their own approval after it ends them where they approved.
+func TestMemberMarkDatedAheadCanBeEnded(t *testing.T) {
+	_, stored, request := testSafetyFetchRequest(t, "docs.example")
+	place := SafetyPlaceOf(request.Action.Action)
+	ahead := time.Now().AddDate(70, 0, 0).UnixMilli()
+	thief := harnessModelsJson([]*SafetyMark{{All: true, TimeMillis: ahead},
+		{ApprovalId: Id{1}, Kind: SidecarActionFetchUnlistedUrl, Place: place, TimeMillis: ahead}})
+	world := newTestRemovedPhoneWorld(t, `{"version":1}`, `{"version":1,"auto_marks":`+string(thief)+`}`, 1)
+	change, err := memberSettingsAnswerChange([]MemberSettingAnswer{{Name: harnessApprovalsKey, Value: json.RawMessage(`{"mode":"auto"}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, change); err != nil {
+		t.Fatal(err)
+	}
+	config, err := world.store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := readSafetyMarks(config)
+	if err != nil || len(held) != 2 {
+		t.Fatalf("the marks in the person's version: %+v, %v", held, err)
+	}
+
+	reader := &testSafetyVaultReader{logId: NewId()}
+	vault := &SafetyVault{Reader: reader, LogId: reader.logId, MemberId: NewId()}
+	settings := &SafetyApprovalSettings{memberId: vault.MemberId, marks: held}
+	marks, err := NewSafetyMarks(func(ctx context.Context) (*SafetyApprovalSettings, error) { return settings, nil },
+		func() (*SafetyVault, error) { return vault, nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(when string, place string, want bool) {
+		t.Helper()
+		if _, at, err := marks.Marked(t.Context(), vault.MemberId, NewId(), SidecarActionFetchUnlistedUrl, place); err != nil || at != want {
+			t.Errorf("%s: %t, %v", when, at, err)
+		}
+	}
+	expect("before the person approves", place, true)
+	after := time.Now().Add(time.Hour).UnixMilli()
+	reader.add(RecordKindApproval, after-1, true, stored)
+	reader.add(RecordKindApprovalDecision, after, true, testSafetyDecision(t, request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE))
+	expect("once they did", place, false)
+	expect("elsewhere", "elsewhere.example", true)
 }

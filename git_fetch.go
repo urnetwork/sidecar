@@ -379,7 +379,8 @@ func (self *GitRepository) fetch(ctx context.Context, branches []string, resolve
 	// chain. Container fetches walk again from the beginning.
 	gate := self.gate(evsArgs, repo.repoId)
 	options := &evsGitReplayOptions{
-		resume: states,
+		keepsTaints: true,
+		resume:      states,
 		provenance: func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error {
 			return gate.see(ctx, refId, statement.Statement, metadata)
 		},
@@ -554,6 +555,8 @@ type gitReplayStateFile struct {
 	Kind      int32       `json:"kind"`
 	StoppedAt uint64      `json:"stopped_at,omitempty"`
 	Stopped   [][2]uint64 `json:"stopped,omitempty"`
+	// what the stopped versions changed
+	Tainted []EvsTaintedPath `json:"tainted,omitempty"`
 	// each tip move, `<version> <hex>`, the hex empty for none
 	Tips []string `json:"tips,omitempty"`
 }
@@ -585,6 +588,7 @@ func (self *GitRepository) writeReplayState(state *EvsGitReplayState) error {
 		RefId: state.RefId.String(), Name: hex.EncodeToString(state.Name), Passed: state.Passed,
 		Chain: hex.EncodeToString(state.Chain[:]), Tip: gitOidHex(state.Tip), Exists: state.Exists,
 		LastTip: gitOidHex(state.LastTip), Kind: int32(state.Kind), StoppedAt: state.StoppedAt, Stopped: state.Stopped,
+		Tainted: state.Tainted,
 	}
 	for _, moved := range state.Tips {
 		file.Tips = append(file.Tips, fmt.Sprintf("%d %s", moved.Version, gitOidHex(moved.Tip)))
@@ -648,6 +652,7 @@ func gitParseReplayState(content []byte) (*EvsGitReplayState, error) {
 	state := &EvsGitReplayState{
 		RefId: refId, Name: name, Passed: file.Passed, Chain: [32]byte(chain), Exists: file.Exists,
 		Kind: protocol.EvsRefKind(file.Kind), StoppedAt: file.StoppedAt, Stopped: file.Stopped,
+		Tainted: file.Tainted,
 	}
 	if state.Tip, err = gitOidFromHex(file.Tip); err != nil {
 		return nil, refused

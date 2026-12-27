@@ -19,10 +19,9 @@
 //
 // The repo's prefix write rules (EVS1-M6-04, EVS1-M6-05): each generation runs the prefix timer, which on a device
 // whose composition repairs passes the repair runner and the owed pin pushes every RepairPassInterval; the Sidecar
-// files a next rule set through `ur evs rules` (FilePrefixRules), reading the subjects it names against its verified
-// state and config head, and sends the filer's pin pushes once its log holds the set. All of it is dark at launch
-// (QD-1032): with the client's prefix settings off, the defaults, no timer runs and FilePrefixRules files nothing,
-// answering ErrAclPrefixRulesDeferred.
+// files a next rule set through `ur evs rules` and the apps' page (FilePrefixRules), reading the subjects it names against
+// its verified state and config head, and sends the filer's pin pushes once its log holds the set. A device that may file
+// for a repo also files its roles' people again when they changed (evs_prefix_roles.go).
 //
 // A store a device holds raises its own hints (§6.8's Local stores, §9.9's kind 2; STORAGE-814 T43): where the
 // transport the client reaches its store over carries a hints stream (StorageHintSource: the holder's evs/store, or
@@ -77,10 +76,9 @@ type evsComponentAttachment struct {
 
 // The component of client, which AddComponent or NewSidecar attaches. A client the composition did not enable the
 // repo's prefix write rules on is enabled here with the defaults (EVS1-M6-04; DESIGN-DETAILS 16.2.5): a ruled repo is
-// read through the judge on every composition that runs evs once the rules run, and the defaults keep them dark
-// (QD-1032). A judge a composition installed stays as it was, its settings and repairs with it.
+// read through the judge on every composition that runs evs. A judge a composition installed stays as it was, its settings and repairs with it.
 func NewEvsComponent(client *EvsClient) *EvsComponent {
-	if client.installedPrefixJudge() == nil {
+	if client.prefixJudge() == nil {
 		client.EnablePrefixRules(nil)
 	}
 	component := &EvsComponent{client: client}
@@ -114,11 +112,7 @@ func (self *EvsComponent) Client() *EvsClient {
 // the network's EVS client. Clients without the host binding keep their
 // explicit lookup registrations.
 func (self *EvsComponent) bindSidecar(running *Sidecar) error {
-	owner := func() *Sidecar {
-		self.client.stateLock.Lock()
-		defer self.client.stateLock.Unlock()
-		return self.client.effectLookupSidecar
-	}()
+	owner := self.client.lookupSidecar()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed || self.removeEffectLookups != nil {
@@ -234,7 +228,7 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runMapper(env.Ctx)
 	// the hints of a store a device holds, into this generation's push feed
 	go self.client.runHolderHints(env.Ctx, env.Subprotocol)
-	// the prefix rules' repairs and owed pin pushes, on a device whose composition repairs (DESIGN-DETAILS 16.2.8)
+	// the prefix rules' repairs, owed pin pushes and roles (DESIGN-DETAILS 16.2.8, 16.2.9)
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
@@ -710,45 +704,16 @@ type EvsPrefixRulesFiling struct {
 	Refs []*EvsPrefixRef
 }
 
-// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook) through
-// AclPrefixRulesFiler, sealed under client's current repo key and built from the sets client holds, then sends the
+// Files the repo's next prefix rule set as the person confirmed it (origin; never MCP or a hook), then sends the
 // filer's pin push to each shared ref of the repo once this device's log holds the set (EvsClient.PinPushRules). A
 // pin push that fails stays owed in the journal, and the filing stands: its error is the ref's, not the filing's.
-// While client's prefix rules are dark, the launch default, nothing is filed: ErrAclPrefixRulesDeferred (QD-1032).
-func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, request *AclPrefixRulesRequest, origin SidecarActOrigin) (*EvsPrefixRulesFiling, error) {
-	if !client.PrefixRulesEnabled() {
-		return nil, ErrAclPrefixRulesDeferred
-	}
-	follower := self.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return nil, ErrSidecarActNoAuthority
-	}
-	judge := client.prefixJudge()
-	if judge == nil {
-		return nil, &EvsPrefixRuleError{Detail: EvsPrefixDetailPending}
-	}
-	config := follower.Client()
-	firstSet := false
-	if state := config.State(); state != nil {
-		if repo := state.Repo(request.RepoId); repo != nil {
-			firstSet = len(repo.GetPrefixRules()) == 0
-		}
-	}
-	filer := NewAclPrefixRulesFiler(&AclPrefixRulesFilerArgs{
-		Sidecar: self,
-		Config:  config,
-		RepoKey: client.args.Gkm.CurrentRepoKey,
-		Sets: func(ctx context.Context, state *ConfigState, repoId Id) ([]*AclPrefixRuleSet, error) {
-			return judge.setsOf(ctx, repoId, state)
-		},
-		Settings: judge.settings,
-	})
-	filed, err := filer.File(ctx, request, origin, nil)
+// check is the person's key where the log asks for it, nil for a caller that has none.
+func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, request *AclPrefixRulesRequest, origin SidecarActOrigin, check SidecarPresenceCheck) (*EvsPrefixRulesFiling, error) {
+	filing, err := self.filePrefixRules(ctx, client, request, origin, check)
 	if err != nil {
 		return nil, err
 	}
-	filing := &EvsPrefixRulesFiling{Filed: filed, FirstSet: firstSet}
-	refs, err := client.PinPushRules(ctx, request.RepoId, filed.Pin.GetVersion())
+	refs, err := client.PinPushRules(ctx, request.RepoId, filing.Filed.Pin.GetVersion())
 	if err != nil {
 		self.log.Warningf("[evs]the pin pushes after a prefix rule set on repo %s: %v", request.RepoId, err)
 	}
@@ -757,14 +722,14 @@ func (self *Sidecar) FilePrefixRules(ctx context.Context, client *EvsClient, req
 }
 
 // The prefix rules' loop until ctx ends (DESIGN-DETAILS 16.2.8, 16.2.9): every RepairPassInterval, on a device whose
-// composition repairs, one pass of the repair runner over each repo whose mirror journalled an ignored event, and the
-// pin pushes the journal owes. What a pass leaves waits for the next. None runs while the client's rules are dark
-// (QD-1032), since prefixJudge answers no judge. No pass starts once ctx has ended, the interval's end taken as it
+// composition repairs, one pass of the repair runner over each repo with a journalled ignored event, then on every device
+// the pin pushes that it owes and the rules of roles whose people changed (evs_prefix_roles.go). What a pass leaves waits
+// for the next. No pass starts once ctx has ended, the interval's end taken as it
 // ended included, since a pass removes from the sealed journal what it settles with no read, whatever its reads meet,
 // and an ended ctx asks the clock for nothing.
 func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 	judge := self.client.prefixJudge()
-	if judge == nil || !judge.args.Repair || judge.settings.RepairPassInterval <= 0 {
+	if judge == nil || judge.settings.RepairPassInterval <= 0 {
 		return
 	}
 	for ctx.Err() == nil {
@@ -777,6 +742,9 @@ func (self *EvsComponent) runPrefixRepair(ctx context.Context) {
 			return
 		}
 		self.client.passPrefixRepair(ctx)
+		if running := self.client.lookupSidecar(); running != nil {
+			running.passPrefixRoles(ctx, self.client)
+		}
 	}
 }
 

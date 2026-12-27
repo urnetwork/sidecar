@@ -19,10 +19,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -709,7 +707,7 @@ func TestModelEgressPlanPageAndDeviceEachKeepTheirWay(t *testing.T) {
 		name   string
 		page   bool
 		egress sidecar.ModelEgress
-		dialed string
+		dialed sidecar.AclComputeEgress
 	}{
 		{name: "the laptop", egress: sidecar.ModelEgressDevice, dialed: sidecar.AclComputeEgressDirect},
 		{name: "the page", page: true, egress: sidecar.ModelEgressAuto, dialed: sidecar.AclComputeEgressAuto},

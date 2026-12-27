@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !ios_extension
 
-// The folder an export is written to and an import reads (D-EVS-79; §11.13.1's export): three calls over names, which
+// The folder an export is written to and an import reads (D-EVS-79; §11.13.1's export; storage_folder_calls.go): three calls over names, which
 // the sdk adapts to what a phone hands an app (a document tree, a security-scoped folder), and NewStorageDirFolder
 // for a directory of this system's.
 //
@@ -30,32 +30,6 @@ import (
 
 // A name a folder cannot hold.
 var ErrStorageFolderName = errors.New("storage folder: a name it cannot hold")
-
-// A file being written to a folder.
-type StorageFolderWriter interface {
-	io.Writer
-	// Puts the file under its name whole, in place of any before it, as durable as the folder can make it.
-	Commit() error
-	// Discards the file. After Commit it does nothing.
-	Abort()
-}
-
-// A folder: see the file header. Safe for concurrent use.
-type StorageFolder interface {
-	// A new file at name, its directories made as needed.
-	CreateFile(name string) (StorageFolderWriter, error)
-	// The file at name and its size; fs.ErrNotExist for none.
-	OpenFile(name string) (io.ReadCloser, int64, error)
-	// Every file under the directory prefix, "" for the whole folder, in no order, with its size. visit's error ends
-	// the walk and is answered. A prefix that is not there holds none.
-	ListFiles(prefix string, visit func(name string, byteCount int64) error) error
-}
-
-// A folder that removes files too.
-type StorageFolderRemover interface {
-	// Removes the file at name, and each directory it leaves empty; none there is nil.
-	RemoveFile(name string) error
-}
 
 // How many entries of a directory a listing reads at a time.
 const storageDirFolderReadCount = 256

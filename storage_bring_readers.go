@@ -54,7 +54,7 @@ func (self *Sidecar) storageBringCreateRepo(ctx context.Context, source *Storage
 	}); err != nil {
 		return err
 	}
-	return storageMergeCreateRepo(ctx, source, destination, migrationId, repoId)
+	return self.storageMergeCreateRepo(ctx, source, destination, migrationId, repoId)
 }
 
 // The merge authority's CheckReaders: the readers of the destination's targetId judged, which repoId is merged into.

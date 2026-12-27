@@ -38,7 +38,7 @@ func TestStorageMergeFilesTheReposCreationOnce(t *testing.T) {
 	source.mustPost(source.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: source.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
 	})
-	create, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId)
+	create, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +49,10 @@ func TestStorageMergeFilesTheReposCreationOnce(t *testing.T) {
 	}
 	create.Header = destination.header()
 	destination.mustPost(destination.owner, bridge.SignedType_SIGNED_REPO_CREATE, create)
-	if again, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId); again != nil || err != nil {
+	if again, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId, nil); again != nil || err != nil {
 		t.Fatalf("a second creation: %v, %v", again, err)
 	}
-	if _, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, NewId()); !errors.Is(err, errStorageMergeRepoDiffers) {
+	if _, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, NewId(), nil); !errors.Is(err, errStorageMergeRepoDiffers) {
 		t.Fatalf("a repo the source does not hold: %v", err)
 	}
 }
@@ -85,7 +85,7 @@ func TestStorageMergeRefusesARepoTheDestinationHoldsAsAnother(t *testing.T) {
 		t.Fatalf("the vault's owner: %v", row)
 	}
 	for name, repoId := range map[string]Id{"another kind": kindDiffers, "another admin": notAdmin, "deleted": deleted, "another member's": vaultId} {
-		if create, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId); create != nil || !errors.Is(err, errStorageMergeRepoDiffers) {
+		if create, err := storageMergeRepoCreate(source.log.State(), destination.log.State(), thisId, repoId, nil); create != nil || !errors.Is(err, errStorageMergeRepoDiffers) {
 			t.Errorf("%s: %v, %v", name, create, err)
 		}
 	}
