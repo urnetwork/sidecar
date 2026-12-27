@@ -180,6 +180,7 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 		"serviceAccounts": []any{},
 	}
 	if confidentialType != "" {
+		body["disks"] = append(body["disks"].([]map[string]any), cloudGcpScratchDisk(stack, bootDiskType))
 		body["confidentialInstanceConfig"] = map[string]any{"confidentialInstanceType": confidentialType}
 		// neither TDX nor SEV-SNP live-migrates, so maintenance stops the VM and the cloud restarts it (§11.3)
 		body["scheduling"] = map[string]any{"onHostMaintenance": "TERMINATE", "automaticRestart": true}

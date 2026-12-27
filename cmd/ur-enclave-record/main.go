@@ -6,6 +6,9 @@
 //	ur-enclave-record launch <gcp|aws> <image version> <payload root sha256> <folder>
 //	    writes ur-bootstrap, ur-nonce and ur-invite into folder, which must be there and hold none of them. They belong
 //	    to nobody's network: the guest writes its evidence and ends at its enrollment
+//	ur-enclave-record machine gcp <project> <zone> <machine type> <name> <image> <network> <folder>
+//	    prints the machine for folder's launch as Google's instances.insert takes it: the one the apps make, with a
+//	    blank data disk that goes with it
 //	ur-enclave-record read <gcp|aws> <folder> <console>
 //	    prints the boot's registers as JSON (EnclaveRecordedBoot)
 //
@@ -37,6 +40,7 @@ const (
 const maxConsoleByteCount = 16 << 20
 
 var errUsage = errors.New("usage: ur-enclave-record launch <gcp|aws> <image version> <payload root sha256> <folder>\n" +
+	"       ur-enclave-record machine gcp <project> <zone> <machine type> <name> <image> <network> <folder>\n" +
 	"       ur-enclave-record read <gcp|aws> <folder> <console>")
 
 // The metadata's names, each a file of the launch's folder.
@@ -51,6 +55,9 @@ func run(arguments []string, stdout io.Writer, stderr io.Writer) int {
 	switch {
 	case len(arguments) == 5 && arguments[0] == "launch":
 		err = writeLaunch(arguments[1], arguments[2], arguments[3], arguments[4])
+	case len(arguments) == 9 && arguments[0] == "machine" && arguments[1] == sidecar.EnclaveProviderGcp:
+		err = writeMachine(&sidecar.CloudGcpRecordedMachine{Project: arguments[2], Zone: arguments[3], MachineType: arguments[4],
+			Name: arguments[5], Image: arguments[6], Network: arguments[7]}, arguments[8], stdout)
 	case len(arguments) == 4 && arguments[0] == "read":
 		err = readBoot(arguments[1], arguments[2], arguments[3], stdout)
 	}
@@ -87,16 +94,35 @@ func writeLaunch(cloud string, imageVersion string, payloadRootHex string, folde
 	return nil
 }
 
-func readBoot(cloud string, folder string, consolePath string, stdout io.Writer) error {
+// The launch that folder holds.
+func readLaunch(cloud string, folder string) (*sidecar.EnclaveRecordedLaunch, error) {
 	metadata := map[string]string{}
 	for _, name := range launchNames {
 		value, err := os.ReadFile(filepath.Join(folder, name))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		metadata[name] = string(value)
 	}
-	launch, err := sidecar.ParseEnclaveRecordedLaunch(cloud, metadata)
+	return sidecar.ParseEnclaveRecordedLaunch(cloud, metadata)
+}
+
+func writeMachine(machine *sidecar.CloudGcpRecordedMachine, folder string, stdout io.Writer) error {
+	launch, err := readLaunch(sidecar.EnclaveProviderGcp, folder)
+	if err != nil {
+		return err
+	}
+	machine.Launch = launch
+	body, err := machine.Body()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s\n", body)
+	return err
+}
+
+func readBoot(cloud string, folder string, consolePath string, stdout io.Writer) error {
+	launch, err := readLaunch(cloud, folder)
 	if err != nil {
 		return err
 	}

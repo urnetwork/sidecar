@@ -120,6 +120,11 @@ func TestCloudGcpConfidentialConfig(t *testing.T) {
 		!strings.HasSuffix(testCloudGcpAt(decoded, "disks", 1, "source").(string), "/disks/"+world.stack.Disk) {
 		t.Errorf("data disk %v", testCloudGcpAt(decoded, "disks", 1))
 	}
+	// an enclave has a scratch disk of its own, blank and gone with the VM
+	if testCloudGcpAt(decoded, "disks", 2, "deviceName") != "ur-scratch" || testCloudGcpAt(decoded, "disks", 2, "autoDelete") != true ||
+		testCloudGcpAt(decoded, "disks", 2, "initializeParams", "sourceImage") != nil {
+		t.Errorf("scratch disk %v", testCloudGcpAt(decoded, "disks", 2))
+	}
 	// TDX on c3, no CPU platform asked
 	body, err = world.gcp.InstanceBody(world.createArgs("agents_enclave", "c3-standard-4"))
 	if err != nil {

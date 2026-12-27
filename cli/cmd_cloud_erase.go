@@ -72,7 +72,7 @@ func urCloudPartName(kind string) string {
 	case sidecar.CloudPartDisk:
 		return "its disk"
 	case sidecar.CloudPartBootDisk:
-		return "the server's own small disk"
+		return "the server's own disks"
 	case sidecar.CloudPartAddress:
 		return "its address"
 	case sidecar.CloudPartNetwork:

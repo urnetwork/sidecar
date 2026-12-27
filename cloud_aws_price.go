@@ -53,10 +53,12 @@ func cloudAwsPlanPrice(settings *cloudAwsConfig, plan *CloudPlan) (*CloudPrice, 
 	if err != nil || price == nil {
 		return nil, err
 	}
-	price.BootDiskNanoUsdPerHour = settings.PriceTable.DiskGibNanoUsdPerHour[plan.Region] * CloudAwsBootDiskGiB
+	ownDisksGiB := int64(CloudAwsBootDiskGiB)
 	if cloudAwsKindIsEnclave(plan.Kind) {
+		ownDisksGiB += CloudEnclaveScratchGiB
 		price.VmNanoUsdPerHour += price.VmNanoUsdPerHour * settings.SevSnpFeePercent / 100
 	}
+	price.BootDiskNanoUsdPerHour = settings.PriceTable.DiskGibNanoUsdPerHour[plan.Region] * ownDisksGiB
 	if err := price.check(); err != nil {
 		return nil, err
 	}

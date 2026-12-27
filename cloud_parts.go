@@ -18,7 +18,7 @@ const (
 	// the data disk
 	CloudPartDisk = "disk"
 	// the machine's own disk, which its cloud makes and deletes with it
-	CloudPartBootDisk = "boot_disk"
+	CloudPartBootDisk = "boot_disk" // the VM's own disks: an enclave's scratch disk too
 	// the public address, likewise
 	CloudPartAddress = "address"
 	CloudPartNetwork = "network"

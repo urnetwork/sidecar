@@ -27,8 +27,13 @@ func TestCloudAwsPricesCoverEveryOffer(t *testing.T) {
 	for _, kind := range offer.Kinds {
 		for _, region := range offer.KindRegions[kind] {
 			for shape, machineType := range offer.ShapeMachineTypes {
+				// the machine's own disks: 20 GiB to start from, and an enclave's 32 GiB of scratch
+				ownDisksGiB := int64(20)
+				if cloudAwsKindIsEnclave(kind) {
+					ownDisksGiB = 52
+				}
 				price, err := cloudAwsPlanPrice(config, &CloudPlan{Cloud: CloudAws, Kind: kind, Shape: shape, Region: region, MachineType: machineType, DataDiskGiB: 10})
-				if err != nil || price == nil || price.VmNanoUsdPerHour <= 0 || price.DiskNanoUsdPerHour <= 0 || price.BootDiskNanoUsdPerHour != 2*price.DiskNanoUsdPerHour ||
+				if err != nil || price == nil || price.VmNanoUsdPerHour <= 0 || price.DiskNanoUsdPerHour <= 0 || price.BootDiskNanoUsdPerHour*10 != price.DiskNanoUsdPerHour*ownDisksGiB ||
 					price.AddressNanoUsdPerHour <= 0 || price.TableDate != table.Date {
 					t.Errorf("%s %s in %s: %+v, %v", kind, machineType, region, price, err)
 				}

@@ -187,7 +187,9 @@ func TestEnclaveRecordedLaunchForm(t *testing.T) {
 	root := sha256.Sum256([]byte("synthetic payload root"))
 	for _, refused := range []func() (*EnclaveRecordedLaunch, error){
 		func() (*EnclaveRecordedLaunch, error) { return NewEnclaveRecordedLaunch("azure", "1", root[:]) },
-		func() (*EnclaveRecordedLaunch, error) { return NewEnclaveRecordedLaunch(EnclaveProviderGcp, "", root[:]) },
+		func() (*EnclaveRecordedLaunch, error) {
+			return NewEnclaveRecordedLaunch(EnclaveProviderGcp, "", root[:])
+		},
 		func() (*EnclaveRecordedLaunch, error) {
 			return NewEnclaveRecordedLaunch(EnclaveProviderGcp, "1", root[:31])
 		},

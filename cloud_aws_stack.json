@@ -152,7 +152,8 @@
           "InstanceType": {"Ref": "InstanceType"},
           "CpuOptions": {"AmdSevSnp": {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, "enabled"]}},
           "BlockDeviceMappings": [
-            {"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 20, "VolumeType": "gp3", "DeleteOnTermination": true}}
+            {"DeviceName": "/dev/xvda", "Ebs": {"VolumeSize": 20, "VolumeType": "gp3", "DeleteOnTermination": true}},
+            {"Fn::If": ["Plain", {"Ref": "AWS::NoValue"}, {"DeviceName": "/dev/sdg", "Ebs": {"VolumeSize": 32, "VolumeType": "gp3", "DeleteOnTermination": true}}]}
           ],
           "MetadataOptions": {
             "HttpTokens": "required",

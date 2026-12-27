@@ -240,7 +240,7 @@ func (self *CloudWizard) canMake(adapter CloudAdapter, kind string) error {
 		return cloudBootstrapRefusal(ErrComputePolicyNotCurrent)
 	}
 	if missing != "" {
-		return cloudRefusal(CloudCodeNotReleased, "this version can't make that computer yet: "+missing)
+		return cloudRefusal(CloudCodeNotReleased, "this version can't make that computer: "+missing)
 	}
 	return nil
 }
@@ -405,7 +405,7 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 // Nil unless store asks for what the network can't have yet, before a computer that nobody can use so is made and paid for.
 func (self *CloudWizard) checkStore(store bool) error {
 	if store && !self.network.cloudTakesStore() {
-		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud yet, so it can't hold the network's storage")
+		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud, so it can't hold the network's storage")
 	}
 	return nil
 }

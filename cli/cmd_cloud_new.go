@@ -176,7 +176,7 @@ func urCloudPlanLines(plan *sidecar.CloudPlan) []string {
 	sum := price.VmNanoUsdPerHour + price.DiskNanoUsdPerHour + price.BootDiskNanoUsdPerHour + price.AddressNanoUsdPerHour
 	line := fmt.Sprintf("about %s a month: server %s, disk %s", cents(sum), cents(price.VmNanoUsdPerHour), cents(price.DiskNanoUsdPerHour))
 	if 0 < price.BootDiskNanoUsdPerHour {
-		line += ", its own small disk " + cents(price.BootDiskNanoUsdPerHour)
+		line += ", its own disks " + cents(price.BootDiskNanoUsdPerHour)
 	}
 	if 0 < price.AddressNanoUsdPerHour {
 		line += ", address " + cents(price.AddressNanoUsdPerHour)

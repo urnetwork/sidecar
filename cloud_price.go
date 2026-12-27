@@ -17,7 +17,8 @@ type CloudPrice struct {
 	// The VM's and its data disk's hourly prices, each at least zero.
 	VmNanoUsdPerHour   int64 `json:"vm_nano_usd_per_hour"`
 	DiskNanoUsdPerHour int64 `json:"disk_nano_usd_per_hour"`
-	// The hourly prices of what comes with every VM: its own small disk, and its public address.
+	// The hourly prices of what comes with every VM: its own disks, which go with it (the boot disk and an enclave's
+	// scratch disk), and its public address.
 	BootDiskNanoUsdPerHour int64 `json:"boot_disk_nano_usd_per_hour,omitempty"`
 	AddressNanoUsdPerHour  int64 `json:"address_nano_usd_per_hour,omitempty"`
 	// "catalog" for GCP's live Billing Catalog, "table" for a release's published table.
