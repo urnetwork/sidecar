@@ -30,6 +30,8 @@ import (
 const (
 	// The most requests for sessions that one device has open at once.
 	teamAgentOpenRequestMaxCount = 20
+	// How long after its end an approval whose use nobody can tell the outcome of may still turn out to have given access.
+	teamAgentUnsureKept = 10 * time.Minute
 	// The longest task, which its device keeps whole.
 	teamAgentTaskByteCount = 64 * 1024
 )
@@ -186,6 +188,9 @@ func (self *Sidecar) TeamAgents(ctx context.Context) (*TeamAgents, error) {
 		agent := row(TeamAgentRef{DeviceId: access.device, AgentId: access.agentId})
 		agent.Given, agent.Work = teamAgentGivenOf(access.aclAgentGrant), TeamAgentAway
 	}
+	if err := self.addGivenTeamAgents(ctx, state, row, agents); err != nil {
+		return nil, err
+	}
 	if keeper, err := self.teamAgents(); err == nil {
 		for ref, request := range keeper.requests(state) {
 			if agent := agents[ref]; agent != nil {
@@ -203,6 +208,35 @@ func (self *Sidecar) TeamAgents(ctx context.Context) (*TeamAgents, error) {
 			a.DeviceId.Cmp(b.DeviceId), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), a.AgentId.Cmp(b.AgentId))
 	})
 	return list, nil
+}
+
+// Adds this device's sessions that somebody was given and that aren't shown any more: whoever gave one finds it here to
+// end that. One without a name left is in the answers alone.
+func (self *Sidecar) addGivenTeamAgents(ctx context.Context, state *teamAgentsState, row func(ref TeamAgentRef) *TeamAgent, agents map[TeamAgentRef]*TeamAgent) error {
+	missing := map[Id]bool{}
+	for _, access := range state.accesses(func(source, device Id) bool { return device == state.own }) {
+		if agents[TeamAgentRef{DeviceId: state.own, AgentId: access.agentId}] == nil {
+			missing[access.agentId] = true
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	client, err := self.AgentsClient()
+	if err != nil {
+		return err
+	}
+	read, err := client.ReadAgents(ctx, &AgentsReadArgs{})
+	if err != nil {
+		return err
+	}
+	for _, each := range read.Agents {
+		if card := each.Card.Card; card != nil && card.SidecarId == state.own && missing[card.AgentId] {
+			agent := row(TeamAgentRef{DeviceId: state.own, AgentId: card.AgentId})
+			agent.Name, agent.HarnessName = string(card.Name), teamAgentHarnessOf(card)
+		}
+	}
+	return nil
 }
 
 // Asks each device whose session this person was given whether it works. One that doesn't answer in time stays away.
@@ -266,35 +300,45 @@ func (self *Sidecar) TeamAgentPage(ctx context.Context, name string) (*TeamAgent
 		return nil, err
 	}
 	page := &TeamAgentPage{Name: name}
-	agent := self.namedHarnessAgent(name)
-	if agent == nil {
-		return page, self.teamAgentElsewhere(ctx, state, page)
+	if agent := self.namedHarnessAgent(name); agent != nil {
+		// a browser opens links to others and takes none, so its sessions can't be used from elsewhere
+		page.AgentId, page.HarnessName, page.Here, page.Offered = agent.id, HarnessRunHarnessName, true, runtime.GOOS != "js"
+		err = self.fillTeamAgentPage(ctx, state, page, agent)
+	} else {
+		err = self.teamAgentElsewhere(ctx, state, page)
 	}
-	// a browser opens links to others and takes none, so its sessions can't be used from elsewhere
-	page.AgentId, page.HarnessName, page.Here, page.Offered = agent.id, HarnessRunHarnessName, true, runtime.GOOS != "js"
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
+}
+
+// Fills whether the page's session, which is on this device, is shown, who was given it and which of its answers wait.
+// agent is nil for one that isn't open: what was given stands then too, and an answer goes on waiting.
+func (self *Sidecar) fillTeamAgentPage(ctx context.Context, state *teamAgentsState, page *TeamAgentPage, agent *harnessAgent) error {
 	if client := self.Directory(); client != nil && client.Runs() != nil {
 		runs, err := client.Runs().ShownRuns()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		page.Shown = slices.ContainsFunc(runs, func(run *DirectoryShownRun) bool { return run.AgentId == agent.id })
+		page.Shown = slices.ContainsFunc(runs, func(run *DirectoryShownRun) bool { return run.AgentId == page.AgentId })
 	}
 	for _, access := range state.accesses(func(source, device Id) bool { return device == state.own }) {
-		if access.agentId != agent.id {
+		if access.agentId != page.AgentId {
 			continue
 		}
 		memberId := state.config.memberIdOf(access.source)
 		guest := harnessGuestWork(access.aclAgentGrant, access.source).guests[0]
 		page.Access = append(page.Access, &TeamAgentAccess{TeamAgentGiven: *teamAgentGivenOf(access.aclAgentGrant), MemberId: memberId,
 			MemberName: state.names.members[memberId], DeviceName: state.names.devices[access.source],
-			SpentNanoUsd: self.guestSpent(agent, guest), Works: agent.worksFor(guest.Grant)})
+			SpentNanoUsd: self.guestSpent(guest), Works: agent != nil && agent.worksFor(guest.Grant)})
 	}
 	answers, err := self.TeamAgentAnswers(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	page.Answers = slices.DeleteFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentId != agent.id })
-	return page, nil
+	page.Answers = slices.DeleteFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentId != page.AgentId })
+	return nil
 }
 
 // This Sidecar's own open session of a name, nil for none and for a helper.
@@ -313,7 +357,8 @@ func (self *Sidecar) namedHarnessAgent(name string) *harnessAgent {
 	return nil
 }
 
-// Fills the page of a session that isn't open in this device's Harness, from its card.
+// Fills the page of a session that isn't open in this device's Harness, from its card, a retired one on this device last,
+// or from an answer of it that waits.
 func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsState, page *TeamAgentPage) error {
 	client, err := self.AgentsClient()
 	if err != nil {
@@ -323,38 +368,62 @@ func (self *Sidecar) teamAgentElsewhere(ctx context.Context, state *teamAgentsSt
 	if err != nil {
 		return err
 	}
+	var found *AgentCard
 	for _, row := range read.Agents {
 		card := row.Card.Card
-		if card == nil || card.Person() || card.IsRetired() || string(card.Name) != page.Name {
+		if card == nil || card.Person() || string(card.Name) != page.Name || card.IsRetired() && card.SidecarId != state.own {
 			continue
 		}
-		page.AgentId, page.HarnessName, page.Here = card.AgentId, card.Harness, card.SidecarId == state.own
-		switch {
-		case !page.Here:
-			page.DeviceName = state.names.devices[card.SidecarId]
-			page.Shown = self.shownTeamAgents()[TeamAgentRef{DeviceId: card.SidecarId, AgentId: card.AgentId}] != nil
-		case card.Harness != HarnessRunHarnessName:
-			page.NotShown = TeamAgentNotShownHarness
-		default:
-			page.NotShown = TeamAgentNotShownClosed
+		if found == nil || found.IsRetired() && !card.IsRetired() {
+			found = card
 		}
+	}
+	if found != nil && found.SidecarId != state.own {
+		page.AgentId, page.HarnessName, page.DeviceName = found.AgentId, teamAgentHarnessOf(found), state.names.devices[found.SidecarId]
+		page.Shown = self.shownTeamAgents()[TeamAgentRef{DeviceId: found.SidecarId, AgentId: found.AgentId}] != nil
 		return nil
 	}
-	return ErrTeamAgentGone
+	page.HarnessName, page.Here, page.Offered, page.NotShown = HarnessRunHarnessName, true, runtime.GOOS != "js", TeamAgentNotShownClosed
+	if found != nil {
+		page.AgentId, page.HarnessName = found.AgentId, teamAgentHarnessOf(found)
+		if page.HarnessName != HarnessRunHarnessName {
+			page.NotShown = TeamAgentNotShownHarness
+		}
+	} else {
+		answers, err := self.TeamAgentAnswers(ctx)
+		if err != nil {
+			return err
+		}
+		at := slices.IndexFunc(answers, func(answer *TeamAgentWaitingAnswer) bool { return answer.AgentName == page.Name })
+		if at < 0 {
+			return ErrTeamAgentGone
+		}
+		page.AgentId = answers[at].AgentId
+	}
+	if err := self.fillTeamAgentPage(ctx, state, page, nil); err != nil {
+		return err
+	}
+	if found != nil && found.IsRetired() && len(page.Access) == 0 && len(page.Answers) == 0 {
+		return ErrTeamAgentGone
+	}
+	return nil
+}
+
+// The harness a card names, this Sidecar's own without its version (agentsHarnessName).
+func teamAgentHarnessOf(card *AgentCard) string {
+	if name, _, _ := strings.Cut(card.Harness, " "); IsNativeHarnessRunName(name) {
+		return HarnessRunHarnessName
+	}
+	return card.Harness
 }
 
 // What the work for a guest cost so far, with what a call that runs now may cost at most.
-func (self *Sidecar) guestSpent(agent *harnessAgent, guest harnessGuest) uint64 {
+func (self *Sidecar) guestSpent(guest harnessGuest) uint64 {
 	ledger, err := self.BudgetLedger()
 	if err != nil || guest.LimitNanoUsd == 0 {
 		return 0
 	}
-	for _, budget := range agent.guestBudgets(&harnessWork{guests: []harnessGuest{guest}}) {
-		if room := ledger.Room(budget); room < guest.LimitNanoUsd {
-			return guest.LimitNanoUsd - room
-		}
-	}
-	return 0
+	return guest.LimitNanoUsd - min(ledger.Room(guest.budget()), guest.LimitNanoUsd)
 }
 
 // The answers of every session on this device that wait for this person's word, the oldest first.
@@ -587,8 +656,9 @@ func (self *teamAgents) requests(state *teamAgentsState) map[TeamAgentRef]*TeamA
 			request.State = DirectoryRequestApproved
 			given := state.given(ref)
 			request.Landing = !filer.held(grantId[:])
-			if !request.Landing && (given == nil || !bytes.Equal(given.grantId, grantId[:])) {
-				// its access is over, or another one stands in its place
+			if request.Landing && !teamAgentGrantLands(inbox, status, action.GetExpiresMillis(), state.now) ||
+				!request.Landing && (given == nil || !bytes.Equal(given.grantId, grantId[:])) {
+				// its access never comes, is over, or another one stands in its place
 				request = nil
 			}
 		default:
@@ -601,6 +671,21 @@ func (self *teamAgents) requests(state *teamAgentsState) map[TeamAgentRef]*TeamA
 		}
 	}
 	return requests
+}
+
+// Whether the grant of an approved request may still come: not once filing it failed for good, the access would be over,
+// or its approval has ended with nobody knowing what became of it.
+func teamAgentGrantLands(inbox *ApprovalInbox, status *ApprovalStatus, endMillis int64, now time.Time) bool {
+	switch {
+	case endMillis != 0 && endMillis <= now.UnixMilli():
+		return false
+	case status.State == ApprovalStatusUncertain:
+		return now.Before(status.NotAfter.Add(teamAgentUnsureKept))
+	case status.State == ApprovalStatusSpent:
+		done, err := inbox.usedDone(status.ApprovalId)
+		return done || err != nil
+	}
+	return true
 }
 
 // When an id was minted here, which its first 6 bytes hold (id.go).
