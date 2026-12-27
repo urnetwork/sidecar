@@ -456,6 +456,32 @@
     ]
   },
   {
+    "id": "search:brave",
+    "version": 1,
+    "revision": 0,
+    "grace_days": 14,
+    "since_ms": 1796083200000,
+    "locales": [
+      {
+        "locale": "en",
+        "summary": "Brave reads this search; URnetwork doesn't see it",
+        "exposed": [
+          "Brave, the search provider, reads each search. It keeps searches for up to 90 days, with the internet address they came from, which is an exit's and not yours. Its site says that it doesn't train on searches, but its terms don't promise that.",
+          "If Brave can't answer, Parallel gets the same search, but only while Not private is on, and then both may have read it. The answer names the company it came from. If you choose Brave alone, Parallel gets nothing.",
+          "Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so anyone can count URnetwork's searches and see when they happen.",
+          "URnetwork's servers keep which of your network's agents searched in each minute for 72 hours. If both Brave's records and URnetwork's were taken in that time, they could tie the search to your network.",
+          "The exit that carries a search sees that it goes to Brave, and its size and timing.",
+          "So never search for passwords, secrets or personal details."
+        ],
+        "private": [
+          "URnetwork's servers never see a search or its results. They learn only that your network searched, with which company, when, and what it cost.",
+          "Brave sees an exit's address and URnetwork's payment address, never you, your device or your network.",
+          "Results are not stored in your history. It keeps what you searched for, which company answered, what it cost with the payment's number, and how many results came back."
+        ]
+      }
+    ]
+  },
+  {
     "id": "search:parallel",
     "version": 1,
     "revision": 0,
@@ -464,9 +490,10 @@
     "locales": [
       {
         "locale": "en",
-        "summary": "Parallel reads this search and may train on it; URnetwork does not see it",
+        "summary": "Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it",
         "exposed": [
-          "Parallel, the search provider, reads each search and its results. It may keep them and use them to train its models, though not linked to you.",
+          "Parallel, the search provider, reads each search, a sentence that says what it is for, and its results. It may keep them and use them to train its models, though not linked to you.",
+          "Parallel gets a search only while Not private is on: when Brave can't answer it, or when you choose Parallel. If you choose Brave alone, Parallel gets nothing.",
           "Vercel, which runs Parallel's search service, sees each search too.",
           "Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so anyone can count URnetwork's searches and see when they happen.",
           "URnetwork's servers keep which of your network's agents searched in each minute for 72 hours. If Parallel kept a search and its payment, and both its records and URnetwork's were taken in that time, they could tie the search to your network.",
@@ -474,9 +501,9 @@
           "So never search for passwords, secrets or personal details."
         ],
         "private": [
-          "URnetwork's servers never see a search or its results. They learn only that your network searched, when, and what it cost.",
+          "URnetwork's servers never see a search or its results. They learn only that your network searched, with which company, when, and what it cost.",
           "Parallel sees an exit's address and URnetwork's payment address, never you, your device or your network.",
-          "Results are not stored in your history, which keeps only what you searched for and how many results came back."
+          "Results are not stored in your history. It keeps what you searched for, which company answered, what it cost with the payment's number, and how many results came back."
         ]
       }
     ]

@@ -650,8 +650,8 @@ on claude.ai was not opened: the orchestrator works from the repository's DESIGN
 
   - T12 (new): a search during a run.
     - A web_search card lists each result's title, site, date and excerpt. A link opens only when tapped.
-    - Under the results is the disclosure's one-line summary, word for word from §21.6: "Parallel reads this search and may train on it; URnetwork does not
-      see it". After it come Read more, linking to the full text, and the charge.
+    - Under the results is the disclosure's one-line summary, word for word from §21.6: "Parallel and Vercel read this search, and Parallel
+      may train on it; URnetwork doesn't see it". After it come Read more, linking to the full text, and the charge.
   - T4 (models): a Web search section listing search/parallel/fast at $0.012 a search, with the same line and a link to the disclosure.
   - First search: the person accepts the search:parallel disclosure before their first search. No agent can accept it for them (R-SRCH-9).
   - ur.io Bot page:
@@ -714,7 +714,7 @@ carry these decisions yet.
   - Credits go on sale in v1. Q-BAL-13 sells them "only once something can spend it", and TEE models and search now do.
   - The v1 UI carries the disclosures.
     - TEE models: "proves the machine, not the code that reads your words" (C L478).
-    - Search: "Parallel reads this search and may train on it; URnetwork does not see it" (§21.6).
+    - Search: "Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it" (§21.6).
     - Enclaves: who runs them and what the check covers.
   - If any gate can't pass by the merge, raise it with the owner early. Either the date moves or the feature does.
 

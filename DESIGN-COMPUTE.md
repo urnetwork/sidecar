@@ -750,7 +750,7 @@ Support (§28) adds the directive's one disclosed exception, by CO-46: the suppo
 | Id | Covers | Asks before | Its line shows on |
 |---|---|---|---|
 | `models:tiers` | the three privacy tiers, on one page that names every provider under its tier (§59.4) | the first use of any model, enclave or search provider that isn't on the person's own devices (CO-204, CO-205, CO-207) | Settings › Models; the page itself, `ur models tiers` and ur.io |
-| `search:parallel` | web search (§21.6) | nothing of its own: `models:tiers` | each search card |
+| `search:brave`, `search:parallel` | web search on that engine (§21.6) | nothing of its own: `models:tiers` | the card of each search it answered |
 | `inference:local` | local models (§6.5) | nothing | each `local-*` model's badge; the bot tab's model download |
 | `inference:chutes` | Chutes' models, AP | nothing of its own: `models:tiers` | each `chutes-*` model's badge |
 | `inference:partner-p` | Partner P's models, AP while its evidence proves only its base image, else A1 (CO-83); the policy's text names it, never the codename | nothing of its own: `models:tiers` | each of its models' badges |
@@ -8016,16 +8016,47 @@ message ComputeSearchAuthorization {   // sealed back under sealed_payee's HPKE 
 | Locale | none sent: the gateway takes none, and nothing ties a query to a place beyond its own words and the exit's address |
 | Limits | 50 searches a run for up to 8 agents, growing with them (§53.7), and 30 a minute per agent by default, set per agent; the budgets and the network's daily cap bound the rest (21.9) |
 | To the model | between the untrusted-data markers, from a whitelist of fields: `[n] title — url (publish_date)` and the result's excerpts, each result's excerpts cut at 3,000 characters and the whole at 20,000; `warnings` as one line; never `search_id`, `session_id` or `usage` |
-| To the UI | `details` with `kind: "web_search"` and `keep: false`: the objective, the queries and mode, each result's title, URL, site, date and first excerpt, the charge, and the disclosure's one-line summary, "Parallel reads this search and may train on it; URnetwork does not see it", linking to its full text (CO-33). DESIGN-UI.md asks for one that names Vercel too, as the full text does: "Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it". It takes a new version of `search:parallel`, which isn't made yet; the apps render a results list with links, the terminal a numbered list (§7.11). Apps hold `keep: false` details in memory only and after a reload show the call and "results not kept". No image is loaded (§7.6) |
+| To the UI | `details` with `kind: "web_search"` and `keep: false`: the objective, the queries and mode, each result's title, URL, site, date and first excerpt, the charge, and the one-line summary of the disclosure of the engine that answered (below), linking to its full text (CO-33); the apps render a results list with links, the terminal a numbered list (§7.11). Apps hold `keep: false` details in memory only and after a reload show the call and "results not kept". No image is loaded (§7.6) |
 | Recorded | a stub (CO-26): the tool entry keeps the call (objective, queries, mode), the number of results, the SHA-256 of the gateway's answer, the payment's nonce and transaction, and the charge, and its result text reads `[web_search: n results; not kept]`. The run's record of what the agent did stays complete; Parallel's output is what it leaves out. A resumed run sees the stub; the agent's own messages, which cite what it used, are kept as any are; CO-25 leaves this a stub in ingested transcripts too (§24.9) |
 | Kept nowhere else | results live in the running agent's context and the open UI only; there is no cache across calls or runs, so no result answers a later query (21.11); the sidecar skill tells agents to cite sources, not copy results (§20.9) |
 
-**The disclosure** (CO-31, CO-33). Search is the disclosure `search:parallel`, an instance of CO-33's mechanism: its text sits in the signed policy's `disclosures` line (§5.4), so no server can soften it; the prompt is a `ui_request` of kind `disclosure` (§7.6); each acknowledgment is kept in the person's sealed settings key `compute.disclosures`, as `{"search:parallel": <version>}`; and `ur disclosures` shows and acknowledges it at a terminal (§15.1). Version 1:
+**The disclosure** (CO-31, CO-33). Each engine has its own, `search:brave` and `search:parallel` (owner decision 1498), instances of CO-33's mechanism: their texts sit in the signed policy's `disclosures` line (§5.4), so no server can soften them; the prompt is a `ui_request` of kind `disclosure` (§7.6); each acknowledgment is kept in the person's sealed settings key `compute.disclosures`, as `{"search:parallel": <version>}`; and `ur disclosures` shows and acknowledges them at a terminal (§15.1). No engine is asked whose text the person hasn't accepted, and the policy builder signs no search line that names an engine without its text. Both at version 1, which no release has shown yet:
 
 ```text
+search:brave · version 1 · asks before the first search
+Summary: Brave reads this search; URnetwork doesn't see it
+
 Could be exposed
-- Parallel, the search provider, reads each search and its results. It may keep them and use them to
-  train its models, though not linked to you.
+- Brave, the search provider, reads each search. It keeps searches for up to 90 days, with the
+  internet address they came from, which is an exit's and not yours. Its site says that it doesn't
+  train on searches, but its terms don't promise that.
+- If Brave can't answer, Parallel gets the same search, but only while Not private is on, and then
+  both may have read it. The answer names the company it came from. If you choose Brave alone,
+  Parallel gets nothing.
+- Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so
+  anyone can count URnetwork's searches and see when they happen.
+- URnetwork's servers keep which of your network's agents searched in each minute for 72 hours. If
+  both Brave's records and URnetwork's were taken in that time, they could tie the search to your
+  network.
+- The exit that carries a search sees that it goes to Brave, and its size and timing.
+- So never search for passwords, secrets or personal details.
+
+Private
+- URnetwork's servers never see a search or its results. They learn only that your network searched,
+  with which company, when, and what it cost.
+- Brave sees an exit's address and URnetwork's payment address, never you, your device or your
+  network.
+- Results are not stored in your history. It keeps what you searched for, which company answered,
+  what it cost with the payment's number, and how many results came back.
+
+search:parallel · version 1 · asks before the first search
+Summary: Parallel and Vercel read this search, and Parallel may train on it; URnetwork doesn't see it
+
+Could be exposed
+- Parallel, the search provider, reads each search, a sentence that says what it is for, and its
+  results. It may keep them and use them to train its models, though not linked to you.
+- Parallel gets a search only while Not private is on: when Brave can't answer it, or when you
+  choose Parallel. If you choose Brave alone, Parallel gets nothing.
 - Vercel, which runs Parallel's search service, sees each search too.
 - Each search is a public USDC payment on the Base blockchain from URnetwork's payment address, so
   anyone can count URnetwork's searches and see when they happen.
@@ -8037,11 +8068,11 @@ Could be exposed
 
 Private
 - URnetwork's servers never see a search or its results. They learn only that your network searched,
-  when, and what it cost.
+  with which company, when, and what it cost.
 - Parallel sees an exit's address and URnetwork's payment address, never you, your device or your
   network.
-- Results are not stored in your history, which keeps only what you searched for and how many
-  results came back.
+- Results are not stored in your history. It keeps what you searched for, which company answered,
+  what it cost with the payment's number, and how many results came back.
 ```
 
 - **When.** Before a person's first search, and again once a new version of the text has passed its grace (§2.8), `web_search` answers `disclosure_required`, naming `search:parallel`, through the Harness, MCP, `ur web-search` and the sdk alike, until the person acknowledges that version.
