@@ -493,7 +493,7 @@ func printUrBridgeStatus(cli *urCli, reply *sidecar.DaemonBridgeStatusReply) {
 	}
 	printUrBridgeBlock(cli, list)
 	if len(list.Addresses) == 0 {
-		cli.printf("  address    none: ur tun ip auto claims a free one\n")
+		cli.printf("  address    none: ur tun ip <ip> claims one\n")
 	} else {
 		cli.printf("  address    %s\n", strings.Join(list.Addresses, ", "))
 	}

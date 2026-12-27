@@ -16,10 +16,9 @@
 //	ur tun down                               ends it, removing its routes
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
-//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto takes
-//	                                          a free one that the filer draws. Either is said to be visible to web
-//	                                          pages (§22.9's browsers check fails for Chromium; QD-424), which is why
-//	                                          nothing claims one by itself (BridgeComponentSettings.AutoAddressEnabled)
+//	                                          the block's lower /17, which BridgeFiler.ClaimAddress files; auto is
+//	                                          refused, since §22.9's browsers check fails for Chromium
+//	                                          (plan-BRIDGE-small-readings #18, QD-424)
 //
 // down is a reading: §17.11 names no spelling for ending the tun, and the daemon holds it until something ends it.
 // Readable addresses and prefixes reach the person's terminal only; the daemon's logs name the network's id alone
@@ -56,9 +55,10 @@ var errUrTunIpUnfiled = errors.New("this daemon files nothing for the network's 
 // A claim nobody confirmed: an address is a person's to choose, never an agent's (§17.4).
 var errUrTunIpPerson = errors.New("claiming an address takes your own ur tun ip command")
 
-// Said with every claim. §22.9's browsers check, run on 2026-12-27 with Chromium 149 on Linux, found that a page's WebRTC
-// lists the address of every interface that is up, a tun's too.
-const urTunIpSeen = "web pages that you open on this computer may see this address"
+// ur tun ip auto, which §22.9's browsers check keeps off: run on 2026-12-27 with Chromium 149 on Linux, it found that a
+// page's WebRTC lists the address of every interface that is up, a tun's too.
+var errUrTunIpAuto = errors.New("ur tun ip auto is off, because a web page can read this address through WebRTC, at least " +
+	"in Chromium browsers; if you want one all the same, choose it with ur tun ip <ip>")
 
 func init() {
 	registerUrCommand(&urCommand{
@@ -66,7 +66,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur tun [--network=<name>] [--default-egress=<on_off>] [--route-local=<on_off>]",
 			"  ur tun down",
-			"  ur tun ip [<ip> | auto] [--network=<name>]",
+			"  ur tun ip [<ip>] [--network=<name>]",
 		}, "\n"),
 		summary: "carry the network's private addresses through an OS tun (Linux, macOS, Windows)",
 		run:     runUrTun,
@@ -165,9 +165,9 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 	}
 }
 
-// Shows the network's block and this host's overlay addresses, or claims address, or with "auto" a free one that the
-// network's filer draws. A claim is the person's, confirmed. A named one is checked against the block first: in its lower
-// /17, outside <block>.0.0/24, never x.y.z.0 or x.y.z.255 (§17.4); the filer checks it against the log and files it.
+// Shows the network's block and this host's overlay addresses, or claims address, "auto" refused while its check has
+// not passed. A claim is the person's, confirmed. It is checked against the block first: in its lower /17, outside
+// <block>.0.0/24, never x.y.z.0 or x.y.z.255 (§17.4); the network's filer checks it against the log and files it.
 func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id, running *sidecar.Sidecar, address string) (*urTunIpReply, error) {
 	network, err := bridges.bridgeNetwork(networkId, running)
 	if err != nil {
@@ -184,22 +184,25 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 	for _, held := range status.Addresses {
 		reply.Addresses = append(reply.Addresses, held.String())
 	}
-	if address == "" {
+	switch address {
+	case "":
 		return reply, nil
-	}
-	// none: the filer draws one
-	claimed := netip.Addr{}
-	if address != urTunIpAuto {
-		claimed, err = netip.ParseAddr(address)
-		if err != nil || !claimed.Is4() {
-			return nil, errors.New("ur tun ip takes an IPv4 address, or auto")
+	case urTunIpAuto:
+		if network.componentSettings == nil || !network.componentSettings.AutoAddressEnabled {
+			return nil, errUrTunIpAuto
 		}
-		// a bridge that was built a moment ago may not have read the network's block yet: the filer reads it from the log,
-		// makes each of these checks itself, and refuses where the network has no block
-		if status.Block.IsValid() {
-			if err := urTunCheckClaim(status.Block, claimed); err != nil {
-				return nil, err
-			}
+		// an assignment the daemon picks is the filer's, which allocates from the log (AllocateBridgeAddress)
+		return nil, errUrTunIpUnfiled
+	}
+	claimed, err := netip.ParseAddr(address)
+	if err != nil || !claimed.Is4() {
+		return nil, errors.New("ur tun ip takes an IPv4 address, or auto")
+	}
+	// a bridge that was built a moment ago may not have read the network's block yet: the filer reads it from the log,
+	// makes each of these checks itself, and refuses where the network has no block
+	if status.Block.IsValid() {
+		if err := urTunCheckClaim(status.Block, claimed); err != nil {
+			return nil, err
 		}
 	}
 	if network.config == nil {
@@ -302,9 +305,8 @@ func runUrTunIp(ctx context.Context, cli *urCli, network string, address string)
 	switch {
 	case reply.Claimed != "":
 		cli.printf("claimed    %s\n", reply.Claimed)
-		cli.printf("           %s\n", urTunIpSeen)
 	case len(reply.Addresses) == 0:
-		cli.printf("address    none: ur tun ip auto claims a free one\n")
+		cli.printf("address    none: ur tun ip <ip> claims one\n")
 	default:
 		cli.printf("address    %s\n", strings.Join(reply.Addresses, ", "))
 	}
@@ -334,7 +336,7 @@ func printUrTunStatus(cli *urCli, status *urTunStatus) {
 			withheld.Block, withheld.OwnerNetworkId)
 	}
 	if len(status.Addresses) == 0 {
-		cli.printf("  address    none: ur tun ip auto claims a free one\n")
+		cli.printf("  address    none: ur tun ip <ip> claims one\n")
 	} else {
 		cli.printf("  address    %s\n", strings.Join(status.Addresses, ", "))
 	}
