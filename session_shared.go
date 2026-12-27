@@ -73,6 +73,9 @@ type sharedSessions struct {
 	store func() (SidecarStore, error)
 	clock Clock
 	log   Logger
+	// what a harness wrote of a session, and the model that a copy works on
+	read  SharedSessionReader
+	model func(ctx context.Context, harness *Harness) (string, error)
 	// one copy is made at a time, so that two acts at once make one
 	making sync.Mutex
 	// held across each read and write of the files
@@ -85,7 +88,8 @@ func init() {
 	registerComputeComponent(sharedSessionsName, func(sidecar *Sidecar) (*sharedSessions, error) {
 		return &sharedSessions{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(sharedSessionsName, sharedSessionsName)
-		}, clock: clockOrReal(sidecar.clock), log: sidecar.log, noted: map[Id]sharedSessionNote{}}, nil
+		}, clock: clockOrReal(sidecar.clock), log: sidecar.log, noted: map[Id]sharedSessionNote{}, read: sharedSessionReader,
+			model: func(ctx context.Context, harness *Harness) (string, error) { return harness.sharedSessionModel(ctx) }}, nil
 	}, nil)
 }
 
@@ -409,7 +413,12 @@ func (self *Sidecar) copySharedSession(ctx context.Context, agentId Id) (Id, err
 	if err != nil {
 		return Id{}, err
 	}
-	text, err := self.sharedSessionText(ctx, note, from.run, summary)
+	read := kept.read
+	if note.Contained {
+		// it names its own record by a path in the agents' container, which isn't read on this device
+		read = nil
+	}
+	text, err := self.sharedSessionText(ctx, read, from.run, summary)
 	if err != nil {
 		return Id{}, err
 	}
@@ -425,7 +434,7 @@ func (self *Sidecar) copySharedSession(ctx context.Context, agentId Id) (Id, err
 	if secrets == nil {
 		return Id{}, ErrSidecarStoreLocked
 	}
-	model, err := harness.sharedSessionModel(ctx)
+	model, err := kept.model(ctx, harness)
 	if err != nil {
 		return Id{}, err
 	}
@@ -437,6 +446,10 @@ func (self *Sidecar) copySharedSession(ctx context.Context, agentId Id) (Id, err
 	}
 	copied := &sharedSessionCopy{Version: sharedSessionVersion, Of: agentId, Name: string(card.Name), Harness: sharedSessionHarness(teamAgentHarnessOf(card)),
 		Agent: agent.id, AtMillis: kept.clock.Now().UnixMilli()}
+	if len(before) != 0 {
+		// the newest by the order they were made in, whatever the clock says
+		copied.AtMillis = max(copied.AtMillis, before[0].AtMillis+1)
+	}
 	err = func() error {
 		if _, err := agent.workspace.WriteFile(textName, []byte(text)); err != nil {
 			return err
@@ -450,20 +463,23 @@ func (self *Sidecar) copySharedSession(ctx context.Context, agentId Id) (Id, err
 		agent.Close()
 		return Id{}, err
 	}
-	self.dropSharedCopies(kept, unused)
+	self.dropSharedCopies(kept, before, unused)
 	return agent.id, nil
 }
 
-// Takes copies that nobody uses out of what the team sees, and closes them. What is in one stays with its person, as in
-// any closed session.
-func (self *Sidecar) dropSharedCopies(kept *sharedSessions, unused []*sharedSessionCopy) {
-	for _, copied := range unused {
+// Takes the copies before out of what the team sees, now that there is a new one, and closes those that nobody uses. What
+// is in one stays with its person, as in any closed session, and whoever has access to one keeps it.
+func (self *Sidecar) dropSharedCopies(kept *sharedSessions, before []*sharedSessionCopy, unused []*sharedSessionCopy) {
+	for _, copied := range before {
 		if client := self.Directory(); client != nil && client.Runs() != nil {
 			if err := client.Runs().Hide(copied.Agent); err != nil {
 				// its note stays, so that its person can hide it still
 				self.log.Warningf("[team]a session's earlier copy wasn't hidden: %v", err)
 				continue
 			}
+		}
+		if !slices.Contains(unused, copied) {
+			continue
 		}
 		if open := self.sharedHarnessAgent(copied.Agent); open != nil {
 			open.Close()
@@ -583,10 +599,10 @@ func (self *Harness) sharedSessionModel(ctx context.Context) (string, error) {
 const sharedSessionTextTimeout = 20 * time.Second
 
 // What was said in the session of run, for the copy.
-func (self *Sidecar) sharedSessionText(ctx context.Context, note *sharedSessionNote, run *RunFile, summary string) (string, error) {
+func (self *Sidecar) sharedSessionText(ctx context.Context, read SharedSessionReader, run *RunFile, summary string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, sharedSessionTextTimeout)
 	defer cancel()
-	record, err := sharedSessionRecord(ctx, self, run, note.Contained)
+	record, err := sharedSessionRecord(ctx, self, read, run)
 	if err != nil {
 		return "", err
 	}

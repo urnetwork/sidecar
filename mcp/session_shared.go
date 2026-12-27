@@ -5,8 +5,8 @@
 //
 //	run       the one its hooks opened, whose file says what it read. A session with none has its placeholder
 //	          (hook_bind.go), of which nothing but its calls is known
-//	folder    where its hooks said that it works, as its run's file has it, else where the harness ran ur, as ur read it. None for one in the agents'
-//	          container: its paths aren't this device's
+//	folder    where its hooks said that it works, as its run's file has it, else where the harness ran ur, as ur read it.
+//	          None for one in the agents' container: its paths aren't this device's
 //	record    the file that its hooks named (ingest_transcript.go), its newest whole lines. A web_search result in it is
 //	          replaced by its stub line, as in the run's own record (DESIGN-COMPUTE 24.9)
 
@@ -59,8 +59,12 @@ func readSharedSession(ctx context.Context, core *sidecar.Sidecar, run *sidecar.
 	if err != nil {
 		return nil, err
 	}
+	return readSharedSessionOf(ctx, store, core.SessionServedHashes, run.RunId, byteCount)
+}
+
+func readSharedSessionOf(ctx context.Context, store sidecar.SidecarStore, servedOf func() (*sidecar.SessionServedHashes, error), runId sidecar.Id, byteCount int64) ([]byte, error) {
 	state := &ingestRunState{}
-	found, err := readRestoreJson(store, run.RunId.String(), state, sidecar.SharedSessionStateByteCount)
+	found, err := readRestoreJson(store, runId.String(), state, sidecar.SharedSessionStateByteCount)
 	if err != nil {
 		return nil, err
 	}
@@ -74,11 +78,11 @@ func readSharedSession(ctx context.Context, core *sidecar.Sidecar, run *sidecar.
 	if err != nil {
 		return nil, err
 	}
-	served, err := core.SessionServedHashes()
+	served, err := servedOf()
 	if err != nil {
 		return nil, err
 	}
-	stubber := sidecar.NewSessionStubber(served, run.RunId)
+	stubber := sidecar.NewSessionStubber(served, runId)
 	lines := make([]byte, 0, len(content))
 	for line := range bytes.Lines(content) {
 		if err := ctx.Err(); err != nil {

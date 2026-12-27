@@ -50,11 +50,10 @@ type sharedSessionPart struct {
 	tool bool
 }
 
-// The messages of the session as its harness wrote them, else as this device's gateway saw them. A harness in the agents'
-// container names its own record by a path there, which isn't read on this device.
-func sharedSessionRecord(ctx context.Context, sidecar *Sidecar, run *RunFile, contained bool) ([]json.RawMessage, error) {
-	if sharedSessionReader != nil && !contained {
-		content, err := sharedSessionReader(ctx, sidecar, run, SharedSessionRecordByteCount)
+// The messages of the session as its harness wrote them, else as this device's gateway saw them. read is nil for none.
+func sharedSessionRecord(ctx context.Context, sidecar *Sidecar, read SharedSessionReader, run *RunFile) ([]json.RawMessage, error) {
+	if read != nil {
+		content, err := read(ctx, sidecar, run, SharedSessionRecordByteCount)
 		if err != nil {
 			return nil, err
 		}
