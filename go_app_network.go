@@ -235,7 +235,7 @@ func (self *goAppSidecarNetwork) mailAsks(ctx context.Context, args *MailSendArg
 	if plan.binding.RunTainted == nil || args.Action.RunId != nil && plan.binding.RunTainted(*args.Action.RunId) {
 		return true, nil
 	}
-	return 0 < len(outside) && !client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside), nil
+	return 0 < len(outside) && (!client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) || client.sendTakenBack(ctx, plan, args)), nil
 }
 
 // See goAppNetwork.
