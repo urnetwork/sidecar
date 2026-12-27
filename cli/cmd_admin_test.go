@@ -333,6 +333,10 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		switch command.Path {
 		case "/network/idp":
 			return `{"idp_id":"` + sidecar.NewId().String() + `"}`
+		case "/network/domains":
+			return `{"domains":[{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":true},` +
+				`{"domain":"gone.example","txt_name":"_urnetwork-challenge.gone.example","txt_value":"gone-value","verified":true,"fail_time":"2026-11-15T09:00:00Z"},` +
+				`{"domain":"waits.example","txt_name":"_urnetwork-challenge.waits.example","txt_value":"waits-value","verified":false,"fail_time":"2026-11-15T09:00:00Z"}]}`
 		case "/network/domain-add":
 			return `{"domain":{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":false}}`
 		case "/network/domain-verify":
@@ -359,6 +363,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=synthetic-client"}, method: "POST", path: "/network/idp",
 			body: map[string]any{"issuer": "https://idp.example", "client_id": "synthetic-client", "client_auth": "private_key_jwt"}},
+		{args: []string{"ur", "admin", "domains"}, method: "GET", path: "/network/domains"},
+		{args: []string{"ur", "admin", "domains", "list", "--device"}, method: "GET", path: "/network/domains", device: true},
 		{args: []string{"ur", "admin", "domains", "add", "corp.example"}, method: "POST", path: "/network/domain-add", body: map[string]any{"domain": "corp.example"}},
 		{args: []string{"ur", "admin", "domains", "verify", "corp.example", "--device"}, method: "POST", path: "/network/domain-verify", body: map[string]any{"domain": "corp.example"}, device: true},
 		{args: []string{"ur", "admin", "domains", "remove", "corp.example"}, method: "POST", path: "/network/domain-remove", body: map[string]any{"domain": "corp.example"}},
@@ -403,6 +409,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	for _, want := range []string{
 		"publish TXT _urnetwork-challenge.corp.example with the value challenge-value",
 		"corp.example is verified",
+		"gone.example is verified, but its TXT record has been missing since 2026-11-15T09:00:00Z",
+		"waits.example isn't verified: publish TXT _urnetwork-challenge.waits.example with the value waits-value, then run ur admin domains verify waits.example",
 		"removed corp.example",
 		"https://siem.example/hook delivered through seq 7",
 		"its signing key, shown once, for the receiver alone: synthetic-signing-key",
