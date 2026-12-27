@@ -40,10 +40,10 @@ Stage: Later
 
 ### bridge-v1: §17's v1 set
 Stage: v1 (M6)
-- **Deferred:** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778); P2P, built at M6 behind `EnablePeerP2p` and off until an owner call (owner decision 296).
+- **Deferred:** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778).
 - **Why:** Shares and the other platforms' tun belong to M6 (owner decision 86).
 - **Launch instead:** v0 at M4, same network, Linux and WSL2 first; at M8, forwarding in every app's VPN component (owner decision 197).
 - **Lost:** Until M6: sharing across networks, `ur tun` on macOS and Windows, and finding a device on another host's LAN.
-- **Dark in code:** Built in the same run on the `sidecar` branches. P2P's switch has its own entry under §6.
+- **Dark in code:** Built in the same run on the `sidecar` branches.
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: it ships when M6's gate passes (§23.6).

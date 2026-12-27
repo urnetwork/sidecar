@@ -162,6 +162,8 @@ type EvsEngine struct {
 	serviceLog EvsServiceLog
 	// the one snapshot a held store keeps for the device exporting it (store_snapshot.go)
 	storeSnapshots evsStoreSnapshots
+	// the looks for what a ref's re-seed lost (reseed_absent.go)
+	reseedLossLooks reseedLossLooks
 	// the host's Blobs, its metadata writes held to the budget
 	blobs      sidecar.BlobStore
 	budget     sidecar.WriteBudget

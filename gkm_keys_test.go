@@ -162,7 +162,7 @@ func TestGkmLadderOpensEveryGeneration(t *testing.T) {
 	signer := newGkmTestSigner("rotator")
 	keys, generations := gkmTestLadder(t, signer)
 
-	// A reader that got RK_3 alone, by a delivery or a GenWrap, walks down to RK_1.
+	// A reader that got RK_3 alone, by a delivery, walks down to RK_1.
 	top, err := OpenEvsRepoKey(generations[2], keys[2].repoKey)
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +287,6 @@ func TestGkmKeyHoldingNoRepoKeyRefusesEveryUse(t *testing.T) {
 	groupId := keys[2].GroupId()
 	recipientKey := gkmTestRecipientKey(t, "reader")
 	recoveryKey := gkmTestRecipientKey(t, "recovery")
-	kek := gkmTestBytes("kek", gkmKekByteCount)
 	var declared EvsRepoKey
 	var none *EvsRepoKey
 	// a generation-3 key with its parent's commitment but no RK_3, which only OpenParent's own check refuses
@@ -306,18 +305,6 @@ func TestGkmKeyHoldingNoRepoKeyRefusesEveryUse(t *testing.T) {
 			},
 			"OpenParent":    func() error { _, err := key.OpenParent(generations[0]); return err },
 			"OpenGkmLadder": func() error { _, err := OpenGkmLadder(key, nil); return err },
-			"SealGkmGenWrap": func() error {
-				_, err := SealGkmGenWrap(key, groupId, 1, kek)
-				return err
-			},
-			"SealGkmGroupInfo": func() error {
-				_, err := SealGkmGroupInfo(key, groupId, 1, []byte("group info"))
-				return err
-			},
-			"OpenGkmGroupInfo": func() error {
-				_, err := OpenGkmGroupInfo(key, groupId, 1, make([]byte, gkmSealedKeyByteCount))
-				return err
-			},
 			"SealGkmDelivery": func() error {
 				_, err := SealGkmDelivery(key, &GkmDeliveryArgs{
 					GroupId:            groupId,
@@ -340,10 +327,6 @@ func TestGkmKeyHoldingNoRepoKeyRefusesEveryUse(t *testing.T) {
 		}
 		for _, purpose := range gkmTestPurposes {
 			calls["DeriveKey "+purpose] = func() error { _, err := key.DeriveKey(purpose, nil); return err }
-		}
-		calls["DeriveKey groupinfo"] = func() error {
-			_, err := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(groupId, 1))
-			return err
 		}
 		for call, run := range calls {
 			if err := run(); !errors.Is(err, ErrGkmKeyMissing) {
@@ -410,10 +393,9 @@ func TestGkmLadderRefusesAChangedCause(t *testing.T) {
 	}
 }
 
-// Each field of GenLink's, GenWrap's and GroupInfo's AAD, changed alone, opens nothing.
+// Each field of GenLink's AAD, changed alone, opens nothing.
 func TestGkmSealAadFieldsEachBind(t *testing.T) {
 	repoId := gkmTestId("repo")
-	groupId := gkmTestId("group")
 	key := gkmTestBytes("seal key", gkmRepoKeyByteCount)
 	plaintext := gkmTestBytes("sealed key", gkmRepoKeyByteCount)
 	cases := []struct {
@@ -424,11 +406,6 @@ func TestGkmSealAadFieldsEachBind(t *testing.T) {
 		{name: "GenLink repo_id", aad: gkmGenLinkAad(repoId, 2, GkmCauseRemove), tampered: gkmGenLinkAad(gkmTestId("other repo"), 2, GkmCauseRemove)},
 		{name: "GenLink g", aad: gkmGenLinkAad(repoId, 2, GkmCauseRemove), tampered: gkmGenLinkAad(repoId, 3, GkmCauseRemove)},
 		{name: "GenLink cause", aad: gkmGenLinkAad(repoId, 2, GkmCauseRemove), tampered: gkmGenLinkAad(repoId, 2, GkmCauseRequest)},
-		{name: "GenWrap group_id", aad: gkmKeyWrapAad(groupId, 7, 3), tampered: gkmKeyWrapAad(gkmTestId("other group"), 7, 3)},
-		{name: "GenWrap e", aad: gkmKeyWrapAad(groupId, 7, 3), tampered: gkmKeyWrapAad(groupId, 8, 3)},
-		{name: "GenWrap g", aad: gkmKeyWrapAad(groupId, 7, 3), tampered: gkmKeyWrapAad(groupId, 7, 2)},
-		{name: "GroupInfo group_id", aad: gkmGroupInfoAad(groupId, 5), tampered: gkmGroupInfoAad(gkmTestId("other group"), 5)},
-		{name: "GroupInfo e", aad: gkmGroupInfoAad(groupId, 5), tampered: gkmGroupInfoAad(groupId, 6)},
 	}
 	for _, c := range cases {
 		sealed, err := gkmSeal(key, plaintext, c.aad)
@@ -447,7 +424,6 @@ func TestGkmSealAadFieldsEachBind(t *testing.T) {
 // The layouts the vectors pin, built by hand from §10.5's text.
 func TestGkmLayoutsAreSection105s(t *testing.T) {
 	repoId := gkmTestId("repo")
-	groupId := gkmTestId("group")
 	repoKey := gkmTestBytes("rk", gkmRepoKeyByteCount)
 
 	commitment := sha256.Sum256(append(append(append([]byte("UR evs 1.0 commit"), repoId[:]...),
@@ -461,7 +437,7 @@ func TestGkmLayoutsAreSection105s(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		derived, err := gkmDeriveKey(repoKey, repoId, purpose, 9, nil)
+		derived, err := gkmDeriveKey(repoKey, repoId, purpose, 9)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -469,21 +445,8 @@ func TestGkmLayoutsAreSection105s(t *testing.T) {
 			t.Errorf("K_%s", purpose)
 		}
 	}
-	info := append(append([]byte("UR evs 1.0 groupinfo"), 0, 0, 0, 0, 0, 0, 0, 9), append(groupId[:], 0, 0, 0, 0, 0, 0, 0, 5)...)
-	want, _ := hkdf.Key(sha256.New, repoKey, repoId[:], string(info), 32)
-	derived, _ := gkmDeriveKey(repoKey, repoId, EvsKeyPurposeGroupInfo, 9, GkmGroupInfoContext(groupId, 5))
-	if !bytes.Equal(derived, want) {
-		t.Error("K_groupinfo")
-	}
-
 	if want := append(append(repoId[:], 0, 0, 0, 0, 0, 0, 0, 2), 1); !bytes.Equal(gkmGenLinkAad(repoId, 2, GkmCauseRemove), want) {
 		t.Error("GenLink's AAD")
-	}
-	if want := append(append(groupId[:], 0, 0, 0, 0, 0, 0, 0, 7), 0, 0, 0, 0, 0, 0, 0, 3); !bytes.Equal(gkmKeyWrapAad(groupId, 7, 3), want) {
-		t.Error("GenWrap's AAD")
-	}
-	if want := append(groupId[:], 0, 0, 0, 0, 0, 0, 0, 5); !bytes.Equal(gkmGroupInfoAad(groupId, 5), want) {
-		t.Error("GroupInfo's AAD")
 	}
 	sealed, err := gkmSeal(repoKey, repoKey, nil)
 	if err != nil {
@@ -503,118 +466,10 @@ func TestGkmDeriveKeyRefusesWhatNoPurposeTakes(t *testing.T) {
 	if _, err := key.DeriveKey("", nil); !errors.Is(err, ErrGkmMalformed) {
 		t.Errorf("no purpose: %v", err)
 	}
-	if _, err := key.DeriveKey(EvsKeyPurposeFek, []byte{1}); !errors.Is(err, ErrGkmMalformed) {
-		t.Errorf("fek with a context: %v", err)
-	}
-	if _, err := key.DeriveKey(EvsKeyPurposeGroupInfo, nil); !errors.Is(err, ErrGkmMalformed) {
-		t.Errorf("groupinfo without a context: %v", err)
-	}
-	if _, err := key.DeriveKey(EvsKeyPurposeGroupInfo, make([]byte, gkmGroupInfoContextByteCount+1)); !errors.Is(err, ErrGkmMalformed) {
-		t.Errorf("groupinfo with a long context: %v", err)
-	}
-	first, _ := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(gkmTestId("group"), 5))
-	second, _ := key.DeriveKey(EvsKeyPurposeGroupInfo, GkmGroupInfoContext(gkmTestId("group"), 6))
-	if bytes.Equal(first, second) {
-		t.Error("two epochs share K_groupinfo")
-	}
-}
-
-func TestGkmGenWrapOpensOnlyAtItsEpoch(t *testing.T) {
-	signer := newGkmTestSigner("rotator")
-	keys, generations := gkmTestLadder(t, signer)
-	groupId := keys[2].GroupId()
-	kek := gkmTestBytes("kek", gkmKekByteCount)
-
-	genWrap, err := SealGkmGenWrap(keys[2], groupId, 7, kek)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(genWrap) != 72 {
-		t.Errorf("GenWrap of %d bytes", len(genWrap))
-	}
-	opened, err := OpenGkmGenWrap(generations[2], groupId, 7, kek, genWrap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(opened.repoKey, keys[2].repoKey) {
-		t.Error("another key")
-	}
-	if _, err := OpenGkmGenWrap(generations[2], groupId, 8, kek, genWrap); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another epoch: %v", err)
-	}
-	if _, err := OpenGkmGenWrap(generations[1], groupId, 7, kek, genWrap); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("against gen/2: %v", err)
-	}
-	if _, err := OpenGkmGenWrap(generations[2], groupId, 7, gkmTestBytes("other kek", gkmKekByteCount), genWrap); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another epoch's KEK: %v", err)
-	}
-	if _, err := OpenGkmGenWrap(generations[2], groupId, 7, kek[:16], genWrap); !errors.Is(err, ErrGkmMalformed) {
-		t.Errorf("a short KEK: %v", err)
-	}
-	if _, err := SealGkmGenWrap(keys[2], groupId, 7, kek[:31]); !errors.Is(err, ErrGkmMalformed) {
-		t.Errorf("sealing under a short KEK: %v", err)
-	}
-}
-
-func TestGkmLeafWrapOpensForItsEpochsLeaves(t *testing.T) {
-	signer := newGkmTestSigner("rotator")
-	repoId := gkmTestId("repo")
-	groupId := gkmTestId("group")
-	kek := gkmTestBytes("kek", gkmKekByteCount)
-	first, rotate, err := NewGkmFirstGeneration(repoId, groupId, gkmTestArgs(GkmCauseRequest))
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := gkmTestArgs(GkmCauseRemove)
-	args.LeafWrapKek = kek
-	args.LeafWrapEpoch = 11
-	second, rotate, err := first.NextGeneration(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rotate.GetLeafWrap().GetEpoch() != 11 || len(rotate.GetLeafWrap().GetCiphertext()) != 72 {
-		t.Fatalf("leaf wrap %v", rotate.GetLeafWrap())
-	}
-	generation := gkmTestGeneration(t, signer, rotate)
-	opened, err := OpenGkmLeafWrap(generation, kek)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(opened.repoKey, second.repoKey) {
-		t.Error("another key")
-	}
-	if _, err := OpenGkmLeafWrap(generation, gkmTestBytes("another epoch's kek", gkmKekByteCount)); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another epoch's KEK: %v", err)
-	}
-	_, noLeafWrap, _ := second.NextGeneration(gkmTestArgs(GkmCauseRequest))
-	if _, err := OpenGkmLeafWrap(gkmTestGeneration(t, signer, noLeafWrap), kek); !errors.Is(err, ErrGkmKeyMissing) {
-		t.Errorf("no leaf wrap: %v", err)
-	}
-}
-
-func TestGkmGroupInfoOpensOnlyForItsGroupAndEpoch(t *testing.T) {
-	keys, _ := gkmTestLadder(t, newGkmTestSigner("rotator"))
-	groupId := keys[1].GroupId()
-	groupInfo := []byte("a GroupInfo with its ratchet_tree")
-	sealed, err := SealGkmGroupInfo(keys[1], groupId, 5, groupInfo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opened, err := OpenGkmGroupInfo(keys[1], groupId, 5, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(opened, groupInfo) {
-		t.Error("another GroupInfo")
-	}
-	if _, err := OpenGkmGroupInfo(keys[1], groupId, 6, sealed); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another epoch: %v", err)
-	}
-	if _, err := OpenGkmGroupInfo(keys[1], gkmTestId("other group"), 5, sealed); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another group: %v", err)
-	}
-	if _, err := OpenGkmGroupInfo(keys[2], groupId, 5, sealed); !errors.Is(err, ErrGkmAuthentication) {
-		t.Errorf("another generation: %v", err)
+	for _, purpose := range gkmTestPurposes {
+		if _, err := key.DeriveKey(purpose, []byte{1}); !errors.Is(err, ErrGkmMalformed) {
+			t.Errorf("%s with a context: %v", purpose, err)
+		}
 	}
 }
 
@@ -660,7 +515,6 @@ func TestGkmGenerationRefusesMissingArguments(t *testing.T) {
 		"a short chain":  func(args *GkmGenerationArgs) { args.Auth.Chain = args.Auth.Chain[:31] },
 		"no time":        func(args *GkmGenerationArgs) { args.Time = time.Time{} },
 		"no holders":     func(args *GkmGenerationArgs) { args.HoldersSha256 = nil },
-		"a short KEK":    func(args *GkmGenerationArgs) { args.LeafWrapKek = make([]byte, 16) },
 		"a nil argument": nil,
 	}
 	for name, mutate := range mutations {
@@ -692,25 +546,22 @@ func TestGkmGenRotateFormat(t *testing.T) {
 		from   *protocol.GenRotate
 		mutate func(rotate *protocol.GenRotate)
 	}{
-		"a short group_id":   {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.GroupId = rotate.GroupId[:15] }},
-		"a long repo_id":     {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.RepoId = append(rotate.RepoId, 0) }},
-		"generation 0":       {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Generation = 0 }},
-		"a short commitment": {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Commitment = rotate.Commitment[:8] }},
-		"no parent at 2":     {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.ParentCommitment = nil }},
-		"no GenLink at 2":    {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = nil }},
-		"a short GenLink":    {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = rotate.Genlink[:71] }},
-		"a parent at 1":      {from: first, mutate: func(rotate *protocol.GenRotate) { rotate.ParentCommitment = second.GetCommitment() }},
-		"a GenLink at 1":     {from: first, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = second.GetGenlink() }},
-		"cause 0":            {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Cause = 0 }},
-		"cause 4":            {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Cause = 4 }},
-		"no auth":            {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth = nil }},
-		"auth at 0":          {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth.Version = 0 }},
-		"a short chain":      {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth.Chain = rotate.Auth.Chain[:31] }},
-		"no time":            {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.TimeMs = 0 }},
-		"no holders hash":    {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.HoldersSha256 = nil }},
-		"a short leaf wrap": {from: second, mutate: func(rotate *protocol.GenRotate) {
-			rotate.LeafWrap = &protocol.LeafWrap{Epoch: 1, Ciphertext: make([]byte, 71)}
-		}},
+		"a short group_id":               {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.GroupId = rotate.GroupId[:15] }},
+		"a long repo_id":                 {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.RepoId = append(rotate.RepoId, 0) }},
+		"generation 0":                   {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Generation = 0 }},
+		"a short commitment":             {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Commitment = rotate.Commitment[:8] }},
+		"no parent at 2":                 {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.ParentCommitment = nil }},
+		"no GenLink at 2":                {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = nil }},
+		"a short GenLink":                {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = rotate.Genlink[:71] }},
+		"a parent at 1":                  {from: first, mutate: func(rotate *protocol.GenRotate) { rotate.ParentCommitment = second.GetCommitment() }},
+		"a GenLink at 1":                 {from: first, mutate: func(rotate *protocol.GenRotate) { rotate.Genlink = second.GetGenlink() }},
+		"cause 0":                        {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Cause = 0 }},
+		"cause 4":                        {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Cause = 4 }},
+		"no auth":                        {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth = nil }},
+		"auth at 0":                      {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth.Version = 0 }},
+		"a short chain":                  {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.Auth.Chain = rotate.Auth.Chain[:31] }},
+		"no time":                        {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.TimeMs = 0 }},
+		"no holders hash":                {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.HoldersSha256 = nil }},
 		"a drop expiry with no drop key": {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.DropNotAfterMs = 1 }},
 		"a drop key with no expiry":      {from: second, mutate: func(rotate *protocol.GenRotate) { rotate.DropPublicKey = dropKey }},
 		"a short drop key": {from: second, mutate: func(rotate *protocol.GenRotate) {
@@ -818,9 +669,6 @@ type gkmLadderVectors struct {
 	RepoId      hexBytes                    `json:"repo_id"`
 	GroupId     hexBytes                    `json:"group_id"`
 	Generations []gkmLadderGenerationVector `json:"generations"`
-	GenWrap     gkmKeyWrapVector            `json:"gen_wrap"`
-	LeafWrap    gkmKeyWrapVector            `json:"leaf_wrap"`
-	GroupInfo   gkmGroupInfoVector          `json:"group_info"`
 }
 
 // One generation: its key, commitment, every purpose's key and, from generation 2, its GenLink.
@@ -834,27 +682,6 @@ type gkmLadderGenerationVector struct {
 	GenLinkNonce     hexBytes            `json:"genlink_nonce,omitempty"`
 	GenLinkAad       hexBytes            `json:"genlink_aad,omitempty"`
 	GenLink          hexBytes            `json:"genlink,omitempty"`
-}
-
-// A GenWrap or LeafWrap: one generation's key under an epoch's KEK.
-type gkmKeyWrapVector struct {
-	Kek        hexBytes `json:"kek"`
-	Epoch      uint64   `json:"epoch"`
-	Generation uint64   `json:"generation"`
-	Nonce      hexBytes `json:"nonce"`
-	Aad        hexBytes `json:"aad"`
-	Sealed     hexBytes `json:"sealed"`
-}
-
-// A sealed GroupInfo.
-type gkmGroupInfoVector struct {
-	Generation uint64   `json:"generation"`
-	Epoch      uint64   `json:"epoch"`
-	Key        hexBytes `json:"key"`
-	Nonce      hexBytes `json:"nonce"`
-	Aad        hexBytes `json:"aad"`
-	Plaintext  hexBytes `json:"plaintext"`
-	Sealed     hexBytes `json:"sealed"`
 }
 
 // A gen/<g> statement for vectors, unsigned: what OpenEvsRepoKey and OpenParent read of one.
@@ -897,7 +724,7 @@ func computeGkmLadderVectors(t *testing.T) *gkmLadderVectors {
 			if purpose == EvsKeyPurposeRef {
 				secret, keyGeneration = repoKeys[0], 1
 			}
-			derived, err := gkmDeriveKey(secret, repoId, purpose, keyGeneration, nil)
+			derived, err := gkmDeriveKey(secret, repoId, purpose, keyGeneration)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -922,41 +749,6 @@ func computeGkmLadderVectors(t *testing.T) *gkmLadderVectors {
 		vectors.Generations = append(vectors.Generations, vector)
 	}
 
-	keyWrap := func(label string, epoch uint64, generation uint64) gkmKeyWrapVector {
-		vector := gkmKeyWrapVector{
-			Kek:        gkmTestBytes(label+" kek", gkmKekByteCount),
-			Epoch:      epoch,
-			Generation: generation,
-			Nonce:      gkmTestBytes(label+" nonce", 24),
-			Aad:        gkmKeyWrapAad(groupId, epoch, generation),
-		}
-		sealed, err := gkmSealWithNonce(vector.Kek, vector.Nonce, repoKeys[generation-1], vector.Aad)
-		if err != nil {
-			t.Fatal(err)
-		}
-		vector.Sealed = sealed
-		return vector
-	}
-	vectors.GenWrap = keyWrap("genwrap", 7, 3)
-	vectors.LeafWrap = keyWrap("leafwrap", 8, 2)
-
-	groupInfoKey, err := gkmDeriveKey(repoKeys[1], repoId, EvsKeyPurposeGroupInfo, 2, GkmGroupInfoContext(groupId, 5))
-	if err != nil {
-		t.Fatal(err)
-	}
-	vectors.GroupInfo = gkmGroupInfoVector{
-		Generation: 2,
-		Epoch:      5,
-		Key:        groupInfoKey,
-		Nonce:      gkmTestBytes("groupinfo nonce", 24),
-		Aad:        gkmGroupInfoAad(groupId, 5),
-		Plaintext:  []byte("a GroupInfo with its ratchet_tree, as MLS encodes one"),
-	}
-	sealed, err := gkmSealWithNonce(groupInfoKey, vectors.GroupInfo.Nonce, vectors.GroupInfo.Plaintext, vectors.GroupInfo.Aad)
-	if err != nil {
-		t.Fatal(err)
-	}
-	vectors.GroupInfo.Sealed = sealed
 	return vectors
 }
 
@@ -1008,21 +800,6 @@ func TestGkmLadderVectors(t *testing.T) {
 				t.Errorf("generation %d's %s", index+1, purpose)
 			}
 		}
-	}
-	genWrap := stored.GenWrap
-	opened, err := OpenGkmGenWrap(generations[genWrap.Generation-1], groupId, genWrap.Epoch, genWrap.Kek, genWrap.Sealed)
-	if err != nil || !bytes.Equal(opened.repoKey, stored.Generations[genWrap.Generation-1].RepoKey) {
-		t.Errorf("GenWrap: %v", err)
-	}
-	leafWrap := stored.LeafWrap
-	generations[leafWrap.Generation-1].Rotate.LeafWrap = &protocol.LeafWrap{Epoch: leafWrap.Epoch, Ciphertext: leafWrap.Sealed}
-	opened, err = OpenGkmLeafWrap(generations[leafWrap.Generation-1], leafWrap.Kek)
-	if err != nil || !bytes.Equal(opened.repoKey, stored.Generations[leafWrap.Generation-1].RepoKey) {
-		t.Errorf("LeafWrap: %v", err)
-	}
-	groupInfo, err := OpenGkmGroupInfo(walked[stored.GroupInfo.Generation-1], groupId, stored.GroupInfo.Epoch, stored.GroupInfo.Sealed)
-	if err != nil || !bytes.Equal(groupInfo, stored.GroupInfo.Plaintext) {
-		t.Errorf("GroupInfo: %v", err)
 	}
 }
 

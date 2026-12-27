@@ -509,9 +509,14 @@ type StorageRecoverDeviceRepo struct {
 	Err error
 }
 
-// Whether the repo was placed and re-seeded whole.
+// Whether the repo was placed and re-seeded whole, nothing of it lost.
 func (self *StorageRecoverDeviceRepo) Whole() bool {
 	return self.Err == nil && self.Reseeded != nil && self.Reseeded.Whole()
+}
+
+// Whether the repo was placed and everything this device holds of it went, whatever of it evs reports lost.
+func (self *StorageRecoverDeviceRepo) Returned() bool {
+	return self.Err == nil && self.Reseeded != nil && self.Reseeded.Returned()
 }
 
 // What a device's part did.

@@ -22,7 +22,7 @@ import (
 // dead reconciler.
 func TestGkmReconcilerPassesNoMoreAfterItEnds(t *testing.T) {
 	settings := DefaultGkmReconcilerSettings()
-	interval := min(settings.PendingHintInterval, settings.DroppedLeafHintInterval)
+	interval := settings.PendingHintInterval
 	for round := range 64 {
 		clock := sidecartest.NewEndingClock(sidecartest.DefaultClockStart(), sidecartest.EndingClockCounts(interval))
 		ctx, cancel := context.WithCancel(context.Background())

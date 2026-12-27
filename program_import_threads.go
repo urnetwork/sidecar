@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What an import leaves for its person to finish or drop (§36.16, §43.16; IMP-9, IMP-14). An import never merges, so
 // each branch its runs push to the person's store is open work from that push on, and the pull request the person

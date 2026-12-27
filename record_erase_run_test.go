@@ -239,3 +239,173 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 		}
 	}
 }
+
+// A session is a run with those that it goes on from. One prune takes them all, the helpers' runs only when asked, and
+// never a run that goes on from one of them: that is listed, and stays.
+func TestSessionPruneTakesAWholeSession(t *testing.T) {
+	world := newTestSessionAdminWorld(t)
+	earlier, _ := testSessionCapRun(t, world, 1024)
+	later, _ := testSessionCapRun(t, world, 1024)
+	fork, _ := testSessionCapRun(t, world, 1024)
+	helper, _ := testSessionCapRun(t, world, 1024)
+	below, _ := testSessionCapRun(t, world, 1024)
+	contextOf := func(runId sidecar.Id, body *protocol.ContextBody) {
+		body.Harness = sidecar.HarnessRunHarnessName
+		testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &runId, Body: body})
+	}
+	contextOf(later.run.RunId, &protocol.ContextBody{Stage: 2, ContinuesRunId: earlier.run.RunId.Bytes(), ContinuesEntryId: sidecar.NewId().Bytes()})
+	contextOf(fork.run.RunId, &protocol.ContextBody{Stage: 2, ContinuesRunId: earlier.run.RunId.Bytes(), ContinuesEntryId: sidecar.NewId().Bytes()})
+	contextOf(helper.run.RunId, &protocol.ContextBody{Stage: 1, HelperOfRunId: earlier.run.RunId.Bytes()})
+	contextOf(below.run.RunId, &protocol.ContextBody{Stage: 1, HelperOfRunId: helper.run.RunId.Bytes()})
+	// nothing was flushed: a plan of a run sends first what this device holds, so that nothing of it is left out
+	alone, err := world.record.SessionPrunePlan(t.Context(), &sidecar.SessionPruneSpec{RunId: &later.run.RunId}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone.Unsent || !slices.Equal(alone.RunIds, []sidecar.Id{later.run.RunId}) {
+		t.Fatalf("a run alone: unsent %v, runs %v", alone.Unsent, alone.RunIds)
+	}
+	session, err := world.record.SessionPrunePlan(t.Context(), &sidecar.SessionPruneSpec{RunId: &later.run.RunId, Session: true}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(session.RunIds, []sidecar.Id{later.run.RunId, earlier.run.RunId}) || len(session.Items) <= len(alone.Items) {
+		t.Fatalf("a session's runs %v with %d entries, %d of the run alone", session.RunIds, len(session.Items), len(alone.Items))
+	}
+	if !slices.Equal(session.Impact.Runs, []sidecar.Id{fork.run.RunId}) || !slices.Equal(session.Impact.Helpers, []sidecar.Id{helper.run.RunId, below.run.RunId}) {
+		t.Fatalf("what stays: runs %v, helpers %v", session.Impact.Runs, session.Impact.Helpers)
+	}
+	whole, err := world.record.SessionPrunePlan(t.Context(), &sidecar.SessionPruneSpec{RunId: &later.run.RunId, Session: true, Helpers: true}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(whole.RunIds) != 4 || slices.Contains(whole.RunIds, fork.run.RunId) || len(whole.Impact.Helpers) != 0 {
+		t.Fatalf("with its helpers: runs %v, helpers that stay %v", whole.RunIds, whole.Impact.Helpers)
+	}
+	entryIds := []sidecar.Id{}
+	for _, item := range whole.Items {
+		if item.Pending || item.Erased {
+			t.Fatalf("a plan began something: %+v", item)
+		}
+		entryIds = append(entryIds, item.EntryId)
+	}
+	spec := &sidecar.SessionPruneSpec{EntryIds: entryIds}
+	pruned, err := world.record.SessionPrune(t.Context(), spec, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pruned.Erased) != len(entryIds) || pruned.PendingCount != 0 {
+		t.Fatalf("%d of %d erased, %d pending", len(pruned.Erased), len(entryIds), pruned.PendingCount)
+	}
+	for _, runId := range whole.RunIds {
+		if _, stand := testRecordEraseKinds(t, world, runId); len(stand) != 0 {
+			t.Errorf("of run %s stand %v", runId, stand)
+		}
+	}
+	if gone, _ := testRecordEraseKinds(t, world, fork.run.RunId); len(gone) != 0 {
+		t.Errorf("a run that goes on from the session lost %v", gone)
+	}
+	// the same entries asked about again say what became of them, which is how a caller learns it whose answer was lost
+	again, err := world.record.SessionPrunePlan(t.Context(), spec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range again.Items {
+		if !item.Erased || item.Pending {
+			t.Errorf("after the erasure: %+v", item)
+		}
+	}
+}
+
+// A prune names one log and a reason that a person has.
+func TestSessionPruneRefusesWhatItCannotTell(t *testing.T) {
+	world := newTestSessionAdminWorld(t)
+	recorder, _ := testSessionCapRun(t, world, 1024)
+	vaultId := world.world.vaultId
+	for _, spec := range []*sidecar.SessionPruneSpec{
+		{RunId: &recorder.run.RunId, LogName: "somewhere"},
+		{RunId: &recorder.run.RunId, LogId: &vaultId, LogName: sidecar.RecordLogNameVault},
+		{RunId: &recorder.run.RunId, Reason: "retention"},
+	} {
+		if _, err := world.record.SessionPrunePlan(t.Context(), spec, false); !errors.Is(err, sidecar.ErrRecordEraseInvalid) {
+			t.Errorf("the plan of %+v: %v", spec, err)
+		}
+		if _, err := world.record.SessionPrune(t.Context(), spec, true, false); !errors.Is(err, sidecar.ErrRecordEraseInvalid) {
+			t.Errorf("the prune of %+v: %v", spec, err)
+		}
+	}
+	if gone, _ := testRecordEraseKinds(t, world, recorder.run.RunId); len(gone) != 0 {
+		t.Fatalf("a refused prune erased %v", gone)
+	}
+	byName, err := world.record.SessionPrunePlan(t.Context(), &sidecar.SessionPruneSpec{RunId: &recorder.run.RunId, LogName: sidecar.RecordLogNameVault}, false)
+	if err != nil || byName.LogId != vaultId {
+		t.Fatalf("the vault by its name: %v, %v", byName, err)
+	}
+}
+
+// An entry that a redaction rewrote still has the rest of its words, so a plan counts it as one to erase, and the
+// erasure takes them. Only then is it one that is erased.
+func TestSessionPruneTakesWhatARedactionLeft(t *testing.T) {
+	world := newTestRecordWorld(t)
+	laptop := world.shareDevice(1, nil)
+	world.admit(laptop.testRecordDevice)
+	ref := laptop.write(testRecordNote(nil, "the violet key and the amber lamp"))[0]
+	if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.redact("violet key")
+	testShareSettle(3, laptop)
+	if entry := laptop.shown(ref.EntryId); entry.State != sidecar.RecordEntryRedacted {
+		t.Fatalf("the entry reads %s after its redaction", entry.State)
+	}
+	spec := &sidecar.SessionPruneSpec{EntryIds: []sidecar.Id{ref.EntryId}}
+	plan, err := laptop.record.SessionPrunePlan(t.Context(), spec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].Erased || plan.Items[0].Pending {
+		t.Fatalf("the plan of a rewritten entry: %+v", plan.Items)
+	}
+	if _, err := laptop.record.SessionPrune(t.Context(), spec, true, false); err != nil {
+		t.Fatal(err)
+	}
+	world.requireGone("amber lamp", laptop)
+	if plan, err = laptop.record.SessionPrunePlan(t.Context(), spec, false); err != nil || len(plan.Items) != 1 || !plan.Items[0].Erased {
+		t.Fatalf("after its erasure: %+v, %v", plan, err)
+	}
+}
+
+// In the Team's record a plan says which entries another member's devices wrote, and an admin erases them for a
+// moderator's reason. The author's own record has a Team's beside it, and says so.
+func TestSessionPruneOfTheTeamsRecord(t *testing.T) {
+	world := newTestTeamWorld(t)
+	member, admin := world.memberDevice(true), world.adminDevice()
+	repo := world.fixture.Repos[world.teamRecordId]
+	repo.Admins = append(repo.Admins, admin.sidecarId)
+	world.publish()
+	memberRecord, adminRecord := member.open(), admin.open()
+	filed := world.filesRun(memberRecord)
+	world.ingest(adminRecord)
+	spec := &sidecar.SessionPruneSpec{EntryIds: filed[1:2], LogName: sidecar.RecordLogNameTeam, Reason: sidecar.RecordErasureReasonNameModeration}
+	plan, err := adminRecord.SessionPrunePlan(t.Context(), spec, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.LogId != world.teamRecordId || !plan.Team || plan.TeamKeeps || len(plan.Items) != 1 || !plan.Items[0].Other || plan.Items[0].Erased {
+		t.Fatalf("the plan of another member's entry: %+v", plan)
+	}
+	pruned, err := adminRecord.SessionPrune(t.Context(), spec, true, false)
+	if err != nil || !slices.Equal(pruned.Erased, filed[1:2]) {
+		t.Fatalf("the prune: %+v, %v", pruned, err)
+	}
+	held := world.readTeam()
+	if entry := held[filed[1]]; entry == nil || entry.State != sidecar.RecordEntryErased {
+		t.Errorf("the entry reads as %+v", entry)
+	}
+	if entry := held[filed[0]]; entry == nil || entry.State != sidecar.RecordEntryLive {
+		t.Errorf("an entry that wasn't named reads as %+v", entry)
+	}
+	if _, err := memberRecord.SessionPrunePlan(t.Context(), spec, false); !errors.Is(err, sidecar.ErrRecordEraseNotAdmin) {
+		t.Errorf("a member who is no admin gets the plan: %v", err)
+	}
+}

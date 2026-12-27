@@ -322,6 +322,7 @@ func (self *FakeApi) addConfigRoutes() {
 	self.mux.HandleFunc("POST /network/config/projection", self.handleConfigProjectionPublish)
 	self.mux.HandleFunc("GET /network/config/projection", self.handleConfigProjection)
 	self.mux.HandleFunc("POST /network/config/adopt", self.handleConfigAdopt)
+	self.mux.HandleFunc("GET /sidecar/signing-key/{keyHash}", self.handleSigningKey)
 	self.mux.HandleFunc("GET /network/storage/move", self.handleStorageMoves)
 	self.mux.HandleFunc("POST /network/storage/move", self.handleStorageMoveReport)
 }

@@ -43,15 +43,15 @@ harness --stdio--> ur relay          api: enroll, token exchange, /sidecar/*, pu
   serving (indexers) (§11.14)          push sender (§18, §19) -------------------------------> APNs, FCM
  config repo in evs (§7, §8):        connect residents: hints from ControlId (§6.8)
   admissions, policy, bridge rules   lb hosts' shared addresses:
- repo keys (§10): member devices       TCP 443, SNI split --> tlsedge (§13) <---------------- visitors
-  are MLS leaves (in config and the    TCP 8443, 8883, 5671 unsplit --> tlsedge <------------ visitors
-  team directory, the first 1,000);    TCP 25 in --> mxedge (§15) <------------------------ sender MTAs
-  agents hold wraps                    smtpedge (§14) --TCP 25 out from lb IPv4---------> destination MX
+ repo keys (§10): each reader holds    TCP 443, SNI split --> tlsedge (§13) <---------------- visitors
+  a delivery sealed to its own key     TCP 8443, 8883, 5671 unsplit --> tlsedge <------------ visitors
+                                       TCP 25 in --> mxedge (§15) <------------------------ sender MTAs
+                                       smtpedge (§14) --TCP 25 out from lb IPv4---------> destination MX
  sdk.Sidecar in apps (§18)           Postgres via PgBouncer: no file-storage state; Redis Cluster: soft
  forwarding in apps' VPN components    state only (leases, push sequence, verified head and projection
- extension, ur.io pages: wasm (X14)    caches, gkm acks; owner decision 136)
+ extension, ur.io pages: wasm (X14)    caches; owner decision 136)
  sidecar traffic: id 21842, e2e,     Community: none of its stores, keys or
-  Required, relay-only (§6)            authorization log (owner decision 816)
+  Required (§6)                        authorization log (owner decision 816)
  storage service, Community (§5.4):
   evs's and gkm's engines on a local
   backend over the device's island or,
@@ -81,7 +81,7 @@ connect: X9 rows per owner decisions 22, 85, 86, 176 (§4.6)
 |---|---|---|---|
 | Control | HTTPS | sidecar → api, sockets, gkm, evs, dns, certs; a Community store's evs, gkm and log routes ride the peer data plane to its holder instead, with no token (owner decision 816) | client JWT, or a 15-min single-audience token evs and gkm verify offline (§7 D-TEAM-8; owner decision 2) |
 | Push | ControlId frames on id 21842, or an HTTPS long-poll; APNs and FCM wakes | resident publishers → clients; §19's sender → phones | hints of server-held state or client-sealed bytes; wakes carry a topic and version (I-3; §6 D-PROTO-5, D-PROTO-8; owner decisions 17, 88) |
-| Peer data | id 21842 RPC, streams | sidecar ⇄ sidecar, edge ⇄ sidecar; on Community, sidecar ⇄ a store's holder over §9's `evs/store` (owner decision 816) | Required, relay-only; Network within a network, its `control` class carrying only HeadCheck and, to a search indexer, remote search (§6 D-PROTO-18, D-PROTO-21; owner decision 175), Service (C9) for edges, FriendsAndFamily for shares; every byte debited (§6 D-PROTO-6, D-PROTO-10; owner decisions 10, 11) |
+| Peer data | id 21842 RPC, streams | sidecar ⇄ sidecar, edge ⇄ sidecar; on Community, sidecar ⇄ a store's holder over §9's `evs/store` (owner decision 816) | Required, relayed, or direct between two devices of one network (`direct_links`; §6 D-PROTO-10); Network within a network, its `control` class carrying only HeadCheck and, to a search indexer, remote search (§6 D-PROTO-18, D-PROTO-21; owner decision 175), Service (C9) for edges, FriendsAndFamily for shares; every relayed byte debited (§6 D-PROTO-6; owner decisions 10, 11) |
 | IP data | connect IP path | sender → target provider | Required links; targets serve only sealed flows; cross-network flows as FriendsAndFamily (§17 D-BRIDGE-5; C18, owner decision 86) |
 | Bulk storage | HTTPS segments and objects; on Community the same routes inside `evs/store` streams, in the peer data plane (D-ARCH-5) | sidecar → evs, gkm → file cluster; on Community sidecar → a holder's storage service → its own disk (owner decision 816) | ciphertext plus the keyed token tree, per-file change history, padded sizes and the push DAG (§11 D-EVS-1; owner decision 2); gkm, ciphertext plus §10.6's ids and sizes (owner decision 115) |
 | Public edges | TCP 443, 8443, 8883, 5671 and 25 in, 25 out; TCP and UDP 53 | visitors, MTAs, resolvers ⇄ edges | TLS ends in the sidecar (X1, X6, X7; §13-§15), except at `rpt.bringyour.com`'s report and role-mail listener, which parses headers and aggregate report data only, seals the raw bytes and persists no plaintext (D-TRUST-4, §2.8 mx-4; §15 D-MAIL-10); DNS is public and signed (owner decisions 69, 109) |
@@ -97,7 +97,7 @@ Outside the six planes, and no URnetwork carrier (owner decision 214): a checkpo
 | Android | sidecar role in the app, while open; in the VPN service only forwarding, as on iOS | child | as iOS (owner decision 197) | §18.4; §15.6 |
 | Desktop apps | `ur daemon`; app in remote mode; the network extension or app service runs only forwarding, as on iOS | child after pairing (§5.8) | all, the daemon's storage service holding the device's Community stores and pairing its island; forwarding in the VPN component | owner decisions 87, 197, 816 |
 | Extension, ur.io pages (X14) | slimmed `sidecar.wasm` in an offscreen document, meanwhile native messaging to `ur daemon`; ur.io pages run it read-only from the key origin `sidecar.ur.io`, labeled | top-level, admin-refused, no egress | evs, mail, dial; listens for nothing, except that ur.io's page Worker receives the network's mail while its page is open (owner decision 1150; written 2026-12-26, its walk not run yet); HTTPS only until C4's WebSocket carrier; on Community no `sidecar_http` Worker reaches a store, since stores are reached only over connect, and from M13a ur.io's page Worker holds its island in browser storage, which the browser may clear, serving only itself, and reaches a network store over §9's `evs/store` (D-SOCK-18, proposed), while the extension, until its own Worker, uses the daemon's stores through native messaging | §18.8, D-SDK-18; §7 D-TEAM-24; owner decisions 26, 76, 816 |
-| Cloud agent | `ur daemon` in the VM, through the sandbox's HTTP CONNECT proxy (C8) | tagged, ephemeral; reads the config and, in a team network, the team directory, announcing itself and its runs there while admitted (§16.11; owner decision 170), and otherwise only deposits unless a grant or EvsShare names it (§8.6's ceiling); a reap removes its own key; its Delegation's key reads until DelegationRevoke, `not_after` or a key drop (§10.5) | evs by wraps, never an MLS leaf (owner decision 114), records, MCP; §18.9's rungs; on Community it holds no store and reaches its sponsor's over §9's `evs/store`: the network store, or the sponsoring device's island only while that device runs | §7.7; §18 D-SDK-7; owner decisions 6, 49, 816 |
+| Cloud agent | `ur daemon` in the VM, through the sandbox's HTTP CONNECT proxy (C8) | tagged, ephemeral; reads the config and, in a team network, the team directory, announcing itself and its runs there while admitted (§16.11; owner decision 170), and otherwise only deposits unless a grant or EvsShare names it (§8.6's ceiling); a reap removes its own key; its Delegation's key reads until DelegationRevoke, `not_after` or a key drop (§10.5) | evs by wraps (owner decision 114), records, MCP; §18.9's rungs; on Community it holds no store and reaches its sponsor's over §9's `evs/store`: the network store, or the sponsoring device's island only while that device runs | §7.7; §18 D-SDK-7; owner decisions 6, 49, 816 |
 | Indexer (owner decision 150) | an always-on `ur daemon` (desktop, NAS or VPS) run from its unit (§5.8); never an app, which runs its sidecar only while open (owner decision 197), a browser, or an ephemeral or read_only sidecar | as its host's row | the services its `IndexerSet` names (§7.9, D-TEAM-27): receiving mail (owner decisions 12, 58); mirroring record-class repos and, on an admin's indexer, the config (§11.13, not built yet, 2026-12-23; §16 D-MCP-10); in v1, rolling index buckets up once per bucket length, backfilling unindexed pushes, verifying other writers' index files and keeping all partitions current (§11.14; owner decision 157); at network scope, mirroring the team directory on an admin's indexer, rolling its index up and removing revoked sidecars' cards (§16.11); as a designated search indexer, answering its network's app hosts' remote searches over the repos it reads, which no phone does (§11.14; owner decision 175); embedding ([Later](DESIGN-DEFER.md#mcp-semantic-search)); other services that need an always-on device, such as `scim_signer` (§7.6); on Community, as the store indexer, the one whose `IndexerSet` carries `store`, holding the network store: its storage service runs evs's own code on its disk as every device's single store, which they reach end to end over §9's `evs/store`, and it is the network's mail receiver, whatever services its designation lists, no other indexer receiving there; the network's indexer enclave may be the store indexer too, a cloud enclave billed by the person's own cloud and never through the compute balance (owner decision 817), or a Bittensor provider's paid from that balance, but only with capability bit 4, `persistent_disk`, in its admission (§7.9) and only on a provider that reattaches to each new incarnation a persistent volume, which then holds the store's directory alone, its objects sealed already; no Bittensor provider offers one, while a cloud enclave in the person's own GCP or AWS account does (the Cloud enclave row; owner decisions 816, 817; DESIGN-COMPUTE.md §11.10) | §11.13.1; §11.14; §15.6; §16.10, §16.11 |
 | Cloud indexer (owner decision 817) | `ur daemon` from URnetwork's published indexer image on a VM with a persistent disk in the person's own GCP project or AWS account, which the apps' cloud wizard creates and that cloud bills, never URnetwork: a VPS the person runs, started, stopped, resized and deleted from the app with the credential it keeps | top-level, a member's untagged device, enrolled at first boot from its startup metadata and admitted by the person's device (§5.8) | as the Indexer row: the services its `IndexerSet` names, mail, mirrors and search on any tier, and on Community the store indexer, its store on the persistent disk; egress only, no inbound port (§9.9); the cloud sees its memory and disks, the network keys its services use among them, as any VPS's | §4.5; §5.8; §9.9; owner decisions 816, 817 |
 | Cloud enclave (owner decisions 737, 817) | URnetwork's measured enclave image on a confidential VM with a persistent data disk in the person's own account, billed there: AMD SEV-SNP, or Intel TDX where offered, on GCP, and AMD SEV-SNP on AWS's supported families; the customer's cloud as an enclave provider beside DESIGN-COMPUTE.md's (CO-28) | admitted only once a member device verifies its SEV-SNP or TDX evidence against the published measurement (DESIGN-COMPUTE.md §11.3): A1 on GCP's TDX, which measures the image; AP on SEV-SNP, GCP's vTPM vouching for the boot chain and AWS's report covering its firmware alone, the boot volume unmeasured | the network's indexer enclave, which on Community may be the store indexer, the store alone on its data disk, which outlives incarnations and needs no enclave-held key (owner decision 816's answer 12), or a member's agents' enclave; egress only (§9.9); its TEE keeps its memory from the cloud within its threat model, at AP only with the cloud's boot chain, and on AWS the account holder, trusted; an image update is a planned move, a new VM taking over the data disk or a copy, make before break | DESIGN-COMPUTE.md §4.4, §11; §5.8; §9.9; owner decisions 816, 817 |
@@ -109,7 +109,7 @@ Outside the six planes, and no URnetwork carrier (owner decision 214): a checkpo
 
 Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). Actors are columns; numbered notes give details and owners; Appendix C defines terms. F1-F13 draw the hosted store, the compute plans' and Team's. On Community and on Pro without a compute plan, each step that names evs, gkm or api's authorization log reaches the current store's holder instead, a storage service running evs's own code, over §9's `evs/store` or, on the holding device, in process, and where a step names gates, the projection or `rev/` objects, servers check only that both ends are the network's clients while the holder and every sidecar enforce the store's signed policy (owner decision 816); F14 draws that path. With no store indexer each device's flows reach its own island alone, and another island's device only once the two are paired (§7.9's pairing; owner decision 816's answer 19): then F7's bridge entries, listed services and a remote Harness's attach cross between them under the receiving island's policy, never storage, and a paired device reads and sends the receiver's mail through it (F6's step 4); a device finds a network store's holder, and the receiver, by sockets' list of who listens on `evs/store` and `smtp/25/mx`, never an api row (answer 23).
 
-**F1. Enroll a sidecar** (X3, X8, X10, X12: owner decisions 3-6, 17, 110, 112-114, 126-128, 144). Actors: the user or an auth key; the new daemon; api; its connect resident; evs and gkm; the admission's signer, which commits the Add from its config leaf or, if wrapped, writes the wrap.
+**F1. Enroll a sidecar** (X3, X8, X10, X12: owner decisions 3-6, 17, 110, 112-114, 126-128, 144). Actors: the user or an auth key; the new daemon; api; its connect resident; evs and gkm; the admission's signer, which delivers the config's key.
 
 ```text
    user         daemon       api          resident     evs, gkm     signer
@@ -119,8 +119,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 4  |            |--bind----->|            |            |            |
 5  |            |--connect--------------->|            |            |
 6  |            |            |            |            |<--admit----|
-7  |            |--KeyPackages, or a ReaderKey-------->|            |
-8  |            |<--Welcome, or a wrap-----------------|<--Add/wrap-|
+7  |            |--ReaderKey-------------------------->|            |
+8  |            |<--delivery---------------------------|<--delivery-|
 9  |            |--read config------------------------>|            |
 
 1  `ur login` (PKCE or the device grant, then one single-use auth key), `ur connect --token
@@ -137,7 +137,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    tags live only in the config repo (owner decision 46)
 4  POST /sidecar/bind: the SidecarIdentityBinding, signed by both keys; without the mark the daemon
    does not start (§5 D-CORE-5, D-CORE-7)
-5  Required, relay-only, id 21842; provides {Network}, adding Service only while it holds a tls/ or
+5  Required, id 21842; provides {Network}, adding Service only while it holds a tls/ or
    smtp/ registration and FriendsAndFamily only while it holds an inbound share (§6 D-PROTO-1,
    D-PROTO-6, D-PROTO-10); PushReset from ControlId, or the HTTPS long-poll (owner decision 17; §6.8)
 6  a SidecarAdmit delta (§7.9): one admin signature admits after a safety-number check (owner
@@ -151,25 +151,16 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    admissions under M that they did not sign (owner decision 126; §8.5). A network's first device
    instead creates the config repo, signing its genesis with the owner's identity key (owner
    decisions 3, 5; §7.9's bootstrap)
-7  once admitted, a member's device uploads KeyPackages and a ReaderKey under a 15-min aud-gkm token,
-   stored as gkm objects; an agent (tagged, ephemeral, CI or cloud) uploads only a ReaderKey (§7
+7  once admitted, a device uploads a ReaderKey under a 15-min aud-gkm token, stored as a gkm object (§7
    D-TEAM-8; §10.5, KF2; owner decisions 2, 114)
-8  the device that signed the admission commits what it requires, the config group's Add or a first
-   wrap, even if it writes no config; any writer leaf may too, and members reject an Add without the
-   signed admission (owner decisions 113, 128; §7.9). Writing config records stays admin-only (owner
-   decision 5). The first 1,000 live member devices by rank are the config group's leaves, which
-   their admission records drive, and later ones read the config by wraps, as agents do, staying
-   leaves of their data repos; a newly live device ranks last, so one that stays live never loses
-   entitlement, while one parked or suspended, then restored before its Remove commits, ranks last
-   too and, if that leaves it past the first 1,000, the next leaf commit removes it for lost
-   entitlement as it reads on by wraps (§7.9's move; §10.9). A wrapped device commits no config-group
-   Add or Remove: signing an admission, it writes the new device's first wrap. A recovery-admitted
-   device first passes §7.9's anchor check of its genesis, committing, wrapping, sealing and signing
-   nothing before it, and alarming and acting no further if it fails (§2.8 EX5); then it self-joins
-   by external commit or, if wrapped, reads by its RecoveryWrap, then by wraps (owner decisions 128,
-   144; §7.9's leaves, D-TEAM-18). An agent gets no leaf and reads at once by its Delegation's reader
-   key, or by a ReaderWrap (owner decisions 5, 60, 114; §10.5, §10.9). A new leaf waits until a
-   committing leaf is online; the Welcome arrives through gkm (§10 KF2)
+8  the device that signed the admission delivers the config repo's key to it, even if it writes no
+   config; any other holder but a read_only one may too, and nobody delivers without the signed
+   admission (owner decisions 113, 128; §7.9). Writing config records stays admin-only (owner decision
+   5). An agent reads at once by its Delegation's reader key, or by a ReaderWrap (owner decisions 5, 114;
+   §10.5, §10.9). A recovery-admitted device first passes §7.9's anchor check of its genesis, wrapping,
+   sealing and signing nothing before it, and alarming and acting no further if it fails (§2.8 EX5);
+   then it reads by its RecoveryWrap, then by deliveries (owner decisions 128, 144; §10.8). A device
+   that nobody awake can deliver to waits (§10 KF2)
 9  the daemon reads the config through evs as in F2, checks every head back to the genesis through the
    admin set, and evaluates its own rules locally; it accepts no inbound stream before then, since
    peers' admissions live there. Until the network writes a policy, an untagged sidecar keeps today's
@@ -197,8 +188,8 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 2  path tokens t = HMAC-SHA256(K_path, t_parent || name)[:16], with names in a sealed per-directory
    table; each file is a checkpoint+diff chain or, with versioning off on a file-mode ref, its newest
    checkpoint or chunk set (§11.7), under XChaCha20-Poly1305 with keys from RK_g, the repo key of
-   generation g, which member devices get through the repo's one MLS group and agents by wrap, padded
-   by Padme (owner decisions 2, 60, 114, 158; §10.5; §11)
+   generation g, which every reader gets by a delivery sealed to its own key, padded
+   by Padme (owner decisions 2, 114, 158, 1598; §10.5; §11)
 3  PUT seg/<repo>/<id> (at most 8 MiB, for chains over 16 KiB; a versionless record padding to at
    most 16 KiB rides in the push instead, §11.7) under a 15-min capability token (aud evs, scope
    repo:<id>:rw) that evs verifies offline; evs streams the segment to the HDD cluster and answers a
@@ -228,45 +219,37 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    admitted reader, agents included (owner decisions 2, 7, 129; I-16; D-TRUST-10)
 ```
 
-**F3. Add a member to a repo** (X12 and grants: owner decisions 1, 7, 8, 43, 44, 59, 60, 113-115, 126). Actors: an admin device, which admits, grants and commits first (a repo admin may grant instead, and any writer leaf may commit); api; gkm; the new member's device; evs.
+**F3. Add a member to a repo** (X12 and grants: owner decisions 1, 7, 8, 43, 44, 59, 60, 113-115, 126). Actors: an admin device, which admits, grants and delivers first (a repo admin may grant instead, and any holder but a read_only one may deliver); api; gkm; the new member's device; evs.
 
 ```text
    admin        api          gkm          new dev      evs
 1  |            |<--enroll----------------|            |
 2  |--admit------------------------------------------->|
 3  |--grant------------------------------------------->|
-4  |--claim KP-------------->|            |            |
-5  |--commit---------------->|            |            |
-6  |            |            |--Welcome-->|            |
-7  |            |            |            |--read----->|
+4  |--delivery-------------->|            |            |
+5  |            |            |--delivery->|            |
+6  |            |            |            |--read----->|
 
 1  member N accepts the invitation, which carries the config repo's genesis (§7.5; owner decision 5);
    N's first device enrolls as in F1 steps 1-5 and, as N's first device, carries N's consent (owner
    decision 126; §8.5)
-2  one admin signature admits N and the device in the config repo, and the device joins the config
-   group as in F1 steps 6-9 (owner decisions 3, 5, 110)
+2  one admin signature admits N and the device in the config repo, and the device reads the config
+   as in F1 steps 6-9 (owner decisions 3, 5, 110)
 3  a repo admin, or a config writer (owner decision 8's network admins), signs RepoGrant{repo, N,
    reader, expiry} into the repo's access log: its RepoCreate, RepoAdmin, RepoGrant and RepoRevoke
    chain, carried as config deltas (§8.8); N's devices then get repo:<id>:r capability tokens (owner
    decisions 7, 8; §11). In an owner-bound repo, such as a vault or mailbox, admins add no reader but
    owner decision 63's visible audit member; only the owner's consented device shares it, by EvsShare
    (owner decision 126; §8.5, §8.8)
-4  the granting device checks each of N's devices against the config repo's admissions, then claims
-   their KeyPackages (§10 D-KEYS-4)
-5  its leaf commits the Add, or any writer leaf does after 15 s plus jitter: the signed grant, not the
-   committer, carries the authority, and members reject an Add without it (owner decision 113;
-   §10.9). The commit is a PrivateMessage whose clear authenticated_data carries only
-   GkmCommitHeader{generation, auth pin}, with no roster delta (owner decision 59; §10 D-KEYS-3),
-   plus the Welcome, GenWrap (the newest RK_g under the new epoch's key) and, at 16 leaves or fewer,
-   a sealed GroupInfo; gkm sees only §10.6's values, which owner decision 115 confirmed, and writes
-   gkm/<group>/epoch/<n+1> with If-None-Match: *, so the first commit wins (owner decision 2).
-   Members derive the roster change from the config repo (§10.9). A grant to an agent instead gets a
-   ReaderWrap from any holder but a read_only one, writers hinted first, with no commit (owner
-   decision 114; §10.9)
-6  the device processes the Welcome, unwraps RK_g, checks it against the commitment C_g, and walks the
+4  the granting device checks each of N's devices against the config repo's admissions and delivers the
+   repo's newest key to each one's ReaderKey (§10.9); any other holder but a read_only one does after 15 s
+   plus jitter: the signed grant, not the deliverer, carries the authority, and nobody delivers without it
+   (owner decision 113). gkm sees only §10.6's values, which owner decision 115 confirmed. An agent gets
+   its delivery the same way (owner decision 114)
+5  the device opens the delivery, takes RK_g, checks it against the commitment C_g, and walks the
    ladder back to RK_1 (§10.5)
-7  it subscribes and reads as in F2 steps 5-7. A device N enrolls later joins through the next online
-   writer leaf, hinted pending on the per-client gkm topic of the repo's writers (§6.8; owner
+6  it subscribes and reads as in F2 steps 5-7. A device N enrolls later gets its delivery from the next
+   holder that is online, hinted pending on the per-client gkm topic of the repo's writers (§6.8; owner
    decision 113; §10.7 KF2)
 ```
 
@@ -429,7 +412,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    /16, by default in 100.64/10, and a chosen block must lie in 100.64/10 or RFC 1918 (owner
    decisions 28, 132); private names <client-name>.<net>.<root> resolve on the device (C14; owner
    decision 85)
-5  a link to the fixed target: Network mode, Required, relay-only, one window client, whose
+5  a link to the fixed target: Network mode, Required, one window client, whose
    WindowDelegation, signed by the sender's identity key, or in an app's VPN component by its
    forwarding key (owner decision 197), the contract signer seals unchanged (C13;
    §17.9); the target serves only sealed flows; the contract gate checks reach, and relayed bytes are
@@ -490,7 +473,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 8  at run end, a coverage entry lists every gap (§16.8)
 ```
 
-**F9. Remove a member** (X3 and X12 as in F1 and F3; owner decisions 59, 64, 83, 113, 114, 128, 129, 144). Actors: an admin; api; the removed member's devices; gkm; a remaining writer leaf; evs.
+**F9. Remove a member** (X3 and X12 as in F1 and F3; owner decisions 59, 64, 83, 113, 114, 128, 129, 144). Actors: an admin; api; the removed member's devices; gkm; a remaining writer; evs.
 
 ```text
    admin        api          removed      gkm          writer       evs
@@ -498,7 +481,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
 2  |--revocation, into the config repo----------------------------->|
 3  |            |--cut off-->|            |            |            |
 4  |            |            |            |--pending-->|            |
-5  |            |            |            |<--commit---|            |
+5  |            |            |            |<--claim----|            |
 6  |            |            |            |            |--write---->|
 
 1  member-remove, remove-client or SCIM deprovisioning: one api transaction removes the member,
@@ -519,24 +502,17 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    36; §13.8; I-15)
 4  gkm hints pending on the per-client gkm topic of each group's writers, the revoking device first
    (owner decision 113; §6.8; §10.6, KF4)
-5  a writer leaf commits the Remove with a path, as a PrivateMessage whose clear authenticated_data
-   carries only GkmCommitHeader (generation, auth pin), with no roster delta; members derive the
-   change from the config repo at v' and reject a Remove without the signed revocation (owner
-   decisions 59, 113; §10.9); then any writer rotates, claiming gen/<g+1> after staging its wraps
-   (§10.5). In the config group the revocation's signer, when it is a leaf, may commit the Remove even
-   if not a config writer (owner decision 128). No wrapped device commits a Remove: agents never do,
-   and in the config group neither do member devices past its first 1,000, so a wrapped signer
-   rotates and the next leaf commit removes the target (owner decisions 114, 144; §7.9); an agent's
-   revocation is a new generation not wrapped to it, which any writer writes (owner decision 114). gkm
-   stores the commit and the gen/ claim with If-None-Match: * (owner decision 2; §10 KF4)
+5  any writer, the revoking device first, rotates: it stages a delivery to every remaining holder and
+   claims gen/<g+1>, stored If-None-Match: * (owner decisions 2, 113, 114; §10.5, §10 KF4). Members
+   refuse a rotation whose holders aren't those the signed revocation leaves (§10.9). In the config group
+   the revocation's signer may rotate even if it is no config writer (owner decision 128)
 6  the gate reopens at g+1: writes use generation g+1 and a rotated path key with an old-to-new token
    map, and the first write to each file is a full checkpoint (owner decisions 2, 64); new names in
    general, config and mailcfg repos wait until that map lands (§11.6). The removed party keeps what
-   it already decrypted (§10.8). Until a writer, agents included, claims g+1, pushes get 412 (§11.8);
-   until a writer leaf commits the Remove, no leaf wrap uses an epoch that holds the removed leaf
-   (§10.5). A server withholding the Remove delays it within §2.8's exposure bound, which a split it
+   it already decrypted (§10.8). Until a writer, agents included, claims g+1, pushes get 412 (§11.8). A
+   server withholding the revocation delays it within §2.8's exposure bound, which a split it
    makes by dropping traffic defeats: shared-group writers without a consistent witness alarm at 24 h
-   and stop at witness_bound_hours (default 72 h), while rotations, Removes and revocations never stop
+   and stop at witness_bound_hours (default 72 h), while rotations and revocations never stop
    (owner decision 129; D-TRUST-10)
 ```
 
@@ -687,9 +663,8 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
    else `private`), and nothing else of the session leaves A's vault (owner decisions 126, 170, 171;
    I-20)
 2  B's daemon syncs the directory by sync position (I-19) at each search or view, coalesced to 30 s,
-   every 15 min while it serves a harness session, else hourly (§5.4, §18.4); it reads it through the
-   directory's own MLS group, in which the first 1,000 live member devices are leaves and later ones
-   and agents read by wraps (owner decision 182; §10.4), and ignores, with an alarm, any item not
+   every 15 min while it serves a harness session, else hourly (§5.4, §18.4); it reads it by the
+   directory's own key, delivered to it as every repo's is (owner decision 182; §10.4), and ignores, with an alarm, any item not
    signed and pushed under §16.11's path rules by an admitted writer, consented where it is a member
    device (I-EVS-14)
 3  B's agent looks for active runs on its task: `directory_list` at M6, a local filter over the folded
@@ -710,8 +685,7 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
    126). A request to a worker asks to dial the services it announces (owner decision 179), and its
    owner, or a tagged sidecar's sponsor, approves as autogroup:dst-owner (owner decision 180; §8.4)
 8  B's daemon reads the decision, verifies the grant at its log position and records the outcome in
-   B's vault; KF3 then seats the subject's devices in the repo's group, member devices as leaves and
-   agents by wraps (§10.7), and an approved worker request activates once, as a GrantActivate (§16.6)
+   B's vault; KF3 then delivers the repo's key to the subject's devices (§10.7), and an approved worker request activates once, as a GrantActivate (§16.6)
 9  at SessionEnd A's daemon marks the run ended, or handed off: a newer announce entry at M6, a card
    rewrite from format 2, whose replaced version is purged a minute later (owner decision 161);
    readers show the run ended for 24 h
@@ -742,7 +716,7 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
    its policy (§8.9; owner decision 816), and keeps that listener alone, and the writer checks that
    the ticket's listener is that holder
 4  a Required stream, end to end, the relays carrying ciphertext; its bytes debit the transfer
-   balance as any relayed traffic does, a P2P path, once a network runs one, debiting nothing (§20;
+   balance as any relayed traffic does, a direct connection debiting nothing (§20;
    D-PROTO-10); inside it the segment PUT and the push are evs's own routes, with no token: the
    indexer's storage service, evs's engine on its local backend (§11.13.1), takes the stream's
    verified peer as the caller and checks its admission and grants at the store's tip (§9.6's step 6,
@@ -775,7 +749,7 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
 | Teams, SSO, authority | §7 | `protocol/config.proto`, which imports the records `sidecar/device` verifies from `protocol/bridge/` (D-SDK-20) | api, oauth | `ur login`, `ur admin`, `ur indexer` |
 | Access control | §8 (X3) | `acl_` | gates on the id projection | `AclEngine` |
 | Sockets | §9 | `socket_`; `socketsservice/` | sockets | `Listen`, `Dial` |
-| Group keys | §10 (X12) | `mls_`, `gkm_`; `gkmservice/` | gkm; reconciler in taskworker | `GkmClient` |
+| Group keys | §10 (X12) | `gkm_`; `gkmservice/` | gkm; reconciler in taskworker | `GkmClient` |
 | Storage | §11 (X2, X19) | `evs_`; `evsservice/`; `storage_`, the storage service that runs evs's and gkm's engines on a local store's holder (§4.5; owner decision 816) | evs, for compute plans and Team | `EvsClient`, local git, `ur storage` |
 | DNS | §12 (X4, X5, X17) | `dns_`; `dnsservice/` | dns | record API |
 | TLS, certs | §13 (X1) | `tls_`; `tlsedgeservice/`, `certsservice/` | tlsedge, certs | `tls` |
@@ -804,7 +778,7 @@ A burn also publishes a null MX at the label, so that a sender elsewhere learns 
 | Cloudflare beside GCP and AWS in the cloud wizard, or its object storage for backups | a third cloud; cheap object storage | no VMs or persistent disks to run `ur daemon` or an enclave on | not taken (owner decision 817) |
 | The cloud VMs in URnetwork's own accounts, billed through the compute balance as DESIGN-COMPUTE.md's providers are | one bill | URnetwork's accounts host the person's indexer and its disks; a margin and a reserve on every hour | not taken: the person's own account, billed by its cloud: "it would not be billed through us" (owner decision 817) |
 
-Owners weigh the rest: a sidecar on the device client (§5.11), a sealed client index (§11.16), agents as MLS leaves (§8.13), per-network addresses (§15.11), and Redis or MinIO pools for the metadata tier (§19.12; owner decisions 136, 145).
+Owners weigh the rest: a sidecar on the device client (§5.11), a sealed client index (§11.16), per-network addresses (§15.11), and Redis or MinIO pools for the metadata tier (§19.12; owner decisions 136, 145).
 
 ### 3.10 Decisions proposed
 
@@ -854,7 +828,7 @@ None introduced here; Appendix F traces every PLAN.md line. Departures that shap
 | :82 a client on each network | platform clients in Service mode (owner decisions 11, 59) |
 | :104 `mail.<me>.ur.network` | `mx.<net>.<root>` (owner decision 32) |
 | :119 rules stored on the server, sent per client | a signed, encrypted config each device reads whole; servers enforce an id-only projection (owner decisions 5, 6, 72) |
-| :147 readers and writers are leaves | member devices are, except past the first 1,000 in the config and the team directory; agents read and write by per-generation wraps (owner decisions 114, 144, 182) |
+| :147 readers and writers are leaves | every reader, member device or agent, reads and writes by per-generation wraps (owner decisions 114, 1598)
 | :90-97 first-N-bytes proof | made sound for BDAT and DATA; outbound waits for it (owner decisions 35, 99, 125) |
 | :28, :31 apps and device | app or daemon hosts the sidecar; network processes run only forwarding, with its own key (owner decisions 87, 197) |
 | :61 storage in a new MinIO cluster; :355 Community's 1GB | for compute plans and Team only: Community, and Pro without a compute plan (CO-125), keeps every EVS repo and object in local stores on its own devices, or its paid indexer enclave's persistent volume, unbounded unless a holder caps them, each holder running evs's own code (owner decision 816) |
@@ -865,12 +839,12 @@ None introduced here; Appendix F traces every PLAN.md line. Departures that shap
 - **Consumes:** §1-§23 and the owner's decision record (front matter).
 - **Subprotocol messages, API routes, Tables, Services and config:** none new.
 - **Assumptions about other sections:**
-  - Owners carry what the flows cite: §5.8 the `.ur` file, the submission port and pairing (F5, F8, 3.6); §7.9 admissions, authority and the recovery anchor, with the records `sidecar/device` verifies in `protocol/bridge/`, and forwarding Delegations (F1, F7, F9, 3.8); §8.5 owner consent and §8.8 access logs (F1, F3, F7, F8); §7.10, §8.12 and §10.9 the committers of owner decisions 113, 114, 128 and 144 (F1, F3, F9); §11.11 new-commit identity (F2); §14.5's proof parts and §14.16 TL1 at M9 (F5); §17.9's `WindowDelegation` and share signers (F7); §12, §13 and §15 the host `mx.<net>.<root>` (F6, F10).
-  - §10.6's gkm checks and §10.9's table accept, from a non-writer signer in the config group, an agent's first wrap, a Remove and the rotation it requires, under the gkm `rw` scope §7.8 gives member devices in the config group, and a recovery-admitted device's external commit, and follow §7.9's `leaves` and `move` rows, where a wrapped signer only wraps or rotates and a lost entitlement is a Remove input (owner decisions 128, 144; F1, F9).
+  - Owners carry what the flows cite: §5.8 the `.ur` file, the submission port and pairing (F5, F8, 3.6); §7.9 admissions, authority and the recovery anchor, with the records `sidecar/device` verifies in `protocol/bridge/`, and forwarding Delegations (F1, F7, F9, 3.8); §8.5 owner consent and §8.8 access logs (F1, F3, F7, F8); §7.10, §8.12 and §10.9 who delivers and rotates under owner decisions 113, 114 and 128 (F1, F3, F9); §11.11 new-commit identity (F2); §14.5's proof parts and §14.16 TL1 at M9 (F5); §17.9's `WindowDelegation` and share signers (F7); §12, §13 and §15 the host `mx.<net>.<root>` (F6, F10).
+  - §10.6's gkm checks and §10.9's table accept, from a non-writer signer in the config group, a first delivery and the rotation a revocation requires, under the gkm `rw` scope §7.8 gives member devices in the config group (owner decision 128; F1, F9).
   - evs and gkm keep each repo's metadata on the cluster its `place/<repo_id>` names, and §11.10's leases, the push sequence and the head cache in Redis (owner decisions 136, 145; F2, F3); a Community store's holder keeps them on its own disk and in its own process (§11.13.1; owner decision 816; F14).
   - §5.9 keeps the index cache, and §16.10 states the scope, taint, paging and grouping rules F11 cites; §11.14's index provides buckets and all, roll-ups by the indexer or the first writer after expiry, and entry versions naming each index file's plaintext hash; §7.9's `IndexerSet` designates 3.6's indexers, none by default (owner decisions 150, 151-157, 166, 177).
-  - §11.14 states remote search's eligibility, fixed sizes and merge rules, §18.4 its notice and setting and §18.7 the foreground Hello; §6.4's control contracts carry SEARCH, whose pair's contracts are accounted like any peer's (owner decisions 175-178, 609; F12). §16.11 states the directory's announcements and requests in their M6 and M10 forms, §8.4 `autogroup:dst-owner`, and §10.4 the directory's group under §7.9's leaves rule (owner decisions 170, 171, 179-182; F13).
-  - §22.7 draws S1-S14 from F1-F14 and ties its `GkmCommitHeader` assertion to S3 and S4; §23 schedules §11's v0b (the local git server) with v0a at M2 (F2) and orders the flows (owner decision 9).
+  - §11.14 states remote search's eligibility, fixed sizes and merge rules, §18.4 its notice and setting and §18.7 the foreground Hello; §6.4's control contracts carry SEARCH, whose pair's contracts are accounted like any peer's (owner decisions 175-178, 609; F12). §16.11 states the directory's announcements and requests in their M6 and M10 forms, §8.4 `autogroup:dst-owner` (owner decisions 170, 171, 179-182; F13).
+  - §22.7 draws S1-S14 from F1-F14 and ties its assertion on what gkm stores to S3 and S4; §23 schedules §11's v0b (the local git server) with v0a at M2 (F2) and orders the flows (owner decision 9).
   - For Community (owner decision 816; F14, 3.6): §11.13.1 runs evs's and gkm's engines on a local backend as each store's holder, playing api's verifier and sequencer of the log, and §11.11 keeps the cache and write queue; §9.9 carries evs's, gkm's and the log's routes in `evs/store` streams, the holder judging each caller by its verified peer; §7.9's `IndexerSet` carries `store`, naming the one store indexer, and its Indexers paragraph says how islands begin, pair and join, a pairing admitting a device for reach alone and a designation retiring the pairings; §9 lists who listens on `evs/store` and `smtp/25/mx` for the network's clients, with each registration's mark; §5.4 and §5.8 run the storage service in the daemon and apps; §8.9's gates check only that both ends of a Community network are its clients; §6.4's HeadCheck compares pins among devices, the holder sequencing; §15.4 names the store indexer, or the one chosen device, as the receiver, the device listening on `smtp/25/mx`, and serves its paired devices' remote mail; §18.7's push sender wakes a phone for a holder; §20 counts no Community storage and debits relayed store traffic.
   - For the cloud wizard (owner decision 817; 3.6's cloud rows): DESIGN-COMPUTE.md §4.4 and §11 add the customer's cloud as an enclave provider, its adapters, confidential VM types, evidence, data disk and image updates; §18.5's `CloudSetup()` drives §4.5's `cloud_` engine and keeps the credential in the device's keychain; §7.9 admits a cloud enclave only after its evidence verifies and lets an `IndexerSet` name it; §5.8 enrolls a cloud VM at first boot; §9.9 keeps it egress only; §19 publishes the images, their measurements and the CloudFormation template; §20 leaves its billing to the cloud; §2 states what the cloud sees.
 
@@ -879,12 +853,11 @@ None introduced here; Appendix F traces every PLAN.md line. Departures that shap
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | Sections lag the directive or the owner's decisions, so §22's scenarios test superseded flows | High | High | decision citations in flows; D-ARCH-4's check at G0 (§23.8); I-18 |
-| A removed leaf stays in a repo's MLS tree until a writer leaf commits its Remove (owner decision 114) | Medium | Low | §10.15's row |
 | Outbound mail waits on sound BDAT and DATA preamble proofs | High | High | burner email launches receive-only (F6, F10); both proofs sit on the mail team's critical path (owner decisions 9, 35, 125) |
 | A site or Hurricane Electric outage stops every flow and both nameservers; losing the site loses server-held data | Medium; Low | Critical | accepted (owner decisions 94, 123); an out-of-hours rota pages from M3 (owner decision 143); mail senders retry (§15.3); devices re-seed from local copies and Postgres rows from D-OPS-18's daily off-site dump (§19.10); record repos and their slots mirror to an indexer where one is designated (owner decisions 90, 150, 177); a Community network's stores live off the site, on its own devices or an indexer enclave's provider volume, and its devices keep working from their caches and queues meanwhile (owner decision 816) |
 | A Community network's devices share no storage until a store indexer is designated, paired islands reaching only each other's services and the receiver's mail while it is online, then reach the network store only while it is online or cached; losing the store indexer, a cloud VM holding it deleted, or, once a Bittensor provider qualifies, a provider enclave store indexer stopped past its compute grace, with its store neither moved nor kept, loses what no export or cache holds (owner decision 816) | Medium | High | the storage screen says where the data lives, the enclave's provider named, and offers `ur storage export`; a cloud VM's stop is an outage with no reserve or countdown, and the app moves or exports a store before deleting its holder (§18.5); before a provider enclave's 72-hour grace ends the bar's wizard offers a move and the screen counts down (DESIGN-COMPUTE.md §9, §11.10); each device's cache and write queue (§11.11); compute plans and Team keep hosted copies; scheduled backups are [Later](DESIGN-DEFER.md#evs-scheduled-local-backups) |
 | A cloud indexer's provider sees its memory and disks, the network keys its services use among them, as any VPS's, and a cloud account that stops a VM (unpaid, quota) stops that indexer (owner decision 817) | Medium | Medium | a confidential VM as the indexer enclave keeps memory from the cloud within its TEE's threat model, at AP on SEV-SNP with the cloud's boot chain trusted (DESIGN-COMPUTE.md §11.3); the storage service is keyless, so a store's disk holds only ciphertext, a plain VM's boot disk holding its key file (§5.9); caches and queues carry an outage and the storage screen says why; the trust page names the cloud and the account (§2) |
-| P0 safety work (revocations and their rotations, Removes, shreds, erasures) runs at once whatever its volume (owner decision 186), so a wave of it on one metadata cluster, legal within every network's rates, wears its drives, stops its pushes and evacuation while it lasts and keeps its forgiven excess as wear (owner decision 190), as §11.21's P0 row states | Low | High | §11.21's P0 row |
+| P0 safety work (revocations and their rotations, shreds, erasures) runs at once whatever its volume (owner decision 186), so a wave of it on one metadata cluster, legal within every network's rates, wears its drives, stops its pushes and evacuation while it lasts and keeps its forgiven excess as wear (owner decision 190), as §11.21's P0 row states | Low | High | §11.21's P0 row |
 | Repos stay on the cluster placed at creation until a later move tool, so the first metadata cluster's writes can outgrow its set (owner decision 145) | Medium | High | §11.13's write budget refuses the heaviest network first (owner decision 140); new repos go to the next cluster from §19.9's triggers; §19.9's cohorts row tracks each cluster's own growth, builds the move tool before the earliest projected exhaustion and, until it exists, holds a full cluster to maintenance (507 CLUSTER_FULL) |
 
 ### 3.15 Phasing

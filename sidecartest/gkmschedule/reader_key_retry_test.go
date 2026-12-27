@@ -1,7 +1,7 @@
 package gkmschedule
 
 // What a device's ReaderKey upkeep and late asks do when gkm, or the push between it and the holders, loses what they
-// sent (v0, owner decision 610), on T2's KeyDelivery world: a device whose first upload gkm refused while it loaded the
+// sent, on T2's world: a device whose first upload gkm refused while it loaded the
 // network's state, which asks nothing, stands at gkm for the next rotation because its upkeep tries the upload again
 // within seconds; and a late ask whose wrap-pending hint no holder took, as a holder's push batch drops the bytes of
 // every gkm hint but its last, is asked again a LateAskInterval on, which a holder answers, where the holders'

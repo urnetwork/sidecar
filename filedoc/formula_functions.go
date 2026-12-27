@@ -57,11 +57,7 @@ func init() {
 	}
 	text := func(least int, most int, run func(self *evaluation, args []*formulaNode) string, names ...string) {
 		add(least, most, func(self *evaluation, args []*formulaNode) formulaValue {
-			held := run(self, args)
-			if len(held) > 32767*utf8.UTFMax {
-				return single(errorValue("#VALUE!"))
-			}
-			return single(textValue(held))
+			return single(self.made(run(self, args)))
 		}, names...)
 	}
 	is := func(run func(value cellValue) bool, names ...string) {
@@ -186,7 +182,7 @@ func init() {
 			}
 			return true
 		})
-		return float64(rows*columns - filled)
+		return float64(rows)*float64(columns) - float64(filled)
 	}, "COUNTBLANK")
 	number(2, manyArguments, func(self *evaluation, args []*formulaNode) float64 {
 		kind := self.whole(args[0])
@@ -206,6 +202,9 @@ func init() {
 					self.isKept = true
 				}
 				for j := range columns {
+					if self.work <= 0 {
+						return 0
+					}
 					value := self.at(formulaValue{area: area}, i, j)
 					if value.kind == valueError {
 						self.fail(value.text)
@@ -444,6 +443,7 @@ func init() {
 			return 0
 		}
 		held := 1.0
+		self.spend(int(math.Min(k, n-k)) / 16)
 		for i := 1.0; i <= math.Min(k, n-k); i += 1 {
 			held = held * (n - i + 1) / i
 		}
@@ -527,7 +527,7 @@ func init() {
 		}
 		i := 1
 		for ; i+1 < len(args); i += 2 {
-			if compareValues(held, self.value(args[i])) == 0 {
+			if self.compared(held, self.value(args[i])) == 0 {
 				return self.eval(args[i+1])
 			}
 		}
@@ -666,7 +666,7 @@ func init() {
 	}, "TEXTJOIN")
 	text(2, 2, func(self *evaluation, args []*formulaNode) string {
 		held, count := self.text(args[0]), self.whole(args[1])
-		if count < 0 || count*len(held) > 32767*4 {
+		if count < 0 || int64(count)*int64(len(held)) > cellByteCount {
 			self.fail("#VALUE!")
 			return ""
 		}
@@ -678,7 +678,7 @@ func init() {
 			return held
 		}
 		if len(args) < 4 {
-			if len(to)*strings.Count(held, from) > 32767*4 {
+			if int64(len(to))*int64(strings.Count(held, from)) > cellByteCount {
 				self.fail("#VALUE!")
 				return ""
 			}
@@ -720,12 +720,12 @@ func init() {
 					return float64(start + utf8.RuneCountInString(rest[:at]))
 				}
 			} else {
-				letters := []rune(strings.ToLower(rest))
+				letters, pattern := []rune(strings.ToLower(rest)), []rune(strings.ToLower(wanted)+"*")
 				for i := range len(letters) + 1 {
-					if !self.spend(len(letters) - i + 1) {
+					if !self.spend(1) {
 						break
 					}
-					if matchesPattern(string(letters[i:]), strings.ToLower(wanted)+"*") {
+					if self.matches(letters[i:], pattern) {
 						return float64(start + i)
 					}
 				}
@@ -741,6 +741,10 @@ func init() {
 	}, "EXACT")
 	text(2, 2, func(self *evaluation, args []*formulaNode) string {
 		value, format := self.value(args[0]), self.text(args[1])
+		if len(format) > formatByteCount {
+			self.fail("#VALUE!")
+			return ""
+		}
 		if value.kind == valueError {
 			self.fail(value.text)
 			return ""
@@ -882,10 +886,10 @@ func (self *evaluation) joined(args []*formulaNode, between string, skipsEmpty b
 				parts = append(parts, held)
 				size += len(held) + len(between)
 			}
-			return size <= 32767*4
+			return size <= cellByteCount
 		})
 	}
-	if size > 32767*4 {
+	if size > cellByteCount {
 		self.fail("#VALUE!")
 		return ""
 	}
@@ -1190,6 +1194,10 @@ func addLookupFunctions(add func(least int, most int, run func(self *evaluation,
 			wanted = numberValue(0)
 		}
 		best := -1
+		pattern := []rune(nil)
+		if hasPatterns && strings.ContainsAny(wanted.text, "*?~") {
+			pattern = []rune(strings.ToLower(wanted.text))
+		}
 		for step := range count {
 			i := step
 			if isFromEnd {
@@ -1202,17 +1210,17 @@ func addLookupFunctions(add func(least int, most int, run func(self *evaluation,
 			if held.kind == valueEmpty || held.kind != wanted.kind {
 				continue
 			}
-			if hasPatterns && held.kind == valueText && strings.ContainsAny(wanted.text, "*?~") {
-				if matchesPattern(strings.ToLower(held.text), strings.ToLower(wanted.text)) {
+			if pattern != nil && held.kind == valueText {
+				if self.matches([]rune(strings.ToLower(held.text)), pattern) {
 					return i
 				}
 				continue
 			}
-			order := compareValues(held, wanted)
+			order := self.compared(held, wanted)
 			if order == 0 {
 				return i
 			}
-			if kind != 0 && order == -kind*max(order, -order) && (best < 0 || compareValues(held, at(best))*kind > 0) {
+			if kind != 0 && order == -kind*max(order, -order) && (best < 0 || self.compared(held, at(best))*kind > 0) {
 				best = i
 			}
 		}

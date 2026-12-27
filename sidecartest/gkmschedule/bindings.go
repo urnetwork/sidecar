@@ -102,8 +102,8 @@ func (self *FsKeysWorld) recoveryKey(memberId sidecar.Id) (*sidecar.GkmRecoveryK
 }
 
 // A member device of the world's member that binding's code admits (§5.6's recovery): its admission signed by the
-// binding, so gkm takes its generation-0 self-join, and standing in no state until AdmitRecovered. It holds a real
-// MLS engine, an empty store and keychain, and no ReaderKey yet.
+// binding, so gkm serves it the member's recovery wraps, and standing in no state until AdmitRecovered. It holds an
+// empty keychain, and no ReaderKey before Publish.
 func (self *FsKeysWorld) AddRecovered(label string, binding *FsKeysRecoveryBinding) *FsKeysDevice {
 	self.t.Helper()
 	device := self.admit(label)

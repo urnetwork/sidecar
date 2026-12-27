@@ -2,7 +2,7 @@
 // and stops on T2, between sidecars' real connect clients on the Net (sidecartest/headcheck_net.go), each
 // clause one schedule on a fake clock, every one checked by FI-10's oracle (fi10.go) after each step:
 //
-//   - Fs17 (the row's registered case): one ref forked under an unchanged epoch, both peers replaying
+//   - Fs17 (the row's registered case): one ref forked under an unchanged generation, both peers replaying
 //     their own chains, then meeting: a fork alarm both sides and sealing stopped in the ref's group;
 //     its twin the same refs unforked, where both witness;
 //   - Fs17ManyRefs: 40 shared refs, the 37th forked, shown within ceil(40/16) = 3 exchanges;
@@ -72,7 +72,7 @@ func fs17Digest(label string) []byte {
 }
 
 // The first step: sidecars of each name with HeadCheck, api's log at tip, each sidecar holding it
-// through reach[name], or tip when reach names it not; every one a leaf of the shared group at one epoch.
+// through reach[name], or tip when reach names it not; every one a holder of the shared group.
 func fs17Setup(world *fs17World, names []string, tip uint64, reach map[string]uint64) *Step {
 	return &Step{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
 		headCheck, err := net.AddHeadCheckSidecars(names...)
@@ -95,10 +95,12 @@ func fs17Setup(world *fs17World, names []string, tip uint64, reach map[string]ui
 	}}
 }
 
-// Pins the shared group at one epoch on each named sidecar, as leaves of it at that epoch.
-func fs17SharedEpoch(world *fs17World, names ...string) {
+// Pins the shared group at one generation on each named sidecar, as its holders at that generation.
+func fs17SharedGen(world *fs17World, names ...string) {
 	for _, name := range names {
-		world.side(name).Device.Heads.SetGroup(&protocol.GroupHead{GroupId: fs17GroupId.Bytes(), Epoch: 3, EpochAuthenticator: fs17Digest("epoch 3")})
+		gen := &protocol.GenHead{GroupId: fs17GroupId.Bytes(), Generation: 3, Commitment: fs17Digest("generation 3")}
+		world.side(name).Device.Heads.SetGen(gen)
+		world.side(name).Device.Heads.StoreGen(gen)
 	}
 }
 
@@ -226,7 +228,7 @@ func Fs17Honest(net *Net) *Schedule {
 		Steps: []*Step{
 			fs17Setup(world, []string{"a", "b"}, 5, nil),
 			{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
-				fs17SharedEpoch(world, "a", "b")
+				fs17SharedGen(world, "a", "b")
 				for _, name := range []string{"a", "b"} {
 					ref := &protocol.RefHead{RepoId: fs17RepoId.Bytes(), RefId: fs17RefId.Bytes(), Version: 7, Chain: fs17Digest("ref 7")}
 					world.side(name).Device.Heads.SetRef(ref, fs17GroupId)
@@ -243,8 +245,8 @@ func Fs17Honest(net *Net) *Schedule {
 	}
 }
 
-// One ref forked under an unchanged epoch: a and b each replay their own chain to version 7 at the
-// group's same epoch, then meet. Each alarms fork, and sealing stops in the ref's group (§6.4's refs and
+// One ref forked under an unchanged generation: a and b each replay their own chain to version 7 at the
+// group's same generation, then meet. Each alarms fork, and sealing stops in the ref's group (§6.4's refs and
 // FORK rows).
 func Fs17RefFork(net *Net) *Schedule {
 	world := &fs17World{}
@@ -257,8 +259,8 @@ func Fs17RefFork(net *Net) *Schedule {
 		Steps: []*Step{
 			fs17Setup(world, []string{"a", "b"}, 5, nil),
 			{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
-				// the group's epoch unchanged on both
-				fs17SharedEpoch(world, "a", "b")
+				// the group's generation unchanged on both
+				fs17SharedGen(world, "a", "b")
 				for _, name := range []string{"a", "b"} {
 					// each replays its own history of the ref: the same version, two chains
 					ref := &protocol.RefHead{RepoId: fs17RepoId.Bytes(), RefId: fs17RefId.Bytes(), Version: 7, Chain: fs17Digest("ref 7 by " + name)}
@@ -316,8 +318,7 @@ func Fs17ManyRefs(net *Net) *Schedule {
 	}
 }
 
-// A generation fork two agents see: agents are leaves of no MLS group, so they compare generations
-// (§6.4's witnesses), and two gen/ commitments at one generation are a FORK the GenHead row reports.
+// A generation fork two agents see: they compare generations (§6.4's witnesses), and two gen/ commitments at one generation are a FORK the GenHead row reports.
 func Fs17GenFork(net *Net) *Schedule {
 	world := &fs17World{}
 	return &Schedule{
@@ -330,7 +331,6 @@ func Fs17GenFork(net *Net) *Schedule {
 			fs17Setup(world, []string{"agent1", "agent2"}, 5, nil),
 			{Actor: "setup", Action: func(ctx context.Context, net *Net) error {
 				for _, name := range []string{"agent1", "agent2"} {
-					// agents are leaves of no group, so they hold no epoch pin
 					side := world.side(name)
 					gen := &protocol.GenHead{GroupId: fs17GroupId.Bytes(), Generation: 3, Commitment: fs17Digest("generation 3 by " + name)}
 					side.Device.Heads.SetGen(gen)

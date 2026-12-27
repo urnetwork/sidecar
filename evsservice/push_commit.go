@@ -211,6 +211,9 @@ func (self *pushAttempt) committed(written *EvsStoredHead) *pushOutcome {
 // the slots are written from the request before it. A rerun of step 7 on a reread head keeps all three, since the
 // slots and the record are this statement's whatever head it commits on.
 func (self *pushAttempt) step6() *pushOutcome {
+	if err := self.encodeReseedAbsent(); err != nil {
+		return self.unavailableOn(err)
+	}
 	// the tail first, so the push's price counts its purge list (push_staged.go)
 	tail, err := self.recordTail()
 	if err != nil {
@@ -223,6 +226,9 @@ func (self *pushAttempt) step6() *pushOutcome {
 	}
 	if outcome := self.admit(); outcome != nil {
 		return outcome
+	}
+	if err := self.noteLostRef(); err != nil {
+		return self.unavailableOn(err)
 	}
 	if !self.slotsWritten {
 		if outcome := self.writeSlots(); outcome != nil {
@@ -265,13 +271,17 @@ func (self *pushAttempt) batchRecord() *sidecar.EvsBatchRecord {
 		// sealed as any push in parts is, its parts the EVS_BATCH_RESEED records (reseed.go; QD-818)
 		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 	}
+	if self.reseed != nil {
+		// what the version comes back without (reseed_absent.go)
+		record.Absent = self.reseed.absentBytes
+	}
 	return record
 }
 
 // The record's bytes as its batch holds them, for the write cost: a format-2 record's tail included,
 // its purge list as bounded once computed (push_staged.go).
 func (self *pushAttempt) recordByteCount() int64 {
-	byteCount := int64(sidecar.EvsBatchRecordHeaderByteCount + len(self.batchRecord().Body))
+	byteCount := int64(self.batchRecord().ByteCount())
 	if 0 < len(self.staged) || (self.purge != nil && self.purge.list != nil) {
 		byteCount += 8 + int64(len(self.staged))
 		if self.purge != nil && self.purge.list != nil {
@@ -734,6 +744,13 @@ func (self *pushAttempt) buildNextHead(pageOut *EvsPageOut) (*protocol.EvsHead, 
 	if self.purge != nil && self.purge.replacesVersionless {
 		// window bit 4: the push replaces or removes a versionless version (EVS2-M10-06)
 		entry.Flags |= uint32(protocol.EvsWindowFlag_EVS_WINDOW_VERSIONLESS_REPLACED)
+	}
+	if self.reseed != nil && len(self.reseed.absentBytes) != 0 {
+		// window bit 6, and where the ref's first such version is (reseed_absent.go)
+		entry.SetContentAbsent()
+		if next.GetAbsentFrom() == 0 {
+			next.AbsentFrom = next.GetVersion()
+		}
 	}
 	next.Window = append(append([]byte{}, next.GetWindow()...), entry.Encode()...)
 	next.Lease = nil

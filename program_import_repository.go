@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An import's own branch between its person's store and the repository's host (DESIGN-COMPUTE §43.12, §41.12, §25.4,
 // §25.8, QD-2096; IMP-9, IMP-10, IMP-14, IMP-20). The person's device does all of it, outside the container: the import
@@ -26,7 +26,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,10 +132,11 @@ func (self *programImportStoreRepository) protection(ctx context.Context, ref st
 	return &programImportProtection{NetworkId: self.network, RepoId: self.repoId, Ref: ref, Default: string(EvsMainRefName), Protected: reserved}, nil
 }
 
-// A bundled repository in a directory of its own, with the branches asked for fetched and every file's content left at
-// the store until it is asked for. Nothing in it reaches a run.
+// A bundled repository in a directory of its own, or in a page's memory (program_import_scratch.go), with the branches
+// asked for fetched and every file's content left at the store until it is asked for. Nothing in it reaches a run.
 type programImportScratch struct {
 	*GitRepository
+	// empty in a page's memory
 	directory string
 	tips      map[string]*EvsGitOid
 	release   func()
@@ -145,19 +145,11 @@ type programImportScratch struct {
 // Fetches branches into a scratch repository. A branch that does not stand has no tip. One whose history a check
 // refused fails the whole of it.
 func (self *programImportStoreRepository) scratch(ctx context.Context, branches ...string) (*programImportScratch, error) {
-	directory, err := os.MkdirTemp("", "ur-import-branch-")
+	fileSystem, directory, closeFileSystem, err := programImportScratchFiles()
 	if err != nil {
 		return nil, err
 	}
-	fileSystem, closeFileSystem, err := NewGitOsFileSystem(directory, nil)
-	if err != nil {
-		os.RemoveAll(directory)
-		return nil, err
-	}
-	scratch := &programImportScratch{directory: directory, tips: map[string]*EvsGitOid{}, release: sync.OnceFunc(func() {
-		closeFileSystem()
-		os.RemoveAll(directory)
-	})}
+	scratch := &programImportScratch{directory: directory, tips: map[string]*EvsGitOid{}, release: sync.OnceFunc(closeFileSystem)}
 	err = func() error {
 		url := (&GitRemoteUrl{Network: self.client.NetworkId().String(), RepoId: self.repoId}).String()
 		scratch.GitRepository, err = InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Remote: url, Branch: branches[0]})
@@ -615,11 +607,11 @@ func (self *programImportStoreRepository) push(ctx context.Context, proposal pro
 		// the import pushed again after its person's review
 		return errProgramPullParked
 	}
-	spool, err := os.CreateTemp(scratch.directory, "pack-")
+	spool, closeSpool, err := scratch.packSpool()
 	if err != nil {
 		return err
 	}
-	defer spool.Close()
+	defer closeSpool()
 	pack, err := importPack(ctx, scratch.objects, &proposal, spool)
 	if err != nil {
 		return err

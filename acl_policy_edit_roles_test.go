@@ -113,6 +113,12 @@ func TestAclPolicyEditChangesARole(t *testing.T) {
 	if bare[0].Range != "" {
 		t.Errorf("without a range: %+v", bare[0])
 	}
+	// the review names the provider's group that a role follows, on the change that binds it and on each after it
+	follow := &AclPolicyEdit{Act: AclPolicyEditRoleDirectory, RoleId: &testAclRoleId, Directory: "group:night@team.example"}
+	followed := testAclEdit(t, source, follow, &AclPolicyEdit{Act: AclPolicyEditRoleRemove, RoleId: &testAclRoleId})
+	if len(followed.Changes) != 2 || followed.Changes[0].FollowsGroup != "night" || followed.Changes[1].FollowsGroup != "night" || renamed.Changes[0].FollowsGroup != "" {
+		t.Errorf("a role that follows a group: %+v", followed.Changes)
+	}
 	gone := testConfigId("a role that nobody made")
 	if edited := testAclEdit(t, source, &AclPolicyEdit{Act: AclPolicyEditRoleSet, RoleId: &gone, Role: &AclOwnRole{Name: "a", Group: "group:night"}}); !slices.Equal(edited.Conflicts, []int{0}) {
 		t.Errorf("a role that is gone: %+v", edited)

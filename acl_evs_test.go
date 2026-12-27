@@ -1000,7 +1000,7 @@ func TestAclEvsAccessMailboxDepositForMailSendSubjects(t *testing.T) {
 	if access := state.EvsAccess(AclSidecarSubject(sender), mailboxId, AclTokenAudienceEvs, aclTestNow); !access.Allowed || access.Reason != AclReasonKindDefault {
 		t.Errorf("the sender's decision: %+v", access)
 	}
-	if readers := state.RepoReaders(mailboxId, aclTestNow); !slices.Equal(readers, aclTestSorted([]Id{laptop, receiver})) {
+	if readers := state.RepoReaders(mailboxId, aclTestNow); !slices.Equal(readers, aclSortedIds(laptop, receiver)) {
 		t.Errorf("readers %v", readers)
 	}
 }

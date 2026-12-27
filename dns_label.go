@@ -347,3 +347,9 @@ func NewDnsLabel(random io.Reader) (string, error) {
 	}
 	return string(label), nil
 }
+
+// Whether name is one DNS label as a gate stores it: lowercase LDH, with no two dashes as its third and
+// fourth characters, so no xn-- and no IDNA homograph.
+func isScreenLabel(name string) bool {
+	return isDnsLowerLdhLabel(name) && !(4 <= len(name) && name[2:4] == "--")
+}

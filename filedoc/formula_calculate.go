@@ -38,6 +38,35 @@ type formulaValue struct {
 
 func single(value cellValue) formulaValue { return formulaValue{value: value} }
 
+// As many letters as a cell can hold, counted as UTF-16 has them. Other programs take a file with a longer one for damaged.
+const cellLetterCount = 32767
+
+// No text of that many letters takes more bytes.
+const cellByteCount = 3 * cellLetterCount
+
+func fitsCell(text string) bool {
+	if len(text) <= cellLetterCount {
+		return true
+	}
+	if len(text) > cellByteCount {
+		return false
+	}
+	count := 0
+	for _, r := range text {
+		if count += 1; r > 0xffff {
+			count += 1
+		}
+	}
+	return count <= cellLetterCount
+}
+
+// How many bytes of a text one step of the work makes, and how many it reads. So what a calculation can make is less than
+// 100 MB, in one table or in all cells together.
+const (
+	madeByteCount = 16
+	readByteCount = 64
+)
+
 type evaluation struct {
 	source formulaSource
 	// where the formula stands
@@ -70,6 +99,35 @@ func (self *evaluation) result(node *formulaNode) (cellValue, bool) {
 func (self *evaluation) spend(count int) bool {
 	self.work -= count
 	return self.work > 0
+}
+
+// The work of a table before it is filled. Whoever fills it also ends once the work runs out, since its texts cost more.
+func (self *evaluation) spendTable(rows int, columns int) bool {
+	if int64(rows)*int64(columns) >= int64(self.work) {
+		self.work = min(self.work, 0)
+		return false
+	}
+	return self.spend(rows * columns)
+}
+
+// A text that the formula makes: a value where a cell can hold it.
+func (self *evaluation) made(text string) cellValue {
+	self.work -= len(text) / madeByteCount
+	if !fitsCell(text) {
+		return errorValue("#VALUE!")
+	}
+	return textValue(text)
+}
+
+// A cell's value, whose text costs by its length.
+func (self *evaluation) read(value cellValue) cellValue {
+	self.work -= len(value.text) / readByteCount
+	return value
+}
+
+func (self *evaluation) compared(left cellValue, right cellValue) int {
+	self.work -= (len(left.text) + len(right.text)) / readByteCount
+	return compareValues(left, right)
 }
 
 func (self *evaluation) keep() formulaValue {
@@ -106,6 +164,7 @@ func (self *evaluation) eval(node *formulaNode) formulaValue {
 	case nodeBinary:
 		return self.binary(node.name, self.eval(node.args[0]), self.eval(node.args[1]))
 	case nodeArray:
+		self.spend(len(node.args))
 		rows := [][]cellValue{}
 		for i := 0; i < len(node.args); i += node.width {
 			row := []cellValue{}
@@ -175,13 +234,13 @@ func (self *evaluation) single(value formulaValue) cellValue {
 		return value.value
 	}
 	if area.rowCount() == 1 && area.columnCount() == 1 {
-		return self.source.valueAt(area.sheet, area.row, area.column)
+		return self.read(self.source.valueAt(area.sheet, area.row, area.column))
 	}
 	if area.columnCount() == 1 && area.row <= self.row && self.row <= area.lastRow {
-		return self.source.valueAt(area.sheet, self.row, area.column)
+		return self.read(self.source.valueAt(area.sheet, self.row, area.column))
 	}
 	if area.rowCount() == 1 && area.column <= self.column && self.column <= area.lastColumn {
-		return self.source.valueAt(area.sheet, area.row, self.column)
+		return self.read(self.source.valueAt(area.sheet, area.row, self.column))
 	}
 	return errorValue("#VALUE!")
 }
@@ -204,7 +263,7 @@ func (self *evaluation) at(value formulaValue, row int, column int) cellValue {
 		return value.rows[row][column]
 	case value.area != nil:
 		self.work -= 1
-		return self.source.valueAt(value.area.sheet, value.area.row+row, value.area.column+column)
+		return self.read(self.source.valueAt(value.area.sheet, value.area.row+row, value.area.column+column))
 	}
 	return value.value
 }
@@ -215,7 +274,7 @@ func (self *evaluation) walk(value formulaValue, use func(value cellValue) bool)
 	if value.area != nil && value.rows == nil {
 		self.source.walkArea(value.area, rows, columns, func(held cellValue) bool {
 			self.work -= 1
-			return self.work > 0 && use(held)
+			return self.work > 0 && use(self.read(held))
 		})
 		return
 	}
@@ -237,14 +296,16 @@ func (self *evaluation) each(value formulaValue, change func(cellValue) cellValu
 		return single(change(self.single(value)))
 	}
 	rows, columns := self.size(value)
-	if !self.spend(rows * columns) {
+	if !self.spendTable(rows, columns) {
 		return single(errorValue("#N/A"))
 	}
 	out := make([][]cellValue, rows)
 	for i := range out {
 		out[i] = make([]cellValue, columns)
 		for j := range out[i] {
-			out[i][j] = change(self.at(value, i, j))
+			if out[i][j] = change(self.at(value, i, j)); self.work <= 0 {
+				return single(errorValue("#N/A"))
+			}
 		}
 	}
 	return formulaValue{rows: out}
@@ -263,7 +324,7 @@ func (self *evaluation) binary(sign string, left formulaValue, right formulaValu
 	leftRows, leftColumns := self.size(left)
 	rightRows, rightColumns := self.size(right)
 	rows, columns := max(leftRows, rightRows), max(leftColumns, rightColumns)
-	if !self.spend(rows * columns) {
+	if !self.spendTable(rows, columns) {
 		return single(errorValue("#N/A"))
 	}
 	pick := func(value formulaValue, rows int, columns int, row int, column int) cellValue {
@@ -284,6 +345,9 @@ func (self *evaluation) binary(sign string, left formulaValue, right formulaValu
 		out[i] = make([]cellValue, columns)
 		for j := range out[i] {
 			out[i][j] = self.calculated(sign, pick(left, leftRows, leftColumns, i, j), pick(right, rightRows, rightColumns, i, j))
+			if self.work <= 0 {
+				return single(errorValue("#N/A"))
+			}
 		}
 	}
 	return formulaValue{rows: out}
@@ -297,6 +361,10 @@ func (self *evaluation) numberOf(value cellValue) (float64, cellValue) {
 	case valueError:
 		return 0, value
 	case valueText:
+		if len(value.text) > 255 {
+			// too long for a number or a day
+			return 0, errorValue("#VALUE!")
+		}
 		if held, _ := readInput(value.text, self.is1904); held.kind == valueNumber {
 			return held.number, cellValue{}
 		}
@@ -314,9 +382,13 @@ func (self *evaluation) calculated(sign string, left cellValue, right cellValue)
 	}
 	switch sign {
 	case "&":
-		return textValue(plainText(left) + plainText(right))
+		one, two := plainText(left), plainText(right)
+		if len(one)+len(two) > cellByteCount {
+			return errorValue("#VALUE!")
+		}
+		return self.made(one + two)
 	case "=", "<>", "<", ">", "<=", ">=":
-		order := compareValues(left, right)
+		order := self.compared(left, right)
 		switch sign {
 		case "=":
 			return boolValue(order == 0)
@@ -491,7 +563,7 @@ func (self *evaluation) condition(value cellValue) func(value cellValue) bool {
 	}
 	if value.kind != valueText {
 		return func(held cellValue) bool {
-			return held.kind != valueEmpty && held.kind != valueError && compareValues(held, value) == 0
+			return held.kind != valueEmpty && held.kind != valueError && self.compared(held, value) == 0
 		}
 	}
 	sign, text := "=", value.text
@@ -516,12 +588,13 @@ func (self *evaluation) condition(value cellValue) func(value cellValue) bool {
 		}
 	}
 	if sign == "=" || sign == "<>" {
+		pattern := []rune(strings.ToLower(text))
 		return func(held cellValue) bool {
 			matches := false
 			if text == "" {
 				matches = held.kind == valueEmpty || held.kind == valueText && held.text == "" && value.text == ""
 			} else if held.kind == valueText {
-				matches = matchesPattern(strings.ToLower(held.text), strings.ToLower(text))
+				matches = self.matches([]rune(strings.ToLower(held.text)), pattern)
 			}
 			return matches == (sign == "=")
 		}
@@ -531,12 +604,15 @@ func (self *evaluation) condition(value cellValue) func(value cellValue) bool {
 	}
 }
 
-// * is any letters, ? is one, and ~ takes the meaning of the next.
-func matchesPattern(text string, pattern string) bool {
-	letters, signs := []rune(text), []rune(pattern)
+// * is any letters, ? is one, and ~ takes the meaning of the next. False too where the work runs out: stars and letters
+// that are nearly the same can take as many steps as both have letters, one by the other.
+func (self *evaluation) matches(letters []rune, signs []rune) bool {
 	at, sign := 0, 0
 	star, from := -1, 0
-	for at < len(letters) {
+	for steps := 1; at < len(letters); steps += 1 {
+		if steps%readByteCount == 0 && !self.spend(1) {
+			return false
+		}
 		switch {
 		case sign < len(signs) && signs[sign] == '*':
 			star, from = sign, at

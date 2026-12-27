@@ -189,6 +189,9 @@ type formatPiece struct {
 }
 
 // The parts of a form between its ;
+// The longest form of a number: 255 letters are what other programs take.
+const formatByteCount = 4 * 255
+
 func formatSections(format string) []string {
 	sections := []string{}
 	start := 0
@@ -350,6 +353,9 @@ func formatCondition(section string) (func(number float64) bool, bool) {
 
 // A value as a cell of that form shows it.
 func formattedText(value cellValue, format string, is1904 bool) string {
+	if len(format) > formatByteCount {
+		format = ""
+	}
 	switch value.kind {
 	case valueEmpty:
 		return ""
@@ -363,6 +369,9 @@ func formattedText(value cellValue, format string, is1904 bool) string {
 	case valueText:
 		sections := formatSections(format)
 		if len(sections) == 4 && strings.Contains(sections[3], "@") {
+			if int64(strings.Count(sections[3], "@"))*int64(len(value.text)) > cellByteCount {
+				return value.text
+			}
 			text := strings.Builder{}
 			pieces, _ := formatPieces(sections[3])
 			for _, piece := range pieces {

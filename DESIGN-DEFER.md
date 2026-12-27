@@ -33,7 +33,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 ## Index
 
-110 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
+106 entries, grouped by the DESIGN.md section that owns the deferred thing. "Described in" lists the subsections of DESIGN.md that point at the entry.
 
 | Section | Entry | Stage | Described in |
 |---|---|---|---|
@@ -48,7 +48,6 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 | [§5 The Sidecar core: identity, keys, lifecycle, local state](#s5) | [Proof of possession on transport auth](#core-transport-proof-of-possession) | Later | §5.17 |
 |  | [§5's v1 set](#core-v1) | v1 (M6, M10) | §5.17 |
 | [§6 The sidecar subprotocol: envelope, RPC, streams, server push](#s6) | [Stream resume](#proto-stream-resume) | Later | §6.18 |
-|  | [Same-network P2P, turned on](#proto-peer-p2p) | Built at M6, off until an owner call | §6.18, §17.18 |
 |  | [§6's v1 set](#proto-v1) | v1 (M6, M10) | §6.18 |
 | [§7 Networks, teams, members, enrollment, and SSO](#s7) | [Stage 3 of the admin-credential fix](#team-stage-3-hard-gate) | Later, on app adoption | §7.19, §23.4 |
 |  | [§7's v1 set](#team-v1) | v1 (M6, M10) | §7.19 |
@@ -62,10 +61,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 |  | [Registration over push](#sock-registration-over-push) | Later | §9.17 |
 |  | [§9's v1 set](#sock-v1) | v1 (M6) | §9.17 |
 |  | [IPv6-only cloud VMs](#sock-cloud-ipv6-only) | Later | §9.9, §9.17 |
-| [§10 Group keys for evs: MLS and the GKM service](#s10) | [MLS](#keys-mls) | Later | §10.4, §10.9, §10.12, §10.16, §22.10, §23.4, §23.8 |
-|  | [An MLS suite whose signatures are ML-DSA](#keys-suite-0x0020-hybrid-signatures) | Later, with MLS | §10.16 |
-|  | [SafeExportSecret](#keys-safe-export-secret) | Later | §10.16 |
-|  | [Gen packs](#keys-gen-packs) | Later, at §19.9's gen trigger | §10.16, §19.18, §23.4 |
+| [§10 Group keys for evs and the GKM service](#s10) | [Gen packs](#keys-gen-packs) | Later, at §19.9's gen trigger | §10.16, §19.18, §23.4 |
 |  | [§10's v1 set](#keys-v1) | v1 (M6, M10) | §10.16 |
 | [§11 Encrypted versioned storage: format, git service, head API, subscriptions](#s11) | [Compaction](#evs-compaction) | Later | §11.22, §23.4 |
 |  | [The reclaim of expired ciphertext](#evs-expired-ciphertext-reclaim) | Later | §11.22, §23.4 |
@@ -195,9 +191,9 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *Later, unless the owner reinstates it. DESIGN.md: §2.19, §10.12.*
 
-- **Deferred.** An independent review or audit of the cryptography: the in-house MLS subset whose audit owner decision 43 planned, which is Later with MLS itself (owner decision 610), the key ladder, the storage format and path tokens, and the zero-knowledge mail proofs (owner decisions 99 and 119; Q-TEST-3, Q-TRUST-8, Q-KEYS-1).
+- **Deferred.** An independent review or audit of the cryptography: the key deliveries, the key ladder, the storage format and path tokens, and the zero-knowledge mail proofs (owner decisions 99 and 119; Q-TEST-3, Q-TRUST-8, Q-KEYS-1).
 - **Why.** The owner's words (owner decision 99): "No review at the moment, just get it working."
-- **Launch instead.** The mlswg vectors and differential tests (owner decision 43), fuzzing (owner decision 101), and the outbound-mail gate as owner decision 99 restates it: sound by design analysis, working, fast enough and interop-tested. Product copy may say "end-to-end encrypted" with §2.18's unaudited-cryptography disclosure on the security page, no audit gating it (owner decision 119).
+- **Launch instead.** Known-answer tests of X-Wing, HPKE and ML-DSA against their drafts' vectors, a second implementation of the ladder in `mlsinterop/`, fuzzing (owner decision 101), and the outbound-mail gate as owner decision 99 restates it: sound by design analysis, working, fast enough and interop-tested. Product copy may say "end-to-end encrypted" with §2.18's unaudited-cryptography disclosure on the security page, no audit gating it (owner decision 119).
 - **Lost.** Independent assurance. §2.18's risk row rates unaudited novel cryptography Medium likelihood and Critical impact, and the security page discloses it.
 - **Dark in code.** Nothing: an audit is not code.
 - **Held.** Nothing: no task or track waits on it.
@@ -303,25 +299,12 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Held.** Nothing: no task or track waits on it.
 - **To bring back.** A design for which side keeps what, for how long, and how a resumed stream is authorized again, then additive wire fields.
 
-<a id="proto-peer-p2p"></a>
-### Same-network P2P, turned on
-
-*Built at M6, off until an owner call. DESIGN.md: §6.18, §17.18.*
-
-- **Deferred.** Ending relay-only for same-network sidecar pairs (owner decision 296; D-PROTO-10; §6.6, §6.18, §17.18; QD-045, QD-583).
-- **Why.** Owner decision 296 builds P2P at M6 and leaves it off until the owner calls it on its fault schedule and measurement.
-- **Launch instead.** Every same-network pair stays relay-only.
-- **Lost.** Every same-network byte is relayed, and debited, until that call.
-- **Dark in code.** `SidecarProtocolSettings.EnablePeerP2p`, default false (sidecar/envelope_settings.go, sidecar/rpc_subprotocol.go).
-- **Held.** Nothing.
-- **To bring back.** §22's P2P fault schedule and measurement pass; §2.8's connect rows and §2.10 say that a pair on P2P learns each other's public addresses through ICE and that relays see no frames of that pair; the owner calls it; a network turns the setting on.
-
 <a id="proto-v1"></a>
 ### §6's v1 set
 
 *v1 (M6, M10). DESIGN.md: §6.18.*
 
-- **Deferred.** §6.18's v1 rows. At M6: FriendsAndFamily shares with C18, and same-network P2P built behind its switch. At M10 (owner decision 169): the SEARCH pair, Hello's feature bits 0 and 1, and the control class's acceptance of SEARCH, the pair's contracts accounted like any peer's (owner decision 609, which withdrew C19's window accounting and the app hosts' keepalive).
+- **Deferred.** §6.18's v1 rows. At M6: FriendsAndFamily shares with C18. At M10 (owner decision 169): the SEARCH pair, Hello's feature bits 0 and 1, and the control class's acceptance of SEARCH, the pair's contracts accounted like any peer's (owner decision 609, which withdrew C19's window accounting and the app hosts' keepalive).
 - **Why.** Shares belong to M6 and remote search to M10 (owner decisions 86, 163, 169, 175).
 - **Launch instead.** v0's wire is M1's and M2's, with M4's seals and control contracts and M5's streams; it freezes at M2, and M10's bytes are additive to it.
 - **Lost.** Until M6 and M10: cross-network shares and remote search.
@@ -495,46 +478,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **To bring back.** Every host §18.9's table names answering on IPv6; then the wizard's networking per cloud (§9.9) without the IPv4 address, and FS-143's egress-only case run IPv6-only.
 
 <a id="s10"></a>
-## §10 Group keys for evs: MLS and the GKM service
-
-<a id="keys-mls"></a>
-### MLS
-
-*Later. DESIGN.md: §10.4, §10.9, §10.12, §10.16, §22.10, §23.4, §23.8.*
-
-- **Deferred.** MLS as v0's key distributor: §10.4's RFC 9420 subset on ciphersuite 0x0010, one group per repo with member devices as leaves, PrivateMessage commits, KeyPackages and Welcomes, external commits, epochs and their KEK_e, GenWrap and LeafWrap, sealed GroupInfo, acks, resync and the config and directory groups' leaves rule (owner decisions 1, 43, 44, 60, 113, 128, 144, 182, 361, 363 and 366; D-KEYS-1, -2, -3, -12, -14, -18 and -23; Q-KEYS-9; ledger ids QD-002, QD-074, QD-442, QD-464, QD-526, QD-616 to QD-618, QD-638, QD-641, QD-659, QD-747, QD-956 and QD-1040; DESIGN-DETAILS.md section 6's MLS rules, which wait with it: the roster rule with its committer and member clauses, its D-KEYS-27 row, KF2's and KF5's commits, the dropped-leaf and waiting-leaf hints, D-KEYS-24's Welcome pointer clause, §10.6's note on the claim key, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104: a returning leaf's Remove commit and its path-only commit carrying the newest GenWrap, a commit below its predecessor's generation, a recovery self-join's generation 0 and the commit removing revoked lost leaves, the epoch pointer's rewrite past a killed gkm and the resync probe to a 404, the H1 and H2 hints at an unchanged epoch, and the REMOVE commit past a poisoned generation).
-- **Why.** The complexity review of 2026-11-17 counted about 42.5k MLS-only lines, 15.9k of them production, about 23 decisions, 98 KB of DESIGN-DETAILS.md section 6, about 14 of KEYS' 36 tasks and 27-63 MB of heap at 1,000 leaves; and MLS kept an agent's repo keyless until a member device formed its group, and made recovery above 16 leaves wait for a leaf online. Wraps had grown into a full distributor already, serving agents, member devices past the first 1,000, Delegations and recovery codes. The owner chose wraps only (owner decision 610).
-- **Launch instead.** Every group key RK_g goes by §10.5's `KeyDelivery` wraps: a join is a LATE delivery, a removal the REMOVE rotation, a resync fetches deliveries; gkm keeps no epochs, Welcomes, KeyPackages, GroupInfo or acks, so `gkm:<group_id>` is versioned by generation alone, and the format's epoch fields, GenRotate's `leaf_wrap` among them, stay unset.
-- **Lost.** TreeKEM's post-compromise healing of the key-encryption keys: a copied keychain heals by §10.5's bounds, a reader at its ReaderKey's not_after plus the next generation, where a leaf healed in about 37 days (60 above 50 leaves). Each rotation costs about 1.37 KB a holder, about 1.37 MB and 1,000 objects at 1,000 holders, against one 72 B leaf wrap a leaf.
-- **Dark in code.** The root's `mls_*` files, mlsinterop/, gkm's MLS files, gkmservice's epochs, groupinfo, keypackages, welcomes, acks and reform, and sidecartest's fake_mls, mlssuite and bench_groups stay on the branch, dark, for Later, with owner decision 99's deferred audit; the review phase reworks key formation (KF1 to KF7) onto deliveries and removes gkm's MLS routes and state or leaves them dark.
-- **Held.** The MLS interop freeze (KEYS-M2-11's 0x0010), with credential 0xF552 and suite 0x0010, fuzzing of the `mls_*` decoders, and the MLS legs of FS-15, FS-20, FS-24, FS-97 and FS-104 leave the gates; QD-641's MLS engine rewrite is dropped; the core lane's gkm-guard-right-set is re-briefed to the routes wraps-only keeps. KEYS reworked FS-15, FS-20, FS-24 and FS-104 onto deliveries (owner decision 627; ledger id QD-1086): §22.8's four rows say their v0 schedules, which M2's gate runs like any other row's, and §22.10's table, §23.6's M2 row, §23.8's freezes and D-KEYS-10 freeze the delivery wire at M2's exit and the MLS wire only with MLS; the rows' drafted MLS schedules stay in sidecartest/gkmschedule, dark, for Later.
-- **To bring back.** An owner decision that reverses owner decision 610. Then: freeze the MLS wire, credential 0xF552 and suite 0x0010 on §22.10's interop artifact, putting it back at that milestone's exit in §22.10's table, §23.6 and §23.8; return KF1-KF7's MLS steps, §7.9's leaves rule and DESIGN-DETAILS.md section 6's MLS rules; restore the interop, fuzzing and FS legs to their gates; and move existing groups onto MLS by a GroupForm under the ladder, which the generations carry unchanged.
-
-<a id="keys-suite-0x0020-hybrid-signatures"></a>
-### An MLS suite whose signatures are ML-DSA
-
-*Later, with MLS. DESIGN.md: §10.16.*
-
-- **Deferred.** The ciphersuite MLS takes when it returns: one whose credentials and messages are signed by ML-DSA, such as 0x0020 or its successor (§10.4, §10.16).
-- **Why.** MLS is dark (owner decision 610), so its suite, 0x0010 with Ed25519, signs nothing in version 0. Every statement outside MLS is double-signed, Ed25519 and ML-DSA-65 (owner decision 821), which brought back this entry's hybrid authority signatures.
-- **Launch instead.** Wraps alone, their admissions, ReaderKeys and GenRotates double-signed (§10.5, §6.9).
-- **Lost.** Nothing while MLS is dark.
-- **Dark in code.** The drafted MLS code names 0x0010.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** With `keys-mls`: the suite's number as IANA assigns it, its vectors, and a credential that holds the identity key of §6.9.
-
-<a id="keys-safe-export-secret"></a>
-### SafeExportSecret
-
-*Later. DESIGN.md: §10.16.*
-
-- **Deferred.** SafeExportSecret from draft-ietf-mls-extensions-11, named in §10.16's Later row. It has no D- item, task or FS row.
-- **Why.** DESIGN.md gives no reason beyond the Later row. The extension is an IETF draft.
-- **Launch instead.** The MLS exporter gives each epoch's key-encryption key. It changes every epoch and is not forward-secure, so the evs keys sit above it (§10.5).
-- **Lost.** A forward-secure export. DESIGN.md does not say what would use one.
-- **Dark in code.** Nothing is built.
-- **Held.** Nothing: no task or track waits on it.
-- **To bring back.** The draft settles; then a design for which secrets move to it and how a group changes over.
+## §10 Group keys for evs and the GKM service
 
 <a id="keys-gen-packs"></a>
 ### Gen packs
@@ -554,10 +498,10 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *v1 (M6, M10). DESIGN.md: §10.16.*
 
-- **Deferred.** §10.16's v1 row: the Team audit reader (owner decision 63); with Team at M6, the config group's wraps for member devices past the first 1,000 (owner decision 144) and the team directory's group (owner decision 182); at M10 (owner decision 169), the `index` purpose with the search index (owner decision 163) and format 2's one slot key per versionless path.
+- **Deferred.** §10.16's v1 row: the Team audit reader (owner decision 63); with Team at M6, the team directory's group (owner decision 182); at M10 (owner decision 169), the `index` purpose with the search index (owner decision 163) and format 2's one slot key per versionless path.
 - **Why.** Team ships at M6 and format 2 at M10.
-- **Launch instead.** v0's key management at M2: all of §10.4 to §10.9 but these and MLS, every group key going by wraps (owner decision 610), with `directory` already among `ur_group`'s kinds.
-- **Lost.** Until M6: the audit reader and large teams' wraps. Until M10: index keys and slot keys.
+- **Launch instead.** v0's key management at M2: all of §10.4 to §10.9 but these, with `directory` already among `ur_group`'s kinds.
+- **Lost.** Until M6: the audit reader. Until M10: index keys and slot keys.
 - **Dark in code.** Built in the same run on the `sidecar` branches.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
@@ -1316,11 +1260,11 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *v1 (M6). DESIGN.md: §17.18.*
 
-- **Deferred.** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778); P2P, built at M6 behind `EnablePeerP2p` and off until an owner call (owner decision 296).
+- **Deferred.** §17.18's v1 row: cross-network shares through C18, with ShareKeys, per-generation ShareSigners and the preflight; `ur tun` on macOS and Windows; service discovery across hosts, with sharing, watches, the advertising proxy on macOS and Linux and its IPv6 translator (§17.7.1; owner decision 778).
 - **Why.** Shares and the other platforms' tun belong to M6 (owner decision 86).
 - **Launch instead.** v0 at M4, same network, Linux and WSL2 first; at M8, forwarding in every app's VPN component (owner decision 197).
 - **Lost.** Until M6: sharing across networks, `ur tun` on macOS and Windows, and finding a device on another host's LAN.
-- **Dark in code.** Built in the same run on the `sidecar` branches. P2P's switch has its own entry under §6.
+- **Dark in code.** Built in the same run on the `sidecar` branches.
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: it ships when M6's gate passes (§23.6).
 

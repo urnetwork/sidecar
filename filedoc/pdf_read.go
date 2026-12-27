@@ -605,9 +605,13 @@ func (self *pdfObjects) readStreamTable(stream *pdfStream) error {
 			switch fields[0] {
 			case 1:
 				held = pdfPlace{offset: fields[1], generation: fields[2]}
+				if fields[1] < 0 || fields[2] < 0 {
+					return errPdf
+				}
 			case 2:
 				held = pdfPlace{stream: fields[1], index: fields[2]}
-				if fields[1] <= 0 {
+				// eight bytes can make a number below 0
+				if fields[1] <= 0 || fields[2] < 0 {
 					return errPdf
 				}
 			}
@@ -684,7 +688,7 @@ func (self *pdfObjects) object(number int) any {
 	var value any
 	if place.stream == 0 {
 		value, _, _ = self.readObject(place.offset, number)
-	} else if packed := self.packed(place.stream); packed != nil && place.index < len(packed.numbers) && packed.numbers[place.index] == number {
+	} else if packed := self.packed(place.stream); packed != nil && place.index >= 0 && place.index < len(packed.numbers) && packed.numbers[place.index] == number {
 		scanner := &pdfScanner{data: packed.data, at: packed.starts[place.index], hasRefs: true}
 		value, _ = scanner.value(0)
 	}

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What a change to an import left behind when its device went away in the middle of it, which that device's next look
 // takes up (§43.7, §43.16). Every such change holds the device's one turn from the person's decision to its end, so what

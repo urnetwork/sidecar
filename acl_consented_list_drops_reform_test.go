@@ -29,9 +29,6 @@ func TestAReformRedraftedAfterTheListDroppedItsSignerDraftsNothing(t *testing.T)
 		world.repo.ConsentedSidecarIds = append(world.repo.ConsentedSidecarIds, device.id.Bytes())
 	}
 	world.stateFor()
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, false)
-	}
 	a, b := world.flows[world.a], world.flows[world.b]
 	var rotateErr error
 	world.store.plantHook(world.a.label, "Reform", func() {

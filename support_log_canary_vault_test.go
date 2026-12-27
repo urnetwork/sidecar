@@ -55,9 +55,7 @@ func testVaultGkmCanary(t *testing.T, log *SupportLog) {
 			verdict:  GkmVerdict{Refused: true, Detail: text},
 		}})
 	}
-	support.groupJoined()
 	support.rekeyed()
-	support.welcomeLate()
 }
 
 // Repeated observations of a single held fork must not multiply its event.

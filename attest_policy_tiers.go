@@ -82,7 +82,7 @@ func (self *ComputePolicy) highestTier(id string) ModelTier {
 			return ModelTierLight
 		}
 	case ComputeDisclosureFamilyEnclave:
-		if provider != nil && provider.Label.Tee() || self.enclaves[slug] != nil {
+		if provider != nil && provider.Label.Tee() || self.pinsRoomsAt(slug) {
 			return ModelTierLight
 		}
 	}

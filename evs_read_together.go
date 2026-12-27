@@ -130,7 +130,7 @@ func (self *evsTogether) read(ctx context.Context, paths []string, maxByteCount 
 // Whether a verified path is a kept version of a file whose records are small, as many bytes as an entry may carry
 // inline at most.
 func evsReadsTogether(verified *EvsVerifiedPath) bool {
-	if verified.Base != nil || verified.Removal != nil || verified.Absent || verified.Collected || verified.Drop != nil ||
+	if verified.Base != nil || verified.Removal != nil || verified.Absent || verified.Collected || verified.Drop != nil || verified.Lacking != nil ||
 		verified.Statement == nil || verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
 		verified.Entry.GetVersioning() != 0 || len(verified.Entry.GetChain()) == 0 {
 		return false

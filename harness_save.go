@@ -89,7 +89,7 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
-	// An auth key whose devices nobody is asked about, by its role, count, days and name (MakePreApprovedAuthKey).
+	// An auth key whose devices nobody is asked about, by its exact statement and its name (MakePreApprovedAuthKey).
 	HarnessSaveTeamAuthKey HarnessSave = "team_auth_key"
 	// A repository that the Team sees from then on, by its name (confirmRepoShown).
 	HarnessSaveTeamRepository HarnessSave = "team_repository"

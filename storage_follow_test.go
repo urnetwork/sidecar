@@ -272,7 +272,8 @@ func (self *storageFollowTestWorld) serve(repoId Id, err error) {
 }
 
 // A gkm's answers for repoId and its group as a real one gives them: name in each statement it has, 403 for a group whose
-// repo it does not hold or has no form of, 404 for such a repo, and 409 with the winner for an epoch that another made.
+// repo it does not hold or has no form of, 404 for such a repo, and 412 with the winner for a generation that another
+// made.
 func storageFollowTestGkm(name string, repoId Id, groupId Id, placed *bool, formed *bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, request *http.Request) {
 		reply := func(message proto.Message) {
@@ -285,8 +286,8 @@ func storageFollowTestGkm(name string, repoId Id, groupId Id, placed *bool, form
 			w.WriteHeader(http.StatusForbidden)
 		case ofGroup && request.Method == http.MethodGet:
 			reply(&protocol.GkmGenerationsReply{Generations: signed})
-		case ofGroup && strings.HasPrefix(rest, "/epochs/"):
-			w.WriteHeader(http.StatusConflict)
+		case ofGroup && strings.HasPrefix(rest, "/gen/"):
+			w.WriteHeader(http.StatusPreconditionFailed)
 			io.WriteString(w, name+"'s winner")
 		case !*placed || request.URL.Path != "/gkm/repos/"+gkmUrlId(repoId)+"/forms":
 			w.WriteHeader(http.StatusNotFound)
@@ -462,23 +463,23 @@ func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
 	yes, there := true, false
 	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &there, &there)
 	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
-	commit := func() error {
-		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	claim := func() error {
+		return world.keys.ClaimGeneration(t.Context(), repoId, groupId, 1, &bridge.Signed{})
 	}
-	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "left's winner" {
-		t.Fatalf("a commit before the repo's move: %v", lost)
+	if lost, ok := GkmErrorOf(claim()); !ok || string(lost.Winner) != "left's winner" {
+		t.Fatalf("a claim before the repo's move: %v", lost)
 	}
 	world.left.took()
 
 	away := errors.New("the hosted store does not answer")
 	world.serve(repoId, away)
-	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
-		t.Fatalf("a commit while the hosted store does not say where the repo is: %v", err)
+	if err := claim(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("a claim while the hosted store does not say where the repo is: %v", err)
 	}
 	there = true
 	world.serve(repoId, &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
-	if lost, ok := GkmErrorOf(commit()); !ok || string(lost.Winner) != "hosted's winner" {
-		t.Fatalf("a commit where the hosted store refuses to say: %v", lost)
+	if lost, ok := GkmErrorOf(claim()); !ok || string(lost.Winner) != "hosted's winner" {
+		t.Fatalf("a claim where the hosted store refuses to say: %v", lost)
 	}
 	if calls := world.left.took(); len(calls) != 0 {
 		t.Fatalf("the old holder took %v on an earlier word", calls)
@@ -495,17 +496,17 @@ func TestStorageFollowTakesNoRefusalOfKeysWhereItCouldNotAsk(t *testing.T) {
 	yes, no := true, false
 	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &no, &no)
 	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
-	commit := func() error {
-		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	claim := func() error {
+		return world.keys.ClaimGeneration(t.Context(), repoId, groupId, 1, &bridge.Signed{})
 	}
 	away := errors.New("the hosted store does not answer")
 	world.serve(repoId, away)
-	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
-		t.Fatalf("the first commit, the hosted store not to be asked: %v", err)
+	if err := claim(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("the first claim, the hosted store not to be asked: %v", err)
 	}
 	world.serve(repoId, &EvsError{Status: http.StatusServiceUnavailable, Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, RetryAfter: 1500 * time.Millisecond})
-	if refused, ok := GkmErrorOf(commit()); !ok || refused.Status != http.StatusServiceUnavailable || refused.RetryAfter != 2*time.Second {
-		t.Fatalf("a commit while the hosted store answers 503: %v", refused)
+	if refused, ok := GkmErrorOf(claim()); !ok || refused.Status != http.StatusServiceUnavailable || refused.RetryAfter != 2*time.Second {
+		t.Fatalf("a claim while the hosted store answers 503: %v", refused)
 	}
 	if calls := append(world.left.took(), world.hosted.took()...); len(calls) != 0 {
 		t.Fatalf("calls went out with nobody to say where the repo is: %v", calls)
@@ -834,12 +835,12 @@ func TestStorageFollowTakesNoLostAnswerForARefusal(t *testing.T) {
 	no := false
 	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, repoId, &no, &no)
 	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
-	err = world.keys.CommitEpoch(t.Context(), repoId, repoId, 1, &protocol.GkmEpochRequest{})
+	err = world.keys.ClaimGeneration(t.Context(), repoId, repoId, 1, &bridge.Signed{})
 	if _, refused := GkmErrorOf(err); err == nil || refused || !gkmUnreachable(t.Context(), err) {
-		t.Fatalf("a commit whose holder ended before it answered: %v", err)
+		t.Fatalf("a claim whose holder ended before it answered: %v", err)
 	}
 	if calls := world.left.took(); len(calls) != 1 {
-		t.Fatalf("the holder was sent the commit as %v", calls)
+		t.Fatalf("the holder was sent the claim as %v", calls)
 	}
 }
 
@@ -1232,9 +1233,9 @@ func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
 		if err != nil || string(form.GetBody()) != want {
 			t.Fatalf("%s the repo's form is %v, %v", step, form, err)
 		}
-		err = world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
-		if lost, ok := GkmErrorOf(err); !ok || lost.Status != http.StatusConflict || string(lost.Winner) != want+"'s winner" {
-			t.Fatalf("%s a commit that lost its epoch: %v", step, err)
+		err = world.keys.ClaimGeneration(t.Context(), repoId, groupId, 1, &bridge.Signed{})
+		if lost, ok := GkmErrorOf(err); !ok || lost.Status != http.StatusPreconditionFailed || string(lost.Winner) != want+"'s winner" {
+			t.Fatalf("%s a claim that lost its generation: %v", step, err)
 		}
 	}
 	answers("before the repo's move", "left")
@@ -1854,8 +1855,8 @@ func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *t
 
 		world.left.gkm = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
 		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
-		if err := world.keys.CommitEpoch(t.Context(), repoId, repoId, 1, &protocol.GkmEpochRequest{}); !IsGkmStatus(err, http.StatusForbidden) {
-			t.Fatalf("a commit that the holder's gkm refuses to a device it admits: %v", err)
+		if err := world.keys.ClaimGeneration(t.Context(), repoId, repoId, 1, &bridge.Signed{}); !IsGkmStatus(err, http.StatusForbidden) {
+			t.Fatalf("a claim that the holder's gkm refuses to a device it admits: %v", err)
 		}
 	}
 }

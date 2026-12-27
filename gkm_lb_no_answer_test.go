@@ -10,7 +10,6 @@ package sidecar_test
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -148,42 +147,35 @@ func TestAClaimTheLbAnsweredResolvesFromGen(t *testing.T) {
 	}
 }
 
-// A commit the lb answered 502 or 504: what stands at epoch/<n> says what happened. Where a block applied it, this
-// device's own commit stands there and it adopts it, writes its Welcome and sends no second commit; where no block
-// took it, the same bytes go again. The joiner joins by the one Welcome either way.
-func TestACommitTheLbAnsweredResolvesFromEpochs(t *testing.T) {
+// A rotation whose staged deliveries the lb answered 502 or 504 ends there, unclaimed and with its draft kept, and
+// refuses nothing. The next one stages the draft's deliveries again: where a block had written them before it died,
+// this device's own stand there and count as sent; where none had, they land now. One claim follows, and each reader
+// opens its own.
+func TestARotationGoesOnAfterTheLbAnsweredItsDeliveries(t *testing.T) {
 	for _, status := range gkmLbStatuses {
 		for _, applied := range []bool{true, false} {
 			world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-			b := world.flows[world.b]
-			d := world.admitReader("d", 2)
-			world.stateFor()
-			world.store.plantLb("CommitEpoch", status, !applied)
-			if err := b.client.RunPending(world.ctx, world.repoId); err != nil {
-				t.Fatalf("%d, applied %t: the run: %v", status, applied, err)
+			a := world.flows[world.a]
+			world.store.plantLb("UploadWraps", status, !applied)
+			if _, err := a.client.RotateRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNoAnswer) {
+				t.Fatalf("%d, applied %t: the rotation the lb answered: %v", status, applied, err)
 			}
-			wantCommits := 1
-			if !applied {
-				wantCommits = 2
+			if world.store.callCount("ClaimGeneration") != 0 || !a.client.TestHasRotateDraft(world.repoId) || len(a.alarms) != 0 {
+				t.Errorf("%d, applied %t: %d claims, alarms %+v", status, applied, world.store.callCount("ClaimGeneration"), a.alarms)
 			}
-			if newest, _ := world.store.newestEpoch(world.groupId); newest != 2 || world.store.callCount("CommitEpoch") != wantCommits {
-				t.Fatalf("%d, applied %t: gkm at epoch %d after %d commits", status, applied, newest, world.store.callCount("CommitEpoch"))
+			key, err := a.client.RotateRepo(world.ctx, world.repoId)
+			if err != nil || key.Generation() != 2 || world.store.callCount("ClaimGeneration") != 1 {
+				t.Fatalf("%d, applied %t: the next rotation: %v after %d claims", status, applied, err, world.store.callCount("ClaimGeneration"))
 			}
-			if _, epoch, _, err := b.client.TestPins(world.repoId); err != nil || epoch != 2 {
-				t.Errorf("%d, applied %t: the committer's epoch pin %d: %v", status, applied, epoch, err)
+			if world.store.callCount("UploadWraps") != 2 || len(world.store.wrapPaths(world.groupId, 2)) != 4 {
+				t.Errorf("%d, applied %t: %d deliveries after %d uploads", status, applied, len(world.store.wrapPaths(world.groupId, 2)), world.store.callCount("UploadWraps"))
 			}
-			if labels := world.rosterLabels(world.engineGroup(world.b)); !slices.Contains(labels, "d") {
-				t.Errorf("%d, applied %t: the committer's tree: %v", status, applied, labels)
+			for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
+				if err := world.flows[device].client.SyncRepo(world.ctx, world.repoId); err != nil {
+					t.Errorf("%d, applied %t: %s's sync: %v", status, applied, device.label, err)
+				}
 			}
-			if epochs := world.store.welcomeEpochs(d); !slices.Equal(epochs, []uint64{2}) {
-				t.Errorf("%d, applied %t: d's Welcome pointers: %v", status, applied, epochs)
-			}
-			if joined, err := world.flows[d].client.JoinWelcomes(world.ctx); err != nil || len(joined) != 1 {
-				t.Errorf("%d, applied %t: d joins: %v %v", status, applied, joined, err)
-			}
-			if len(b.alarms) != 0 {
-				t.Errorf("%d, applied %t: the lb's answer alarmed: %+v", status, applied, b.alarms[0])
-			}
+			world.requireHeld(world.first, 2, world.devices...)
 		}
 	}
 }

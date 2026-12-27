@@ -408,7 +408,7 @@ func TestDaemonWithholdsEveryBaseWithEitherHookUnset(t *testing.T) {
 	}
 }
 
-// With no config key a full follower withholds base one. The network identity already has a KeyDelivery
+// With no config key a full follower withholds base one. The network identity already has a key
 // client for the rows-only join, and it cannot seal on that state.
 func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
@@ -426,8 +426,8 @@ func TestDaemonReadsBaseOneAtTheStartsState(t *testing.T) {
 		t.Fatalf("the follower at base 1's read: standing %t, at %v", read.standing, read.verified)
 	}
 	clients := testUrClientsOf(running)
-	if clients == nil || clients.builtGroup() == nil || !clients.builtGroup().KeyDeliveryOnly() {
-		t.Fatal("the joining member device has no KeyDelivery client")
+	if clients == nil || clients.builtGroup() == nil {
+		t.Fatal("the joining member device has no key client")
 	}
 	identity := running.Identity()
 	for {
@@ -488,8 +488,8 @@ func TestDaemonKeyClientPassesOnWhatAMergeAndAnInboxAsk(t *testing.T) {
 	}
 }
 
-// Member devices, ephemeral devices and tagged agents all use the stock KeyDelivery client.
-func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
+// Member devices, ephemeral devices and tagged agents each build one group client, and their key client is the daemon's.
+func TestDaemonBuildsOneKeyClientForEachKindOfDevice(t *testing.T) {
 	world := newTestUrFollowWorld(t, 3)
 	kinds := []testUrAdmission{testUrMemberDevice, testUrEphemeral, testUrTagged}
 	for i, network := range world.networks {
@@ -507,10 +507,9 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 		if again, _ := clients.groupClient(); again != group {
 			t.Fatalf("network %d built two group clients", i)
 		}
-		if !group.KeyDeliveryOnly() || !gkm.(*urNetworkGkm).KeyDeliveryOnly() {
-			t.Fatalf("network %d selected an epoch-based key client", i)
+		if keys, ok := gkm.(*urNetworkGkm); !ok || keys.clients != clients {
+			t.Fatalf("network %d's key client is %T, not the daemon's over its group client", i, gkm)
 		}
-
 	}
 }
 
@@ -583,7 +582,7 @@ func TestDaemonKeyClientsAnswersAreItsGroupClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := running.GkmGroupClientArgs(api, nil)
+	args, err := running.GkmGroupClientArgs(api)
 	if err != nil {
 		t.Fatal(err)
 	}

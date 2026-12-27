@@ -29,14 +29,20 @@ func (self *AclGateSnapshot) AssistantEvidence(network Id, device Id, now time.T
 		facts.Enclave = self.Acl.assistantEnclave(device)
 		facts.MemberDevice = err == nil && row.GetRevokedAt() == 0 && row.GetCapabilities()&uint32(refused) == 0 && self.Acl.EvsMember(device, memberId, now)
 	}
-	if facts.Refusal() != AssistantServes {
-		return nil
-	}
 	scope, err := assistantScope(self.Config, device)
 	if err != nil {
 		return nil
 	}
-	return &AssistantEvidence{host: AssistantHost(network, device, scope)}
+	host := AssistantHost(network, device, scope)
+	if facts.Enclave && self.Acl.harnessEnclaveMember(AclSidecarSubject(device), now) != (Id{}) {
+		// the person's yes stands in the log. Whether it has internet access now, the computer itself holds to
+		facts.Enclave, facts.MemberDevice, facts.Cloud, facts.Internet = false, true, true, true
+		facts.Granted = self.Acl.assistantGrant(device, host, now) != nil
+	}
+	if facts.Refusal() != AssistantServes {
+		return nil
+	}
+	return &AssistantEvidence{host: host}
 }
 
 // The label of the Team scope that device holds, "" for none. One that is a tag's or another member's, and two at once,

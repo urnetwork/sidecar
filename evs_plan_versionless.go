@@ -146,6 +146,10 @@ func (self *EvsRepo) planTouch(ctx context.Context, plan *EvsWritePlan, result *
 	if plan.slotKeyed {
 		return fmt.Errorf("%w: a touch in a slot-keyed repo", ErrEvsWriteInvalid)
 	}
+	if verified.Lacking != nil {
+		// a version without its content cites nothing worth keeping (evs_read_lacking.go)
+		return self.lackingError(result, verified)
+	}
 	manifest, err := result.keys.manifest(ctx, verified.Statement.Push.GetGeneration())
 	if err != nil {
 		return err

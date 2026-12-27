@@ -18,6 +18,7 @@ held:
   EvsPush: [21]
   EvsHead: [10]
   EvsLocatorKind: [3, 4]
+  EvsSealedMetadata: [1] # an MLS group's epoch, which owner decision 1598 took out; no format uses it again
 
 fields:
   EvsPush.drop_sha256: 33

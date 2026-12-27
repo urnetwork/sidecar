@@ -903,8 +903,8 @@ func TestEvsFormat2BatchBoundsAndRefusals(t *testing.T) {
 	}
 }
 
-// A window entry's bits 4 and 5: a DROP's statement sets bit 5, evs sets bit 4, and format 1's decode keeps both as
-// read without meaning; bit 6 is still refused.
+// A window entry's bits 4 to 6: a DROP's statement sets bit 5, evs sets bit 4, and bit 6 for a version that came back
+// without content, and the decode keeps each; bit 7 is refused.
 func TestEvsFormat2WindowBits(t *testing.T) {
 	place := &protocol.EvsPlace{Minute: 1, Offset: 32, Length: 100}
 	statementSha256 := sha256.Sum256([]byte("drop"))
@@ -921,10 +921,18 @@ func TestEvsFormat2WindowBits(t *testing.T) {
 	if err != nil || !decoded.ReplacesVersionless() {
 		t.Errorf("bit 4 as read: %v", err)
 	}
+	if plain.ContentAbsent() || decoded.ContentAbsent() {
+		t.Error("a push of a writer's own reads as one that came back without content")
+	}
+	plain.SetContentAbsent()
+	decoded, err = DecodeEvsWindowEntry(plain.Encode())
+	if err != nil || !decoded.ContentAbsent() || !decoded.ReplacesVersionless() || decoded.Drop() {
+		t.Errorf("bit 6 as read: %v", err)
+	}
 	encoded := plain.Encode()
-	encoded[63] |= 64
+	encoded[63] |= 128
 	if _, err := DecodeEvsWindowEntry(encoded); !errors.Is(err, ErrEvsPushInvalid) {
-		t.Errorf("bit 6: %v", err)
+		t.Errorf("bit 7: %v", err)
 	}
 }
 
@@ -948,6 +956,9 @@ func TestEvsFormat2LayoutsMatchTheSchema(t *testing.T) {
 		"batch record format":             evsBatchRecordFormat2,
 		"batch record format byte":        evsBatchRecordFormatByte,
 		"batch record tail items":         evsBatchRecordTailItemCount,
+		"batch record absent byte":        evsBatchRecordAbsentByte,
+		"absent content max segments":     EvsReseedAbsentMaxSegmentCount,
+		"losses max named":                EvsReseedLossesMaxCount,
 		"purge list max ids":              int64(DefaultEvsFormatSettings().PurgeListMaxIdCount),
 		"drop max paths":                  int64(DefaultEvsFormatSettings().DropMaxPathCount),
 		"drop max listed versions":        int64(DefaultEvsFormatSettings().DropMaxListedCount),
@@ -956,6 +967,7 @@ func TestEvsFormat2LayoutsMatchTheSchema(t *testing.T) {
 		"drop window ms":                  DefaultEvsFormatSettings().DropWindowMs(),
 		"window bit versionless replaced": 4,
 		"window bit drop":                 5,
+		"window bit content absent":       6,
 	}
 	for name, value := range want {
 		if schema.Layouts[name] != value {
@@ -965,8 +977,9 @@ func TestEvsFormat2LayoutsMatchTheSchema(t *testing.T) {
 	if len(schema.Layouts) != len(want) {
 		t.Errorf("the schema lists %d layouts, and this test checks %d", len(schema.Layouts), len(want))
 	}
-	if uint32(protocol.EvsWindowFlag_EVS_WINDOW_VERSIONLESS_REPLACED) != 1<<4 || uint32(protocol.EvsWindowFlag_EVS_WINDOW_DROP) != 1<<5 {
-		t.Error("window bits 4 and 5")
+	if uint32(protocol.EvsWindowFlag_EVS_WINDOW_VERSIONLESS_REPLACED) != 1<<4 || uint32(protocol.EvsWindowFlag_EVS_WINDOW_DROP) != 1<<5 ||
+		uint32(protocol.EvsWindowFlag_EVS_WINDOW_CONTENT_ABSENT) != 1<<6 {
+		t.Error("window bits 4 to 6")
 	}
 }
 

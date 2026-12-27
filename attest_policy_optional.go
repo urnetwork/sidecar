@@ -5,7 +5,7 @@
 // policy (attest_policy.go), which is right for a line that takes something away, and would lock every released device
 // out of each newer policy for one that only offers something new.
 //
-//	"optional": {"enclaves": {...}}
+//	"optional": {"<the line's name>": {...}}
 //
 // An optional line may only offer something: without the line, or with one this build can't read, what it offers is
 // refused. So a device that ignores a line can do less than its signer meant and never more. What holds a line to that:
@@ -48,13 +48,9 @@ type computePolicyOptionalReader struct {
 	read func(policy *ComputePolicy, raw json.RawMessage, settings *AttestSettings) error
 }
 
-// The optional lines this build reads, by name, which are the ones it signs.
-var computePolicyOptionalReaders = map[string]*computePolicyOptionalReader{
-	EnclavePolicyLineName: {
-		refusedWithout: "creating or starting an enclave at a provider that shows no evidence of its own",
-		read:           readEnclavePolicyLine,
-	},
-}
+// The optional lines this build reads, by name, which are the ones it signs. None is: where rooms run is a line of the
+// policy itself (enclave_policy_line.go). A line that is added later and only offers something has its reader here.
+var computePolicyOptionalReaders = map[string]*computePolicyOptionalReader{}
 
 // The names of the policy's own members, which no optional line may have.
 var computePolicyLineNames = computePolicyMemberNames(reflect.TypeFor[ComputePolicy]())

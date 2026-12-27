@@ -4,8 +4,8 @@
 // provisioning source embeds to answer EnclaveEgressHost with nothing but this device's verified state and the broker's
 // view.
 //
-//	files      through a bridge filer over the device's own config follower, whose gate asks for each change (kind 5, or
-//	           kind 20 for direct) as it does for every egress change
+//	files      through a bridge filer over the config that the device follows at each use, whose gate asks for each
+//	           change (kind 5, or kind 20 for direct) as it does for every egress change
 //	an exit    a sidecar id, a device's private name or its overlay address, as `ur bridge egress` takes them, or
 //	           tag:<id>; a name that resolves to none is refused, never guessed
 //	the input  asked of the running incarnation itself, over this device's own session with it, for every choice but
@@ -31,9 +31,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The prefix of a choice that names an exit tag.
-const enclaveEgressTagPrefix = "tag:"
-
 // What NewEnclaveDeviceEgress takes.
 type EnclaveDeviceEgressArgs struct {
 	Device *Sidecar
@@ -57,18 +54,72 @@ type EnclaveDeviceEgress struct {
 
 var _ EnclaveEgressHost = (*EnclaveDeviceEgress)(nil)
 
-// The egress host of args.Device's enclaves. It refuses a device that follows no config yet: a source is then made
-// without one, and made again once it does.
+// The network's config as this device follows it at each use, so that a filer stands before the device follows one and
+// outlives a follower that is replaced.
+type enclaveDeviceConfig struct {
+	device *Sidecar
+}
+
+var _ BridgeFilerConfig = (*enclaveDeviceConfig)(nil)
+var _ ConfigHeadReader = (*enclaveDeviceConfig)(nil)
+
+// The follower while its client stands on one history, nil otherwise.
+func (self *enclaveDeviceConfig) standing() (*SidecarConfigFollower, *ConfigClient) {
+	follower := self.device.ConfigFollower()
+	if follower == nil {
+		return nil, nil
+	}
+	client := follower.Client()
+	if client == nil || client.Fork() != nil {
+		return nil, nil
+	}
+	return follower, client
+}
+
+// See BridgeFilerConfig: nil while the device follows none.
+func (self *enclaveDeviceConfig) State() *ConfigState {
+	_, client := self.standing()
+	if client == nil {
+		return nil
+	}
+	return client.State()
+}
+
+// See BridgeFilerConfig.
+func (self *enclaveDeviceConfig) WaitFor(ctx context.Context, n uint64) (*ConfigState, error) {
+	_, client := self.standing()
+	if client == nil {
+		return nil, ErrBridgeFileNoState
+	}
+	return client.WaitFor(ctx, n)
+}
+
+// See ConfigHeadReader.
+func (self *enclaveDeviceConfig) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	follower, _ := self.standing()
+	if follower == nil || follower.Heads() == nil {
+		return nil, ErrBridgeFileNoState
+	}
+	return follower.Heads().ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// See BridgeFilerArgs.AclLocal.
+func (self *enclaveDeviceConfig) aclLocal() *AclLocalPolicy {
+	follower, _ := self.standing()
+	if follower == nil {
+		return nil
+	}
+	return follower.AclLocal()
+}
+
+// The egress host of args.Device's enclaves.
 func NewEnclaveDeviceEgress(args *EnclaveDeviceEgressArgs) (*EnclaveDeviceEgress, error) {
 	if args == nil || args.Device == nil {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	follower := args.Device.ConfigFollower()
-	if follower == nil || follower.Client() == nil {
-		return nil, fmt.Errorf("%w: this device follows no config yet", ErrEnclaveSettingsUnavailable)
-	}
+	config := &enclaveDeviceConfig{device: args.Device}
 	filer, err := NewBridgeFiler(&BridgeFilerArgs{
-		Sidecar: args.Device, Config: follower.Client(), Heads: follower.Heads(), AclLocal: follower.AclLocal,
+		Sidecar: args.Device, Config: config, Heads: config, AclLocal: config.aclLocal, Log: args.Device.log,
 	})
 	if err != nil {
 		return nil, err

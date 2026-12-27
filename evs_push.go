@@ -240,11 +240,6 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			return nil, err
 		}
 	}
-	if self.client.args.GroupHead != nil {
-		if groupHead, ok := self.client.args.GroupHead(repoKey.GroupId()); ok {
-			metadata.Group = groupHead
-		}
-	}
 	if pushPlan.SealedMetadata, err = EvsSealMetadata(manifest, metadata); err != nil {
 		return nil, err
 	}

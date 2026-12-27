@@ -49,9 +49,9 @@ func (self *gkmGroupWorld) postClaim(token string, generation uint64, signed *br
 }
 
 // §10.6's claim checks, each a refusal that writes nothing, and the twin that passes them all: 201, gen/<g> holding
-// its bytes, and a commit hint on gkm:<group_id> at the newest epoch and g (D-KEYS-19).
+// its bytes, and a commit hint on gkm:<group_id> at generation g (D-KEYS-19).
 func TestGkmClaimChecksRefuseAndTheirTwinPasses(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	readOnlyFacts := memberDeviceFacts(world.memberId)
 	readOnlyFacts.ReadOnly = true
@@ -78,10 +78,6 @@ func TestGkmClaimChecksRefuseAndTheirTwinPasses(t *testing.T) {
 	_, late := world.nextGeneration(world.admin, world.key1, func(args *sidecar.GkmGenerationArgs) { args.Time = fixture.clock.Now().Add(-11 * time.Minute) })
 	_, byReadOnly := world.nextGeneration(readOnly, world.key1, nil)
 	_, byParked := world.nextGeneration(parked, world.key1, nil)
-	_, noLeafEpoch := world.nextGeneration(world.admin, world.key1, func(args *sidecar.GkmGenerationArgs) {
-		args.LeafWrapKek = bytes.Repeat([]byte{3}, 32)
-		args.LeafWrapEpoch = 99
-	})
 	for _, c := range []claimCase{
 		{name: "a claim under r alone", token: readerToken, generation: 2, signed: valid, status: http.StatusForbidden},
 		{name: "a claim of gen/1", token: world.adminToken, generation: 1, signed: world.rotate1, status: http.StatusBadRequest},
@@ -92,7 +88,6 @@ func TestGkmClaimChecksRefuseAndTheirTwinPasses(t *testing.T) {
 		{name: "a time eleven minutes behind gkm's clock", token: world.adminToken, generation: 2, signed: late, status: http.StatusForbidden},
 		{name: "a read_only signer", token: world.adminToken, generation: 2, signed: byReadOnly, status: http.StatusForbidden},
 		{name: "a parked signer", token: world.adminToken, generation: 2, signed: byParked, status: http.StatusForbidden},
-		{name: "a leaf wrap of an epoch that does not exist", token: world.adminToken, generation: 2, signed: noLeafEpoch, status: http.StatusForbidden},
 	} {
 		if recorder := world.postClaim(c.token, c.generation, c.signed); recorder.Code != c.status {
 			t.Errorf("%s: %d, not %d", c.name, recorder.Code, c.status)
@@ -112,14 +107,14 @@ func TestGkmClaimChecksRefuseAndTheirTwinPasses(t *testing.T) {
 	}
 	hints := fixture.host.Push.Hints(connect.Id(readerClientId))
 	if len(hints) != 1 || hints[0].Topic != sidecar.PushTopicGkmGroup(world.groupId) || hints[0].Version != 2 {
-		t.Errorf("the claim's commit hint at epoch 0 and generation 2: %d hints", len(hints))
+		t.Errorf("the claim's commit hint at generation 2: %d hints", len(hints))
 	}
 }
 
 // A claim whose answer was lost, sent again, succeeds once: both answers are 201 and gen/<g> holds one generation;
 // another rotator's claim of g then answers 412 with the winner, which it judges (§10.5's Rotate, step 4).
 func TestGkmClaimLostResponseRetriedSucceedsOnce(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	_, claim := world.nextGeneration(world.admin, world.key1, nil)
 	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{
@@ -161,12 +156,7 @@ func TestGkmReformedGroupTakesNoClaimAtOrBelowItsFormsGeneration(t *testing.T) {
 	fixture := world.fixture
 	world.createAndActivate()
 	reformedGroupId := testId("group-reformed")
-	request := &protocol.GkmGroupReformRequest{
-		Form:            world.form(world.admin, reformedGroupId, &world.groupId, 2),
-		GenWrap:         bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-		SealedGroupInfo: []byte("sealed"),
-		CipherSuite:     gkmCipherSuiteXWing,
-	}
+	request := &protocol.GkmGroupReformRequest{Form: world.form(world.admin, reformedGroupId, &world.groupId, 2)}
 	if recorder := fixture.serve(http.MethodPost, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/forms", world.adminToken, fixture.marshal(request)); recorder.Code != http.StatusOK {
 		t.Fatalf("a re-form: %d", recorder.Code)
 	}
@@ -360,7 +350,7 @@ func TestGkmGenerationsReadUsesBoundedStorePages(t *testing.T) {
 // GenRotates after since; a drop key with under 7 days left hints pending to the writers at most once an hour
 // (QD-065).
 func TestGkmDepositScopeReachesTheDropKeyRouteAlone(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	fixture.clientOf(world.admin.sidecarId)
 	depositor := fixture.newSidecar("sc-depositor", &GkmSidecarFacts{})
@@ -382,11 +372,10 @@ func TestGkmDepositScopeReachesTheDropKeyRouteAlone(t *testing.T) {
 	groupPath := "/gkm/groups/" + sidecar.EvsKeyId(world.groupId)
 	for _, probe := range []struct{ method, path string }{
 		{http.MethodGet, groupPath},
-		{http.MethodGet, groupPath + "/epochs"},
 		{http.MethodGet, groupPath + "/gen"},
 		{http.MethodGet, groupPath + "/wraps/2"},
-		{http.MethodPost, groupPath + "/ack"},
-		{http.MethodGet, "/gkm/welcomes"},
+		{http.MethodPost, groupPath + "/gen/3"},
+		{http.MethodPost, groupPath + "/wraps/2/0123456789abcdef"},
 		{http.MethodPost, "/gkm/reader-key"},
 	} {
 		if recorder := fixture.serve(probe.method, probe.path, depositToken, nil); recorder.Code != http.StatusForbidden {
@@ -424,7 +413,7 @@ func TestGkmDepositScopeReachesTheDropKeyRouteAlone(t *testing.T) {
 // which is how a depositor chains from a pin that lies further back; the pinned read holds the pin it asks past. The
 // renewal hint reads the newest generation's drop key whichever page was asked for.
 func TestGkmDropKeyReadsPageUpFromAPinAndAnswerTheNewest(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	fixture.clientOf(world.admin.sidecarId)
 	depositor := fixture.newSidecar("sc-depositor", &GkmSidecarFacts{})
@@ -495,7 +484,7 @@ func TestGkmDropKeyReadsPageUpFromAPinAndAnswerTheNewest(t *testing.T) {
 	}
 }
 
-// QD-1186's fence in KeyDelivery mode, gkm's v0: a claim that won before a re-form carrying its generation closed the
+// QD-1186's fence: a claim that won before a re-form carrying its generation closed the
 // group, sent again for its lost answer, answers 409 with the closing marker, naming the new group, and not its old
 // 201, before and after a rebind, and its claimer follows the form, whose ladder carries the generation; once a void
 // closing opens the group, the recovery check's own reading of what won answers it 201 again. The marker landing

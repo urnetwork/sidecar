@@ -65,7 +65,7 @@ message HelloResult {
   uint32 max_body_byte_count = 5; uint32 initial_window = 6; bytes binding = 7; bytes session_proof = 8;
 }
 message HeadCheckResult {
-  bytes network_id = 1; AuthPin auth = 2; repeated GroupHead groups = 3; repeated GenHead gens = 4;
+  bytes network_id = 1; AuthPin auth = 2; reserved 3; repeated GenHead gens = 4;
   repeated RefHead refs = 5; repeated bytes vetoes = 6; AuthPin proven = 7;
   repeated UnverifiedPin unverified = 8;
 }
@@ -74,10 +74,6 @@ message HeadCheckResult {
 // plan-SOCK-ksock-rotation #2's K_sock file, which the owner's answer gives with its numbers, and what its newest
 // rotation covered, which outlives the overlap so that no later head rotates again for the same departure.
 message SocketKeyFile { bytes current_key = 1; bytes previous_key = 2; int64 rotated_at_ms = 3; uint64 covered_n = 4; int64 covered_ms = 5; }
-// Whether the members' Go apps join the network (CO-201; DESIGN-COMPUTE.md §58.6).
-enum GoAppsMode { GO_APPS_MODE_UNSPECIFIED = 0; GO_APPS_MODE_ON = 1; GO_APPS_MODE_OFF = 2; }
-// Whether two devices of the network reach each other directly (owner decision 296; D-BRIDGE-5; §17.5).
-enum DirectLinksMode { DIRECT_LINKS_MODE_UNSPECIFIED = 0; DIRECT_LINKS_MODE_ON = 1; DIRECT_LINKS_MODE_OFF = 2; }
 // plan-TEAM-config-head-format #1's fold records, which the owner's answer gives with their numbers.
 message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kind = 4; bytes body = 5; }
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
@@ -255,29 +251,16 @@ enum BridgeRuleEntryKind {
 // §10.5's list; not_after holds ms, so it stays 64 bits.
 message ReaderKey { bytes sidecar_id = 1; bytes xwing_public_key = 2; int64 not_after = 3; }
 // §10.14's list and kinds.
-message GkmHint { bytes group_id = 1; uint64 epoch = 2; GkmHintKind kind = 3; bytes recipient = 4; }
+message GkmHint { bytes group_id = 1; reserved 2; GkmHintKind kind = 3; bytes recipient = 4; }
 enum GkmHintKind {
-  GKM_HINT_KIND_UNSPECIFIED = 0; GKM_HINT_COMMIT = 1; GKM_HINT_PENDING = 2; GKM_HINT_WELCOME = 3;
-  GKM_HINT_KEY_PACKAGES_LOW = 4; GKM_HINT_WRAP_PENDING = 5;
+  GKM_HINT_KIND_UNSPECIFIED = 0; GKM_HINT_COMMIT = 1; GKM_HINT_PENDING = 2;
+  reserved 3, 4;
+  GKM_HINT_WRAP_PENDING = 5;
 }
-// §10.14's routes: POST /gkm/key-packages and .../claim; POST /gkm/groups, as KF1 writes it; POST
-// /gkm/repos/<id>/forms, with 10.8's epoch 0; GET /gkm/groups/<id>; POST .../epochs/<n>; GET .../epochs, with sizes.
-message GkmKeyPackagesRequest { repeated bytes key_packages = 1; }
-message GkmKeyPackageClaimRequest { bytes group_id = 1; bytes target = 2; }
-message GkmKeyPackageClaimReply { bytes key_package_ref = 1; bytes key_package = 2; }
-message GkmGroupCreateRequest {
-  Signed form = 1; Signed gen_rotate = 2; bytes gen_wrap = 3; bytes sealed_group_info = 4;
-  uint32 cipher_suite = 5;
-}
-message GkmGroupReformRequest {
-  Signed form = 1; bytes gen_wrap = 2; bytes sealed_group_info = 3; uint32 cipher_suite = 4;
-}
+// §10.14's routes: POST /gkm/groups, as KF1 writes it; POST /gkm/repos/<id>/forms; GET /gkm/groups/<id>.
+message GkmGroupCreateRequest { Signed form = 1; Signed gen_rotate = 2; reserved 3, 4, 5; }
+message GkmGroupReformRequest { Signed form = 1; reserved 2, 3, 4; }
 message GkmGroupReply { Signed form = 1; }
-message GkmEpochRequest {
-  bytes commit = 1; bytes gen_wrap = 2; bytes sealed_group_info = 3; uint64 group_info_generation = 4;
-}
-message GkmEpochEntry { uint64 epoch = 1; uint64 size = 2; GkmEpochObject object = 3; }
-message GkmEpochsReply { repeated GkmEpochEntry epochs = 1; }
 // §10.14's GET .../gen and .../drop-key; GET /gkm/repos/<id>/forms, which §10.14 lacks and members need; POST
 // .../ladder, which a re-form's ladder needs; and POST /gkm/reader-keys, for a rotator's batches.
 message GkmGenerationsReply { repeated Signed generations = 1; }
@@ -291,18 +274,12 @@ message GkmReaderKeysReply { repeated Signed reader_keys = 1; }
 // POST /gkm/delegation-keys (QD-637), a config rotator's batches of forwarding Delegations' reader keys.
 message GkmDelegationKeysRequest { repeated bytes delegation_ids = 1; }
 message GkmDelegationKeysReply { repeated bytes reader_keys = 1; }
-// §10.14's POST .../wraps/<g>/<c8>, batched, and GET .../wraps/<g>; POST .../welcome/<n>, for gkm-5's recipients, and
-// GET /gkm/welcomes; POST .../ack, for gkm-10; GET and POST /gkm/recovery/<member_id>/wraps, for gkm-8; and POST
-// .../recovery-wraps/<g>/<c8>, a rotator's batches.
+// §10.14's POST .../wraps/<g>/<c8>, batched, and GET .../wraps/<g>; GET and POST /gkm/recovery/<member_id>/wraps, for
+// gkm-8; and POST .../recovery-wraps/<g>/<c8>, a rotator's batches.
 message GkmWrapBatch { repeated bytes deliveries = 1; }
 message GkmWrapResult { uint32 status = 1; bytes winner = 2; }
 message GkmWrapBatchReply { repeated GkmWrapResult results = 1; }
 message GkmWrapsReply { repeated Signed wraps = 1; }
-message GkmWelcomeRecipient { bytes sidecar_id = 1; bytes key_package_ref = 2; }
-message GkmWelcomeRequest { bytes welcome = 1; repeated GkmWelcomeRecipient recipients = 2; }
-message GkmWelcomeEntry { bytes key_package_ref = 1; GkmWelcomePointer pointer = 2; bytes welcome = 3; }
-message GkmWelcomesReply { repeated GkmWelcomeEntry welcomes = 1; }
-message GkmAckRequest { uint64 epoch = 1; }
 message GkmRecoveryWrap {
   bytes group_id = 1; uint64 generation = 2; bytes commitment_prefix = 3; bytes binding_prefix = 4;
   bytes ciphertext = 5;
@@ -330,7 +307,7 @@ enum EvsVersioning { EVS_VERSIONING_KEPT = 0; EVS_VERSIONING_VERSIONLESS = 1; EV
 enum EvsWindowFlag {
   EVS_WINDOW_FLAG_NONE = 0; EVS_WINDOW_CREATES_PATH = 1; EVS_WINDOW_CHANGES_IN_PAYLOAD = 2;
   EVS_WINDOW_PATH_EPOCH = 4; EVS_WINDOW_REWRITES_HISTORY = 8; EVS_WINDOW_VERSIONLESS_REPLACED = 16;
-  EVS_WINDOW_DROP = 32;
+  EVS_WINDOW_DROP = 32; EVS_WINDOW_CONTENT_ABSENT = 64;
 }
 // plan-EVS1-format-bytes's answer, rows 3 and 6 to 9, the answers EVS-FORMAT.md cites beside it, and what that file
 // proposes past them, as it says: 11.8's refs table, EvsPush.ref_mode's comment, the kinds of entries, records, key
@@ -407,7 +384,11 @@ enum EvsRefusalCode {
 enum EvsPushOutcome { EVS_PUSH_OUTCOME_SETTLED = 0; EVS_PUSH_OUTCOME_UNKNOWN = 1; }
 enum EvsReadPathState {
   EVS_READ_PATH_STATE_UNSPECIFIED = 0; EVS_READ_PATH_COLLECTED = 1; EVS_READ_PATH_DROP_PENDING = 2;
-  EVS_READ_PATH_DROPPED = 3;
+  EVS_READ_PATH_DROPPED = 3; EVS_READ_PATH_PROVISIONAL = 4; EVS_READ_PATH_LOST = 5;
+}
+// 11.13's re-seed row: why a version that came back without its content is lost (owner decision 1612).
+enum EvsLossReason {
+  EVS_LOSS_REASON_UNSPECIFIED = 0; EVS_LOSS_NOT_REPLACED = 1; EVS_LOSS_DROP_MISSING = 2; EVS_LOSS_DROP_CANCELLED = 3;
 }
 enum EvsReadObjectKind {
   EVS_READ_OBJECT_KIND_UNSPECIFIED = 0; EVS_READ_OBJECT_SEGMENT = 1; EVS_READ_OBJECT_SLOT = 2;
@@ -427,6 +408,8 @@ message EvsRepoObject {
   bytes migration_source_genesis = 13; bytes migration_witness_update = 14; uint64 moved_gkm_floor = 15;
   uint64 migration_witness_revision = 16; bytes migration_group_forms = 17; bytes migration_activation_receipt = 18;
   bytes migration_source_cut = 19; EvsMovedFrees moved_frees = 20; EvsMoveProof move_proof = 22;
+  // 11.13's re-seed row: the refs that came back without content nothing explains (owner decision 1612).
+  repeated bytes lost_ref_ids = 23; bool lost_refs_more = 24;
 }
 // §11.13.1's move to a store of the network's own: how far the mover proved, key by key, what the destination holds
 // before the source lets the repo go, and the route that takes each run of keys. Not told in the design yet.
@@ -504,8 +487,22 @@ message EvsReseedRequest {
   uint32 part_number = 6; repeated EvsPlace part_places = 7;
   // EVS2-M10-22: what a DROP took of an earlier push is proven by the DROP itself.
   repeated EvsReseedDrop drops = 8;
+  // Owner decision 1612: the end of a ref's re-seed from one device, alone in its call.
+  EvsReseedEnd end = 9;
 }
 message EvsReseedDrop { bytes statement = 1; bytes body = 2; }
+message EvsReseedEnd { bytes ref_id = 1; uint64 version = 2; bytes chain = 3; }
+// 11.13's re-seed row (owner decision 1612): what a version came back without, the last item of its batch record, and
+// what of a ref is lost, which the end of its re-seed answers.
+message EvsReseedAbsent {
+  repeated EvsAbsentSegment segments = 1; repeated bytes elided_drops = 2; bool unlisted = 3;
+}
+message EvsAbsentSegment { bytes segment_id = 1; bytes drop_push_id = 2; }
+message EvsReseedLosses { repeated EvsReseedLoss losses = 1; uint64 count = 2; }
+message EvsReseedLoss {
+  uint64 version = 1; uint64 path_epoch = 2; repeated bytes token_path = 3; uint64 path_version = 4;
+  EvsLossReason reason = 5;
+}
 // 11.12's Migration's take, list, cut and store rows (owner decision 816), the storage plan's bodies
 // (storage-plan-wire-numbers, QD-1580): take is the re-seed body with the merge's Signed EvsMoved after it, the list
 // pages logical keys hashed as served (QD-1558), and the cut is the row's {migration_id, to} with the destination's mode
@@ -534,7 +531,9 @@ message EvsSubscriptionsReply { repeated EvsSubscription subscriptions = 1; }
 // Which of a network's repos a store holds, while its storage moves (11.12's Migration).
 message EvsActiveReposRequest { repeated bytes repo_ids = 1; }
 message EvsActiveReposReply { repeated bytes repo_ids = 1; }
-message EvsPushReply { uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; }
+message EvsPushReply {
+  uint64 version = 1; EvsPlace place = 2; EvsDepositHead deposit_head = 3; EvsReseedLosses losses = 4;
+}
 message EvsRefusalReply {
   bytes push_id = 1; EvsRefusalCode code = 2; bool recorded = 3; uint32 retry_after_ms = 4;
   repeated EvsTokenPath paths = 5; EvsPushOutcome outcome = 6; uint32 needs_format = 7; EvsQuotaRefusal quota = 8;
@@ -1218,23 +1217,6 @@ message ProgramShareBody {
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
 
-// sidecar/protocol/git_host.proto
-// DESIGN-COMPUTE.md §57: the ask of an agents' enclave to a device of its sponsor, for git on an outside host by SSH
-// (owner decisions 1146, 1147, 1593). The section does not tell of the ask yet: numbered as git_host.proto writes it.
-message GitHostRequest { string address = 1; GitHostRead read = 2; GitHostSign sign = 3; GitHostAllow allow = 4; }
-message GitHostRead { bool person_wanted = 1; }
-message GitHostSign {
-  bytes key_id = 1; bytes data = 2; string algorithm = 3; bytes host_key = 4; bytes host_signature = 5;
-  string program = 6; GitHostApproval approval = 7;
-}
-message GitHostAllow { GitHostApproval approval = 1; }
-message GitHostApproval { bytes request = 1; repeated bytes decisions = 2; }
-message GitHostResult { string refusal = 1; GitHostSetUp set_up = 2; bytes signature = 3; }
-message GitHostSetUp {
-  bytes repository = 1; bytes host = 2; bytes public_key = 3; string not_ready = 4; string person_name = 5;
-  string person_email = 6;
-}
-
 // sidecar/protocol/acl.proto
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }
@@ -1288,12 +1270,7 @@ var testFenceAdditions = []struct {
 	{message: "RecoveryBindingRow", field: testFenceField{name: "kept_at", number: 5, typeName: "uint64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "time_ms", number: 6, typeName: "int64"}, question: "owner decision 1381"},
 	{message: "RecoveryBindingRow", field: testFenceField{name: "contested_at", number: 7, typeName: "uint64"}, question: "owner decision 1381"},
-	// Go apps on the network, and a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
-	{message: "ServiceSettings", field: testFenceField{name: "go_apps", number: 14, typeName: "GoAppsMode"}, question: "CO-201"},
-	{message: "ProjectionSettings", field: testFenceField{name: "go_apps", number: 4, typeName: "uint32"}, question: "CO-201"},
-	// direct links between the network's own devices, on unless this says off
-	{message: "ServiceSettings", field: testFenceField{name: "direct_links", number: 15, typeName: "DirectLinksMode"}, question: "owner decision 296"},
-	{message: "ProjectionSettings", field: testFenceField{name: "direct_links", number: 5, typeName: "uint32"}, question: "owner decision 296"},
+	// a Go app's own Delegation (DESIGN-COMPUTE.md §58.6)
 	{message: "Delegation", field: testFenceField{name: "go_app", number: 8, typeName: "bytes"}, question: "CO-200"},
 	{message: "DelegationRow", field: testFenceField{name: "go_app", number: 17, typeName: "bytes"}, question: "CO-200"},
 	// the privacy tiers that a network's members may use (DESIGN-COMPUTE.md §59.5)

@@ -387,15 +387,16 @@ func TestServiceEnumNumbersStable(t *testing.T) {
 			want: map[string]int32{
 				"EVS_WINDOW_FLAG_NONE": 0, "EVS_WINDOW_CREATES_PATH": 1, "EVS_WINDOW_CHANGES_IN_PAYLOAD": 2,
 				"EVS_WINDOW_PATH_EPOCH": 4, "EVS_WINDOW_REWRITES_HISTORY": 8, "EVS_WINDOW_VERSIONLESS_REPLACED": 16,
-				"EVS_WINDOW_DROP": 32,
+				"EVS_WINDOW_DROP": 32, "EVS_WINDOW_CONTENT_ABSENT": 64,
 			},
 		},
 		{
 			name: "GkmHintKind",
 			got:  GkmHintKind_value,
 			want: map[string]int32{
-				"GKM_HINT_KIND_UNSPECIFIED": 0, "GKM_HINT_COMMIT": 1, "GKM_HINT_PENDING": 2, "GKM_HINT_WELCOME": 3,
-				"GKM_HINT_KEY_PACKAGES_LOW": 4, "GKM_HINT_WRAP_PENDING": 5,
+				"GKM_HINT_KIND_UNSPECIFIED": 0, "GKM_HINT_COMMIT": 1, "GKM_HINT_PENDING": 2,
+				// 3 and 4 were of MLS and stay reserved (owner decision 1598)
+				"GKM_HINT_WRAP_PENDING": 5,
 			},
 		},
 		{
@@ -769,20 +770,6 @@ func TestBridgeAddressBodyNamesOneClaimAndOneReplaced(t *testing.T) {
 	}
 }
 
-// D-KEYS-3, owner decision 59: authenticated_data adds only what the gate needs and no roster delta, which §22.7
-// asserts of every stored commit. gkm reads this in the clear, so a field here reaches the server.
-func TestCommitHeaderCarriesOnlyGenerationAndAuth(t *testing.T) {
-	fields := testMessage(t, "GkmCommitHeader").Fields()
-	names := make([]string, 0, fields.Len())
-	for i := range fields.Len() {
-		names = append(names, string(fields.Get(i).Name()))
-	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"auth", "generation"}) {
-		t.Errorf("GkmCommitHeader shows %v", names)
-	}
-}
-
 // §2.8: a statement a delta carries shows ids only, so no field of one may hold what §17.8 or §7.9 seal. A
 // new field here has to justify itself against api-7, and this list is where that shows.
 func TestSealedStatementsShowOnlyIds(t *testing.T) {
@@ -838,8 +825,9 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 	decidedEnumReservations := map[protoreflect.Name][]int32{
 		// QD-1034: the restored kinds, gone with restored recovery bindings
 		"ProposalKind": {3, 4},
-		// owner decision 821: SIGNED_AGENT_CERT, withdrawn, an AgentCert carrying no signature of its own (§5.5)
-		"SignedType": {0x1A02},
+		// owner decision 1598: SIGNED_UR_MLS_CREDENTIAL, gone with MLS; owner decision 821: SIGNED_AGENT_CERT, withdrawn,
+		// an AgentCert carrying no signature of its own (§5.5)
+		"SignedType": {0x1306, 0x1A02},
 	}
 	// The fields a decision took out of a message, as pairs of the first number and the one past the last.
 	decidedMessageReservations := map[protoreflect.Name][][2]protoreflect.FieldNumber{

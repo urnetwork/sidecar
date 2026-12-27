@@ -39,23 +39,25 @@
 //	         Sidecar.ApplyExecutedDrop, which takes the listed versions' copies this device keeps elsewhere. With no
 //	         applier set, or where it fails, the drop stays pending and the sync goes on
 //
-//	held     the mirror's own copies stay, sealed, because a full mirror is what sends evs its history back after a site
-//	back     loss. A re-seed sends a version without what a DROP took and names the DROP (evs_reseed_dropped.go), but
-//	         evs doesn't yet read such a version as provisional until its DROP commits, nor report as lost what no DROP
-//	         explains (§11.13's rules for it). So a full mirror keeps content its owner dropped, which evs itself has
-//	         deleted. The store decides by its kind (EvsMirrorStore.RemoveDropped), no setting does. The drop, once
-//	         proved, stays in the state marked Executed, for the mirror to take its copies then. evs is asked of it no
-//	         more
+//	taken    the mirror's own copies go too: the segments and slots no other version names, and the content of a small
+//	         file inside its push's record (evs_mirror_drop_records.go). A full mirror sends evs its history back after a
+//	         site loss all the same: it sends the version without what the DROP took and names the DROP, which evs holds
+//	         it to (evs_reseed_dropped.go, evsservice/reseed_absent.go). A segment a queued write holds keeps the drop
+//	         waiting until the write has gone. The drop then stays in the state, marked Executed, as what explains the
+//	         content the mirror lacks. evs is asked of it no more
 //
-// What cannot be known here: a ref this device has never seen, that evs leaves out of a list it calls whole. A drop
-// proved without it can take a copy elsewhere on this device that the ref names. The mirror's copies stay, and once evs
-// lists the ref, what the mirror lacks of it is asked for again (evs_mirror_cited.go).
+// What cannot be known here: a ref this device has never seen, that evs leaves out of a list it calls whole. So the
+// mirror takes nothing that evs still serves (SidecarExecutedDrop.Served): evs's own job, which sees every ref, left it
+// for one. The device's other copies are read again from evs where one was taken by mistake.
 //
 //	missing  a segment evs does not serve is judged at the walk's end, once the mirror holds what follows its version
 //	         (FS-70's syncing mirror): complete with no content when kind-5 locators alone name it and a later version
 //	         whose records the walk holds writes or removes each path naming it, the replaced version reading
-//	         `collected`, or when a held DROP whose window passed with no cancel held lists each version naming it;
-//	         else named missing, the ref left below its version. Where one is still unjudged and kind 5 alone names
+//	         `collected`, or when a held DROP whose window passed with no cancel held lists each version naming it. Where
+//	         the push's record says that it came back to evs without the segment after a site loss
+//	         (evs_reseed_absent.go), the version is held all the same, and the segment is named with what else the
+//	         versions held lack (evs_mirror_cited.go), which is asked for again as any is. Else it is named missing, the ref left below its
+//	         version. Where one is still unjudged and kind 5 alone names
 //	         it, the ref's head is read again once a sync, the replacement having perhaps committed past the head the
 //	         sync listed, and the walk runs on to it: nothing alarms for a purge that lands during a sync
 //	         A slot evs does not serve, as a drop's job deletes its versions', is judged by the held DROP alone
@@ -93,8 +95,8 @@ type EvsMirrorDrop struct {
 	NotBeforeMs int64  `json:"not_before_ms"`
 	// Its signer's right to drop was shown as the mirror took it, which a later state may no longer show.
 	SignerProved bool `json:"signer_proved,omitempty"`
-	// evs ended it and it was proved here, for good: this device's copies of what it lists were taken, and the mirror
-	// holds its own back.
+	// evs ended it and it was proved here, for good: this device's copies of what it lists were taken, the mirror's own
+	// among them.
 	Executed bool `json:"executed,omitempty"`
 }
 
@@ -417,6 +419,9 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 	client := self.mirror.client
 	held := []*EvsDropHeldVersion{}
 	elided := []*evsMirrorElided{}
+	inline := []*evsMirrorInlineEntry{}
+	// where each held version lies, in held's order
+	heldAt := []evsMirrorHeldAt{}
 	var walked *EvsVerifiedStatement
 	var checkedDrop *EvsCheckedDrop
 	for _, refState := range refStates {
@@ -463,10 +468,13 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 				walked, checkedDrop = verified, checked.Drop
 			}
 			elided = append(elided, evsMirrorElidedOf(refState.RefId, verified, checked)...)
+			writes := 0
 			for _, change := range checked.Changes {
 				if !change.WritesEntry() {
 					continue
 				}
+				index := writes
+				writes += 1
 				entry := &protocol.EvsEntryVersion{}
 				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 					return fmt.Errorf("%w: an entry that does not parse", ErrEvsMirrorRecordInvalid)
@@ -475,11 +483,16 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 				if change.Elided {
 					// it names nothing here, so what it names is neither taken nor kept by it
 					pathVersion = evsElidedVersion(statement, change)
+				} else if refState.RefId == drop.RefId && version < drop.Version && evsEntryHoldsInline(entry) {
+					inline = append(inline, &evsMirrorInlineEntry{
+						statement: statement, index: index, epoch: max(1, statement.Push.GetPathEpoch()), tokenPath: change.TokenPath, pathVersion: pathVersion,
+					})
 				}
 				held = append(held, &EvsDropHeldVersion{
 					RefId: refState.RefId, Epoch: max(1, statement.Push.GetPathEpoch()), TokenPath: change.TokenPath,
 					Version: pathVersion, Entry: entry,
 				})
+				heldAt = append(heldAt, evsMirrorHeldAt{version: version, pushId: pushId, withheld: change.Elided})
 			}
 		}
 		if chain != ref.Chain {
@@ -512,12 +525,69 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 			return fmt.Errorf("%w: evs lists it no more and still serves what it lists", ErrEvsDropUnproved)
 		}
 	}
-	if !evsMirrorElidedListed(drop, lists, elided) {
-		if err := self.keepServed(ctx, executed); err != nil {
+	if executed.Served, err = self.servedAtEvs(ctx, executed, 0); err != nil {
+		return err
+	}
+	if 0 < len(executed.Served) {
+		client.log.Infof("[evs]drop %s of repo %s leaves %d objects evs still serves", drop.DropId, self.mirror.repoId, len(executed.Served))
+		explained, err := self.elidedExplained(drop, lists, elided)
+		if err != nil {
 			return err
 		}
+		if !explained {
+			executed.keepServed()
+		}
 	}
-	return client.ApplyExecutedDrop(ctx, executed)
+	if err := client.ApplyExecutedDrop(ctx, executed); err != nil {
+		return err
+	}
+	if err := self.zeroDropped(ctx, lists, inline); err != nil {
+		return err
+	}
+	return self.noteDropTaken(drop, lists, held, heldAt)
+}
+
+// Where a held version lies: the ref version that wrote it, its push, and whether its entry version is zeros here.
+type evsMirrorHeldAt struct {
+	version  uint64
+	pushId   Id
+	withheld bool
+}
+
+// Notes the drop's lowest version whose content the mirror has no more, as a sync notes one that evs did not serve.
+func (self *evsMirrorRun) noteDropTaken(drop *EvsMirrorDrop, lists *EvsDropLists, held []*EvsDropHeldVersion, heldAt []evsMirrorHeldAt) error {
+	for i, version := range held {
+		if version.RefId != drop.RefId || drop.Version <= heldAt[i].version {
+			continue
+		}
+		if _, listed := lists.Lists(version.Epoch, version.TokenPath, version.Version, false); !listed {
+			continue
+		}
+		lacking := &EvsMirrorMissing{RefId: drop.RefId, Version: heldAt[i].version}
+		if heldAt[i].withheld || evsEntryHoldsInline(version.Entry) {
+			lacking.Family = EvsMirrorRecords
+			lacking.Name, _ = EvsMirrorRecordKey(heldAt[i].pushId, 0).Name()
+			self.noteDroppedLacking(lacking)
+			return nil
+		}
+		for _, locator := range version.Entry.GetChain() {
+			if locator.GetKind() != uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT) {
+				continue
+			}
+			key := EvsMirrorSegmentKey(locator.GetId())
+			has, err := self.mirror.store.Has(key)
+			if err != nil {
+				return err
+			}
+			if !has {
+				lacking.Family = EvsMirrorSegments
+				lacking.Name, _ = key.Name()
+				self.noteDroppedLacking(lacking)
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 // Whether evs answers that what the drop would take here is gone there, asked in one read of at most as much as one may
@@ -804,7 +874,17 @@ func (self *evsMirrorRun) resolvePending(
 			self.result.DroppedMissingCount += 1
 			self.noteDroppedLacking(item.missing)
 		default:
-			unjudged = append(unjudged, item)
+			cameWithout, err := self.cameWithout(head.RefId, item)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !cameWithout {
+				unjudged = append(unjudged, item)
+				continue
+			}
+			if err := self.citeMissing(head.RefId, item); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	if len(unjudged) == 0 && len(unexplained) == 0 {
@@ -845,6 +925,38 @@ func (self *evsMirrorRun) resolvePending(
 		}
 	}
 	return nil, nil, nil
+}
+
+// Names the item's segment with what the versions held lack, which each sync tries for again (evs_mirror_cited.go).
+func (self *evsMirrorRun) citeMissing(refId Id, item *evsMirrorPending) error {
+	key, err := ParseEvsMirrorName(item.missing.Name)
+	if err != nil {
+		return err
+	}
+	if self.cited == nil {
+		self.cited = map[string]evsMirrorRefVersion{}
+	}
+	if _, noted := self.cited[string(key.ObjectId)]; !noted {
+		self.cited[string(key.ObjectId)] = evsMirrorRefVersion{refId: refId, version: item.version}
+	}
+	return nil
+}
+
+// Whether the record evs keeps of the item's push says that a re-seed brought it back without the segment.
+func (self *evsMirrorRun) cameWithout(refId Id, item *evsMirrorPending) (bool, error) {
+	key, err := ParseEvsMirrorName(item.missing.Name)
+	if err != nil || key.Family != EvsMirrorSegments {
+		return false, err
+	}
+	statementBytes, err := self.heldBytes(EvsMirrorStatementKey(refId, item.version))
+	if err != nil || statementBytes == nil {
+		return false, err
+	}
+	statement, err := ParseEvsStatementFormat2(statementBytes)
+	if err != nil {
+		return false, nil
+	}
+	return self.mirror.store.cameWithout(statement, key.ObjectId, item.named.kind5Only)
 }
 
 // Whether a later version the walk holds the records of writes or removes each path naming the segment.

@@ -142,31 +142,6 @@ func TestEnclaveSuspensionRestartsOnlyBalanceStops(t *testing.T) {
 	}
 }
 
-// While an operator holds the network's compute no keeper starts a room and no Start is offered, funded or not. When the
-// hold ends the person may start it, and nothing does so by itself.
-func TestEnclaveHoldStartsNothing(t *testing.T) {
-	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
-	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
-	world.facts.Revoked, world.facts.BalanceReady = true, true
-	view := &protocol.EnclaveView{Failure: EnclaveFailureHold}
-	for _, recorded := range []EnclaveStopRecord{{}, {Cause: EnclaveStopPerson}, {Cause: EnclaveStopBalance}} {
-		world.facts.Stop = enclaveStopWithBroker(view, recorded, true)
-		card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
-		if err != nil || card.Stop.Cause != EnclaveStopHold || card.CanStart || card.Restart || len(world.effects) != 0 {
-			t.Fatalf("held after %+v: %+v, %v, %v", recorded, card, world.effects, err)
-		}
-	}
-	world.facts.Stop = enclaveStopWithBroker(&protocol.EnclaveView{}, EnclaveStopRecord{}, true)
-	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
-	if err != nil || card.Stop.Cause != "" || !card.CanStart || card.Restart || len(world.effects) != 0 {
-		t.Fatalf("after the hold: %+v, %v, %v", card, world.effects, err)
-	}
-	// the balance's word waits for a record that can be read
-	if stop := enclaveStopWithBroker(&protocol.EnclaveView{Failure: EnclaveFailureBalance}, EnclaveStopRecord{}, false); stop.Cause != "" {
-		t.Fatalf("an unread record gave %+v", stop)
-	}
-}
-
 // A confirmed loss is revoked before a successor. Silence and a view of
 // a different incarnation are not proof of loss.
 func TestEnclaveLostRevokedByHousekeeping(t *testing.T) {

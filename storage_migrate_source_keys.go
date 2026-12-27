@@ -7,8 +7,7 @@
 // has them only in its own keychain, beside the keys of whatever store it uses now, where a moved repo's new group
 // takes the old one's place as soon as the destination serves it. So the source's clients start from a copy:
 //
-//	what    each repo's generation pin, its generations as held and its adopted form, never the MLS epoch or leaf,
-//	        which only the store in use advances
+//	what    each repo's generation pin, its generations as held and its adopted form
 //	when    before the clients first need them, and again as the migration refreshes the source, while the device's
 //	        own pin still names the group the copy names: a device whose source is still in use rotates there
 //	never   over a generation the copy holds with its key, across a group's change, or for a repo this device has no

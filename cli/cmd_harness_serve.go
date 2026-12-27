@@ -61,8 +61,12 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 			return nil, err
 		}
 	}
+	// for the person's assistants outside URnetwork, off until they approve it (owner decision 1613). The container has no
+	// method for it
+	endAssistants := startUrEnclaveAssistants(dispatch, boot.Sidecar, mcp.NewMcpAssistants(server), mark, settings.Log)
 	gateway, err = binding.ContainerGateway(daemon, server.Binder().GatewayRunBinder(), container)
 	if err != nil {
+		endAssistants()
 		closeHost()
 		return nil, err
 	}
@@ -87,6 +91,9 @@ func buildUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 			}
 			return service, nil
 		},
-		Close: closeHost,
+		Close: func() {
+			endAssistants()
+			closeHost()
+		},
 	}, nil
 }

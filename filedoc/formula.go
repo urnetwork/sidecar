@@ -742,6 +742,15 @@ func (self *formulaNode) references(each func(reference *formulaReference)) {
 	}
 }
 
+// How many pieces the tree has.
+func (self *formulaNode) count() int {
+	count := 1
+	for _, one := range self.args {
+		count += one.count()
+	}
+	return count
+}
+
 // Whether the tree has a part that can't be calculated here.
 func (self *formulaNode) isKept() bool {
 	if self.kind == nodeKept || self.kind == nodeCall && !isFormulaFunction(self.name) {

@@ -164,6 +164,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarRetryLoop
 	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
 	removesAgain sidecarRemovesAgain
+	// What api was told of who is let in, one round at a time (identity_let_in_api.go).
+	letIns sidecarLetIns
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
@@ -1035,8 +1037,8 @@ type SidecarEvent struct {
 	ApprovalId *Id
 	// head_alarm.
 	HeadAlarm SidecarHeadAlarm
-	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GroupHead,
-	// GenHead or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
+	// head_alarm: this device's pin and the peer's or api's, as §6.5 encodes them (AuthPin, GenHead
+	// or RefHead), or for a push topic's rollback the TopicVersion held and the one offered, as protobuf bytes;
 	// recovery_rebind at a void and at a compromise rebind: the AuthPins at which keychain.wrap was sealed to the binding
 	// that went and re-sealed (§5.9), none where it never was; ct_alarm: [0], the leaf's SHA-256.
 	Evidence [2][]byte

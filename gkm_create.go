@@ -12,8 +12,7 @@
 // group ID and RK_1. Where an earlier try's form or gen/1 stands at gkm, the creation goes on from it once it verifies as
 // this device's own for the drafted group and key.
 //
-// KeyDelivery clients use the same formation flow for member devices and authorized agents (owner 610).
-// The optional draft MLS engine adds the creator's leaf and epoch-0 material to the stored request.
+// Member devices and authorized agents form a repo in the same way (owner 610).
 
 package sidecar
 
@@ -37,8 +36,8 @@ import (
 const gkmGroupFormPurpose = "group-form"
 
 var (
-	// Another device formed the repo's group first: this creation's draft is discarded, and the device joins the group
-	// that stands by its Welcome.
+	// Another device formed the repo's group first: this creation's draft is discarded, and the device reads the group
+	// that stands by its wraps.
 	ErrGkmGroupFormed = errors.New("gkm: another device formed the repo's group")
 	// gkm answered 409 for the config group's drafted id, another repo's or another device's form: no other id is drawn,
 	// since the network's first config head is sealed under this one and base 1 names it (QD-824). The draft stays.
@@ -126,7 +125,7 @@ func newGkmDraftedFirstKey(repoId Id, groupId Id, repoKey []byte) (*EvsRepoKey, 
 	}, nil
 }
 
-// KF1: the repo's group, epoch 0 and generation 1 at gkm, then generation 1's deliveries while the repo is still
+// KF1: the repo's group and generation 1 at gkm, then generation 1's deliveries while the repo is still
 // keying, resuming after a crash. Returns RK_1, whose GroupId names the group.
 func (self *GkmGroupClient) CreateGroup(ctx context.Context, args *GkmCreateGroupArgs) (*EvsRepoKey, error) {
 	if args == nil || args.RepoId == (Id{}) || args.Kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED {
@@ -241,8 +240,8 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 			return nil, fmt.Errorf("%w: repo %s", ErrGkmDraftTaken, self.repoId)
 		}
 		if taken {
-			// the id is another repo's, or another device formed this repo's group first: this draft goes, its MLS
-			// state with it, and either another id is drawn or the device stops
+			// the id is another repo's, or another device formed this repo's group first: this draft goes, and either
+			// another id is drawn or the device stops
 			if err := self.dropCreate(record); err != nil {
 				return nil, err
 			}
@@ -275,25 +274,8 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if err := client.putHeldGeneration(self.repoId, first); err != nil {
 			return nil, err
 		}
-		var group MlsGroup
-		var headerBytes []byte
-		if client.args.Mls != nil {
-			group, err = client.loadGroup(draft.groupId)
-			if err != nil {
-				return nil, err
-			}
-			headerBytes, err = proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmCommitHeader{Generation: 1, Auth: generation.Rotate.GetAuth()})
-			if err != nil {
-				return nil, err
-			}
-		}
 		err = client.advancePins(self.repoId, func(pins *gkmRepoPins) {
 			pins.groupId = draft.groupId
-			if group != nil {
-				pins.epoch = group.Epoch()
-				pins.epochAuthenticator = group.EpochAuthenticator()
-				pins.epochHeader = headerBytes
-			}
 			pins.generation = 1
 			pins.commitment = bytes.Clone(generation.Rotate.GetCommitment())
 		})
@@ -327,9 +309,9 @@ func (self *gkmGroupManager) isOwnForm(state GkmAuthView, standing *bridge.Signe
 }
 
 // The draft with a request that gkm still takes, by what an earlier one left there. All of it: gkm's own gen/1 is in the
-// request, and landed says that nothing is to be sent. The form alone: the form and epoch 0 stay byte for byte, which
-// resumes them, and gen/1 is signed again, at the form's auth pin where the draft MLS engine's epoch 0 holds it. Nothing,
-// or another's group: all of it is signed again over the same id and RK_1, and the POST's answer says the rest.
+// request, and landed says that nothing is to be sent. The form alone: it stays byte for byte, and gen/1 is signed
+// again. Nothing, or another's group: all of it is signed again over the same id and RK_1, and the POST's answer says
+// the rest.
 func (self *gkmGroupManager) renewCreate(ctx context.Context, state GkmAuthView, args *GkmCreateGroupArgs, draft *gkmCreateDraft) (renewed *gkmCreateDraft, landed bool, err error) {
 	client := self.client
 	standing, err := client.serviceForm(ctx, self.repoId, Id{})
@@ -363,13 +345,7 @@ func (self *gkmGroupManager) renewCreate(ctx context.Context, state GkmAuthView,
 		}
 		request.GenRotate, landed = first.Signed, true
 	case errors.Is(err, ErrGkmKeyMissing) || IsGkmStatus(err, http.StatusNotFound):
-		pinned := state
-		if !client.KeyDeliveryOnly() {
-			if pinned, err = state.At(form.GetAuth()); err != nil {
-				return nil, false, err
-			}
-		}
-		again, err := self.draftCreate(ctx, pinned, args, draft)
+		again, err := self.draftCreate(ctx, state, args, draft)
 		if err != nil {
 			return nil, false, err
 		}
@@ -398,19 +374,10 @@ func (self *gkmGroupManager) dropLostCreate(first *gkmHeldGeneration) (bool, err
 	return true, self.dropCreate(record)
 }
 
-// Drops the record's draft of a creation, its MLS state with it.
+// Drops the record's draft of a creation.
 func (self *gkmGroupManager) dropCreate(record *gkmPendingRecord) error {
-	draft := record.create
 	record.create = nil
-	if err := self.putPendingRecord(record); err != nil {
-		return err
-	}
-	if forgetter, ok := self.client.args.Mls.(MlsGroupForgetter); ok {
-		if err := forgetter.ForgetGroup(draft.groupId); err != nil && !errors.Is(err, ErrMlsGroupUnknown) {
-			return err
-		}
-	}
-	return nil
+	return self.putPendingRecord(record)
 }
 
 // Whether a creation of the repo's group that this device signed has yet to stage generation 1's deliveries.
@@ -449,9 +416,8 @@ func (self *gkmGroupManager) formedElsewhereInFlow(ctx context.Context, state Gk
 	return key, err
 }
 
-// Step 2: the group's id, its MLS state, RK_1 and the whole POST /gkm/groups request. drawn is a draft whose id and RK_1
-// stand (DraftGroup, renewCreate), nil to draw both here. A bootstrap draft's MLS group a kill left made is taken as it
-// stands at epoch 0, since an engine makes no second group under one id.
+// Step 2: the group's id, RK_1 and the whole POST /gkm/groups request. drawn is a draft whose id and RK_1 stand
+// (DraftGroup, renewCreate), nil to draw both here.
 func (self *gkmGroupManager) draftCreate(ctx context.Context, state GkmAuthView, args *GkmCreateGroupArgs, drawn *gkmCreateDraft) (*gkmCreateDraft, error) {
 	client := self.client
 	if err := GkmFormSignerAllowed(state, self.repoId, client.args.SidecarId); err != nil {
@@ -464,36 +430,12 @@ func (self *gkmGroupManager) draftCreate(ctx context.Context, state GkmAuthView,
 		// never fails: a broken system generator crashes the program instead
 		rand.Read(groupId[:])
 	}
-	urGroup := &MlsUrGroup{NetworkId: args.NetworkId, RepoId: args.RepoId, Kind: args.Kind, OwnerMemberId: args.OwnerMemberId}
-	var group MlsGroup
-	if client.args.Mls != nil && drawn != nil {
-		loaded, err := client.args.Mls.LoadGroup(groupId)
-		switch {
-		case err == nil && loaded.Epoch() != 0:
-			return nil, fmt.Errorf("%w: the drafted group stands here past epoch 0", ErrGkmMalformed)
-		case err == nil:
-			group = loaded
-		case !errors.Is(err, ErrMlsGroupUnknown):
-			return nil, err
-		}
-	}
-	if client.args.Mls != nil && group == nil {
-		created, err := client.args.Mls.CreateGroup(groupId, urGroup)
-		if err != nil {
-			return nil, err
-		}
-		group = created
-	}
 	now := client.clock.Now()
 	holders, err := KeyHolders(state, self.repoId, now)
 	if err != nil {
 		return nil, err
 	}
-	var roster []MlsMember
-	if group != nil {
-		roster = group.Roster()
-	}
-	targets, err := self.deliverySet(ctx, state, holders, now, roster, false)
+	targets, err := self.deliverySet(ctx, state, holders, now)
 	if err != nil {
 		return nil, err
 	}
@@ -525,28 +467,7 @@ func (self *gkmGroupManager) draftCreate(ctx context.Context, state GkmAuthView,
 	if err != nil {
 		return nil, err
 	}
-	create := &protocol.GkmGroupCreateRequest{Form: signedForm, GenRotate: signedRotate}
-	if group != nil {
-		kek, err := MlsKek(group, self.repoId)
-		if err != nil {
-			return nil, err
-		}
-		genWrap, err := SealGkmGenWrap(key, groupId, group.Epoch(), kek)
-		clear(kek)
-		if err != nil {
-			return nil, err
-		}
-		groupInfo, err := group.GroupInfo()
-		if err != nil {
-			return nil, err
-		}
-		sealedGroupInfo, err := SealGkmGroupInfo(key, groupId, group.Epoch(), groupInfo)
-		if err != nil {
-			return nil, err
-		}
-		create.GenWrap, create.SealedGroupInfo, create.CipherSuite = genWrap, sealedGroupInfo, uint32(mlsCipherSuiteXWing)
-	}
-	request, err := proto.MarshalOptions{Deterministic: true}.Marshal(create)
+	request, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.GkmGroupCreateRequest{Form: signedForm, GenRotate: signedRotate})
 	if err != nil {
 		return nil, err
 	}
@@ -562,10 +483,6 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 	request := &protocol.GkmGroupCreateRequest{}
 	if err := proto.Unmarshal(draft.request, request); err != nil {
 		return false, fmt.Errorf("%w: a creation draft's request", ErrGkmMalformed)
-	}
-	if client.KeyDeliveryOnly() {
-		// An interrupted older draft can still file its original signed form and generation.
-		request.GenWrap, request.SealedGroupInfo, request.CipherSuite = nil, nil, 0
 	}
 	unsureEnd := time.Time{}
 	for sendCount, shedCount := 0, 0; sendCount < max(1, client.settings.CommitSendCount); {
@@ -645,17 +562,13 @@ func (self *gkmGroupManager) finishCreate(ctx context.Context, state GkmAuthView
 		staged := gkmStagedByRows(state, rotate.GetAuth().GetVersion())
 		holders = slices.DeleteFunc(holders, func(holder GkmHolder) bool { return !staged(holder) })
 	}
-	var roster []MlsMember
-	if group, err := client.loadGroup(groupId); err == nil {
-		roster = group.Roster()
-	}
 	// Gen/1 is claimed before its wraps are staged. A restarted creator preserves the signed generation and
 	// its reader deliveries, but must seal recovery wraps to bindings still effective when it finishes.
-	changed := client.KeyDeliveryOnly() && draftState.Pin().GetVersion() != state.Pin().GetVersion()
+	changed := draftState.Pin().GetVersion() != state.Pin().GetVersion()
 	if changed {
 		holders = slices.DeleteFunc(holders, func(holder GkmHolder) bool { return holder.Kind == GkmHolderRecovery })
 	}
-	targets, err := self.deliverySet(ctx, draftState, holders, at, roster, false)
+	targets, err := self.deliverySet(ctx, draftState, holders, at)
 	if err != nil {
 		return nil, err
 	}
@@ -666,7 +579,7 @@ func (self *gkmGroupManager) finishCreate(ctx context.Context, state GkmAuthView
 			return nil, err
 		}
 		recovery := slices.DeleteFunc(current, func(holder GkmHolder) bool { return holder.Kind != GkmHolderRecovery })
-		wraps, err := self.deliverySet(ctx, state, recovery, now, nil, false)
+		wraps, err := self.deliverySet(ctx, state, recovery, now)
 		if err != nil {
 			return nil, err
 		}

@@ -44,6 +44,8 @@ type wholeWorld struct {
 	switched   int
 	arrivals   int
 	sourceOpen int
+	// what the destination answers in place of the next arrival, nil for it
+	arriveError error
 }
 
 // The cut source's objects, as the held store's export snapshot gives them.
@@ -165,6 +167,9 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 				}
 				if self.handed == 0 {
 					return errors.New("a repo arrived before the log was handed over")
+				}
+				if self.arriveError != nil {
+					return self.arriveError
 				}
 				self.arrivals += 1
 				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {

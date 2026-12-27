@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -40,6 +41,8 @@ type mailReposTestWorld struct {
 	failKey       error // what a read of any repo's key answers, as where gkm can't be reached
 	// what evs answers of a repo's state where it isn't what its keys say: never placed is unspecified
 	evsStates map[Id]protocol.EvsRepoState
+	// when the network's config repo came into use at the store that evs has, in unix milliseconds
+	configActiveMs int64
 	// called once a statement landed
 	landed func(signedType bridge.SignedType)
 }
@@ -52,6 +55,7 @@ func newMailReposTestWorld(t *testing.T) *mailReposTestWorld {
 		keyedRepoIds: map[Id]map[Id]bool{},
 		evsStates:    map[Id]protocol.EvsRepoState{},
 	}
+	world.fixture.configRepo(Id{}, Id{})
 	world.handles = newEvsTestClient(t, http.HandlerFunc(world.serveRepo), newEvsTestStore(t)).client
 	return world
 }
@@ -67,6 +71,10 @@ func (self *mailReposTestWorld) serveRepo(writer http.ResponseWriter, request *h
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state, set := self.evsStates[Id(repoId)]
+	stateMs := int64(0)
+	if !set && bytes.Equal(self.fixture.view.genesis.GetConfigRepoId(), repoId) {
+		state, set, stateMs = protocol.EvsRepoState_EVS_REPO_ACTIVE, true, self.configActiveMs
+	}
 	if !set {
 		state = protocol.EvsRepoState_EVS_REPO_KEYING
 		for _, keyed := range self.keyedRepoIds {
@@ -89,7 +97,7 @@ func (self *mailReposTestWorld) serveRepo(writer http.ResponseWriter, request *h
 		evsTestRefuse(writer, &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: code}})
 		return
 	}
-	body, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId, State: state})
+	body, _ := proto.Marshal(&protocol.EvsRepoObject{RepoId: repoId, State: state, StateMs: stateMs})
 	writer.Write(body)
 }
 

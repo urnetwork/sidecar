@@ -346,10 +346,12 @@ type reseedDevice struct {
 	fixture *reseedFixture
 	client  *sidecar.EvsClient
 	mirror  *sidecar.EvsMirrorStore
-	// the reseed calls the engine has served, and the most bytes one call's body held
+	// the calls the engine has served that send history, those that end a ref's re-seed, and the most bytes one call's
+	// body held
 	reseedCallCount    int
+	reseedEndCallCount int
 	reseedMaxByteCount int
-	// When set, sees each reseed call's body, numbered from 1, before the engine serves it, and may change it; true
+	// When set, sees the body of each reseed call that sends history, numbered from 1, before the engine serves it, and may change it; true
 	// loses the engine's answer, the device getting a 503 whose outcome is unknown in its place, as when the answer
 	// never reached it.
 	onReseed func(call int, body *protocol.EvsReseedRequest) bool
@@ -397,23 +399,24 @@ func (self *reseedFixture) device() *reseedDevice {
 	return device
 }
 
-// The engine serves the call, counting the reseed calls and their bodies' bytes, through onReseed when set. Called on
+// The engine serves the call, counting the reseed calls and their bodies' bytes, a history call through onReseed when set. Called on
 // the walk's goroutine alone.
 func (self *reseedDevice) RoundTrip(request *http.Request) (*http.Response, error) {
 	lost := false
 	if strings.HasSuffix(request.URL.Path, "/reseed") {
-		self.reseedCallCount += 1
 		bodyBytes, err := io.ReadAll(request.Body)
 		request.Body.Close()
 		if err != nil {
 			return nil, err
 		}
 		self.reseedMaxByteCount = max(self.reseedMaxByteCount, len(bodyBytes))
-		if self.onReseed != nil {
-			body := &protocol.EvsReseedRequest{}
-			if err := proto.Unmarshal(bodyBytes, body); err != nil {
-				return nil, err
-			}
+		body := &protocol.EvsReseedRequest{}
+		if err := proto.Unmarshal(bodyBytes, body); err != nil {
+			return nil, err
+		}
+		if body.GetEnd() != nil {
+			self.reseedEndCallCount += 1
+		} else if self.reseedCallCount += 1; self.onReseed != nil {
 			lost = self.onReseed(self.reseedCallCount, body)
 			if bodyBytes, err = proto.Marshal(body); err != nil {
 				return nil, err
@@ -508,8 +511,8 @@ func TestReseedReturnsAFileModeRefTwoDevicesWroteWhole(t *testing.T) {
 	device := fixture.device()
 	device.holds(history, 6)
 	ref := device.reseed()
-	if ref.Stopped != nil || ref.MirrorVersion != 6 || ref.Version != 6 || ref.Chain != history.chains[5] || device.reseedCallCount != 6 {
-		t.Fatalf("the walk ended at %d of %d after %d calls, stopped by %v", ref.Version, ref.MirrorVersion, device.reseedCallCount, ref.Stopped)
+	if ref.Stopped != nil || ref.MirrorVersion != 6 || ref.Version != 6 || ref.Chain != history.chains[5] || device.reseedCallCount != 6 || device.reseedEndCallCount != 1 {
+		t.Fatalf("the walk ended at %d of %d after %d calls and %d ends, stopped by %v", ref.Version, ref.MirrorVersion, device.reseedCallCount, device.reseedEndCallCount, ref.Stopped)
 	}
 	head := fixture.head()
 	if head.Version() != 6 || !bytes.Equal(head.Head.GetChain(), history.head.Head.GetChain()) ||
@@ -1145,6 +1148,7 @@ func TestReseedRefusesACallOutOfItsForm(t *testing.T) {
 	body := fixture.reseedBody(plan)
 	place := &protocol.EvsPlace{Minute: 1, Seq: 1}
 	slotId := testId("mixed slot").Bytes()
+	end := &protocol.EvsReseedEnd{RefId: fixture.check.refId.Bytes(), Version: 1, Chain: bytes.Repeat([]byte{1}, 32)}
 	reseedStatement, err := sidecar.SignEvsReseed(checkTestSign(fixture.check.otherKey, fixture.adminId), fixture.check.repoId, fixture.check.refId, 1,
 		[32]byte(bytes.Repeat([]byte{1}, 32)), []byte("incident"))
 	if err != nil {
@@ -1163,6 +1167,10 @@ func TestReseedRefusesACallOutOfItsForm(t *testing.T) {
 		{"an EvsReseed with a part", &protocol.EvsReseedRequest{Statement: reseedStatement, Parts: [][]byte{[]byte("part")}, PartNumber: 1}},
 		{"an EvsReseed with places", &protocol.EvsReseedRequest{Statement: reseedStatement, PartPlaces: []*protocol.EvsPlace{place}}},
 		{"no statement", &protocol.EvsReseedRequest{Statement: []byte("no statement")}},
+		{"an end beside a push", &protocol.EvsReseedRequest{Statement: body.GetStatement(), Payload: body.GetPayload(), End: end}},
+		{"an end beside a DROP", &protocol.EvsReseedRequest{Drops: []*protocol.EvsReseedDrop{{Statement: body.GetStatement()}}, End: end}},
+		{"an end of no head", &protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: end.GetRefId(), Chain: end.GetChain()}}},
+		{"an end with half a chain", &protocol.EvsReseedRequest{End: &protocol.EvsReseedEnd{RefId: end.GetRefId(), Version: 1, Chain: end.GetChain()[:16]}}},
 	} {
 		recorder := fixture.reseed(call.body)
 		if recorder.Code != http.StatusBadRequest || refusalOf(t, recorder).GetCode() != protocol.EvsRefusalCode_EVS_REFUSAL_INVALID {

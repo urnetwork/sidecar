@@ -12,9 +12,9 @@
 //	         next sync asks again. A record held whole from before is never replaced by a zeroed one
 //	objects  a push's new segments and slots that no version of it names are taken as its withheld versions' own, so
 //	         the drop that explains those explains evs no longer serving them
-//	drops    what a withheld version named is not known here. A drop applied beside one that it does not list waits for
+//	drops    what a withheld version named is not known here. A drop applied beside one that no drop lists waits for
 //	         nothing: it takes what evs answers is gone there, which no version evs has can name, and leaves what evs
-//	         still serves. The mirror's own copies stay, as at every drop
+//	         still serves. The mirror's own copies are held to that at every drop (evs_mirror_format2.go)
 //
 // On every leg but ios_extension. Not safe for concurrent use: a sync's or a check's own.
 
@@ -186,34 +186,41 @@ func (self *evsMirrorRun) missElided(item *evsMirrorElided) error {
 	return nil
 }
 
-// Whether every withheld version held, on any ref of the repo, is one the drop at statement lists. What another one
-// named is not known here.
-func evsMirrorElidedListed(drop *EvsMirrorDrop, lists *EvsDropLists, elided []*evsMirrorElided) bool {
-	for _, item := range elided {
-		if item.refId != drop.RefId || !item.listedBy(lists, drop.Version) {
-			return false
+// Whether every withheld version held, on any ref of the repo, is one the drop lists or one that another executed drop
+// took. What any other one named is not known here.
+func (self *evsMirrorRun) elidedExplained(drop *EvsMirrorDrop, lists *EvsDropLists, elided []*evsMirrorElided) (bool, error) {
+	left := slices.DeleteFunc(slices.Clone(elided), func(item *evsMirrorElided) bool {
+		return item.refId == drop.RefId && item.listedBy(lists, drop.Version)
+	})
+	for _, other := range self.drops {
+		if len(left) == 0 {
+			return true, nil
+		}
+		if other == drop || !other.Executed {
+			continue
+		}
+		others, err := self.dropLists(other.RefId, func(held *EvsMirrorDrop) bool { return held == other })
+		if err != nil {
+			return false, err
+		}
+		for _, otherLists := range others {
+			left = slices.DeleteFunc(left, func(item *evsMirrorElided) bool {
+				return item.refId == other.RefId && item.listedBy(otherLists, other.Version)
+			})
 		}
 	}
-	return true
+	return len(left) == 0, nil
 }
 
-// Leaves out of what the drop would take here each object evs still serves: a withheld version the drop does not list
-// may name it. What evs answers missing no version of its can name, whatever that version is, so no proof about it is
-// waited for.
-func (self *evsMirrorRun) keepServed(ctx context.Context, drop *SidecarExecutedDrop) error {
-	served, err := self.servedAtEvs(ctx, drop, 0)
-	if err != nil {
-		return err
-	}
-	live := drop.Live
-	drop.Live = func(ctx context.Context, object SidecarDropObject) (bool, error) {
+// Leaves each object evs still serves out of what the drop takes of this device: a withheld version the drop does not
+// list may name it. What evs answers missing no version of its can name, whatever that version is, so no proof about it
+// is waited for.
+func (self *SidecarExecutedDrop) keepServed() {
+	live, served := self.Live, self.Served
+	self.Live = func(ctx context.Context, object SidecarDropObject) (bool, error) {
 		if served[string(object.Id)] {
 			return true, nil
 		}
 		return live(ctx, object)
 	}
-	if 0 < len(served) {
-		self.mirror.client.log.Infof("[evs]drop %s of repo %s leaves %d objects evs still serves, beside entries it withholds", drop.DropId, drop.RepoId, len(served))
-	}
-	return nil
 }

@@ -467,7 +467,7 @@ func (self *storageUpgradeRun) moveFiles(ctx context.Context) error {
 			return err
 		}
 		open := slices.DeleteFunc(slices.Clone(self.migration.Repos), func(repo *SidecarMigrationRepo) bool {
-			return repo.Finished() || failed[repo.RepoId] != nil
+			return repo.Finished() || repo.Stays != nil || failed[repo.RepoId] != nil
 		})
 		if closed := self.migration.closedRepo(); closed != nil {
 			// it may be closed no longer than it has to be, so the others wait
@@ -568,10 +568,15 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	_, administers, err := self.heldRights(ctx)
+	if err != nil {
+		return err
+	}
 	for _, repo := range repos {
 		if self.migration.repo(repo.RepoId) != nil || deleted(repo.RepoId) {
 			continue
 		}
+		repo.Admin = administers(repo.RepoId)
 		object, err := self.homeRepo(ctx, repo.RepoId)
 		if err != nil {
 			return err
@@ -595,6 +600,9 @@ func (self *storageUpgradeRun) takeRepos(ctx context.Context) error {
 			repo.Closed = &SidecarMigrationClosed{AtMillis: self.nowMillis()}
 		}
 		self.migration.Repos = append(self.migration.Repos, repo)
+	}
+	if err := self.judgeRights(ctx); err != nil {
+		return err
 	}
 	self.migration.ByteCount = 0
 	for _, repo := range self.migration.Repos {

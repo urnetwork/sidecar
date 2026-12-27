@@ -123,13 +123,9 @@ func TestEnclaveProviderDaemonMethod(t *testing.T) {
 		}
 		return string(encoded), true
 	}
-	// a template runs in the person's own agents' enclave (DESIGN-COMPUTE.md Q-TMPL-2), which needs no provider of imports
-	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true,"templates":true}` {
-		t.Fatal("no provider", answer)
-	}
-	settings.Enclave.Client.Rooms = false
+	// a template runs in the person's own agents' enclave (DESIGN-COMPUTE.md Q-TMPL-2)
 	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true}` {
-		t.Fatal("no provider, and no enclaves of its own", answer)
+		t.Fatal("no provider", answer)
 	}
 	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
 		t.Fatal("asking opened the provider")

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -89,11 +90,18 @@ func TestWhatLetADeviceIn(t *testing.T) {
 	}
 }
 
+// A computer whose person always unlocks it.
+type testPersonYes struct{}
+
+func (self testPersonYes) Unlock(ctx context.Context, prompt *PersonUnlockPrompt) error { return nil }
+
 // Whoever shows the key makes its seeds: the daemon signs their public halves, no params or reply of it holds a seed, and
 // the key that they make of the answer is the one that the device would have made itself.
 func TestDaemonSignsAKeysStatementWithoutItsSecrets(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
-	daemon := &Daemon{}
+	daemon := newDispatchTestDaemon(t)
+	t.Cleanup(daemon.cancel)
+	daemon.SetPersonUnlock(testPersonYes{})
 	methods := map[string]*DaemonMethod{}
 	for _, method := range DaemonAuthKeyApproveMethods(daemon) {
 		methods[method.Name] = method
@@ -107,7 +115,7 @@ func TestDaemonSignsAKeysStatementWithoutItsSecrets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := methods[name].Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: sent, Sidecar: world.sidecar, Confirmed: true})
+		reply, err := methods[name].Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: sent, Sidecar: world.sidecar, Confirmed: true, daemon: daemon})
 		if err != nil {
 			return sent, nil, err
 		}

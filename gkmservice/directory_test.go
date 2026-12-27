@@ -1,8 +1,8 @@
 package gkmservice
 
-// The directory group's hint audience (KEYS-M6-01): the audience as a function, a first KeyPackage upload's part of
-// it, and the reconciler's pending hints at a shrink of a directory repo and while its gate stays closed; and the
-// listeners repo's group, which takes the same audience (DESIGN-COMPUTE §26.6; LSTN-M13-05).
+// The directory group's hint audience (KEYS-M6-01): the reconciler's pending hints at a shrink of a directory repo and
+// while its gate stays closed; and the listeners repo's group, which takes the same audience (DESIGN-COMPUTE §26.6;
+// LSTN-M13-05).
 
 import (
 	"slices"
@@ -14,90 +14,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
-
-func TestGkmDirectoryHintAudienceIsTheSignerThenTheConfigWriters(t *testing.T) {
-	signer, configA, configB := testId("sc-signer"), testId("sc-config-a"), testId("sc-config-b")
-	cases := []struct {
-		name          string
-		signerIds     []sidecar.Id
-		configWriters []sidecar.Id
-		want          []sidecar.Id
-	}{
-		{name: "a signer and the config writers", signerIds: []sidecar.Id{signer}, configWriters: []sidecar.Id{configA, configB}, want: []sidecar.Id{signer, configA, configB}},
-		{name: "a signer that writes the config", signerIds: []sidecar.Id{configB}, configWriters: []sidecar.Id{configA, configB}, want: []sidecar.Id{configB, configA}},
-		{name: "no signer", configWriters: []sidecar.Id{configA}, want: []sidecar.Id{configA}},
-		{name: "nobody", want: []sidecar.Id{}},
-	}
-	for _, c := range cases {
-		if audience := GkmDirectoryHintAudience(c.signerIds, c.configWriters); !slices.Equal(audience, c.want) {
-			t.Errorf("%s: %v", c.name, audience)
-		}
-	}
-}
-
-func TestGkmAdmissionSignerIdsNamesOnlySidecars(t *testing.T) {
-	signerA, signerB := testId("sc-signer-a"), testId("sc-signer-b")
-	row := &bridge.SidecarRow{AdmissionSigners: [][]byte{signerA.Bytes(), make([]byte, 32), signerB.Bytes(), signerA.Bytes()}}
-	if signerIds := GkmAdmissionSignerIds(row); !slices.Equal(signerIds, []sidecar.Id{signerA, signerB}) {
-		t.Errorf("the admission's signers: %v", signerIds)
-	}
-	if signerIds := GkmAdmissionSignerIds(nil); len(signerIds) != 0 {
-		t.Errorf("no row's signers: %v", signerIds)
-	}
-}
-
-// A first KeyPackage upload's hint: in the directory group to the standing sidecars that signed the uploader's
-// admission and then the config writers, whoever else writes the directory; in any other group to the repo's writers.
-func TestGkmFirstUploadAudienceInTheDirectoryGroupIsTheAdmissionsSignerAndTheConfigWriters(t *testing.T) {
-	testGkmFirstUploadAudienceOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_DIRECTORY)
-}
-
-// The listeners repo's group takes the directory group's first upload audience: every sidecar but a read_only one
-// writes it, so a hint to every writer would race their rotations.
-func TestGkmFirstUploadAudienceInTheListenersGroupIsTheAdmissionsSignerAndTheConfigWriters(t *testing.T) {
-	testGkmFirstUploadAudienceOfASignerHintedGroup(t, protocol.RepoKind_REPO_KIND_LISTENERS)
-}
-
-// The first upload audience in a group of kind, a directory's or the listeners repo's.
-func testGkmFirstUploadAudienceOfASignerHintedGroup(t *testing.T, kind protocol.RepoKind) {
-	directoryRepoId, generalRepoId, configRepoId, memberId := testId("repo-directory"), testId("repo-general"), testId("repo-config"), testId("member-a")
-	signer, revokedSigner, config, writer, uploader := testId("sc-signer"), testId("sc-revoked-signer"), testId("sc-config"), testId("sc-writer"), testId("sc-new")
-	everyone := []sidecar.Id{signer, revokedSigner, config, writer, uploader}
-	rows := sidecartest.FakeGkmAuthRows(
-		&protocol.AclRepo{RepoId: directoryRepoId.Bytes(), Kind: kind},
-		&protocol.AclRepo{RepoId: generalRepoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL},
-	)
-	sidecarRows, memberRow := sidecartest.FakeGkmAuthMemberDevices(memberId, everyone...)
-	for _, row := range sidecarRows {
-		switch sidecar.Id(row.GetSidecarId()) {
-		case uploader:
-			// a recovery key's hash signs nothing a hint could reach
-			row.AdmissionSigners = [][]byte{revokedSigner.Bytes(), make([]byte, 32), signer.Bytes()}
-		case revokedSigner:
-			row.RevokedAt = 2
-		}
-	}
-	rows.Sidecars = sidecarRows
-	rows.Members = []*bridge.MemberRow{memberRow}
-	view := sidecartest.NewFakeGkmAuthLog().Append(&sidecartest.FakeGkmAuthFixture{
-		Rows:         rows,
-		IdentityKeys: map[sidecar.Id][]byte{},
-		RepoReaders:  map[sidecar.Id][]sidecar.Id{directoryRepoId: everyone, generalRepoId: everyone, configRepoId: everyone},
-		RepoWriters:  map[sidecar.Id][]sidecar.Id{directoryRepoId: everyone, generalRepoId: {writer}, configRepoId: {config}},
-		ConfigRepoId: configRepoId,
-	})
-	now := time.UnixMilli(1790000000000)
-	if audience := GkmFirstUploadAudience(view, directoryRepoId, uploader, []sidecar.Id{config}, now); !slices.Equal(audience, []sidecar.Id{signer, config}) {
-		t.Errorf("the directory group's audience: %v", audience)
-	}
-	if audience := GkmFirstUploadAudience(view, generalRepoId, uploader, []sidecar.Id{writer}, now); !slices.Equal(audience, []sidecar.Id{writer}) {
-		t.Errorf("a general repo's audience: %v", audience)
-	}
-	// an uploader whose admission the config writer signed is hinted once
-	if audience := GkmFirstUploadAudience(view, directoryRepoId, uploader, []sidecar.Id{signer, config}, now); !slices.Equal(audience, []sidecar.Id{signer, config}) {
-		t.Errorf("a signer that writes the config: %v", audience)
-	}
-}
 
 // §10.9's hints row at the reconciler: a shrink of the directory repo hints pending to the statement's signer and
 // the config writers and to no other writer, though every sidecar writes the directory; while the gate stays closed

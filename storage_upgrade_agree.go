@@ -113,7 +113,8 @@ func (self *storageTeamMover) Agree(ctx context.Context, look *StorageTeamLook, 
 	if err != nil {
 		return nil, err
 	}
-	if current.Blocked != "" || !storageTeamDevicesEqual(current.LetIn, look.LetIn) {
+	if current.Blocked != "" || !storageTeamDevicesEqual(current.LetIn, look.LetIn) || !storageStaysEqual(current.Stays, look.Stays) ||
+		current.JoinsAdmins() && !look.JoinsAdmins() {
 		// the page looks again, and says what stands in the way now
 		return nil, ErrStorageMigrationUnknown
 	}
@@ -130,6 +131,17 @@ func (self *storageTeamMover) Agree(ctx context.Context, look *StorageTeamLook, 
 	}
 	if err := self.release(ctx, source, hosted); err != nil {
 		return nil, err
+	}
+	joined, err := self.joinAdmins(ctx, source, current.Repos, origin)
+	if err != nil {
+		return nil, err
+	}
+	if joined {
+		// their sizes too, which an admin alone may list
+		if _, err := self.count(ctx, source, current, self.sidecar.clock.Now()); err != nil {
+			return nil, err
+		}
+		migration.Repos, migration.ByteCount, migration.Estimate = current.Repos, current.ByteCount, current.Estimate
 	}
 	known, err := self.designate(ctx, source, look, origin)
 	if err != nil {

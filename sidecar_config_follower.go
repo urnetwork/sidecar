@@ -21,8 +21,8 @@
 // A device that holds no generation of the config repo, every member device but the network's first, cannot open the
 // heads its follower must check before it stands, and its key client takes that key only on a state past its own
 // admission (QD-817). Where the key client is a GkmConfigJoiner, the client joins (ConfigClient's two passes): it
-// applies the log rows-only and hands each state so reached to the key client directly, unconfirmed, for the config
-// group's Welcome or wrap and the config repo's keys alone, while every verified state still waits for the follower to
+// applies the log rows-only and hands each state so reached to the key client directly, unconfirmed, for its
+// own wrap and the config repo's keys alone, while every verified state still waits for the follower to
 // stand; once the keychain takes the key, the full pass re-reads every base from the anchor, each head judged through
 // the head reader, and only a log that pass confirms at or past the anchor's head stands here. A head that fails
 // withholds, as it does for any device. The network's first device and a restart with the key keep the full check from

@@ -474,7 +474,7 @@ func (self *mailEraseEvsStore) ReadPushedBy(ctx context.Context, path string, by
 			readVersion = self.repo.ReadHead
 		}
 		info, err := readVersion(ctx, args, out)
-		if version != 0 && (errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsDropped)) {
+		if version != 0 && (errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsDropped) || errors.Is(err, ErrEvsContentLost)) {
 			return version, true, false, nil
 		}
 		if err != nil {

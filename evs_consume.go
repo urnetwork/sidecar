@@ -407,6 +407,11 @@ func (self *EvsRepo) openDeposit(ctx context.Context, refId Id, deposit *EvsDepo
 		// consumed since the walk
 		return nil
 	}
+	if verified.Lacking != nil {
+		// a deposit a re-seed brought back without its content (evs_read_lacking.go): lost, it stands as one that does
+		// not open; provisional, the read waits for it
+		return self.lackingError(result, verified)
+	}
 	entry := verified.Entry
 	if len(entry.GetSlotIds()) != 1 || entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
 		return fmt.Errorf("%w: a deposit that is not one file of one slot", ErrEvsEntryRefused)

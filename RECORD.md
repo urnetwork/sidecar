@@ -1444,6 +1444,8 @@ ur record erase --log l --entry id... --reason r                                
 
 **Run cards and packets.** An erased entry leaves its run card when the erasure folds the card again, after its CUT (§16.8). A packet can no longer open it (§16.8's `disclosure` row), though a packet already sent stays out of reach, as every copy does.
 
+**A person's own erasure.** `ur record erase --run=<id> [--session] [--helpers] [--context | --blobs-only]` and the page of every app name a run, a session or an entry, count what goes and say what stays before the yes (DESIGN-COMPUTE.md §24.10; DESIGN.md owner decision 1614). An entry of somebody else's in the Team's record is erased as moderation, one's own as the person's. What came of it is read from the record.
+
 ## 9. Exports
 
 Exports run on a reader's device, from what it decrypts. No server takes part, and no server route, webhook or queue carries an entry (the directive). §7.11's SIEM webhooks carry only api's `network_admin_event`, which is a different log.

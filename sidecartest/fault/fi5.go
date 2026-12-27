@@ -750,15 +750,13 @@ func fi5RepoKeys(ctx context.Context, oracle *Oracle, known *fi5Repo) ([]string,
 			keys = append(keys, info.Key+" on "+firstClusterId)
 		}
 	}
-	for _, prefix := range []string{"gkm/recovery/", "gkm/welcome/"} {
-		infos, err := oracle.View.List(ctx, firstClusterId, prefix)
-		if err != nil {
-			return nil, err
-		}
-		for _, info := range infos {
-			if known.owns(info.Key) {
-				keys = append(keys, info.Key+" on "+firstClusterId)
-			}
+	infos, err := oracle.View.List(ctx, firstClusterId, "gkm/recovery/")
+	if err != nil {
+		return nil, err
+	}
+	for _, info := range infos {
+		if known.owns(info.Key) {
+			keys = append(keys, info.Key+" on "+firstClusterId)
 		}
 	}
 	return keys, nil
@@ -785,15 +783,15 @@ func fi5KeyRepo(key string) (sidecar.Id, bool) {
 	return sidecar.Id(idBytes), true
 }
 
-// The group a gkm key belongs to: gkm/<group_id>/..., gkm/recovery/<member_id>/<group_id>/... and
-// gkm/welcome/<sidecar_id>/<group_id>/<n> (sidecar/gkm_paths.go's forms).
+// The group a gkm key belongs to: gkm/<group_id>/... and gkm/recovery/<member_id>/<group_id>/... (sidecar/gkm_paths.go's
+// forms).
 func fi5KeyGroup(key string) (sidecar.Id, bool) {
 	parts := strings.Split(key, "/")
 	if len(parts) < 3 || parts[0] != "gkm" {
 		return sidecar.Id{}, false
 	}
 	idHex := parts[1]
-	if parts[1] == "recovery" || parts[1] == "welcome" {
+	if parts[1] == "recovery" {
 		if len(parts) < 4 {
 			return sidecar.Id{}, false
 		}

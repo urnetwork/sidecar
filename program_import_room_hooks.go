@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The hooks an import's harness runs, and its trust of them (§43.9's table): sidecar's own, as `ur install` wrote them
 // into the harness's files, and after them the pack's that are on. A harness that runs headless skips a hook it was not

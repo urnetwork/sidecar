@@ -45,10 +45,6 @@ import (
 // The device making the vault hasn't finished it yet, or this one just put it away.
 var errRecordVaultUnfinished = errors.New("record vault: waiting for the vault to be finished")
 
-// How long after its network was made a config's first copy may have become active at a store, for the store to be the
-// one the network began with.
-const recordVaultFirstStoreWait = time.Hour
-
 // The vault evs has as active, as this device learned it, kept in the record's store: a later start knows it before evs
 // answers. Safe for concurrent use.
 type recordVaultFinished struct {
@@ -255,24 +251,14 @@ func (self *recordVaultMember) activated(ctx context.Context, vaultId Id) (bool,
 	return active, err
 }
 
-// Whether the store holds what it held when the vault was filed: its config's repo is as old as the network, or older
-// than the vault.
+// evsStoreKept of the vault.
 func (self *recordVaultMember) storeKept(ctx context.Context, state *ConfigState, vault *protocol.AclRepo) (bool, error) {
 	genesis := state.Genesis()
 	configRepoId, err := IdFromBytes(genesis.GetConfigRepoId())
 	if err != nil {
 		return false, err
 	}
-	config, err := self.evs.Repo(configRepoId).object(ctx)
-	if err != nil || config.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
-		return false, err
-	}
-	activeAt := time.UnixMilli(config.GetStateMs())
-	if vault.GetHoldersShrunkAt() == 0 && !time.UnixMilli(vault.GetHoldersShrunkTimeMs()).Before(activeAt) {
-		// the time is the RepoCreate's own, while the vault lost no reader
-		return true, nil
-	}
-	return !time.UnixMilli(genesis.GetTimeMs()).Add(recordVaultFirstStoreWait).Before(activeAt), nil
+	return evsStoreKept(ctx, self.evs.Repo(configRepoId), genesis, vault)
 }
 
 // Files RepoAdmin{add} for this device in its member's vault.

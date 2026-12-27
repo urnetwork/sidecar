@@ -201,19 +201,12 @@ func (self enclaveCatalogShapes) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 
 // The client's settings (QD-702).
 type EnclaveClientSettings struct {
-	// A native host may bind verified provider, approval, overlay and
-	// lifecycle services at first use: `ur daemon` and the sdk give
-	// EnclaveBrokerProvision (enclave_broker_source.go). The factory must
-	// not call the launcher. Nil, the default, offers no provider.
+	// A host may bind verified provider, approval, overlay and
+	// lifecycle services at first use: `ur daemon`, a cloud computer's own
+	// daemon, the sdk and ur.io's page give EnclaveBrokerProvision
+	// (enclave_broker_source.go). The factory must not call the launcher.
+	// Nil, the default, offers no provider.
 	Provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) `json:"-"`
-	// Without a Provision, the device brings its own side of the rooms URnetwork's broker starts
-	// (enclave_provision_broker.go), where the build has it. It opens nothing by itself: a machine is offered only
-	// while the server sells it and the device's compute policy pins it. On.
-	Rooms bool
-	// What has the signed-in Owner or Admin make the key of the network's indexer enclave, which
-	// EnclaveBrokerProvision's source needs for one: an EnclaveKeyRelay to the process they signed in to. It is asked
-	// for POST /network/auth-keys with that enclave's two tags alone. Nil, the default, launches agents' enclaves alone.
-	IndexerKeys EnclaveAdminCommandRunner `json:"-"`
 	// The largest evidence answer read, in bytes: 4 MiB, room for the evidence, its event log and certificate table at
 	// the formats' 1 MiB each, and the keys. GPU shapes (M15) raise it.
 	EvidenceAnswerMaxByteCount int
@@ -222,7 +215,6 @@ type EnclaveClientSettings struct {
 // The client's defaults, the only place one is set.
 func DefaultEnclaveClientSettings() *EnclaveClientSettings {
 	return &EnclaveClientSettings{
-		Rooms:                      true,
 		EvidenceAnswerMaxByteCount: 4 * 1024 * 1024,
 	}
 }

@@ -21,8 +21,6 @@ import (
 func TestGkmMovedFormFollowsTheSameMovesForm(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
-	fixture.settings.DraftMls = false
-	fixture.start()
 	migrationId, otherMigrationId := testId("the move"), testId("another move")
 	genesis := sha256.Sum256([]byte("source authorization log"))
 	sourceGroup := testId("the source's group")
@@ -114,8 +112,6 @@ func TestGkmMovedFormFollowsTheSameMovesForm(t *testing.T) {
 func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
-	fixture.settings.DraftMls = false
-	fixture.start()
 	migrationId := testId("the authorized move")
 	genesis := sha256.Sum256([]byte("source authorization log"))
 	otherGroup := testId("previous source group")

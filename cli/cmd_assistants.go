@@ -19,8 +19,8 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-const urAssistantsUsage = "  ur assistants [--json] [--network=<net>]\n" +
-	"  ur assistants (on | off | connect) [--network=<net>]\n" +
+const urAssistantsUsage = "  ur assistants [--enclave=<name>] [--json] [--network=<net>]\n" +
+	"  ur assistants (on | off | connect) [--enclave=<name>] [--network=<net>]\n" +
 	"  ur assistants remove <n> [--network=<net>]"
 
 func init() {
@@ -34,11 +34,14 @@ func init() {
 
 // Why this computer can't serve, by the core's one rule.
 var urAssistantsRefusedWords = map[sidecar.AssistantServeRefusal]string{
-	sidecar.AssistantServeRefusedEnclave: "This is a cloud computer. Turn this on at a computer of your own.",
-	sidecar.AssistantServeRefusedDevice:  "This computer can't serve assistants. It can only read your network, or your Team gives it no address.",
-	sidecar.AssistantServeRefusedNetwork: "Sign in on this computer first: ur login",
-	sidecar.AssistantServeRefusedPhone:   "A phone or tablet can't serve assistants. Turn this on at your computer.",
-	sidecar.AssistantServeRefusedPage:    "A browser can't serve assistants. Turn this on at your computer.",
+	sidecar.AssistantServeRefusedEnclave:     "This is a cloud computer. Turn this on from one of your devices: ur assistants on --enclave=<name>",
+	sidecar.AssistantServeRefusedGrant:       "You haven't approved assistants on this cloud computer: ur assistants on --enclave=<name>",
+	sidecar.AssistantServeRefusedInternet:    "This cloud computer has no internet access, so no assistant can reach it.",
+	sidecar.AssistantServeRefusedUnreachable: "This cloud computer can't be reached now.",
+	sidecar.AssistantServeRefusedDevice:      "This computer can't serve assistants. It can only read your network, or your Team gives it no address.",
+	sidecar.AssistantServeRefusedNetwork:     "Sign in on this computer first: ur login",
+	sidecar.AssistantServeRefusedPhone:       "A phone or tablet can't serve assistants. Turn this on at your computer.",
+	sidecar.AssistantServeRefusedPage:        "A browser can't serve assistants. Turn this on at your computer.",
 }
 
 const (
@@ -46,6 +49,7 @@ const (
 	urAssistantsUnread = "This computer can't read what it saved about its assistants, so none of them gets in. To start again: ur assistants on. Then connect each assistant again."
 	urAssistantsOnAsks = "Assistants such as Claude or ChatGPT can then ask to read your files, mail, sessions or devices through this computer.\n" +
 		"You approve each one by itself, and choose what it reads and until when. What it reads goes to the company that runs it.\n"
+	urAssistantsConnectHint = "Add this address to your assistant as a connector, also called an MCP server, and sign in there. Then approve it: ur approve\n"
 )
 
 func urAssistantsRefused(refusal sidecar.AssistantServeRefusal) error {
@@ -71,6 +75,15 @@ func urAssistantsCall(ctx context.Context, cli *urCli, network string, method st
 
 func runUrAssistants(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
+	if name := urOptionString(options, "--enclave"); name != "" {
+		act := ""
+		for _, word := range []string{"on", "off", "connect"} {
+			if urOptionBool(options, word) {
+				act = word
+			}
+		}
+		return runUrAssistantsCloud(ctx, cli, network, name, act, urOptionBool(options, "--json"))
+	}
 	switch {
 	case urOptionBool(options, "on"):
 		return runUrAssistantsOn(ctx, cli, network)
@@ -102,6 +115,9 @@ func runUrAssistants(ctx context.Context, cli *urCli, options docopt.Opts) error
 	}
 	if reply.View.Unread {
 		cli.printf("Your other computers can't be read now.\n")
+	}
+	if clouds, err := urAssistantsClouds(ctx, cli, network); err == nil {
+		urAssistantsPrintClouds(cli, clouds)
 	}
 	cli.printf("\n")
 	for i, approval := range assistants {
@@ -260,7 +276,7 @@ func urAssistantsAct(ctx context.Context, cli *urCli, network string, method str
 	}
 	urAssistantsPrintHere(cli, here)
 	if here.WindowEndMs != 0 {
-		cli.printf("Add this address to your assistant as a connector, also called an MCP server, and sign in there. Then approve it: ur approve\n")
+		cli.printf("%s", urAssistantsConnectHint)
 	}
 	return nil
 }

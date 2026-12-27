@@ -128,6 +128,11 @@ func newEvsReadShares(client *EvsClient) *evsReadShares {
 	}
 }
 
+// Drops what is kept, as an executed drop does (evs_drop_executed.go).
+func (self *evsReadShares) forget() {
+	self.kept.drop()
+}
+
 // A join of client's reads, whose callers wait as its settings say. stands is WorkJoinWithin's.
 func newEvsWorkJoin[V any](client *EvsClient, stands func(key evsSharedKey, value V) bool) *WorkJoin[evsSharedKey, V] {
 	return NewWorkJoinWithin(&WorkJoinWithin[evsSharedKey, V]{

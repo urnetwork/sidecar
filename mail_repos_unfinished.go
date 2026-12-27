@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -67,7 +68,7 @@ func (self *MailRepos) Unfinished(ctx context.Context, memberId Id) (*MailUnfini
 		if !found || self.created(repo) {
 			continue
 		}
-		unfinished, err := self.unfinishedAt(ctx, repoId)
+		unfinished, err := self.unfinishedAt(ctx, state, repoId)
 		if err != nil {
 			return nil, err
 		}
@@ -78,13 +79,21 @@ func (self *MailRepos) Unfinished(ctx context.Context, memberId Id) (*MailUnfini
 	return nil, nil
 }
 
-// Whether repoId was left before it had a key: by gkm's word and by evs's.
-func (self *MailRepos) unfinishedAt(ctx context.Context, repoId Id) (bool, error) {
+// Whether repoId was left before it had a key: by gkm's word and by evs's, in a store that would have it. One that came into
+// use after repoId was filed says nothing of it: it is where the storage was before, until a device of its member's has
+// brought it (storage_own_part.go).
+func (self *MailRepos) unfinishedAt(ctx context.Context, state *AclState, repoId Id) (bool, error) {
 	if err := self.keyStands(ctx, repoId); !errors.Is(err, ErrMailConfigUnseated) {
 		return false, err
 	}
-	active, err := self.evs.Repo(repoId).Activated(ctx)
-	return err == nil && !active, err
+	if active, err := self.evs.Repo(repoId).Activated(ctx); err != nil || active {
+		return false, err
+	}
+	configRepoId, ok := state.ConfigRepoId()
+	if !ok {
+		return false, nil
+	}
+	return evsStoreKept(ctx, self.evs.Repo(configRepoId), state.view.Genesis(), state.Repo(repoId))
 }
 
 // Whether this device's member and standing let it replace repo.
@@ -128,7 +137,7 @@ func (self *MailRepos) ReplaceUnfinished(ctx context.Context, repoId Id) error {
 		return ErrMailReposNoState
 	}
 	unfinished := func() error {
-		if unfinished, err := self.unfinishedAt(ctx, repoId); err != nil {
+		if unfinished, err := self.unfinishedAt(ctx, state, repoId); err != nil {
 			return err
 		} else if !unfinished {
 			return ErrMailNotUnfinished
@@ -202,4 +211,23 @@ func mailRepoRemembered(state *AclState, remembered *Id) *Id {
 		return nil
 	}
 	return remembered
+}
+
+// How long after its network was made a config's first copy may have become active at a store, for the store to be the
+// one the network began with.
+const evsFirstStoreWait = time.Hour
+
+// Whether the store of config, the network's config repo, holds what it held when the repo of row was filed: that repo is as
+// old there as the network, or older than row's.
+func evsStoreKept(ctx context.Context, config *EvsRepo, genesis *bridge.Genesis, row *protocol.AclRepo) (bool, error) {
+	object, err := config.object(ctx)
+	if err != nil || object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		return false, err
+	}
+	activeAt := time.UnixMilli(object.GetStateMs())
+	if row.GetHoldersShrunkAt() == 0 && !time.UnixMilli(row.GetHoldersShrunkTimeMs()).Before(activeAt) {
+		// the time is the RepoCreate's own, while the repo lost no reader
+		return true, nil
+	}
+	return !time.UnixMilli(genesis.GetTimeMs()).Add(evsFirstStoreWait).Before(activeAt), nil
 }

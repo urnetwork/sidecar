@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The setups of this person's imports that this device made (§43.9): the ones under way in memory, and one sealed file
 // by name for the last that ended, with its log. A failed one has its review and the price it was shown at, which its

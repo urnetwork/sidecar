@@ -1,10 +1,10 @@
 package gkmschedule
 
-// A KeyDelivery reader gkm serves no ReaderKey for (v0, owner decision 610; DESIGN-DETAILS 6.2.4's asker row: a device
+// A reader gkm serves no ReaderKey for (DESIGN-DETAILS 6.2.4's asker row: a device
 // none of whose keys opens anything publishes a fresh ReaderKey first), on T2's world with each device's hint intake
 // attached and each hint relayed as the exchange's publisher would: a network's first device whose upkeep's first
 // upload went before gkm loaded its network, and which then reads a group repo a RepoGrant to its member lets it read,
-// as the e2e mail case's owner devices did. Here too are the KeyDelivery helpers the pending and creation cases share:
+// as the e2e mail case's owner devices did. Here too are the helpers the pending and creation cases share:
 // a repo the granter formed and a reader it grants, a device's attached intake, the wait for a held generation and the
 // signer of a stored delivery.
 
@@ -25,7 +25,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A KeyDelivery world whose repo the granter formed, a writer, beside other, a writer that holds generation 1 by its
+// A world whose repo the granter formed, a writer, beside other, a writer that holds generation 1 by its
 // STAGED wrap; reader, a read_only member device granted read at grant, after the claim, by the granter's RepoGrant,
 // or with admitted by the granter's admission of it and an unsigned grant, holding the state but no hint intake yet.
 type pendingDeliveryWorld struct {
@@ -42,7 +42,6 @@ func newPendingDeliveryWorld(t *testing.T, admitted bool, publish bool) *pending
 	ctx, cancel := context.WithTimeout(world.Ctx, 30*time.Second)
 	t.Cleanup(cancel)
 	world.Ctx = ctx
-	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
 	self := &pendingDeliveryWorld{world: world}
 	self.granter = world.AddMember("granter", false)
 	self.other = world.AddMember("other", false)

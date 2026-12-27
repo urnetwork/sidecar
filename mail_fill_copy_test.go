@@ -156,6 +156,22 @@ func TestMailFillCopyHoldsWhatFills(t *testing.T) {
 	}
 }
 
+// An approval key of ur.io's, however it came into an entry, never leaves the vault for another app's page. The password does.
+func TestMailFillCopyLeavesOutAnApprovalKey(t *testing.T) {
+	passkeyOf := func(rpId string) *protocol.VaultEntry {
+		return &protocol.VaultEntry{
+			Title: "a site", Username: "mara", Password: "synthetic", Urls: []string{"https://" + rpId},
+			Passkey: &protocol.VaultPasskey{RpId: rpId, CredentialId: Id{7}.Bytes(), PrivateKey: []byte("synthetic key"), UserHandle: []byte("u1")},
+		}
+	}
+	for rpId, has := range map[string]bool{"shop.example": true, "ur.io": false, "sidecar.ur.io": false} {
+		login := mailFillLoginOf(Id{1}, passkeyOf(rpId), []string{"https://" + rpId})
+		if login == nil || !login.HasPassword || (login.Passkey != nil) != has || (len(login.Secrets.PasskeyKey) != 0) != has {
+			t.Errorf("%s: %+v", rpId, login)
+		}
+	}
+}
+
 // A login saved before its site's address came to another network is in no copy for that address, and one with no other site
 // is in none at all. The next copy after the address moved isn't the same as the one before.
 func TestMailFillCopyLeavesOutAnAddressThatCameToAnotherNetwork(t *testing.T) {

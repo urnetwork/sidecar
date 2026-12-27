@@ -228,13 +228,7 @@ func (self vaultSupport) evsResult(err error, behind bool) {}
 func (self vaultSupport) evsRetried() {}
 
 // No event on this leg.
-func (self vaultSupport) groupJoined() {}
-
-// No event on this leg.
 func (self vaultSupport) rekeyed() {}
-
-// No event on this leg.
-func (self vaultSupport) welcomeLate() {}
 
 // No event on this leg.
 func (self vaultSupport) deliveryRefused() {}

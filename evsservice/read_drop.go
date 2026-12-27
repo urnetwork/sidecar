@@ -32,15 +32,11 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
 	"slices"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// A read's answer, 503, for a version that came without its content and whose DROP no table, window or list file names yet.
-var errReadDropNotFound = errors.New("evs: a dropped version whose DROP the store has not listed yet")
 
 // A version a read serves, as DropOf judges it: where it committed and its entry hash.
 type readDropTarget struct {
@@ -292,19 +288,18 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 	standIn := false
 	if entry, err := parseEvsEntryVersion(version.GetEntryVersion()); err == nil {
 		if _, standIn = sidecar.EvsElidedEntrySha256(entry); standIn {
-			// a stand-in is no entry version to serve, whatever drop is found (evs_elided_entry.go)
-			defer func() { version.EntryVersion = nil }()
+			// a stand-in is no entry version to serve, whatever drop is found (evs_elided_entry.go); one that no drop
+			// takes is answerAbsent's (read_absent.go)
+			defer func() {
+				if reply.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_STATE_UNSPECIFIED {
+					version.EntryVersion = nil
+				}
+			}()
 		}
 	}
 	table, err := self.dropTable()
-	if err != nil {
+	if err != nil || table == nil {
 		return err
-	}
-	if table == nil {
-		if standIn {
-			return errReadDropNotFound
-		}
-		return nil
 	}
 	push, err := self.pushes.at(version.GetCommitVersion())
 	if err != nil {
@@ -329,10 +324,6 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 		return err
 	}
 	if verdict == nil {
-		if standIn {
-			// the DROP that proved it is past the window and in no table or list file yet: no reply a reader can check
-			return errReadDropNotFound
-		}
 		return nil
 	}
 	body := verdict.body
