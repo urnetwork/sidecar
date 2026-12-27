@@ -522,7 +522,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 254 |
+| `sidecare2e` | 25 | 256 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -22876,12 +22876,17 @@ has it case by case. That pass qualifies nothing: the qualifying counts come fro
 (10.7) and are added at its end.
 
 <!-- pass: summary -->
-**The pass on build 883** (server `8356a1b34`, sidecar `b57440005`, sdk `88df0ffc4`, 2026-12-26 13:07 to 16:53, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. 3 rows had no result when this was written. Of 1,337 rows, 1,313 passed, 21 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 581 passed on every row they have, 15 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 25 cannot pass here: their own test has no row, for the reason in the tables below, whatever their further tests did. 23 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
+**The pass on build 1029** (server `e507ad502`, sidecar `3282334b8`, sdk `6bb30d1ea`, 2026-12-27 05:18 to 10:23, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. Of 1,341 rows, 1,328 passed, 10 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 589 passed on every row they have, 9 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 23 cannot pass here: their own test has no row, for the reason in the tables below, whatever their further tests did. 25 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
 
-The 24 rows that failed or did not run there have all passed since, on the builds that hold their repairs: 23 of them on
-build 890 (sidecar `6aa4146f1`, server `b4ca044be`), which ran 212 rows again, those the repairs touch among them, and
-STORE-5's on build 901 and its own requests (sidecar `9f6d04358`). So each of the 598 planned tests that can pass here has
-passed on every row it has, but not all on one build: that is for the campaign of `tests/RUN-ALL.md`.
+The 3 rows without a result there need a test program of Sidecar's own, which is made for the newest build alone; they
+passed the same day on builds 1040 and 1043 (`TestE2eUserSite2Download`, `TestE2eUserCache2`, `TestE2eUserScope13`).
+The 10 rows that failed have all passed since, on builds 1034 to 1042, which hold their repairs: 3 were faults of the
+product (TOOL-3, FIND-4 and NET-1) and 7 of the tests. Build 1039 (server `a58b1014d`, sidecar `ebcbe2f1d`, sdk
+`e6ccee662`) ran 126 rows again, those the repairs touch among them: 125 passed, and NET-2's row, a fault of its test,
+passed on build 1041. So each of the 600 planned tests that have a row of their own has passed on every row it has, but
+not all on one build: that is for the campaign of `tests/RUN-ALL.md`. TIER-12's own test has none, since its bounds are
+an optimized build's; it passed by itself on build 254, and `TestE2eTier12`, which runs the same workload, on build 1029.
+That makes 601 planned tests that have passed here and 22 that cannot.
 <!-- /pass -->
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
@@ -22969,56 +22974,56 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | Area | Planned tests | Passed | Failed | Not all run | None run | Cannot pass here | Rows passed | Rows failed | Rows skipped | Rows not run |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | START | 7 | 7 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 0 |
-| STORE | 5 | 4 | 1 | 0 | 0 | 0 | 20 | 1 | 0 | 0 |
-| HOME | 11 | 11 | 0 | 0 | 0 | 0 | 69 | 0 | 0 | 0 |
+| STORE | 5 | 5 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
+| HOME | 11 | 10 | 1 | 0 | 0 | 0 | 68 | 1 | 0 | 0 |
 | TEAM | 9 | 9 | 0 | 0 | 0 | 0 | 34 | 0 | 0 | 0 |
-| WEB | 6 | 4 | 2 | 0 | 0 | 0 | 31 | 2 | 0 | 0 |
+| WEB | 6 | 6 | 0 | 0 | 0 | 0 | 33 | 0 | 0 | 0 |
 | MAIL | 8 | 8 | 0 | 0 | 0 | 0 | 31 | 0 | 0 | 0 |
-| NET | 7 | 7 | 0 | 0 | 0 | 0 | 25 | 0 | 0 | 0 |
-| REC | 7 | 7 | 0 | 0 | 0 | 0 | 26 | 0 | 0 | 0 |
-| FIND | 4 | 4 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
-| MODEL | 10 | 9 | 1 | 0 | 0 | 0 | 29 | 1 | 0 | 0 |
+| NET | 7 | 6 | 1 | 0 | 0 | 0 | 24 | 1 | 0 | 0 |
+| REC | 7 | 6 | 1 | 0 | 0 | 0 | 25 | 1 | 0 | 0 |
+| FIND | 4 | 3 | 1 | 0 | 0 | 0 | 20 | 1 | 0 | 0 |
+| MODEL | 10 | 10 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 |
 | GATE | 4 | 4 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 |
 | PAY | 7 | 7 | 0 | 0 | 0 | 0 | 47 | 0 | 0 | 0 |
-| BOT | 14 | 14 | 0 | 0 | 0 | 0 | 52 | 0 | 0 | 0 |
-| ENC | 7 | 5 | 1 | 0 | 0 | 1 | 33 | 4 | 0 | 0 |
-| TOOL | 4 | 4 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 |
-| SAFE | 4 | 4 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 |
-| PROG | 3 | 3 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 |
+| BOT | 14 | 13 | 1 | 0 | 0 | 0 | 51 | 1 | 0 | 0 |
+| ENC | 7 | 6 | 0 | 0 | 0 | 1 | 37 | 0 | 0 | 0 |
+| TOOL | 4 | 3 | 1 | 0 | 0 | 0 | 22 | 1 | 0 | 0 |
+| SAFE | 4 | 3 | 1 | 0 | 0 | 0 | 11 | 1 | 0 | 0 |
+| PROG | 3 | 2 | 1 | 0 | 0 | 0 | 6 | 1 | 0 | 0 |
 | HELP | 1 | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 |
 | SITE | 7 | 6 | 0 | 0 | 0 | 1 | 10 | 0 | 0 | 1 |
-| LIFE | 7 | 6 | 1 | 0 | 0 | 0 | 28 | 1 | 0 | 0 |
+| LIFE | 7 | 7 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 |
 | DAY | 4 | 4 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 |
 | TEEP | 11 | 11 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
 | PAR | 17 | 17 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 |
 | DUE | 30 | 30 | 0 | 0 | 0 | 0 | 59 | 0 | 0 | 0 |
 | THR | 17 | 17 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 |
-| SCRUB | 18 | 14 | 3 | 0 | 0 | 1 | 25 | 3 | 0 | 0 |
+| SCRUB | 18 | 17 | 0 | 0 | 0 | 1 | 29 | 0 | 0 | 0 |
 | HUMAN | 10 | 6 | 0 | 0 | 0 | 4 | 26 | 0 | 0 | 0 |
-| INST | 27 | 26 | 0 | 0 | 0 | 1 | 32 | 0 | 0 | 0 |
+| INST | 27 | 26 | 1 | 0 | 0 | 0 | 31 | 2 | 0 | 0 |
 | FILE | 11 | 11 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
 | OPEN | 11 | 11 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
 | MAILDNS | 23 | 23 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 |
 | PICK | 18 | 18 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
 | TMPL | 19 | 18 | 0 | 0 | 0 | 1 | 49 | 0 | 0 | 0 |
-| HSTR | 19 | 18 | 1 | 0 | 0 | 0 | 27 | 1 | 0 | 0 |
+| HSTR | 19 | 19 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 |
 | IMP | 23 | 22 | 0 | 0 | 0 | 1 | 36 | 0 | 0 | 0 |
-| OVR | 10 | 9 | 0 | 0 | 0 | 1 | 16 | 0 | 0 | 0 |
+| OVR | 10 | 10 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 |
 | UPD | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 |
 | GPLAN | 10 | 0 | 0 | 0 | 0 | 10 | 5 | 0 | 0 | 0 |
 | BW | 16 | 16 | 0 | 0 | 0 | 0 | 45 | 0 | 0 | 0 |
-| FL | 10 | 10 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 |
-| TEE | 14 | 11 | 3 | 0 | 0 | 0 | 20 | 4 | 0 | 0 |
-| HIMP | 14 | 12 | 1 | 0 | 0 | 1 | 16 | 1 | 0 | 0 |
+| FL | 10 | 10 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 |
+| TEE | 14 | 14 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 |
+| HIMP | 14 | 13 | 0 | 0 | 0 | 1 | 17 | 0 | 0 | 0 |
 | TIER | 30 | 28 | 0 | 0 | 0 | 2 | 44 | 0 | 0 | 0 |
 | IREV | 12 | 12 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 |
 | CACHE | 25 | 24 | 0 | 0 | 1 | 0 | 30 | 0 | 0 | 1 |
 | DEC | 16 | 16 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 |
 | MERGE | 17 | 17 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 |
-| SCOPE | 15 | 12 | 1 | 0 | 1 | 1 | 20 | 3 | 0 | 1 |
+| SCOPE | 15 | 13 | 0 | 0 | 1 | 1 | 23 | 0 | 0 | 1 |
 | ATTACH | 17 | 17 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 |
 | NOTICE | 14 | 14 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 |
-| **All** | **623** | **581** | **15** | **0** | **2** | **25** | **1,313** | **21** | **0** | **3** |
+| **All** | **623** | **589** | **9** | **0** | **2** | **23** | **1,328** | **10** | **0** | **3** |
 <!-- /pass -->
 
 ### 11.3 The tables by area

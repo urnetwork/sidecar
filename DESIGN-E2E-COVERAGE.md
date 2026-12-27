@@ -2,7 +2,7 @@
 
 ## Where coverage stands (2026-12-25)
 
-[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On the evening of 2026-12-25 the schedule has 686 of the 713 planned variants and 622 further tests, 1,220 tests and 1,337 counted once for each variant, and leaves out 57 tests or single variants, each with its reason. They say what runs, not what passed: [the last pass](#the-last-pass-case-by-case) below has that, and the qualifying counts come from the campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7). The newest are [NET-1](INTEGRATION.md#net-1)'s laptop that is removed and pairs again, [TEAM-1](INTEGRATION.md#team-1)'s person of two Teams whose browser is in the wrong one, and [SCRUB-14](INTEGRATION.md#scrub-14), which was not scheduled before.
+[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On the evening of 2026-12-25 the schedule has 688 of the 713 planned variants and 624 further tests, 1,224 tests and 1,341 counted once for each variant, and leaves out 55 tests or single variants, each with its reason. They say what runs, not what passed: [the last pass](#the-last-pass-case-by-case) below has that, and the qualifying counts come from the campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7). The newest are [NET-1](INTEGRATION.md#net-1)'s laptop that is removed and pairs again, [TEAM-1](INTEGRATION.md#team-1)'s person of two Teams whose browser is in the wrong one, and [SCRUB-14](INTEGRATION.md#scrub-14), which was not scheduled before.
 
 Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Community storage row (L1 to L16) or a cloud wizard row (CW1 to CW6) is scheduled on every variant it plans, but one. [ENC-4](INTEGRATION.md#enc-4), for F12 and L12, waits for a second enclave provider, a persistent volume and a balance countdown, which no release has; its further tests hold what is built. [STORE-4](INTEGRATION.md#store-4)'s `store` variant, for F2, runs as `TestE2eUserStore4Erasure`.
 
@@ -15,12 +15,7 @@ The suite runs in Linux containers on the Mac that builds it, and some tests can
 ### The last pass, case by case
 
 <!-- pass: summary -->
-**The pass on build 883** (server `8356a1b34`, sidecar `b57440005`, sdk `88df0ffc4`, 2026-12-26 13:07 to 16:53, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. 3 rows had no result when this was written. Of 1,337 rows, 1,313 passed, 21 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 581 passed on every row they have, 15 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 25 cannot pass here: their own test has no row, for the reason in INTEGRATION.md's section 11, whatever their further tests did. 23 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
-
-The 24 rows that failed or did not run there have all passed since, on the builds that hold their repairs: 23 of them on
-build 890 (sidecar `6aa4146f1`, server `b4ca044be`), which ran 212 rows again, those the repairs touch among them, and
-STORE-5's on build 901 and its own requests (sidecar `9f6d04358`). So each of the 598 planned tests that can pass here has
-passed on every row it has, but not all on one build: that is for the campaign of `tests/RUN-ALL.md`.
+**The pass on build 1029** (server `e507ad502`, sidecar `3282334b8`, sdk `6bb30d1ea`, 2026-12-27 05:18 to 10:23, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. Of 1,341 rows, 1,328 passed, 10 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 589 passed on every row they have, 9 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 23 cannot pass here: their own test has no row, for the reason in INTEGRATION.md's section 11, whatever their further tests did. 25 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
 <!-- /pass -->
 
 A planned test has passed when all its rows have, those of its further tests among them. The numbers are the cases' own: START's 5 is [START-5](INTEGRATION.md#start-5).
@@ -29,53 +24,53 @@ A planned test has passed when all its rows have, those of its further tests amo
 | Area | Passed | Failed | Not all run | None run | Cannot pass here |
 | --- | --- | --- | --- | --- | --- |
 | START | 1 to 7 | — | — | — | — |
-| STORE | 1 to 4 | 5 | — | — | — |
-| HOME | 1 to 11 | — | — | — | — |
+| STORE | 1 to 5 | — | — | — | — |
+| HOME | 1 to 7, 9 to 11 | 8 | — | — | — |
 | TEAM | 1 to 9 | — | — | — | — |
-| WEB | 1, 2, 4, 5 | 3, 6 | — | — | — |
+| WEB | 1 to 6 | — | — | — | — |
 | MAIL | 1 to 8 | — | — | — | — |
-| NET | 1 to 7 | — | — | — | — |
-| REC | 1 to 7 | — | — | — | — |
-| FIND | 1 to 4 | — | — | — | — |
-| MODEL | 1 to 6, 8 to 10 | 7 | — | — | — |
+| NET | 2 to 7 | 1 | — | — | — |
+| REC | 1, 3 to 7 | 2 | — | — | — |
+| FIND | 1 to 3 | 4 | — | — | — |
+| MODEL | 1 to 10 | — | — | — | — |
 | GATE | 1 to 4 | — | — | — | — |
 | PAY | 1 to 7 | — | — | — | — |
-| BOT | 1 to 14 | — | — | — | — |
-| ENC | 1 to 3, 5, 7 | 6 | — | — | 4 |
-| TOOL | 1 to 4 | — | — | — | — |
-| SAFE | 1 to 4 | — | — | — | — |
-| PROG | 1 to 3 | — | — | — | — |
+| BOT | 1, 3 to 14 | 2 | — | — | — |
+| ENC | 1 to 3, 5 to 7 | — | — | — | 4 |
+| TOOL | 1, 2, 4 | 3 | — | — | — |
+| SAFE | 2 to 4 | 1 | — | — | — |
+| PROG | 1, 2 | 3 | — | — | — |
 | HELP | 1 | — | — | — | — |
 | SITE | 1, 3 to 7 | — | — | — | 2 |
-| LIFE | 1 to 4, 6, 7 | 5 | — | — | — |
+| LIFE | 1 to 7 | — | — | — | — |
 | DAY | 1 to 4 | — | — | — | — |
 | TEEP | 1 to 11 | — | — | — | — |
 | PAR | 1 to 17 | — | — | — | — |
 | DUE | 1 to 30 | — | — | — | — |
 | THR | 1 to 17 | — | — | — | — |
-| SCRUB | 1 to 3, 5, 6, 8, 9, 11 to 15, 17, 18 | 4, 7, 16 | — | — | 10 |
+| SCRUB | 1 to 9, 11 to 18 | — | — | — | 10 |
 | HUMAN | 1 to 5, 8 | — | — | — | 6, 7, 9, 10 |
-| INST | 1 to 18, 20 to 27 | — | — | — | 19 |
+| INST | 1 to 19, 21 to 27 | 20 | — | — | — |
 | FILE | 1 to 11 | — | — | — | — |
 | OPEN | 1 to 11 | — | — | — | — |
 | MAILDNS | 1 to 23 | — | — | — | — |
 | PICK | 1 to 18 | — | — | — | — |
 | TMPL | 1 to 15, 17 to 19 | — | — | — | 16 |
-| HSTR | 1 to 7, 9 to 19 | 8 | — | — | — |
+| HSTR | 1 to 19 | — | — | — | — |
 | IMP | 1 to 5, 7 to 23 | — | — | — | 6 |
-| OVR | 1 to 6, 8 to 10 | — | — | — | 7 |
+| OVR | 1 to 10 | — | — | — | — |
 | UPD | 1 to 13 | — | — | — | — |
 | GPLAN | — | — | — | — | 1 to 10 |
 | BW | 1 to 16 | — | — | — | — |
 | FL | 1 to 10 | — | — | — | — |
-| TEE | 1, 2, 4 to 9, 11, 13, 14 | 3, 10, 12 | — | — | — |
-| HIMP | 1 to 8, 10 to 12, 14 | 9 | — | — | 13 |
+| TEE | 1 to 14 | — | — | — | — |
+| HIMP | 1 to 12, 14 | — | — | — | 13 |
 | TIER | 1 to 11, 13, 15 to 30 | — | — | — | 12, 14 |
 | IREV | 1 to 12 | — | — | — | — |
 | CACHE | 1, 3 to 25 | — | — | 2 | — |
 | DEC | 1 to 16 | — | — | — | — |
 | MERGE | 1 to 17 | — | — | — | — |
-| SCOPE | 1 to 3, 5 to 12, 14 | 4 | — | 13 | 15 |
+| SCOPE | 1 to 12, 14 | — | — | 13 | 15 |
 | ATTACH | 1 to 17 | — | — | — | — |
 | NOTICE | 1 to 14 | — | — | — | — |
 
@@ -83,32 +78,21 @@ The rows without a pass:
 
 | Case | Test | Variant | State |
 | --- | --- | --- | --- |
-| [STORE-5](INTEGRATION.md#store-5) | `TestE2eUserStore5` | store | failed |
-| [WEB-3](INTEGRATION.md#web-3) | `TestE2eUserWeb3Machines` | hosted | failed |
-| [WEB-6](INTEGRATION.md#web-6) | `TestE2eUserWeb6ZoneWatch` | hosted | failed |
-| [MODEL-7](INTEGRATION.md#model-7) | `TestE2eUserModel7` | default | failed |
-| [ENC-6](INTEGRATION.md#enc-6) | `TestE2eUserEnc6` | fake-clouds | failed |
-| [ENC-6](INTEGRATION.md#enc-6) | `TestE2eUserEnc6ImageUpdate` | fake-clouds | failed |
-| [ENC-6](INTEGRATION.md#enc-6) | `TestE2eUserEnc6Refused` | fake-clouds | failed |
-| [ENC-6](INTEGRATION.md#enc-6) | `TestE2eUserEnc6Store` | fake-clouds | failed |
+| [HOME-8](INTEGRATION.md#home-8) | `TestE2eUserHome8Suspended` | hosted-to-store | failed |
+| [NET-1](INTEGRATION.md#net-1) | `TestE2eUserNet1Desktop` | store | failed |
+| [REC-2](INTEGRATION.md#rec-2) | `TestE2eUserRec2` | island | failed |
+| [BOT-2](INTEGRATION.md#bot-2) | `TestE2eUserBot2ChildLoop` | default | failed |
+| [TOOL-3](INTEGRATION.md#tool-3) | `TestE2eUserTool3` | default | failed |
+| [SAFE-1](INTEGRATION.md#safe-1) | `TestE2eUserSafe1Mcp` | default | failed |
+| [PROG-3](INTEGRATION.md#prog-3) | `TestE2eUserProg3` | hosted | failed |
 | [SITE-2](INTEGRATION.md#site-2) | `TestE2eUserSite2Download` | node | not run |
-| [LIFE-5](INTEGRATION.md#life-5) | `TestE2eUserLife5SiteLoss` | hosted | failed |
-| [SCRUB-4](INTEGRATION.md#scrub-4) | `TestE2eUserScrub4` | default | failed |
-| [SCRUB-7](INTEGRATION.md#scrub-7) | `TestE2eUserScrub7` | default | failed |
-| [SCRUB-16](INTEGRATION.md#scrub-16) | `TestE2eUserScrub16` | default | failed |
-| [HSTR-8](INTEGRATION.md#hstr-8) | `TestE2eUserHstr8` | default | failed |
-| [TEE-3](INTEGRATION.md#tee-3) | `TestE2eUserTee3OwnCloudEnclave` | default | failed |
-| [TEE-10](INTEGRATION.md#tee-10) | `TestE2eUserTee10MilanCustodian` | default | failed |
-| [TEE-10](INTEGRATION.md#tee-10) | `TestE2eUserTee10OwnCloudEnclave` | default | failed |
-| [TEE-12](INTEGRATION.md#tee-12) | `TestE2eUserTee12Custodian` | default | failed |
-| [HIMP-9](INTEGRATION.md#himp-9) | `TestE2eUserHimp9` | default | failed |
+| [FIND-4](INTEGRATION.md#find-4) | `TestE2eUserFind4Away` | store | failed |
+| [INST-20](INTEGRATION.md#inst-20) | `TestE2eUserInst20` | headless | failed |
+| [INST-20](INTEGRATION.md#inst-20) | `TestE2eUserInst20` | node | failed |
 | [CACHE-2](INTEGRATION.md#cache-2) | `TestE2eUserCache2` | default | not run |
-| [SCOPE-4](INTEGRATION.md#scope-4) | `TestE2eUserScope4GoogleSnp` | default | failed |
-| [SCOPE-4](INTEGRATION.md#scope-4) | `TestE2eUserScope4OwnCloud` | default | failed |
-| [SCOPE-4](INTEGRATION.md#scope-4) | `TestE2eUserScope4OwnCloudRestart` | default | failed |
 | [SCOPE-13](INTEGRATION.md#scope-13) | `TestE2eUserScope13` | default | not run |
 
-Of the 36 use cases in the tables below, 27 had every case passed. Not these: F2 ([STORE-5](INTEGRATION.md#store-5), [WEB-3](INTEGRATION.md#web-3), [LIFE-5](INTEGRATION.md#life-5)); F3 ([LIFE-5](INTEGRATION.md#life-5)); F4 ([WEB-3](INTEGRATION.md#web-3)); F12 ([ENC-4](INTEGRATION.md#enc-4)); L7 ([LIFE-5](INTEGRATION.md#life-5)); L12 ([ENC-4](INTEGRATION.md#enc-4), [ENC-6](INTEGRATION.md#enc-6)); CW2 ([ENC-6](INTEGRATION.md#enc-6)); CW4 ([ENC-6](INTEGRATION.md#enc-6)); CW5 ([ENC-6](INTEGRATION.md#enc-6)).
+Of the 36 use cases in the tables below, 30 had every case passed. Not these: F7 ([NET-1](INTEGRATION.md#net-1)); F8 ([REC-2](INTEGRATION.md#rec-2)); F11 ([FIND-4](INTEGRATION.md#find-4)); F12 ([ENC-4](INTEGRATION.md#enc-4)); L7 ([HOME-8](INTEGRATION.md#home-8)); L12 ([ENC-4](INTEGRATION.md#enc-4)).
 <!-- /pass -->
 
 ## December 5 development handoff
