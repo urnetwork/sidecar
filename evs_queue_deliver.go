@@ -374,19 +374,6 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 	return self.refuse(ctx, record, EvsQueueCodeKind)
 }
 
-// evs's answer for a repo that is deleted, as a refused change keeps it.
-var evsQueueCodeRepoDeleted = strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED.String(), "EVS_REFUSAL_")
-
-// Whether this device's settings show the repo deleted, and not restored since (the file header's gone row).
-func (self *EvsClient) repoDeleted(repoId Id) bool {
-	state, err := self.verifier.config()
-	if err != nil {
-		return false
-	}
-	repo := state.Repo(repoId)
-	return repo != nil && !aclRepoRowStands(repo)
-}
-
 // A file change's delivery: see the file header's resolve, file and outcomes rows.
 func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) error {
 	repo := self.client.Repo(record.RepoId)

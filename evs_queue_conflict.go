@@ -375,6 +375,19 @@ func (self *EvsClient) unsettledTheirs(ctx context.Context, record *evsQueueReco
 	}, nil
 }
 
+// evs's answer for a repo that is deleted, as a refused change keeps it.
+var evsQueueCodeRepoDeleted = strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED.String(), "EVS_REFUSAL_")
+
+// Whether this device's settings show the repo deleted, and not restored since (the file header's gone row).
+func (self *EvsClient) repoDeleted(repoId Id) bool {
+	state, err := self.verifier.config()
+	if err != nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && !aclRepoRowStands(repo)
+}
+
 // Why record didn't land. What the network's settings say now goes before the store's code: a share that ended is why a
 // write there was refused, or never answered.
 func (self *EvsClient) unsettledReason(record *evsQueueRecord) string {
