@@ -557,6 +557,8 @@ const (
 	// carries the new SidecarStorageState. Coalesced, and a change of Queued alone at most once a
 	// Storage.Device.StatusEventInterval (storage_status.go).
 	SidecarEventStorage SidecarEventKind = "storage"
+	// SidecarStatus.DeviceLimit is another now.
+	SidecarEventDeviceLimit SidecarEventKind = "device_limit"
 )
 
 // The zone watch's alarm (D-TRUST-9; DNS-M5-22): a record the device did not request, or resolvers that disagree.
@@ -958,6 +960,9 @@ type SidecarStatus struct {
 	// Not connected because the network had as many devices connected as its plan allows (concurrent_clients): when this
 	// one tries again by itself. Zero: not held off so.
 	DeviceLimitRetryAt time.Time
+	// The limit that holds it off, with how many devices are connected of how many (QuotaRefusalTextOf). Nil: not held
+	// off so, or the numbers aren't known yet.
+	DeviceLimit *QuotaRefusal
 }
 
 // The search index's files across the repos one read covered (D-QUOTA-10; §11.14's status row). They count toward the

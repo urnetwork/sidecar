@@ -25,7 +25,6 @@ type QuotaSentence struct {
 // The first sentence: the limit, and how much of it is used.
 var (
 	quotaFactDevices        = QuotaSentence{"limit_fact_devices", "Devices connected: {used} of {limit}."}
-	quotaFactDevicesAdded   = QuotaSentence{"limit_fact_devices_added", "Devices added to your network: {used} of {limit}."}
 	quotaFactAccess         = QuotaSentence{"limit_fact_access", "Entries in your network’s access list: {used} of {limit}."}
 	quotaFactStorage        = QuotaSentence{"limit_fact_storage", "Storage used: {used} of {limit}."}
 	quotaFactCredit         = QuotaSentence{"limit_fact_credit", "Your compute credit doesn’t cover this."}
@@ -91,7 +90,6 @@ var quotaTextRows = func() map[string]quotaTextRow {
 	plan := quotaTextRow{fact: quotaFactPlan, offer: quotaHelpPlan}
 	rows := map[string]quotaTextRow{
 		QuotaLimitKeyConcurrentClients: {fact: quotaFactDevices, help: quotaHelpDisconnect, offer: quotaHelpDisconnectPlan},
-		QuotaLimitKeyTopLevelClients:   {fact: quotaFactDevicesAdded, help: quotaHelpRemove, offer: quotaHelpRemovePlan},
 		"config_admissions":            {fact: quotaFactAccess, help: quotaHelpRemove, offer: quotaHelpRemovePlan},
 		"storage":                      {fact: quotaFactStorage, help: quotaHelpSpace, offer: quotaHelpSpacePlan, bytes: true},
 		"compute_balance":              {fact: quotaFactCredit, offer: quotaHelpCredit, credit: true},
