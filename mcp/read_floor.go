@@ -2,9 +2,9 @@
 
 // Under a personal or Team floor a read can leave only for the process with the corresponding gateway handle.
 // Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6): their results name only what
-// they did. The two that answer what the network holds, enclave_exec's output and a connected service's read, stand
-// under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with and the person's saves its
-// next prompt is told of (floorAtHook).
+// they did. Those that answer more, enclave_exec's output, a connected service's read and run_restore's preview, which its
+// apply repeats, stand under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with and
+// the person's saves its next prompt is told of (floorAtHook).
 
 package mcp
 
@@ -40,6 +40,10 @@ var (
 // A command that ran while the floor or the session's gateway handle changed: what it printed is not returned, and the
 // agent must not read this as a command to send again.
 var errMcpFloorCommandRan = NewMcpError(McpCodeRefused, "model_refused: the command ran, and what it printed is not returned, because the model policy or this session changed while it ran. Do not run it again for its output: ask the person to run ur status in their own terminal.", false)
+
+// An apply of run_restore that ran while the floor or the handle changed: the same preview_id answers the recorded
+// result again, and moves nothing twice.
+var errMcpFloorRestoreRan = NewMcpError(McpCodeRefused, "model_refused: the restore ran, and what it did is not returned, because the model policy or this session changed while it ran. The same preview_id answers it once this session may read again.", false)
 
 // Replacing a grant, process, network or sidecar while a tool is computing a result must not transfer that result.
 type mcpReadBinding struct {
