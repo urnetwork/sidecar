@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/cpu"
 )
 
 // This device's capabilities, as its OS reports them.
@@ -45,6 +47,7 @@ func inferEngineDeviceCapabilities() (*InferDeviceCapabilities, error) {
 		Class:           InferDeviceClassDesktop,
 		MemoryByteCount: memory,
 		Accelerators:    []InferAccelerator{InferAcceleratorCpu},
+		LacksAvx:        runtime.GOARCH == "amd64" && !cpu.X86.HasAVX,
 	}
 	if nodes, _ := filepath.Glob("/dev/dri/renderD*"); 0 < len(nodes) {
 		capabilities.Accelerators = append(capabilities.Accelerators, InferAcceleratorGpu)
