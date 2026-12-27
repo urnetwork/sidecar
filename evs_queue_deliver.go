@@ -27,6 +27,10 @@
 //	          evs_conflict {RepoId, RefId, Path: the written path, RequestId: the queue_id, Outcome: why, an
 //	          EvsUnsettledReason}, and what a person wrote stays until the person has decided (evs_queue_conflict.go;
 //	          owner decisions 1458 and 1466)
+//	gone      a file or a deposit for a repo that this device's settings show deleted, with nothing of it sent yet, is
+//	          refused as evs would refuse it (REPO_DELETED), before anything is asked of the holder: a holder shows a
+//	          deleted repo to its admins alone, so a depositor would hear only that it may not read the drop key, counted
+//	          to the end, and the person nothing until then. A RepoRestore first, and it goes as any other
 //	unread    a content that doesn't read here is counted as a failure of which nothing says either (the counts row):
 //	          one failed read ends nothing, and past QueueFailureCount the change ends refused (EVS_QUEUE_CONTENT), kept
 //	          with what there is of its content
@@ -370,6 +374,19 @@ func (self *evsQueue) deliver(ctx context.Context, record *evsQueueRecord) error
 	return self.refuse(ctx, record, EvsQueueCodeKind)
 }
 
+// evs's answer for a repo that is deleted, as a refused change keeps it.
+var evsQueueCodeRepoDeleted = strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED.String(), "EVS_REFUSAL_")
+
+// Whether this device's settings show the repo deleted, and not restored since (the file header's gone row).
+func (self *EvsClient) repoDeleted(repoId Id) bool {
+	state, err := self.verifier.config()
+	if err != nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && !aclRepoRowStands(repo)
+}
+
 // A file change's delivery: see the file header's resolve, file and outcomes rows.
 func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) error {
 	repo := self.client.Repo(record.RepoId)
@@ -406,6 +423,9 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 		if err := self.keep(record); err != nil {
 			return err
 		}
+	}
+	if self.client.repoDeleted(record.RepoId) {
+		return self.refuse(ctx, record, evsQueueCodeRepoDeleted)
 	}
 	budget := self.client.newBlobBudget()
 	writes := make([]*EvsPathWrite, 0, len(record.Writes))
@@ -906,6 +926,9 @@ func (self *evsQueue) judgeAttempt(ctx context.Context, repo *EvsRepo, attempt *
 func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord) error {
 	if record.Body == nil {
 		return self.refuse(ctx, record, EvsQueueCodeContent)
+	}
+	if record.Deposit == nil && self.client.repoDeleted(record.RepoId) {
+		return self.refuse(ctx, record, evsQueueCodeRepoDeleted)
 	}
 	repo := self.client.Repo(record.RepoId)
 	body, err := self.openContent(record.RepoId, record.QueueId, record.Body)
