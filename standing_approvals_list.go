@@ -12,7 +12,7 @@
 //	listen, publish, forward, route, device_access, network_share, access
 //	                  a grant in force that a request asked for: of a device of the person's, or one whose request this
 //	                  device reads                                            by its GrantRevoke
-//	expose, egress, group_address, spending_limit
+//	expose, egress, group_address, spending_limit, mail_server
 //	                  what the person starts at one computer: standing_approvals_start.go
 //
 // What stands is read from what enforces it, never from the log of approvals alone, so a yes whose effect ended by itself
@@ -26,8 +26,8 @@
 // process by the daemon's rows (standing_approvals_daemon.go).
 //
 // Not in the list, and ended elsewhere: an invite, which no approval gives today (the team's page, ur admin members); an
-// enclave's direct egress (the enclave's page); a gateway grant's higher limit (its own page); a write to an agent's
-// settings, which is over once it ran; and mail to a server that can't be authenticated, which no app asks for yet.
+// enclave's direct egress (the enclave's page); a gateway grant's higher limit (its own page); and a write to an agent's
+// settings, which is over once it ran.
 //
 // Safe for concurrent use.
 
@@ -463,7 +463,7 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 	case StandingApprovalTemplate:
 		approval.Action = approvalKindName(SidecarActionKind(action.GetKind()))
 		approval.Name = cmp.Or(action.GetHost(), action.GetDnsName(), action.GetPath(), action.GetAlias())
-	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
 		standingApprovalDescribeStart(approval, fact)
 	default:
 		standingApprovalDescribeGrant(approval, action)

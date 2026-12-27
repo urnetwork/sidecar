@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The rows of the lasting approvals (standing_approvals_list.go) that a person starts at one computer and that no grant,
-// share, schedule or list of its own enforces (owner decision 1472):
+// share, schedule or list of its own enforces (owner decisions 1472 and 1558):
 //
 //	expose          a port of a device, or a subnet behind it, that this network's devices reach   ends by its withdrawal, which
 //	                                                                          that device alone signs
@@ -9,6 +9,8 @@
 //	group_address   a mail address whose mail a group reads                   is deleted
 //	spending_limit  a higher limit a day or a month for an agent              ends by the cancel: the computer that asked keeps to
 //	                                                                          the limit from before
+//	mail_server     mail from one device to one domain whose mail server      ends there: that device keeps the domains it may
+//	                can't be authenticated                                    send to, and it alone ends one
 //
 // Going back to automatic and deleting an address are acts of their own that ask the person (§5.4). Take back then files that
 // request and says so (StandingApprovalTakenBack.AsksId), and this process does the rest once they said yes. Until then it
@@ -18,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -41,6 +44,8 @@ const (
 	StandingApprovalGroupAddress StandingApprovalKind = "group_address"
 	// A higher spending limit of an agent.
 	StandingApprovalSpendingLimit StandingApprovalKind = "spending_limit"
+	// One device's mail to one domain whose mail server can't be authenticated.
+	StandingApprovalMailServer StandingApprovalKind = "mail_server"
 )
 
 // StandingApproval.Period.
@@ -63,6 +68,8 @@ func standingApprovalStartKind(action *protocol.CanonicalAction) (StandingApprov
 		return StandingApprovalGroupAddress, action.GetAliasGroup() != ""
 	case SidecarActionComputeBudgetRaise:
 		return StandingApprovalSpendingLimit, approvalStartAgent(action) != (Id{}) && standingApprovalPeriod(action.GetBudget().GetPeriod()) != ""
+	case SidecarActionMailTlsUnauthenticated:
+		return StandingApprovalMailServer, action.GetHost() != ""
 	}
 	return "", false
 }
@@ -72,7 +79,7 @@ func standingApprovalPeriod(period uint32) string {
 }
 
 // What a fact's own store names it by: the approval for an exposed port, whose rules carry it, and for a limit; the device
-// for its way out; the address.
+// for its way out; the address; the device and the domain for mail, which each device allows for itself.
 func standingApprovalStartKey(kind StandingApprovalKind, request *StoredApprovalRequest) string {
 	action := request.Action.Action
 	switch kind {
@@ -80,8 +87,15 @@ func standingApprovalStartKey(kind StandingApprovalKind, request *StoredApproval
 		return hex.EncodeToString(action.GetSubject())
 	case StandingApprovalGroupAddress:
 		return action.GetAlias()
+	case StandingApprovalMailServer:
+		return standingMailServerKey(recordIdOf(request.Request.GetRequesterSidecarId()), action.GetHost())
 	}
 	return request.ApprovalId().String()
+}
+
+// What names a device's mail to domain.
+func standingMailServerKey(sidecarId Id, domain string) string {
+	return sidecarId.String() + "/" + domain
 }
 
 // Fills in what such a request says it is for.
@@ -100,6 +114,8 @@ func standingApprovalDescribeStart(approval *StandingApproval, fact *standingApp
 		}
 	case StandingApprovalGroupAddress:
 		approval.Name = action.GetAlias()
+	case StandingApprovalMailServer:
+		approval.Name, approval.ExpiresMs = action.GetHost(), action.GetExpiresMillis()
 	case StandingApprovalSpendingLimit:
 		agentId := approvalStartAgent(action)
 		approval.ForAgentId, approval.Period = &agentId, standingApprovalPeriod(action.GetBudget().GetPeriod())
@@ -386,8 +402,114 @@ func (self *StandingApprovals) limits(ctx context.Context, facts []*standingAppr
 	return approvals, nil
 }
 
-// Adds the four kinds over this Sidecar's own bridge, mail and record.
-func (self *Sidecar) addStandingStarts(approvals *StandingApprovals) {
+// The domains that a device's own mail may go to unauthenticated, as that device's mail client keeps them.
+type standingMailServers interface {
+	UnauthenticatedAllowances() ([]*SmtpTlsAllowance, error)
+	// ends one without its approval's cancel, which the list files
+	endAllowance(recipientDomain string) error
+}
+
+// The domains whose mail server can't be authenticated and that the member's devices send to all the same. This device's
+// come from what its senders ask. Another device of the member's says nothing here but its approvals: the last one that it
+// used for a domain counts, until its end or its cancel, and that device alone takes it back. mineOf tells the member's
+// devices. A device without mail has none of its own, and is no unread kind for that.
+func (self *StandingApprovals) mailServers(selfId Id, mailOf func() (standingMailServers, error), mineOf func() (func(sidecarId Id) bool, error)) *standingApprovalSource {
+	own := func(keyFacts map[string][]*standingApprovalFact) ([]*StandingApproval, error) {
+		mail, err := mailOf()
+		if err == nil {
+			allowances, err := mail.UnauthenticatedAllowances()
+			if err != nil {
+				return nil, err
+			}
+			approvals := []*StandingApproval{}
+			for _, allowance := range allowances {
+				key := standingMailServerKey(selfId, allowance.RecipientDomain)
+				named := slices.Clone(keyFacts[key])
+				// the yes it was made from says when, not one that was given since and that nothing used yet
+				if used := slices.IndexFunc(named, func(fact *standingApprovalFact) bool {
+					return allowance.ApprovalId != nil && fact.approvalId() == *allowance.ApprovalId
+				}); 0 < used {
+					named[0], named[used] = named[used], named[0]
+				}
+				approval := standingFactsApproval(StandingApprovalMailServer, named)
+				approval.Id, approval.SidecarId, approval.Name = standingApprovalId(StandingApprovalMailServer, key), selfId, allowance.RecipientDomain
+				approval.ApprovedMs, approval.ExpiresMs = cmp.Or(approval.ApprovedMs, allowance.AllowTime.UnixMilli()), 0
+				if !allowance.ExpireTime.IsZero() {
+					approval.ExpiresMs = allowance.ExpireTime.UnixMilli()
+				}
+				approvals = append(approvals, approval)
+			}
+			return approvals, nil
+		}
+		for _, named := range keyFacts {
+			if fact := standingMailServerInForce(named, self.clock.Now().UnixMilli()); fact != nil && recordIdOf(fact.request.Request.GetRequesterSidecarId()) == selfId {
+				return nil, err
+			}
+		}
+		return nil, nil
+	}
+	return &standingApprovalSource{
+		kinds: []StandingApprovalKind{StandingApprovalMailServer},
+		read: func(ctx context.Context, facts []*standingApprovalFact) ([]*StandingApproval, error) {
+			keyFacts := standingFactsByKey(facts, StandingApprovalMailServer)
+			approvals, err := own(keyFacts)
+			if err != nil {
+				return nil, err
+			}
+			mine := (func(sidecarId Id) bool)(nil)
+			for key, named := range keyFacts {
+				fact := standingMailServerInForce(named, self.clock.Now().UnixMilli())
+				if fact == nil {
+					continue
+				}
+				deviceId := recordIdOf(fact.request.Request.GetRequesterSidecarId())
+				if deviceId == selfId {
+					continue
+				}
+				if mine == nil {
+					if mine, err = mineOf(); err != nil {
+						return nil, err
+					}
+				}
+				if !mine(deviceId) {
+					continue
+				}
+				approval := fact.approval(standingApprovalId(StandingApprovalMailServer, key))
+				approval.EndsOn = &deviceId
+				approvals = append(approvals, approval)
+			}
+			return approvals, nil
+		},
+		end: func(ctx context.Context, approval *StandingApproval, check SidecarPresenceCheck) (standingApprovalEnd, error) {
+			mail, err := mailOf()
+			if err != nil {
+				return standingApprovalEnded, err
+			}
+			return standingApprovalEnded, mail.endAllowance(approval.Name)
+		},
+	}
+}
+
+// The approval of named, one device's for one domain, that the device sends by at nowMs, as the log tells: the last that
+// was used, since each replaces the one before. nil where that one ended or was taken back.
+func standingMailServerInForce(named []*standingApprovalFact, nowMs int64) *standingApprovalFact {
+	last := (*standingApprovalFact)(nil)
+	for _, fact := range named {
+		if fact.usedMs != 0 && (last == nil || last.usedMs < fact.usedMs) {
+			last = fact
+		}
+	}
+	if last == nil || !last.stands() {
+		return nil
+	}
+	if expiresMs := last.request.Action.Action.GetExpiresMillis(); expiresMs != 0 && expiresMs <= nowMs {
+		return nil
+	}
+	return last
+}
+
+// Adds the five kinds over this Sidecar's own bridge, mail and record.
+func (self *Sidecar) addStandingStarts(approvals *StandingApprovals, selfId Id, approver *ApprovalApprover) {
 	bridgeOf := func() (standingBridge, error) {
 		filer, err := self.NetworkShares()
 		if err != nil {
@@ -403,7 +525,23 @@ func (self *Sidecar) addStandingStarts(approvals *StandingApprovals) {
 			}
 			return mail, nil
 		}),
-		&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalSpendingLimit}, read: approvals.limits})
+		&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalSpendingLimit}, read: approvals.limits},
+		approvals.mailServers(selfId, func() (standingMailServers, error) {
+			mail, err := self.Mail()
+			if err != nil {
+				return nil, err
+			}
+			return mail, nil
+		}, func() (func(sidecarId Id) bool, error) {
+			authority, _, own, err := approver.standing()
+			if err != nil {
+				return nil, err
+			}
+			return func(sidecarId Id) bool {
+				device := authority.Admission(sidecarId)
+				return device != nil && device.MemberId != (Id{}) && device.MemberId == own.MemberId
+			}, nil
+		}))
 	approvals.whenApproved = self.finishStandingEnd
 }
 

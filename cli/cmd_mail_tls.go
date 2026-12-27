@@ -12,7 +12,9 @@
 // Harness runs, as mail.unsubscribe is, so no MCP session or hook reaches them, and the core refuses every origin but a
 // person's (MailClient.AllowUnauthenticated). --until has to be named, so no choice made here lasts for good; a second
 // one for the domain replaces the first. The approval is bound to the domain and the time, so the same command finds it
-// again. The domains go to the person's own terminal, and nothing logs one (I-13).
+// again. This computer's own password approves it here too, since the person starts it (owner decision 1558), unless their
+// Team turned that off. Until its end ur approvals lasting lists it, and ur approvals take-back ends it as ur mail tls end
+// does. The domains go to the person's own terminal, and nothing logs one (I-13).
 
 package cli
 

@@ -26,6 +26,7 @@ var daemonMethodStarts = map[string][]SidecarActionKind{
 	"goapps.answer":            {SidecarActionPublish},
 	"harness.respond_ui":       {SidecarActionComputeBudgetRaise},
 	"id.create":                {SidecarActionAliasCreate},
+	"mail.tls.allow":           {SidecarActionMailTlsUnauthenticated},
 	"program.schedule":         {SidecarActionProgramSchedule},
 	"program.share":            {SidecarActionProgramShare},
 	"program.template.install": {SidecarActionProgramSchedule},
@@ -46,7 +47,6 @@ var daemonMethodPresses = map[string][]SidecarActionKind{
 	"mail.on_approval.address": {SidecarActionAliasCreate},
 	"mail.on_approval.send":    {SidecarActionMail},
 	"mail.send":                {SidecarActionMail},
-	"mail.tls.allow":           {SidecarActionMailTlsUnauthenticated},
 	"mail.unsubscribe":         {SidecarActionMailUnsubscribe},
 }
 

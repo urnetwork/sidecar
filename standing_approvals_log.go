@@ -162,7 +162,7 @@ func standingFactKey(kind StandingApprovalKind, request *StoredApprovalRequest) 
 		}
 	case StandingApprovalTemplate, StandingApprovalFinish:
 		return request.ApprovalId().String()
-	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
 		return standingApprovalStartKey(kind, request)
 	default:
 		grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())

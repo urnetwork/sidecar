@@ -50,6 +50,8 @@ var urLastingKinds = map[sidecar.StandingApprovalKind]urLastingKind{
 	sidecar.StandingApprovalEgress:        {what: "The way to the internet", ends: "It goes back to automatic. This asks you to approve it once more."},
 	sidecar.StandingApprovalGroupAddress:  {what: "A group's mail address", ends: "The address is deleted. This asks you to approve it once more."},
 	sidecar.StandingApprovalSpendingLimit: {what: "A higher spending limit", ends: "The limit from before counts again. What was spent stays spent."},
+	sidecar.StandingApprovalMailServer: {what: "Send mail to an unverified server",
+		ends: "Mail to this domain goes out only while its mail server can be authenticated."},
 }
 
 // Why nothing was taken back, by the daemon's refusal. One that ended before is no failure (urApprovalsTakeBackGone).
