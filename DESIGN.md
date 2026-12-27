@@ -8493,7 +8493,10 @@ pair       with no store indexer two untagged member devices whose islands diffe
            never confirmed admitting nothing; a device whose own admission never landed, or that lost the answer
            or stopped once it had told the other that its person confirmed, takes back what the other may have
            recorded alone, by the route's unfiled form, again until the other takes it, and stays listed
-           meanwhile for the unpair form of one that ended its side first; a bit-5 admission is for reach alone:
+           meanwhile for the unpair form of one that ended its side first, while the other, with a later
+           pairing of the two under way, takes no such form and asks for it again until that one is confirmed,
+           cancelled or past its window, so that the end of one attempt never ends the next; a bit-5 admission
+           is for reach alone:
            readers take its device as
            the member's device for reach rules alone, dial, route, ssh and listener: rules and a remote
            Harness's attach (§8's D-ACL-29), and for nothing else, no kind default, grant, share, deposit, key,
