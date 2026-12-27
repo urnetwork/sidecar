@@ -400,6 +400,8 @@ type ConnectionSaveArgs struct {
 	Exit *ServiceExit
 	// Keeps service_call off the connection; it is on by default (§25.9's Policy row).
 	GenericOff bool
+	// On ur.io's page: a sign-in that the person confirmed there (ConnectFlow.confirmOnPage), without which a page saves none.
+	pageConfirmed bool
 }
 
 // The connection args make and the definition it is made under, before its repo and save are set, and the values its
@@ -527,7 +529,7 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	if args.MemberId != nil && *args.MemberId != memberId {
 		return nil, ErrSidecarOtherMember
 	}
-	if me.Platform == DeviceSealPlatformPage {
+	if me.Platform == DeviceSealPlatformPage && !args.pageConfirmed {
 		return nil, ErrConnectionRefused
 	}
 	if !self.repos.versionlessAdmitted() {
@@ -796,6 +798,8 @@ type ConnectionWriteTokenArgs struct {
 	// A sign-in's: the features the person has after it, each named by the definition, the record's scopes set to
 	// Scopes; nil keeps the record's.
 	Features []string
+	// See ConnectionSaveArgs.
+	pageConfirmed bool
 }
 
 // What WriteToken did: identifiers.
@@ -861,8 +865,8 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 		return nil, "", err
 	}
 	standing := connection.Token(args.ClientId)
-	if me.Platform == DeviceSealPlatformPage && (args.Source != ConnectionTokenRefreshed || standing == nil ||
-		!connection.pageServiceClient(definition)) {
+	if me.Platform == DeviceSealPlatformPage && !(args.Source == ConnectionTokenSignedIn && args.pageConfirmed && definition.Binding == ServiceBindingPerClient) &&
+		(args.Source != ConnectionTokenRefreshed || standing == nil || !connection.pageServiceClient(definition)) {
 		return nil, "", ErrConnectionRefused
 	}
 	standingGeneration := uint64(0)

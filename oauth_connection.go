@@ -416,6 +416,8 @@ func connectionClientFor(definition *ServiceDefinition, platform DeviceSealPlatf
 		return definition.Client(ServicePlatformIos)
 	case DeviceSealPlatformAndroid:
 		return definition.Client(ServicePlatformAndroid)
+	case DeviceSealPlatformPage:
+		return definition.Client(ServicePlatformPage)
 	}
 	return nil
 }
