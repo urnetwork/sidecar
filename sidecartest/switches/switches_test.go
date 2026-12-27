@@ -55,10 +55,6 @@ var closedInTheCore = map[string]string{
 	". AclPrefixSettings.Enabled":                  "rights folder by folder",
 	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
 	". PlanSettings.SignInOn":                      "a person's own ChatGPT or Grok plan",
-	". SidecarStorageSettings.Format2":             "the one storage format, which leaves no switch",
-	". SidecarStorageSettings.Format2Drop":         "the one storage format, which leaves no switch",
-	". SidecarStorageSettings.Format2Purge":        "the one storage format, which leaves no switch",
-	". StorageGatesSettings.Format2":               "the one storage format, which leaves no switch",
 	"gkmservice GkmServiceSettings.DraftMls":       "nothing: the code goes, since key deliveries are the one standard",
 }
 
