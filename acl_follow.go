@@ -671,7 +671,7 @@ func (self *SidecarApi) PostAclAck(ctx context.Context, version uint64, timeMs i
 	return reply.Recorded, nil
 }
 
-// POST /acl/ack's body (connect/api/bringyour.yml's AclAckArgs).
+// POST /acl/ack's body (api/sidecar.yml's AclAckArgs).
 type sidecarAclAckWire struct {
 	Version uint64 `json:"version"`
 	TimeMs  int64  `json:"time_ms,omitempty"`

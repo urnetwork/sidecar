@@ -35,6 +35,8 @@ var (
 	ErrTeamAgentElsewhere = errors.New("the session is on another device, which alone can do this")
 	// The session takes no more tasks before it is done with the ones it has.
 	ErrTeamAgentBusy = errors.New("the session takes no further task now")
+	// Nobody knows whether the task reached the session. It is never sent again by itself.
+	ErrTeamAgentTaskUnsure = errors.New("this task may have reached the session: look there before giving it again")
 	// What the person was given doesn't allow it.
 	ErrTeamAgentLevel = errors.New("this access lets nobody give the session a task")
 	// The answer isn't the one that was read, or can't be sent: it is too long, or the access ended.
@@ -82,7 +84,8 @@ const (
 const (
 	// Its harness is another maker's, whose cost no limit can hold.
 	TeamAgentNotShownHarness = "harness"
-	TeamAgentNotShownClosed  = "closed"
+	// It isn't open on its device now.
+	TeamAgentNotShownClosed = "closed"
 )
 
 // One session on one device.

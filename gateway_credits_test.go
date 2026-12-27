@@ -29,6 +29,30 @@ func (self *testGatewayCreditHost) ComputeServiceClient() (*ComputeServiceClient
 	return self.client, nil
 }
 
+// An agent that asks for credit while x402 sells none reads why, before anything counts against its budget; of a refusal
+// that isn't in the server's form it reads nothing.
+func TestGatewayCreditsRefusalSaysWhy(t *testing.T) {
+	transport := &scriptedApiTransport{}
+	host := &testGatewayCreditHost{testComputeHost: newTestComputeHost(t, transport)}
+	caller := &GatewayCaller{NetworkId: host.networkId, Network: host, Grant: &GatewayGrant{AgentId: Id{3}}}
+	for _, test := range []struct {
+		body string
+		want string
+	}{
+		{body: `{"error":"Agents can't buy credit yet.","reason":"agent_sales_closed","detail":"private"}`, want: `{"code":"agent_sales_closed","message":"Agents can't buy credit yet."}`},
+		{body: "refused"},
+	} {
+		transport.answer = func(request *http.Request, body []byte) (*http.Response, error) {
+			return syntheticResponse(request, http.StatusForbidden, test.body, http.Header{}), nil
+		}
+		recorder := httptest.NewRecorder()
+		(&GatewayServer{}).credits(recorder, httptest.NewRequest(http.MethodPost, "/v1/ur/compute/credits", strings.NewReader(`{"quantity":1}`)), caller)
+		if recorder.Code != http.StatusForbidden || recorder.Body.String() != test.want {
+			t.Errorf("%s: answered %d %q, want %q", test.body, recorder.Code, recorder.Body.String(), test.want)
+		}
+	}
+}
+
 // A quote costs nothing. A paid request counts first, the retry carries only the
 // matching payment, and a budget refusal never reaches the payment rail.
 func TestGatewayCreditsQuotesAndCountsBeforePaying(t *testing.T) {

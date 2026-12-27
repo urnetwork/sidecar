@@ -3,7 +3,8 @@
 // payment, then hands the settlement here; the hosted MCP and the MCP enclave's endpoint ask here what to offer a call
 // the balance can't cover.
 //
-//	ComputeX402Check     before payment: the daily load ($1,500 a UTC day) and the balance cap ($10,000), which bound
+//	ComputeX402Check     before payment: whether credit is sold by x402 at all now (ComputeX402SalesRefusal), then the
+//	                     daily load ($1,500 a UTC day) and the balance cap ($10,000), which bound
 //	                     every purchase (§9.11), and never the new-account limits, which bound stolen cards: a payment
 //	                     that settled has no chargeback (§48.8's Limits). It names no payer, so it counts to its network
 //	                     alone.
@@ -16,7 +17,7 @@
 //	                     smallest number of $5 steps that covers the shortfall, or, where that passes the key's payment
 //	                     cap or x402's $100, nothing and the cap named. Pure.
 //	ComputeX402OfferFor  ComputeX402OfferOf for a network and a call's need, against the available balance admission
-//	                     reads (ComputeBalanceOf).
+//	                     reads (ComputeBalanceOf); nothing, and the refusal's code, while x402 sells no credit.
 //
 // Which key bought the credit is the server's record of the settlement, keyed by the same transaction (server main's
 // x402_purchase.api_key_id), so a lot reaches its key through its market_ref and holds no key column of its own. The
@@ -50,7 +51,7 @@ const (
 	ComputeX402ReasonPaused = "paused"
 	// The smallest covering offer passes the key's payment cap, or x402's $100: nothing is offered.
 	ComputeX402ReasonPaymentCap = "key_payment_cap"
-	// An offer of credit.
+	// An offer of credit. While none is sold, the reason is ComputeX402SalesRefusal's code.
 	ComputeX402ReasonCredit = "compute_credit_required"
 )
 
@@ -63,7 +64,7 @@ func computeX402StepsOf(amountNanoUsd int64) (int64, error) {
 }
 
 // Checks a purchase of amountNanoUsd of credit by x402 for networkId before payment (see the file header): allowed
-// unless it would pass the network's daily load or its balance cap.
+// unless x402 sells it none now, or it would pass the network's daily load or its balance cap.
 func ComputeX402Check(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, amountNanoUsd int64) (*ComputePurchaseAnswer, error) {
 	var zero operator.Id
 	if networkId == zero {
@@ -71,6 +72,9 @@ func ComputeX402Check(env operator.Env, ctx context.Context, settings *model.Com
 	}
 	if _, err := computeX402StepsOf(amountNanoUsd); err != nil {
 		return nil, err
+	}
+	if refusal := ComputeX402SalesRefusal(env, ctx, networkId, ComputeSalesPay); refusal != "" {
+		return &ComputePurchaseAnswer{Refusal: refusal}, nil
 	}
 	clock, err := env.Clock()
 	if err != nil {
@@ -137,7 +141,7 @@ type ComputeX402Offer struct {
 	// The offer: whole $5 steps and their amount, which the server's compute_credit_<Steps> sku sells.
 	Steps         int64
 	AmountNanoUsd int64
-	// ComputeX402Reason*, "" for a covered call.
+	// ComputeX402Reason*, or ComputeX402SalesRefusal's code while no credit is sold; "" for a covered call.
 	Reason string
 }
 
@@ -186,5 +190,11 @@ func ComputeX402OfferFor(env operator.Env, ctx context.Context, settings *model.
 	if err != nil {
 		return nil, err
 	}
-	return ComputeX402OfferOf(request.NeedNanoUsd, balance.AvailableNanoUsd, request.PaymentCapNanoUsd, request.Paused), nil
+	offer := ComputeX402OfferOf(request.NeedNanoUsd, balance.AvailableNanoUsd, request.PaymentCapNanoUsd, request.Paused)
+	if 0 < offer.Steps {
+		if refusal := ComputeX402SalesRefusal(env, ctx, request.NetworkId, ComputeSalesPay); refusal != "" {
+			return &ComputeX402Offer{ShortNanoUsd: offer.ShortNanoUsd, Reason: string(refusal)}, nil
+		}
+	}
+	return offer, nil
 }

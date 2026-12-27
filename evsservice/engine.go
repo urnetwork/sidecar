@@ -320,8 +320,8 @@ func (self *EvsEngine) routes() []*EvsRoute {
 }
 
 // Every route the router took at the start, in its order, each a copy with no Serve, so a caller reads the table
-// and can reach a handler only through Handler and its guard: what server/evshost holds to connect's
-// api/bringyour.yml.
+// and can reach a handler only through Handler and its guard: what server/evshost holds to
+// api/sidecar.yml.
 func (self *EvsEngine) Routes() []*EvsRoute {
 	routes := make([]*EvsRoute, 0, len(self.servedRoutes))
 	for _, route := range self.servedRoutes {

@@ -40,7 +40,7 @@ func (self *takeoutSessionsSection) partKind() TakeoutPartKind {
 func (self *takeoutSessionsSection) walk(ctx context.Context, walk takeoutWalk) error {
 	storage, err := self.sidecar.SessionStorage()
 	if errors.Is(err, ErrComputeComponentUnavailable) {
-		return nil
+		return takeoutNoComponent(walk, TakeoutPartSessions, err)
 	}
 	if err != nil {
 		return err
@@ -48,11 +48,7 @@ func (self *takeoutSessionsSection) walk(ctx context.Context, walk takeoutWalk) 
 	reader := storage.record.SessionReader()
 	sizes, err := storage.Sizes(ctx, &SessionSizesFilter{})
 	if err != nil {
-		if ctx.Err() != nil || takeoutAway(err) {
-			return err
-		}
-		walk.unread(takeoutPartFolder(TakeoutPartSessions), err)
-		return nil
+		return err
 	}
 	if len(sizes.Runs) == 0 {
 		return nil

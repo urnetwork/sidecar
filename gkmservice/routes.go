@@ -3,7 +3,7 @@
 // its body cannot answer a success before it has authorized that repo (GkmRequest.authorized).
 //
 // Each pattern is one string literal, method and path, as net/http's mux takes it and as connect's
-// api/check-routes.sh reads this file against bringyour.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
+// api/check-routes.sh reads this file against api/sidecar.yml's /gkm/ operations (connect-m1-c11-route-scope). A route
 // whose handler has not landed has a nil Serve and answers 501 once the guard passes it.
 //
 // Beyond its row, a group a re-form closed takes nothing on the claim, wraps, recovery-wraps and epochs routes, and
