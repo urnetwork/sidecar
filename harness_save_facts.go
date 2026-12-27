@@ -471,19 +471,23 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return facts.made()
 }
 
-// The lines of what the act does, for the sheet that asks for the person's key.
+// The lines of what the act does, for the sheet that asks for the person's key: nil, so that nobody is asked, where its
+// statements can't be said.
 func (self *sidecarAct) facts() []*ApprovalLine {
 	lines := self.sidecar.signedActFacts(self.statements)
-	if len(lines) == 0 {
-		return lines
+	if lines == nil {
+		return nil
 	}
-	lost := &harnessSaveFacts{}
-	// of the last thing that the act does
-	lost.entry = lines[len(lines)-1].Entry
-	for _, loss := range self.losses {
-		lost.inboxKeys(loss)
+	if 0 < len(lines) {
+		lost := &harnessSaveFacts{}
+		// of the last thing that the act does
+		lost.entry = lines[len(lines)-1].Entry
+		for _, loss := range self.losses {
+			lost.inboxKeys(loss)
+		}
+		lines = append(lines, lost.lines...)
 	}
-	return append(lines, lost.lines...)
+	return append(lines, self.adds...)
 }
 
 // Whether a browser's sheet names all that the act loses for good. Nobody is asked to confirm a loss that it doesn't, since

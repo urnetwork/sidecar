@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // How Claude Code or Codex comes into an import's room (DESIGN-COMPUTE §43.9, §43.19). The enclave's daemon fetches the
 // package that the review named, before anything of the pack runs, to its own disk outside every container, and goes on

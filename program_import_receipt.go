@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2215. A local setup result cannot authorize an import. It can
 // confirm the seal and billing agent for one verified vault entry.

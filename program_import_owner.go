@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The member's signed vault is the index of personal imports. One service
 // resolves the current device, provider and writer for every personal call.

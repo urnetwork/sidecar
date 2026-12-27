@@ -47,18 +47,18 @@ func testAttestWholeChanges(t *testing.T) *ComputePolicyChangeSet {
 		{Kind: ComputePolicyChipIntelPpid, Id: testAttestMeasured("chip", 16)}}}}
 	changes.Search, changes.Services = testAttestSearchLine(t), testAttestServicesLine(t)
 	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))}
+	changes.Enclaves = json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))
 	return changes
 }
 
 // Cathedral's line with one text in place of another.
 func testAttestEnclavesEdit(t *testing.T, changes *ComputePolicyChangeSet, old string, replacement string) {
 	t.Helper()
-	line := string(changes.Optional[EnclavePolicyLineName])
+	line := string(changes.Enclaves)
 	if strings.Count(line, old) != 1 {
 		t.Fatalf("the enclaves line holds %q %d times", old, strings.Count(line, old))
 	}
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(strings.Replace(line, old, replacement, 1))}
+	changes.Enclaves = json.RawMessage(strings.Replace(line, old, replacement, 1))
 }
 
 func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
@@ -131,20 +131,23 @@ func TestPolicyBuilderRefusesMissingAndMadeUpValues(t *testing.T) {
 			says: []string{"custody.teetest.chips is all zeros"}},
 		{name: "Cathedral's chip of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestEnclavesEdit(t, changes, testAttestMeasured("chip", 32), zeros(64))
-		}, says: []string{"optional.enclaves.cathedral.amd_chip_id is all zeros: put in the id of the chip of our host, which Cathedral gives"}},
+		}, says: []string{"enclaves.cathedral.amd_chip_id is all zeros: put in the id of the chip of our host, which Cathedral gives"}},
 		{name: "Cathedral's chip of the vectors", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestEnclavesEdit(t, changes, testAttestMeasured("chip", 32), vectorChip)
-		}, says: []string{"optional.enclaves.cathedral.amd_chip_id is a value from our own tests"}},
+		}, says: []string{"enclaves.cathedral.amd_chip_id is a value from our own tests"}},
 		{name: "Cathedral's image of zeros", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestEnclavesEdit(t, changes, testAttestMeasured("image", 32), zeros(32))
-		}, says: []string{"optional.enclaves.cathedral.images, version 1.4.0 is all zeros"}},
+		}, says: []string{"enclaves.cathedral.room_images, version 1.4.0, sha256 is all zeros"}},
 		{name: "Cathedral's image past its end", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
 			testAttestEnclavesEdit(t, changes, strconv.FormatInt(testAttestNow.Add(48*time.Hour).UnixMilli(), 10), strconv.FormatInt(testAttestNow.Add(-48*time.Hour).UnixMilli(), 10))
-		}, says: []string{"optional.enclaves.cathedral.images, version 1.4.0, ended on 2026-11-29: take it out"}},
-		{name: "Cathedral with no image", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
-			changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(
-				`{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "images": []}}`)}
-		}, says: []string{"optional.enclaves.cathedral.images is empty, so no cloud computer could start"}},
+		}, says: []string{"enclaves.cathedral.room_images, version 1.4.0, ended on 2026-11-29: take it out"}},
+		{name: "Cathedral's image with a made-up payload root", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestEnclavesEdit(t, changes, testAttestMeasured("payload root", 32), strings.Repeat("ab", 32))
+		}, says: []string{"enclaves.cathedral.room_images, version 1.4.0, payload_root_sha256 repeats one short pattern: put in the payload root that the image's build printed"}},
+		{name: "Cathedral's image with no payload root", edit: func(t *testing.T, changes *ComputePolicyChangeSet) {
+			testAttestEnclavesEdit(t, changes, `, "payload_root_sha256": "`+testAttestMeasured("payload root", 32)+`", "expires_ms": `+
+				strconv.FormatInt(testAttestNow.Add(48*time.Hour).UnixMilli(), 10), "")
+		}, says: []string{"enclaves.cathedral.room_images names no payload_root_sha256, so no cloud computer could start"}},
 		{name: "a word for a search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`"parallel"`) },
 			says: []string{"search is no line a device can read, which needs asset, payer, signer_key and engines"}},
 		{name: "an empty search line", edit: func(t *testing.T, changes *ComputePolicyChangeSet) { changes.Search = json.RawMessage(`{}`) },
@@ -288,7 +291,7 @@ func TestPolicyBuilderRevokesPastAnImagesEnd(t *testing.T) {
 		t.Errorf("the refusal says no way on: %v", err)
 	}
 	if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{
-		Revoke: revoke, Remove: &ComputePolicyRemovals{Optional: []string{EnclavePolicyLineName}},
+		Revoke: revoke, Remove: &ComputePolicyRemovals{Enclaves: true},
 	}}); err != nil {
 		t.Errorf("a revocation that takes the ended image out: %v", err)
 	}

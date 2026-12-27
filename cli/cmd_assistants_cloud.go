@@ -73,7 +73,7 @@ func urAssistantsCloudCall(ctx context.Context, cli *urCli, network string, name
 func urAssistantsPrintCloud(cli *urCli, name string, here *sidecar.AssistantServerStatus) {
 	switch {
 	case here.Asked:
-		cli.printf("This cloud computer waits for your approval. To answer it: ur approve\n")
+		cli.printf("This cloud computer waits for approval. To answer it: ur approve\nIn a Team, an admin may have to approve it too.\n")
 	case here.Refusal == sidecar.AssistantServes && !here.On:
 		cli.printf("Off. No assistant from outside reaches this cloud computer. To turn it on: ur assistants on --enclave=%s\n", urLastingName(name))
 	case here.Refusal == sidecar.AssistantServes && here.Reachable && here.WindowEndMs == 0:

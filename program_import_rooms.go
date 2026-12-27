@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The owner's half of imports in enclaves (§43.7 to §43.9): what an enrolled provision source needs to host them. It
 // wraps the source that launches the person's enclaves and adds an import's reservation, its setup, its snapshot, its
