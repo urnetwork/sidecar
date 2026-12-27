@@ -82,7 +82,12 @@ func (self *StorageService) AskHostedLog(ctx context.Context) error {
 	self.logAtHostedLock.Lock()
 	defer self.logAtHostedLock.Unlock()
 	_, moved, err := self.HostedLogMove(ctx)
-	if err == nil && !moved {
+	switch {
+	case err != nil:
+	case moved:
+		// also a log that went on elsewhere after it was there, which its hook alone could not tell
+		self.noteLogAtHosted()
+	default:
 		self.logAtHosted.Store(false)
 	}
 	return err
@@ -99,6 +104,22 @@ func (self *StorageService) StopLogForHosted(ctx context.Context, sourceId Id, m
 	if !self.logAtHosted.Load() {
 		// nobody appends until the hosted store has the log, so what this store judges by is the newest there is. A stop
 		// from an earlier run says nothing of that: the log may have gone on there since
+		self.hostedLogHeard()
+	}
+	self.noteLogAtHosted()
+	return nil
+}
+
+// Stops the store's log at its tip for the hosted store, whose own copy of it ends at from
+// (ConfigSequencer.StopForHostedPast). The store goes on serving its repos.
+func (self *StorageService) StopLogForHostedPast(ctx context.Context, sourceId Id, migrationId Id, from *bridge.AuthPin) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.StopForHostedPast(ctx, self.networkId, sourceId, migrationId, from); err != nil {
+		return err
+	}
+	if !self.logAtHosted.Load() {
+		// see StopLogForHosted
 		self.hostedLogHeard()
 	}
 	self.noteLogAtHosted()
