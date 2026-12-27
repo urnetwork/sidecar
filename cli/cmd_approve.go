@@ -46,6 +46,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"runtime"
 	"slices"
 	"strings"
@@ -249,11 +250,27 @@ func (self *urDaemonNetwork) admissionClaims(ctx context.Context, items []*sidec
 	return running.AdmissionClaims(ctx, items)
 }
 
+// What a target answers of the browsers that letting one in signs out: Sidecar.AdmissionSignsOut. Optional: with a target
+// without it nothing is said of them, and none is signed out.
+type urAdmissionSignsOutTarget interface {
+	admissionSignsOut(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]*sidecar.SidecarSignsOut
+}
+
+func (self *urDaemonNetwork) admissionSignsOut(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]*sidecar.SidecarSignsOut {
+	running, err := self.approveSidecar(ctx)
+	if err != nil {
+		return nil
+	}
+	return running.AdmissionSignsOut(ctx, items)
+}
+
 // approvals.decide's params.
 type urDecideParams struct {
 	Network    string     `json:"network,omitempty"`
 	ApprovalId sidecar.Id `json:"approval_id"`
 	Decision   string     `json:"decision"`
+	// the browsers that the person was shown as signed out by it, empty for none; absent, it signs out nobody
+	SignsOut *[]sidecar.Id `json:"signs_out,omitempty"`
 }
 
 // approvals.revoke_plan's params, and those of the cleanup's two methods.
@@ -282,6 +299,12 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return claimed.admissionClaims(ctx, items)
 				}
 				return nil
+			},
+			func(ctx context.Context, network string, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]*sidecar.SidecarSignsOut {
+				if signing, ok := target.(urAdmissionSignsOutTarget); ok {
+					return signing.admissionSignsOut(ctx, items)
+				}
+				return nil
 			}),
 		{
 			Name: urMethodApprovalsRevokePlan,
@@ -308,6 +331,9 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				params := &urDecideParams{}
 				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
 					return nil, errors.New("a decision takes an approval id and a decision")
+				}
+				if params.SignsOut != nil {
+					ctx = sidecar.WithSignsOutShown(ctx, *params.SignsOut)
 				}
 				return urDecideAnswer(approvals.decideApproval(call.WithDeviceUnlock(ctx, ctx), params.Network, params.ApprovalId, params.Decision))
 			},
@@ -664,6 +690,9 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 	if item.Browser && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintln(tty, sidecar.ApprovalBrowserMeaning().Text)
 	}
+	if decision == sidecar.SidecarDecisionApprove {
+		urPrintSignsOut(tty, item.SignsOut)
+	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))
 	}
@@ -711,7 +740,12 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		return urPrintDeviceRevoked(ctx, cli, item.Network, revokePlan, reply)
 	}
-	pending, err := decideUrOnDaemon(ctx, cli, 0, urMethodApprovalsDecide, &urDecideParams{Network: item.Network, ApprovalId: item.ApprovalId, Decision: decision})
+	params := &urDecideParams{Network: item.Network, ApprovalId: item.ApprovalId, Decision: decision}
+	if decision == sidecar.SidecarDecisionApprove {
+		shown := item.SignsOut.Ids()
+		params.SignsOut = &shown
+	}
+	pending, err := decideUrOnDaemon(ctx, cli, 0, urMethodApprovalsDecide, params)
 	if err != nil {
 		return err
 	}
@@ -730,6 +764,16 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 	}
 	cli.printf("%s: %s\n", item.ApprovalId, decision)
 	return nil
+}
+
+// Says which browsers letting one in signs out, and each by name where there are several.
+func urPrintSignsOut(tty io.Writer, signsOut *sidecar.SidecarSignsOut) {
+	if note := signsOut.Note(); note != nil {
+		fmt.Fprintln(tty, note.Text)
+	}
+	for _, line := range signsOut.Lines() {
+		fmt.Fprintf(tty, "  %s\n", line)
+	}
 }
 
 // What a decision that ended with err answers: a refusal where this computer wasn't unlocked for it.
