@@ -278,45 +278,60 @@ func (self *WebSearchClient) reached(entry *WebSearchPolicyEngine) {
 	delete(self.rests, entry.Engine)
 }
 
-// The entries of line a search held to engines (nil for any) asks, in its order, those that rest only last, and those
-// passed over at once; where every one is, why, with when to ask again.
-func (self *WebSearchClient) candidates(line *WebSearchPolicyLine, engines []string) ([]*WebSearchPolicyEngine, []*WebSearchPassedOver, error) {
-	first, last, passed := []*WebSearchPolicyEngine{}, []*WebSearchPolicyEngine{}, []*WebSearchPassedOver{}
-	named, wait := []string{}, time.Duration(0)
+// The entries of line a search held to engines (nil for any) asks, in its order, those that rest only last; the resting
+// ones passed over at once, which come before the first asked; and those not asked at all that come after it, which only
+// a search nobody answered names. Where every one is passed over, why, with when to ask again.
+func (self *WebSearchClient) candidates(line *WebSearchPolicyLine, engines []string) (asked []*WebSearchPolicyEngine, passed []*WebSearchPassedOver, unasked []*WebSearchPassedOver, err error) {
+	first, last := []*WebSearchPolicyEngine{}, []*WebSearchPolicyEngine{}
+	named, wait := []*WebSearchPolicyEngine{}, time.Duration(0)
+	rests := map[string]*webSearchEngineRest{}
 	for _, entry := range line.Engines {
 		if engines != nil && !slices.Contains(engines, entry.Engine) {
 			continue
 		}
-		named = append(named, WebSearchEngineName(entry.Engine))
+		named = append(named, entry)
 		rest := self.resting(entry)
+		if rest != nil {
+			rests[entry.Engine] = rest
+		}
 		switch {
 		case rest == nil:
 			first = append(first, entry)
-			continue
-		case rest.strict:
+		case !rest.strict:
+			last = append(last, entry)
+		default:
 			if left := rest.until.Sub(self.clock.Now()); wait == 0 || left < wait {
 				wait = left
 			}
-		default:
-			last = append(last, entry)
 		}
-		passed = append(passed, &WebSearchPassedOver{Engine: entry.Engine, Reason: rest.reason})
 	}
 	if len(named) == 0 {
-		return nil, nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "no search engine this search may use is offered now")
+		return nil, nil, nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "no search engine this search may use is offered now")
 	}
-	if len(first) == 0 && len(last) == 0 {
+	asked = append(first, last...)
+	before := true
+	for _, entry := range named {
+		if 0 < len(asked) && entry == asked[0] {
+			before = false
+			continue
+		}
+		rest := rests[entry.Engine]
+		if rest == nil {
+			continue
+		}
+		one := &WebSearchPassedOver{Engine: entry.Engine, Reason: rest.reason}
+		if before {
+			passed = append(passed, one)
+		} else if rest.strict {
+			unasked = append(unasked, one)
+		}
+	}
+	if len(asked) == 0 {
 		refusal := webSearchRefusal(WebSearchCodeUnavailable, nil, "%s", webSearchPassedOverText(passed))
 		refusal.RetryAfter, refusal.PassedOver = wait, passed
-		return nil, nil, refusal
+		return nil, nil, nil, refusal
 	}
-	if len(first) == 0 {
-		// nothing else can be asked, so none of these is passed over
-		passed = slices.DeleteFunc(passed, func(one *WebSearchPassedOver) bool {
-			return slices.ContainsFunc(last, func(entry *WebSearchPolicyEngine) bool { return entry.Engine == one.Engine })
-		})
-	}
-	return append(first, last...), passed, nil
+	return asked, passed, unasked, nil
 }
 
 // self as an engine's refusal of an unpaid search, for reason, so that the next engine may take over.
