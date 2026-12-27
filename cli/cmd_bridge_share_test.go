@@ -157,10 +157,11 @@ func TestUrBridgeSharesUseAndEnd(t *testing.T) {
 	setTestUrBridgeWait(t, defaultUrBridgeSettings())
 	daemon := &testUrBridgeDaemon{}
 	given, taken, device, host := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
-	list := &sidecar.BridgeShareList{Unread: true, Blocked: sidecar.BridgeSharesBlockedOwnStorage, Shares: []*sidecar.BridgeShareStanding{
+	list := &sidecar.BridgeShareList{Unread: true, Shares: []*sidecar.BridgeShareStanding{
 		{ShareId: given, Given: true, State: sidecar.BridgeShareStateInvited, InviteEndsMs: 1798858800000,
 			Targets: []*sidecar.BridgeShareListTarget{{Index: 0, Host: host, HostName: "printer room", Prefix: netip.MustParsePrefix("192.168.7.0/24")}}},
-		{ShareId: sidecar.NewId(), Given: true, State: sidecar.BridgeShareStatePaused, Reason: string(sidecar.BridgeSharePauseOwnStorage)},
+		{ShareId: sidecar.NewId(), Given: true, State: sidecar.BridgeShareStateEnded, Reason: sidecar.BridgeShareReasonEndedHere, StorageDeviceName: "attic"},
+		{ShareId: sidecar.NewId(), State: sidecar.BridgeShareStateEnded, Reason: sidecar.BridgeShareReasonEndedHere, NeedsPerson: true},
 		{ShareId: taken, State: sidecar.BridgeShareStatePaused, Reason: sidecar.BridgeShareReasonRenewal, NetworkId: sidecar.NewId(), NetworkName: "acme",
 			Device: device, DeviceName: "studio", KeyFingerprint: "5c5c 0a0b",
 			Targets: []*sidecar.BridgeShareListTarget{{Index: 0, Host: host, Here: netip.MustParsePrefix("100.80.128.1/32")}}},
@@ -183,7 +184,7 @@ func TestUrBridgeSharesUseAndEnd(t *testing.T) {
 	for _, want := range []string{
 		given.String() + "  given to nobody yet", "invited: nobody took it yet", `192.168.7.0/24, every protocol on host "printer room"`,
 		taken.String() + "  taken from network ", `"acme"`, `paused: open Sidecar on "studio"`, "here at 100.80.128.1/32", "share key 5c5c 0a0b", "was not read",
-		"paused: it needs this network's storage with URnetwork", "Sharing with another network needs your storage with URnetwork for now.",
+		"ended: it leaves this list when \"attic\" is online", "once more when the device that holds this network's storage is online",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("the list lacks %q:\n%s", want, out.String())
