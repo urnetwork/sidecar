@@ -3,7 +3,7 @@
 // PROG-M13-05 in the Harness (DESIGN-COMPUTE §29.4, §29.9, D-PROG-5): a run starts from the manifest with the person's
 // inputs and never from the history; each input is asked and checked; every agent passes its checks before any starts;
 // an untrusted program's run starts tainted, its first outward action asking as a tainted run's does; a trusted one's
-// starts clean; and a run in an enclave is not built.
+// starts clean; and an agent whose loop runs elsewhere starts nothing here (program_run_place_test.go has the runs there).
 
 package sidecar
 
