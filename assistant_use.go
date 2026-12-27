@@ -17,6 +17,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -320,4 +321,20 @@ func (self *AssistantUse) pageLines() []*ApprovalLine {
 	said.count(ApprovalLineAssistantDays, "assistant.days", self.Days)
 	said.text(ApprovalLineAssistantAddress, "assistant.address", self.Address)
 	return said.lines
+}
+
+// The run of an outside assistant: what it writes and asks is text from outside, whatever it read here.
+const RunTaintOutsideAssistant RunTaintReason = "outside_assistant"
+
+type outsideAssistantContextKey struct{}
+
+// Marks what is done under ctx as an outside assistant's: the person answers each of its actions that the gate is asked
+// about, and no standing grant, no rule and no classifier answers for them (record_gate.go).
+func WithOutsideAssistant(ctx context.Context) context.Context {
+	return context.WithValue(ctx, outsideAssistantContextKey{}, true)
+}
+
+func outsideAssistantAsks(ctx context.Context) bool {
+	asks, _ := ctx.Value(outsideAssistantContextKey{}).(bool)
+	return asks
 }

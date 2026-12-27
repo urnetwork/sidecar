@@ -196,7 +196,7 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordYes: true, ApprovalWordNo: true, ApprovalWordNoEnd: true, ApprovalWordReadOutside: true,
 	ApprovalWordWebTool: true, ApprovalWordUnwatched: true, ApprovalWordSettingsChanged: true,
 	ApprovalWordSameProgram: true, ApprovalWordRecordUnread: true, ApprovalWordProgramNew: true,
-	ApprovalWordFromContainer: true, ApprovalWordFromEnclave: true, ApprovalWordReadsUnseen: true,
+	ApprovalWordFromContainer: true, ApprovalWordFromEnclave: true, ApprovalWordFromAssistant: true, ApprovalWordReadsUnseen: true,
 	ApprovalWordScheduled: true, ApprovalWordNewTask: true, ApprovalWordIntoRunning: true,
 	ApprovalWordAfterwards: true, ApprovalWordItDecides: true, ApprovalWordWaits: true, ApprovalWordNewSession: true,
 	ApprovalWordSessionFolder: true, ApprovalWordInternetExits: true, ApprovalWordInternetChosen: true,

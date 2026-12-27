@@ -199,6 +199,9 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	if err := self.inbox.ensureLoaded(); err != nil {
 		return err
 	}
+	if outsideAssistantAsks(ctx) {
+		action.asksPerson = true
+	}
 	now := self.args.Clock.Now()
 	// a template presented as the action, which is filed and never spent (the file header)
 	isTemplate := stored.Action.GetScope()

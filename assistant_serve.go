@@ -14,9 +14,9 @@ import (
 	cryptorand "crypto/rand"
 )
 
-// Starts the server, a component of the Sidecar, which ends it at its close. It serves nobody until the person turned it
-// on at this computer.
-func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) (*AssistantServer, error) {
+// Starts the server, a component of the Sidecar, which ends it at its close, or at the answer. It serves nobody until the
+// person turned it on at this computer.
+func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) (func(), error) {
 	assistants, err := self.Assistants()
 	if err != nil {
 		return nil, err
@@ -67,12 +67,13 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 			unregister()
 		}
 	})
-	if _, err := self.AddComponent(server); err != nil {
+	remove, err := self.AddComponent(server)
+	if err != nil {
 		server.Close()
 		return nil, err
 	}
 	here := assistantsHere(server)
 	assistants.here.Store(&here)
 	server.start()
-	return server, nil
+	return remove, nil
 }
