@@ -189,6 +189,8 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The log refused what the auth key let this device in with: the key was used up or ended (noteAuthKeyRefused).
+	authKeyRefused atomic.Bool
 	// The network's shares with other networks (network_shares.go).
 	networkShares sidecarNetworkShares
 	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
@@ -1221,6 +1223,8 @@ type MemberDevice struct {
 	// log doesn't say.
 	RevokeReason string
 	AdmittedAt   time.Time
+	// What let it in, nil where the log can't tell.
+	LetIn *DeviceLetIn
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
 	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts

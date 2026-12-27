@@ -398,6 +398,8 @@ message ConfigName {
 message ConfigAuthKeyName {
   bytes  auth_key_id = 1;              // 16 B, api's network_auth_key id
   string name = 2;                     // text a person typed, never an authorization input
+  bytes  delegation_id = 3;            // 32 B, the Delegation that a pre-approved key's devices were let in by, whose rows
+                                       //   show the name; empty for any other key
 }
 
 // What the network's admins call one of its repos. A policy names a repo by its label (ConfigLabelTable), never by this.

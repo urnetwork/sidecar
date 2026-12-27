@@ -593,6 +593,10 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 			if dropErr := self.dropRefusedStatement(pending); dropErr != nil {
 				return nil, dropErr
 			}
+			if ownBundleAdmission(pending, self.currentIdentity()) {
+				// repostAdmission tells it
+				self.authKeyRefused.Store(true)
+			}
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActRefused, err)
 		}
 		if offline, ok := EvsHolderOfflineOf(err); ok {
