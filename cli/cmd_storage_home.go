@@ -165,6 +165,9 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	if place.JoinsAdmins {
 		lines = append(lines, fmt.Sprintf("  The move makes %s an admin of what your other devices made, too, for good.", to))
 	}
+	for _, line := range urStorageStaysLines(migration, place.Stays, "") {
+		lines = append(lines, "  "+line)
+	}
 	lines = append(lines, "  The copy where it is now is deleted only once the new one was read back whole and both are the same.")
 	if look.NeedsSecond {
 		lines = append(lines, "  Another admin has to approve it too.")
@@ -196,7 +199,7 @@ func runUrStorageCancel(ctx context.Context, cli *urCli, network string) error {
 		return err
 	}
 	index := slices.IndexFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool {
-		return urStorageHomeMove(migration) && urStorageMigrationOpen(migration)
+		return urStorageHomeMove(migration) && !urStorageOwnPart(migration) && urStorageMigrationOpen(migration)
 	})
 	if index < 0 {
 		cli.printf("no move to a device of yours is under way\n")
@@ -249,6 +252,8 @@ func urStorageHomePlace(migration *sidecar.DaemonStorageMigration) string {
 	switch {
 	case urStorageHomeArrivesHere(migration):
 		return "this computer"
+	case migration.Destination != nil && migration.Destination.Mode == string(sidecar.StorageModeHosted):
+		return "URnetwork"
 	case migration.Destination != nil:
 		return urStorageMoveNamed(migration.Destination.Name)
 	}
@@ -338,6 +343,9 @@ func urStorageHomeLines(migration *sidecar.DaemonStorageMigration) []string {
 		return nil
 	}
 	place := urStorageHomePlace(migration)
+	if urStorageOwnPart(migration) {
+		return []string{fmt.Sprintf("Your own passwords, mail and sessions are moving to %s, where the network's storage is now.", place), urStorageHomeProgressLine(migration)}
+	}
 	lines := []string{fmt.Sprintf("Your storage is moving to %s.", place), urStorageHomeProgressLine(migration)}
 	switch {
 	case migration.State == string(sidecar.SidecarMigrationFailed), migration.State == string(sidecar.SidecarMigrationPaused):
@@ -351,10 +359,13 @@ func urStorageHomeLines(migration *sidecar.DaemonStorageMigration) []string {
 	if migration.CanCancel {
 		lines = append(lines, "To take it back: ur storage cancel")
 	}
-	return lines
+	return append(lines, urStorageStaysLines(migration, migration.Stays, "")...)
 }
 
 // Such a move at its end, and what the person does next about having one copy alone.
 func (self *urStorageWizard) printHomeDone(migration *sidecar.DaemonStorageMigration) {
 	self.cli.printf("done: your storage is on %s now (%s)\n%s\n", urStorageHomePlace(migration), urStorageSizeText(migration.ByteCount), urStorageHomeSecondCopy)
+	for _, line := range urStorageStaysLines(migration, migration.Stays, "") {
+		self.cli.printf("%s\n", line)
+	}
 }

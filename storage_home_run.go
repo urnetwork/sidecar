@@ -16,6 +16,9 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 	if self.homeMover == nil {
 		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedRefused}, nil
 	}
+	if migration := self.open(); migration.home() && migration.Home.part() {
+		return &StorageHomeLook{Direction: direction, Blocked: StorageMoveBlockedBusy}, nil
+	}
 	look, err := self.homeMover.Look(ctx, direction)
 	if err != nil {
 		if wait := storageMoveAwayWait(err); wait != StorageMoveWaitNone {
@@ -44,7 +47,7 @@ func (self *StorageMoves) LookFor(ctx context.Context, direction StorageHomeDire
 func storageHomeLooksEqual(a *StorageHomeLook, b *StorageHomeLook) bool {
 	return a.Direction == b.Direction && storageSameStore(a.Source, b.Source) && a.NeedsSecond == b.NeedsSecond &&
 		slices.EqualFunc(a.Places, b.Places, func(a *StorageHomePlace, b *StorageHomePlace) bool {
-			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave
+			return a.ClientId == b.ClientId && a.Name == b.Name && a.Enclave == b.Enclave && storageStaysEqual(a.Stays, b.Stays)
 		})
 }
 
@@ -85,6 +88,10 @@ func (self *StorageMoves) StartAt(ctx context.Context, migrationId Id, placeId I
 	defer self.actLock.Unlock()
 	if migration := self.open(); migration != nil {
 		self.goOnHeld()
+		if migration.Home.part() {
+			// begun since the person looked, and no answer to their yes
+			return nil, ErrStorageMigrationUnknown
+		}
 		return migration, nil
 	}
 	if look.Blocked != "" || self.homeMover == nil {
@@ -152,7 +159,7 @@ func (self *StorageMoves) Cancel(ctx context.Context, migrationId Id, origin Sid
 // The next step of such a move, or what it waits for.
 func (self *StorageMoves) stepHome(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
 	// from the change-over on a connection that costs stops nothing: nobody could write for as long as it waited
-	files := !migration.Home.Committed && !migration.Home.Elsewhere
+	files := !migration.Home.Committed && !migration.Home.Elsewhere || migration.Home.part() && !migration.partClosed()
 	if files && self.waitsForUnmetered(job.migrationId) {
 		return StorageMoveWaitUnmetered, 0, nil
 	}
