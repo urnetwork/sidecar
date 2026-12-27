@@ -1791,12 +1791,15 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 	wrong := identity.clone()
 	wrong.IdentityPublicKey = store.owner.publicKey()
 	sidecar.setIdentity(nil, wrong)
-	if listen() {
+	if serves, _ := servesNetworkStore(sidecar); listen() || serves {
 		t.Fatal("a holder under another identity key advertised")
 	}
 	sidecar.setIdentity(nil, identity)
 	if !listen() {
 		t.Fatal("the ready, designated network store did not advertise")
+	}
+	if serves, _ := servesNetworkStore(sidecar); !serves {
+		t.Fatal("the device doesn't say that it serves the network's storage")
 	}
 	listener := sidecar.storageJoin().networkListener
 	page := testSocketAwait(t, socket.service.pages, "the network store registration")

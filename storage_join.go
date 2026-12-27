@@ -94,6 +94,9 @@ func init() {
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
+	servesNetworkStore = func(sidecar *Sidecar) (bool, <-chan struct{}) {
+		return sidecar.storageJoin().serves.Get()
+	}
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
 	}
@@ -259,8 +262,10 @@ type storageJoin struct {
 	// one pass at a time
 	passLock sync.Mutex
 	// guarded by passLock
-	listIdentities      storageJoinListCache
-	networkListener     *StorageListener
+	listIdentities  storageJoinListCache
+	networkListener *StorageListener
+	// whether networkListener stands, read with no lock
+	serves              *MonitorValue[bool]
 	stopNetworkListener func() bool
 	transition          *storageJoinTransition
 	// a test's answer in place of closedIslandRepos, nil for it
@@ -327,6 +332,7 @@ func (self *Sidecar) storageJoin() *storageJoin {
 		join = &storageJoin{
 			sidecar:    key,
 			changes:    NewMonitorValue[uint64](0),
+			serves:     NewMonitorValue(false),
 			wake:       make(chan struct{}, 1),
 			candidates: map[Id]*StorageJoinCandidate{},
 			confirmed:  map[[sha256.Size]byte]bool{},
@@ -898,6 +904,7 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 		return false
 	}
 	join.networkListener = listener
+	join.serves.Set(true)
 	join.stopNetworkListener = context.AfterFunc(service.Context(), func() { _ = listener.Close() })
 	return true
 }
@@ -908,6 +915,7 @@ func (self *storageJoin) closeNetworkListener() {
 		self.stopNetworkListener()
 		_ = self.networkListener.Close()
 		self.networkListener, self.stopNetworkListener = nil, nil
+		self.serves.Set(false)
 	}
 }
 
