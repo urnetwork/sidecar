@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	operator "github.com/urnetwork/operator-core"
+
+	"github.com/urnetwork/sidecar/model"
 )
 
 // A service whose answer a test sets, for the networks it names.
@@ -90,6 +92,57 @@ func TestComputeSalesReadOneSourceOnce(t *testing.T) {
 	source.err = errors.New("unread")
 	if ComputeSalesOpen(env, ctx, open) || ComputeSalesShown(env, ctx, open) || ComputeSalesOpenForNew(env, ctx) {
 		t.Fatal("a failed read opened sales")
+	}
+}
+
+// Web search alone sells credit to a person and none by x402, where an agent or a program pays: neither for a network nor
+// with one that is made by the payment. A remote model or an enclave opens x402 again, and with nothing open the refusal
+// is everybody's.
+func TestComputeSalesByX402(t *testing.T) {
+	testComputeSalesRegistry(t)
+	env, ctx := newTestLedgerEnv(), context.Background()
+	networkId := testComputeLotNetworkId
+	source := &testSpendableSource{spendables: map[operator.Id]map[string]bool{}}
+	for _, name := range []string{"enclaves", "inference", ComputeSpendableWebSearch} {
+		RegisterComputeSpendableService(name, &testSourcedService{source: source, name: name})
+	}
+	settings := model.DefaultComputeLedgerSettings()
+	for _, test := range []struct {
+		label  string
+		opens  []string
+		person bool
+		want   ComputeCheckoutRefusal
+	}{
+		{label: "nothing", want: ComputeCheckoutRefusalSalesClosed},
+		{label: "web search alone", opens: []string{ComputeSpendableWebSearch}, person: true, want: ComputeCheckoutRefusalAgentSalesClosed},
+		{label: "web search and a remote model", opens: []string{ComputeSpendableWebSearch, "inference"}, person: true},
+		{label: "enclaves", opens: []string{"enclaves"}, person: true},
+	} {
+		opens := map[string]bool{}
+		for _, name := range test.opens {
+			opens[name] = true
+		}
+		source.spendables = map[operator.Id]map[string]bool{networkId: opens, ComputeSalesNewNetworkId: opens}
+		if open := ComputeSalesOpen(env, ctx, networkId); open != test.person {
+			t.Errorf("%s: open to a person %t, want %t", test.label, open, test.person)
+		}
+		for _, use := range []ComputeSalesUse{ComputeSalesPay, ComputeSalesShow} {
+			if refusal := ComputeX402SalesRefusal(env, ctx, networkId, use); refusal != test.want {
+				t.Errorf("%s: x402 is refused %q, want %q", test.label, refusal, test.want)
+			}
+		}
+		if open := test.want == ""; ComputeSalesOpenForNew(env, ctx) != open || ComputeSalesShownForNew(env, ctx) != open {
+			t.Errorf("%s: a payment that makes its network finds x402 open %t", test.label, !open)
+		}
+		// before a payment: refused with the code and with no limit read, or on to the limits, which this database refuses
+		answer, err := ComputeX402Check(env, ctx, settings, networkId, ComputeX402StepNanoUsd)
+		if test.want == "" {
+			if !errors.Is(err, errTestLedgerDbRefused) {
+				t.Errorf("%s: the limits weren't asked: %+v %v", test.label, answer, err)
+			}
+		} else if err != nil || answer.Allowed || answer.Code() != string(test.want) {
+			t.Errorf("%s: the check before a payment: %+v %v", test.label, answer, err)
+		}
 	}
 }
 
