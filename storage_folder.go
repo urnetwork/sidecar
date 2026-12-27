@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // A name a folder cannot hold.
@@ -150,6 +151,13 @@ type storageDirFolderWriter struct {
 	temp string
 	name string
 	done bool
+	// the file's time once it is committed, zero for when it was written
+	modified time.Time
+}
+
+// Gives the file a time, which Commit sets as well as the file system can.
+func (self *storageDirFolderWriter) SetTime(modified time.Time) {
+	self.modified = modified
 }
 
 // Appends p.
@@ -171,6 +179,9 @@ func (self *storageDirFolderWriter) Commit() error {
 	err := self.file.Sync()
 	if closeErr := self.file.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil && !self.modified.IsZero() {
+		self.root.Chtimes(filepath.FromSlash(self.temp), self.modified, self.modified)
 	}
 	if err == nil {
 		err = self.root.Rename(filepath.FromSlash(self.temp), filepath.FromSlash(self.name))
