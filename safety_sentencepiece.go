@@ -8,16 +8,20 @@
 //
 //   - the pieces: each one's bytes, its score (a log probability) and its type: normal, unknown, control,
 //     user-defined, unused or byte;
-//   - the trainer's spec: the model type, which must be unigram, byte fallback, and whitespace as a suffix, which this
-//     reader does not run and refuses;
+//   - the trainer's spec: the model type, unigram or BPE (safety_bpe.go), byte fallback, and whitespace as a suffix,
+//     which this reader does not run and refuses;
 //   - the normalizer's spec: its precompiled character map, a darts-clone double-array trie over each rule's key with
 //     the replacements after it, and its three switches, the dummy prefix, extra whitespace's removal and whitespace's
 //     escape to U+2581.
 //
+// Of a BPE vocabulary's normalizer it reads the name alone, the preparation its text gets, none or safety_bpe.go's; a
+// character map there is refused, since that encoder runs none.
+//
 // It refuses a file that does not parse whole (a field cut short), one past the settings' bounds, a model type other
-// than unigram, a piece type it does not know, an empty piece, a piece twice in its namespace, a piece that is not
+// than those two, a piece type it does not know, an empty piece, a piece twice in its namespace, a piece that is not
 // UTF-8 or whose score is not a finite number, no unknown piece or two, byte pieces without byte fallback or byte
-// fallback without all 256, no [CLS] or [SEP], and a character map that is not whole. A refusal matches both
+// fallback without all 256 (in a BPE vocabulary a byte that is a normal piece needs none), no [CLS] or [SEP] (BPE's
+// <bos> or <eos>), and a character map that is not whole. A refusal matches both
 // ErrSafetyVocabularyInvalid and ErrSafetyUnavailable, so every verdict asks until a vocabulary loads.
 //
 // Its normalizer is SentencePiece's Normalizer::Normalize as the library runs it: user-defined pieces pass unchanged,
@@ -67,13 +71,14 @@ const (
 	safetySpTrainerTreatWhitespaceAsSuffix protowire.Number = 24
 	safetySpTrainerByteFallback            protowire.Number = 35
 
+	safetySpNormalizerName                   protowire.Number = 1
 	safetySpNormalizerPrecompiledCharsmap    protowire.Number = 2
 	safetySpNormalizerAddDummyPrefix         protowire.Number = 3
 	safetySpNormalizerRemoveExtraWhitespaces protowire.Number = 4
 	safetySpNormalizerEscapeWhitespaces      protowire.Number = 5
 )
 
-// TrainerSpec.ModelType's unigram, the one model this reader runs.
+// TrainerSpec.ModelType's unigram; safety_bpe.go runs BPE.
 const safetySpModelTypeUnigram = 1
 
 // SentencePiece.Type's values.
@@ -135,6 +140,10 @@ type SafetyVocabulary struct {
 	// the lowest normal piece's score, which an unknown character's is 10 below, and the highest, at least FLT_MIN
 	minScore float32
 	maxScore float32
+	// the encoder is safety_bpe.go's, its text prepared as named, and the bytes its user-defined pieces start with
+	bpe              bool
+	preparation      string
+	userDefinedFirst [256]bool
 
 	charsmap               *safetyCharsmap
 	addDummyPrefix         bool
@@ -245,6 +254,10 @@ func LoadSafetyVocabulary(data []byte, settings *SafetySettings) (*SafetyVocabul
 				var err error
 				var flag uint64
 				switch number {
+				case safetySpNormalizerName:
+					var name []byte
+					name, err = safetyProtoBytes(wireType, value)
+					vocabulary.preparation = string(name)
 				case safetySpNormalizerPrecompiledCharsmap:
 					charsmap, err = safetyProtoBytes(wireType, value)
 				case safetySpNormalizerAddDummyPrefix:
@@ -265,8 +278,18 @@ func LoadSafetyVocabulary(data []byte, settings *SafetySettings) (*SafetyVocabul
 	if err != nil {
 		return nil, err
 	}
-	if modelType != safetySpModelTypeUnigram {
-		return nil, safetyVocabularyFault("model type %d, not unigram", modelType)
+	switch modelType {
+	case safetySpModelTypeUnigram:
+	case safetySpModelTypeBpe:
+		vocabulary.bpe = true
+		if 0 < len(charsmap) {
+			return nil, safetyVocabularyFault("a character map, which the BPE encoder does not run")
+		}
+		if vocabulary.preparation != "" && vocabulary.preparation != safetyPreparationGuard {
+			return nil, safetyVocabularyFault("a preparation this reader does not know")
+		}
+	default:
+		return nil, safetyVocabularyFault("model type %d, neither unigram nor BPE", modelType)
 	}
 	if whitespaceAsSuffix {
 		return nil, safetyVocabularyFault("whitespace as a suffix, which this reader does not run")
@@ -326,6 +349,7 @@ func (self *SafetyVocabulary) index(settings *SafetySettings) error {
 		case safetyPieceUserDefined:
 			self.matchIds = append(self.matchIds, id)
 			self.userDefinedIds = append(self.userDefinedIds, id)
+			self.userDefinedFirst[piece.text[0]] = true
 		case safetyPieceUnknown:
 			if 0 <= self.unkId {
 				return safetyVocabularyFault("two unknown pieces")
@@ -346,6 +370,14 @@ func (self *SafetyVocabulary) index(settings *SafetySettings) error {
 	if self.unkId < 0 {
 		return safetyVocabularyFault("no unknown piece")
 	}
+	if self.bpe {
+		// such a byte is never unknown
+		for value := range utf8.RuneSelf {
+			if id, ok := normalIds[string(rune(value))]; ok && self.pieces[id].kind == safetyPieceNormal {
+				byteFound[value] = true
+			}
+		}
+	}
 	if self.byteFallback && slices.Contains(byteFound[:], false) {
 		return safetyVocabularyFault("byte fallback without all 256 byte pieces")
 	}
@@ -359,9 +391,13 @@ func (self *SafetyVocabulary) index(settings *SafetySettings) error {
 		}
 		return -1
 	}
-	self.clsId, self.sepId = special(safetyClsPiece), special(safetySepPiece)
+	clsPiece, sepPiece := safetyClsPiece, safetySepPiece
+	if self.bpe {
+		clsPiece, sepPiece = safetyBpeClsPiece, safetyBpeSepPiece
+	}
+	self.clsId, self.sepId = special(clsPiece), special(sepPiece)
 	if self.clsId < 0 || self.sepId < 0 {
-		return safetyVocabularyFault("no %s or %s piece", safetyClsPiece, safetySepPiece)
+		return safetyVocabularyFault("no %s or %s piece", clsPiece, sepPiece)
 	}
 	byText := func(a int32, b int32) int {
 		return strings.Compare(self.pieces[a].text, self.pieces[b].text)
