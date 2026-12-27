@@ -99,7 +99,7 @@ func testMailSpamPass(t *testing.T, world *mailClientTestWorld) time.Duration {
 }
 
 // The messages of a folder, by subject.
-func testMailSpamFolder(t *testing.T, world *mailClientTestWorld, folder string) map[string]*MailInboxMessage {
+func testMailSpamFolder(t *testing.T, world *mailClientTestWorld, folder MailFolder) map[string]*MailInboxMessage {
 	t.Helper()
 	page, err := world.client.ListSelected(t.Context(), &MailInboxSelect{Inboxes: true}, &MailListArgs{Folder: folder})
 	if err != nil {
@@ -204,29 +204,23 @@ func TestMailSpamModelSaysWhyAndKeepsItsBounds(t *testing.T) {
 	}
 
 	judge.failure = nil
-	settings := *DefaultMailSpamChoiceSettings()
-	settings.DayMaxCount = 2
-	world.client.settings.Vault.SpamChoice = &settings
 	vault = testMailSpamChoose(t, world, "acme-reader")
-	other := NewId()
-	lease := func(device Id) {
-		t.Helper()
-		if _, err := vault.changeSpamChoice(t.Context(), func(choice *mailSpamChoice) error {
-			choice.LeaseDevice, choice.LeaseUntil = device, clock.now.Add(time.Minute).UnixMilli()
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+	dayMaxCount := vault.settings.spamChoiceSettings().DayMaxCount
+	// another device asks for a minute more, and left two of the day's messages
+	if _, err := vault.changeSpamChoice(t.Context(), func(choice *mailSpamChoice) error {
+		choice.LeaseDevice, choice.LeaseUntil = NewId(), clock.now.Add(time.Minute).UnixMilli()
+		choice.DayStart, choice.DayCount = clock.now.UnixMilli(), dayMaxCount-2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	lease(other)
 	if wait := testMailSpamPass(t, world); wait != time.Minute || len(judge.takeAsked()) != 0 {
 		t.Fatalf("while another device asks it waits %s", wait)
 	}
-	lease(Id{})
 	clock.now = clock.now.Add(2 * time.Minute)
 	testMailSpamPass(t, world)
 	choice, err := vault.spamChoice(t.Context())
-	if err != nil || len(judge.takeAsked()) != 2 || choice.DayCount != 2 || choice.LeaseDevice != world.device {
+	if err != nil || len(judge.takeAsked()) != 2 || choice.DayCount != dayMaxCount || choice.LeaseDevice != world.device {
 		t.Fatalf("the day's count is %+v, %v", choice, err)
 	}
 	testMailSpamPass(t, world)
@@ -240,16 +234,23 @@ func TestMailSpamModelSaysWhyAndKeepsItsBounds(t *testing.T) {
 	}
 }
 
-// Has the world's sender be a network at URnetwork: its domain is under the root.
-func testMailSpamCarried(t *testing.T, world *mailClientTestWorld) {
+// Brings a message for each of subjects that another network at URnetwork sent: its domain under the root signed it.
+func testMailSpamCarried(t *testing.T, world *mailClientTestWorld, subjects ...string) {
 	t.Helper()
-	binding, _, err := world.client.bound()
+	const domain = "two." + testMailIngestRoot
+	shape := testMailUnsubscribeDefault()
+	shape.from, shape.signatures[0].domain = "Cy <cy@"+domain+">", domain
+	for _, subject := range subjects {
+		message := shape.raw(subject)
+		trailer := testMailIngestTrailer(world.ingest.receiverId, message)
+		trailer.Evidence.Dkim[0].Domain = domain
+		world.ingest.repo.deposit(world.ingest.receiverId, world.ingest.receiverId, testMailIngestPlaintext(t, message, trailer))
+	}
+	mailboxId, err := world.client.mailboxId()
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding.Network = func() NetworkLabelRow {
-		return NetworkLabelRow{Root: "example", NetworkId: testNetworkId, Label: "acme"}
-	}
+	world.ingestAll(mailboxId)
 }
 
 // Marked as spam, a message that came through URnetwork asks first, and is reported once, a minute after, as its head alone. Undo in that
@@ -257,7 +258,7 @@ func testMailSpamCarried(t *testing.T, world *mailClientTestWorld) {
 func TestMailSpamReportsTheHeadOnceAsked(t *testing.T) {
 	ctx := t.Context()
 	world, _, clock := newTestMailSpamWorld(t)
-	testMailSpamCarried(t, world)
+	testMailSpamCarried(t, world, "Buy now", "Buy more")
 	inbox := testMailSpamFolder(t, world, MailFolderInbox)
 	reports := func() []string {
 		world.api.stateLock.Lock()
@@ -276,7 +277,10 @@ func TestMailSpamReportsTheHeadOnceAsked(t *testing.T) {
 		}
 		return result
 	}
-	first, second := inbox["Weekly list"], inbox["Weekly list two"]
+	first, second := inbox["Buy now"], inbox["Buy more"]
+	if first == nil || second == nil {
+		t.Fatalf("the inbox holds %d", len(inbox))
+	}
 	testMailSpamMark(t, world, first, &MailInboxFlags{Verdict: MailInboxVerdictSpam})
 	pass(2 * time.Minute)
 	if len(reports()) != 0 || !ask(&MailSpamRequest{Action: "asks", Message: first.Id}).Asks {
@@ -290,16 +294,16 @@ func TestMailSpamReportsTheHeadOnceAsked(t *testing.T) {
 	if ask(&MailSpamRequest{Action: "asks", Message: second.Id}).Asks {
 		t.Error("it asks again")
 	}
-	world.api.spamReportErr = &SidecarApiError{Status: 429, RetryAfterMs: time.Hour.Milliseconds()}
+	world.api.spamReportErr = &SidecarApiError{Status: 429, RetryAfterMs: uint32(time.Hour.Milliseconds())}
 	if wait := pass(2 * time.Minute); wait != time.Hour || len(reports()) != 0 {
 		t.Fatalf("refused for now it waits %s", wait)
 	}
 	pass(time.Hour)
 	sent := reports()
-	if len(sent) != 1 || !strings.HasPrefix(sent[0], "Authentication-Results:") || !strings.Contains(sent[0], "Subject: Weekly list\r\n") || !strings.HasSuffix(sent[0], "\r\n\r\n") {
+	if len(sent) != 1 || !strings.HasPrefix(sent[0], "Authentication-Results:") || !strings.Contains(sent[0], "Subject: Buy now\r\n") || strings.Contains(sent[0], "synthetic list message") || !strings.HasSuffix(sent[0], "\r\n\r\n") {
 		t.Fatalf("it sent %q", sent)
 	}
-	if spam := testMailSpamFolder(t, world, MailFolderSpam)["Weekly list"]; spam == nil || !spam.SpamReported || len(spam.Labels) != 0 {
+	if spam := testMailSpamFolder(t, world, MailFolderSpam)["Buy now"]; spam == nil || !spam.SpamReported || len(spam.Labels) != 0 {
 		t.Fatalf("the message says %+v", spam)
 	}
 
