@@ -3,7 +3,8 @@
 // Under a personal or Team floor a read can leave only for the process with the corresponding gateway handle.
 // Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6): their results name only what
 // they did. The two that answer what the network holds, enclave_exec's output and a connected service's read, stand
-// under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with (contextAtHook).
+// under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with and the person's saves its
+// next prompt is told of (floorAtHook).
 
 package mcp
 
