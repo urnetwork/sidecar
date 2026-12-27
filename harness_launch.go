@@ -111,6 +111,42 @@ type harnessRemoteReference interface {
 	agentResult(string) *harnessAgentOut
 }
 
+// What an agent stands for whose work is done on another device (harness_subagent_remote.go): a connected harness's
+// subagent there. It makes no model call, takes no text of its own, and is over with what it stands for.
+type harnessCarried interface {
+	// The run that asked, the zero Id for none.
+	askerRun() Id
+}
+
+// Text for an agent that stands for one on another device.
+var ErrHarnessWorksElsewhere = errors.New("this agent works on another device, and takes text only from the session that asked for it")
+
+// Harness.SubagentRemoteBudgetPercent's default.
+const DefaultHarnessSubagentRemoteBudgetPercent = 40
+
+// A model that this device's catalog doesn't have, for the agent that stands for one on a device that may. No call is
+// ever made on it here.
+func harnessCarriedModel(name string) *InferCatalogResolution {
+	provider := "other-device"
+	if parsed, err := InferParseModelName(name, DefaultInferSettings()); err == nil {
+		provider = parsed.Provider
+	}
+	return &InferCatalogResolution{Name: name, Entry: &InferCatalogEntry{Provider: provider, Model: name, Kind: InferCatalogKindLocal}}
+}
+
+// The agents here that stand for a subagent on another device which the run asked for.
+func (self *Harness) carriedFor(runId Id) []*harnessAgent {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	agents := []*harnessAgent{}
+	for _, agent := range self.agents {
+		if agent.carries != nil && runId != (Id{}) && agent.carries.askerRun() == runId {
+			agents = append(agents, agent)
+		}
+	}
+	return agents
+}
+
 // What a launch asks (§7.9's agent_launch).
 type HarnessLaunchSpec struct {
 	Deadline time.Time

@@ -27,6 +27,8 @@ type RemoteHarnessHost struct {
 	enclaveDial SshDeviceDial
 	shared      bool // native SSH management has a single transport per target
 	launch      func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error)
+	// Whether a device can be reached at all, by a connection that says nothing. Nil where only a launch can tell.
+	answers func(context.Context, RemoteHarnessTarget) error
 	// An agent can request current identifiers through this read-only source. It never opens a person's session.
 	ListAgents func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error)
 	Manage     func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error)

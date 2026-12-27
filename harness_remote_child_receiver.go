@@ -85,19 +85,22 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	if err != nil || !sshSameLaunchRun(cmd.Origin, header.Origin) || !remote.allowed(ctx) {
 		return ErrHarnessRpcRefused
 	}
+	if code := self.askedRefusal(ctx, offer, header.Origin); code != "" {
+		return offer.refuse(remote, cmd, code, ErrHarnessRpcRefused)
+	}
 	if !offer.Deadline.IsZero() {
 		stop := self.clock.AfterFunc(offer.Deadline.Sub(self.clock.Now()), cancel)
 		defer stop()
 	}
 	group, err := self.childProgram(ctx, offer, header.Origin, remote.peer)
 	if err != nil {
-		return err
+		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, err)
 	}
 	current := func() bool {
 		return remote.allowed(ctx) && self.appliedChildReach(ctx, offer) && self.childAncestry(ctx, offer, header.Origin, remote.peer) && self.childGroupCurrent(ctx, offer, header.Origin, remote.peer, group) && remote.allowed(ctx)
 	}
 	if !current() {
-		return ErrHarnessRpcRefused
+		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, ErrHarnessRpcRefused)
 	}
 	start := &harnessAgentStart{depth: offer.Depth, remoteParent: offer.ParentName, marks: offer.Marks,
 		link: &HarnessPiLink{To: "parent", AgentId: *header.Origin.AgentId, RunId: *header.Origin.RunId, Place: "device:" + remote.peer.String(), NodeId: offer.Leaf}}
@@ -111,9 +114,14 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	start.remoteGroup = group
 	spec := &HarnessAgentSpec{Deadline: offer.Deadline, Name: offer.Name, Model: offer.Model, Profile: self.profile(), Tools: offer.Tools,
 		Parent: header.Origin.AgentId, Budget: offer.Budget, MaxTurnCount: offer.Turns, Program: group}
+	if offer.Asker != nil {
+		// a connected harness's subagent: its record names who asked, and its calls are charged to that session's agent
+		spec.Asker = offer.Asker.clone()
+		spec.BillingAgentId = spec.Asker.AgentId
+	}
 	child, err := self.startAgent(ctx, spec, start)
 	if err != nil {
-		return err
+		return offer.refuse(remote, cmd, HarnessRemoteSubagentRefused, err)
 	}
 	defer child.Close()
 	defer child.Abort()
@@ -129,13 +137,16 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 	if err := remote.codec.WriteResponse(response); err != nil {
 		return err
 	}
+	asked := child.watchAsked(offer)
+	defer asked.close()
 	started := false
 	for {
 		cmd, err := remote.codec.ReadCommand()
 		if err != nil {
 			return err
 		}
-		if !harnessChildCommand(cmd, header.Origin, child.id) || !current() {
+		said, ok := asked.said(cmd)
+		if !ok || !harnessChildCommand(cmd, header.Origin, child.id) || !current() {
 			return ErrHarnessRpcRefused
 		}
 		if cmd.Type == HarnessRpcAbort {
@@ -152,7 +163,13 @@ func (self *Harness) serveRemoteChild(ctx context.Context, args *HarnessRemoteSe
 			}
 			started = true
 		}
+		if err := asked.steer(ctx, header.Origin, said); err != nil {
+			return err
+		}
 		completion, err := child.childCompletion(ctx, check)
+		if asked != nil {
+			completion, err = asked.completion(ctx, completion, err)
+		}
 		if err != nil {
 			return err
 		}
