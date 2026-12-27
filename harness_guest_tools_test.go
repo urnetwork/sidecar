@@ -125,7 +125,7 @@ func TestHarnessGuestWritesNothingOut(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil).(*harnessAgent)
 	out := map[string][]string{HarnessToolEvsWrite: {`{}`}, HarnessToolEvsDelete: {`{}`}, HarnessToolRecordAppend: {`{}`},
-		HarnessToolThreadFile: {`{}`}, HarnessToolReportProblem: {`{}`},
+		HarnessToolThreadFile: {`{}`}, HarnessToolReportProblem: {`{}`}, AgentToolClose: {`{}`},
 		HarnessToolGit: {`{"args":["push"]}`, `{"args":["push","origin","main"]}`, `{"args":"push"}`},
 		HarnessToolJj:  {`{"args":["git","push"]}`}}
 	for _, guest := range []bool{true, false} {

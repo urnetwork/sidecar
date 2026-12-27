@@ -670,3 +670,77 @@ func TestDirectoryRunsHeldAnnounceNothing(t *testing.T) {
 		t.Fatalf("%d items once runs are held", len(items))
 	}
 }
+
+// A session is shown by its person alone: also while runs are held, with its name, its harness and its agent and nothing
+// of its work. It is announced again only by showing it again, and hidden it is gone.
+func TestDirectoryRunShownByItsPerson(t *testing.T) {
+	env := newTestRunsEnv(t)
+	env.runs.Close()
+	env.held = true
+	env.runs = env.open()
+	agentId, repoId := sidecar.NewId(), sidecar.NewId()
+	start := &sidecar.DirectoryRunStart{RunId: sidecar.NewId(), AgentId: &agentId, Title: "notes", Harness: "ur",
+		AgentLabel: "a private label", Model: "a-private-model", ProjectKey: "example.com/private", Project: "example.com/private", Branch: "private", RepoId: &repoId}
+	env.runView.StartRun(start.RunId)
+	if err := env.runs.Started(start); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(time.Hour)
+	if items := env.writer.items(t); len(items) != 0 {
+		t.Fatalf("%d items of a run nobody showed", len(items))
+	}
+	if err := env.runs.Show(start); err != nil {
+		t.Fatal(err)
+	}
+	items := env.writer.items(t)
+	if len(items) != 1 {
+		t.Fatalf("%d items once it is shown", len(items))
+	}
+	text := items[0].String()
+	if items[0].GetWhat().GetTitle() != "notes" || items[0].GetWho().GetHarness() != "ur" || !bytes.Equal(items[0].GetWho().GetAgentId(), agentId.Bytes()) ||
+		strings.Contains(text, "private") || len(items[0].GetWhere().GetRepoId()) != 0 {
+		t.Fatalf("it is shown as %s", text)
+	}
+	if shown, err := env.runs.ShownRuns(); err != nil || len(shown) != 1 || shown[0].AgentId != agentId || shown[0].RunId != start.RunId {
+		t.Fatalf("the shown runs are %+v, %v", shown, err)
+	}
+	// the session goes on working, which says nothing new of it, and nothing renews it by itself
+	if err := env.runs.Started(start); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(3 * time.Hour)
+	if err := env.runs.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if items = env.writer.items(t); len(items) != 1 {
+		t.Fatalf("%d items though nobody showed it again", len(items))
+	}
+	renamed := *start
+	renamed.Title = "drafts"
+	if err := env.runs.Show(&renamed); err != nil {
+		t.Fatal(err)
+	}
+	if items = env.writer.items(t); len(items) != 2 || items[1].GetWhat().GetTitle() != "drafts" || items[1].GetVersion() <= items[0].GetVersion() {
+		t.Fatalf("under its new name it is %+v", items)
+	}
+	if err := env.runs.Hide(agentId); err != nil {
+		t.Fatal(err)
+	}
+	items = env.writer.items(t)
+	if len(items) != 3 || items[2].GetState() != uint32(sidecar.DirectoryAnnouncementStateWithdrawn) {
+		t.Fatalf("hidden it is %+v", items)
+	}
+	if shown, err := env.runs.ShownRuns(); err != nil || len(shown) != 0 {
+		t.Errorf("%d runs are shown after it was hidden: %v", len(shown), err)
+	}
+	if err := env.runs.Hide(agentId); err != nil || len(env.writer.items(t)) != 3 {
+		t.Errorf("hidden twice: %v", err)
+	}
+	// shown again it is a new item
+	if err := env.runs.Show(start); err != nil {
+		t.Fatal(err)
+	}
+	if items = env.writer.items(t); len(items) != 4 || bytes.Equal(items[3].GetAnnouncementId(), items[0].GetAnnouncementId()) {
+		t.Errorf("shown again it is %+v", items[len(items)-1])
+	}
+}

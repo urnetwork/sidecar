@@ -165,6 +165,9 @@ type SidecarRequestItem struct {
 	// A held delivery's verdict, action and expiry as fields (T71), beside ReviewBinding; nil without one, and where
 	// Render's text alone shows it whole.
 	Delivery *DeliveryReviewCard
+	// A teammate's request for one of this person's sessions, with the names it is told by (team_agents_request.go); nil for
+	// every other.
+	TeamAgent *TeamAgentRequestFacts
 }
 
 // What a person decided on a request.
@@ -541,11 +544,14 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		render, calendar, detailErr := self.render(ctx, waiting.Request)
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
+		item.TeamAgent = self.sidecar.TeamAgentRequestFacts(ctx, waiting.Request)
 		item.Calendar = calendar
 		item.Render.Flagged = waiting.Flagged
 		item.Render.NameUnread = nameErr != nil
 		item.Channel, item.Decisions = self.channel(waiting, identity, own)
-		if (detailErr != nil || nameErr != nil || item.Render.Unshown) && 0 < len(item.Decisions) {
+		// a session that this device can't name: nobody says yes to what they aren't told
+		unnamed := aclAgentRequestTerms(waiting.Request.Action.Action) != nil && (item.TeamAgent == nil || item.TeamAgent.AgentName == "")
+		if (detailErr != nil || nameErr != nil || item.Render.Unshown || unnamed) && 0 < len(item.Decisions) {
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}

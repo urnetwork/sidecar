@@ -29,6 +29,16 @@ import (
 // The member of a journaled text, a message of the user role, that names the guests it was journaled for.
 const harnessGuestsMember = "sidecarGuests"
 
+// The member of a journaled text that a guest typed themselves, for whoever reads the conversation. It gives the text no
+// trust: the model reads it between untrusted-data markers.
+const harnessGuestAuthorMember = "guestMessage"
+
+// Who typed it: their device, and the person by the address that the network's config gives them, "" for none.
+type harnessGuestAuthor struct {
+	Device Id     `json:"device"`
+	Name   string `json:"name"`
+}
+
 // Work for a guest asked for an agent on another device.
 var errHarnessGuestElsewhere = errors.New("this work is for somebody with a spending limit, which counts on this device alone: launch the agent here")
 
@@ -86,6 +96,9 @@ func (self *harnessAgent) takeWork(origin *HarnessOrigin, starts bool) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if starts {
+		self.guestsHeld = ""
+	}
 	if starts && (origin.work != nil || origin.Kind == HarnessOriginPerson || origin.Kind == HarnessOriginSchedule) {
 		self.guests = nil
 	}

@@ -212,7 +212,7 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 			return fmt.Sprintf("Allow device %x to see whether agent %s on %s works or waits, until %s. They see nothing of what it works on.",
 				action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until)
 		}
-		return fmt.Sprintf("Allow device %x to prompt, steer and stop agent %s on %s until %s. Calls to models paid by use that this makes stop at %s in all; a plan’s allowance isn’t counted. They cannot reach another agent, launch agents or open a shell.",
+		return fmt.Sprintf("Allow device %x to prompt, steer and stop agent %s on %s until %s. What this costs stops at %s in all, and no plan of yours is used. They cannot reach another agent, launch agents or open a shell, and they get an answer only once you have read and sent it. Files changed for them stay and may be run later, and what they write stays with the agent, which reads it at your next prompt.",
 			action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until, approvalComputeUsd(terms.spendLimitNanoUsd))
 	}
 	switch SidecarActionKind(action.GetKind()) {

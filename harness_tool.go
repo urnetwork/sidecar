@@ -408,6 +408,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
 	}
 	if err := call.guestRefusal(spec.Name, args); err != nil {
+		call.agent.holdGuests(TeamAgentHeldTool)
 		return nil, err
 	}
 	if err := CheckHumanInput(call.toolName, args); err != nil {
