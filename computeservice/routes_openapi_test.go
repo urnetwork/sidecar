@@ -1,7 +1,7 @@
 package computeservice
 
-// §14.3's compute routes as bringyour.yml documents them (CSRV-M12-04): connect/api/check-routes.sh runs this beside
-// gkm's and sockets' spec tests, with URNETWORK_CONNECT_OPENAPI_SPEC naming the document it checks.
+// §14.3's compute routes as api/sidecar.yml documents them (CSRV-M12-04): connect/api/check-routes.sh runs this beside
+// the other services' spec tests, with URNETWORK_SIDECAR_OPENAPI_SPEC naming the document it checks.
 
 import (
 	"net/http"
@@ -10,9 +10,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/specroutes"
 )
 
-// computeRouteDesign and the spec's /v1/ operations on a host of their own, compute's (§14.2), match both ways, and the
-// engine serves each one, its handler built or not; api's /v1/seed.bin, under the same prefix on api's hosts, is not
-// compute's.
+// computeRouteDesign and the spec's operations on compute's host (§14.2) match both ways, and the engine serves each
+// one, its handler built or not; the model gateway's, under the same /v1/, are not compute's.
 func TestComputeRoutesMatchOpenApi(t *testing.T) {
 	fixture := newComputeFixture(t, nil)
 	patterns := []string{}
@@ -22,5 +21,5 @@ func TestComputeRoutesMatchOpenApi(t *testing.T) {
 	if len(patterns) != len(computeRouteDesign()) {
 		t.Fatalf("the engine serves %d routes, the design %d", len(patterns), len(computeRouteDesign()))
 	}
-	specroutes.CheckHost(t, "/v1/", fixture.engine.Handler().(*http.ServeMux), patterns)
+	specroutes.CheckHost(t, "https://compute.bringyour.com", fixture.engine.Handler().(*http.ServeMux), patterns)
 }

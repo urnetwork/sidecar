@@ -75,7 +75,7 @@ open   a lister tries the newest K_sock, then within a rotation's 10 min overlap
 A registration is a lease on `(network_id, name, listener_client_id)`, at most one per client and name, since one connect client serves a client id (§5).
 
 ```go
-// POST /socket/registrations (JSON, connect/api/bringyour.yml): the client's full set, so listen,
+// POST /socket/registrations (JSON, sidecar/api/sidecar.yml): the client's full set, so listen,
 // heartbeat, drain and unlisten are one idempotent call; a set over 1,024 entries goes as pages
 type SocketRegistrationsArgs struct {
     SetVersion    uint64                `json:"set_version"`   // per client, increasing; a set's pages share
