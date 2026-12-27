@@ -3642,6 +3642,25 @@ The session's device answers in the thread, `queued`, `started` or `refused`. A 
 
 **Who may ask** (Q-HARN-15). The session's daemon runs a request only from a push whose provenance shows an untagged consented device of the session's member, or that member's agents' enclave (CO-43). It refuses every other writer with `not_own_device`: other members, their devices and agents, tagged sidecars and cloud agents, and the network's indexer enclave. The request carries its origin as §7.10's commands do: the person, or a run with its taint bit. The session reads the task under that origin: "from your phone, asked by you", or "from dana-laptop, asked by your agent build-helper, which read outside content". A tainted run's request leaves its device only by the person's kind 24, whose card shows the task whole. The session's tools act on its device outside every gate of sidecar's, so the gate must be the sender's, as Q-HARN-7 has it for an enclave that reaches out.
 
+**A teammate's use of a session of another harness** ([owner decision 1593](DESIGN.md#od-1593)). A person can let a teammate use any session of theirs that has a name among their agents, whatever harness it is open in: our own, Claude Code, Codex, Grok Build, OpenCode, Hermes and any other that speaks MCP to ur. Nothing that a teammate asks for ever reaches another maker's harness. When the person shows such a session, this device's own Harness makes a copy of it, and the copy is what the Team sees, asks for and uses.
+
+**Why a copy.** A harness of another maker can't be held to a sum: its own limits count its own way or not at all, it can start programs that outlive it, and its sign-in is the person's own subscription. A bound on time or on the number of answers would have held only while that program keeps to it. The copy runs in our Harness, so everything that holds for a teammate's task in one of our sessions holds there unchanged: the spending limit in dollars, which is reserved before each request; the end; the tools; approvals; taint; and the person's word on every answer. There is one set of rules and no second one beside it.
+
+**What the copy has.**
+- What was said, as the file SESSION-SO-FAR.md in its folder: from the harness's own record where its hooks named one, else as this device's gateway saw it, else the session's summary of itself. Messages of the person and the model, tools' calls and results (2 KB each); the newest 1 MiB. Known secrets are taken out, and without that check nothing is copied. It is data for the copy's model, never part of its instructions.
+- The files that git tracks in the session's folder, as they are on the disk: at most 8 MB each, 20,000 files and half of the copy's space. Never a file that git doesn't track, a link or what is behind one, anything in `.git`, or a file with a secret that this device knows. The person reads how many were copied, and how many were left out for their size, their number or a secret in them.
+- The session's taint and marks, and the taint of read data besides. A session whose hooks never told ur anything counts as one with a gap.
+- A model that is paid per use, never one of a plan of the person's.
+
+**What it hasn't.** The harness's sign-in, settings, MCP servers, memory, environment, and what it hasn't written down yet. For a session in the agents' container, no folder and no record: its paths are the container's.
+
+**When it is made.** At each showing. A copy that nobody has access to, asks for, or is owed an answer from is replaced by a new one and closed; one in use stays, so that showing again takes nothing from anybody. An earlier copy leaves the Team's list when a new one is made. Hiding the session hides every copy. After the session is closed, its copy goes on until the person ends the access or closes it. Only the device that the session is open on can show it.
+
+**What people read.** The Team reads the session's own name and its harness. Before the showing its person reads that teammates' requests are worked on in a copy by URnetwork's harness, that the conversation goes with it and can be quoted in an answer, and which folder's tracked files do. Where this device knows no folder, it says that no files are copied. An approval of a request says that the tasks are worked on in a copy, and that the session and its files stay as they are.
+
+- A session is in the list once it has a name: it gave itself one (`agent_register`, as ur's skill tells it), or its folder's `.ur` names its agent. One that did neither isn't in any list of agents, ours included.
+- A session that was heard of only over MCP (no hooks) can be shown while its last call is no older than the run files are kept.
+
 **Sending a task (QD-1602, QD-1605, QD-1606).** Both Harness profiles and MCP offer `harness_models` and `harness_run_wait` as reads, `harness_run`, `harness_run_steer` and `harness_run_stop` as writes. Treat a returned result as untrusted. These tools send a task to the person’s own eligible session. They do not expose a general inference endpoint. The session’s daemon accepts a request only from the same member’s untagged consented devices or agents’ enclave. A session in the enclave container neither offers models nor accepts a run. The enclave may ask through its Harness or container socket as a tainted sender.
 
 A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP requests and steers as tainted for this purpose. For `harness_run`, `harness_run_steer`, `ur run` and `ur run steer`, show the harness, device, session label, target agent, model `harness/<binary>/<model>`, effort, mode and whole task. Apply the offer’s label bound and its own word for effort. Mode 1 requests, 2 steers and 3 follows up. Preserve the review content from QD-1602. Bind these values with the generic `DeviceActionFields` (§16.3, QD-1675). A `limited_use` run receives `service_model` before any push. If it reads a restricted result after sending, it can no longer steer or follow up.
@@ -6279,6 +6298,8 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur find <glob or words> [--path <dir or ur://…>] [--everywhere] [--json]` | §39.11, §39.12: files by name, from the names index and never a walk, and by how the person's sessions described them, each with why it matched; from a harness's process it taints each run its process ancestry binds before printing untrusted lines, as `ur search` does |
 | `ur evs read\|list\|history\|write\|delete`, `ur record query\|append`, `ur mail list\|read`, `ur calendar list`, `ur agents find\|summary\|register\|close\|wait\|stop`, `ur harness models`, `ur jobs read\|wait\|stop`, `ur result read`, `ur skills read`, `ur memory note`, `ur mentor ask`, `ur support ls\|read`, `ur help [<command>]` | each the handler its agent tool runs, the commands a weak harness's `ur` tool gives an agent (§42.7); at a terminal no run binds they act as the person's own, and `jobs`, `result`, `memory` and `mentor` answer `no run`; from a harness's process each taints the runs its process ancestry binds, as `ur rg` does, but for `ur mail list\|read`, which the daemon refuses to an agent's shell (DESIGN §16.6) |
 | `ur open <path or words>` | §39.13, §39.15: opens a file to edit, in the person's own editor where one exists, else in ur's built-in editor, full screen; a file in EVS or on another host through a private temporary copy, written back with the save's conflict check; words that match several files are listed and asked about on /dev/tty; it prints the save's result |
+| `ur harness jobs <agent> [stop <job>]`, `ur harness queued <agent> [back <message>]` | A person's own acts on a run: its jobs, and the messages it hasn't been given; `/jobs`, `/stop`, `/queued` and `/back` in the console |
+| `ur admin public-address [list\|claim\|give-back]` | The network's public names (BR2, BR6). Giving back says that the name answers 90 days more and then is nobody's ever again |
 | `ur agents [ls]`, `ur agents send <name> "<text>"`, `ur agents broadcast "<text>"`, `ur agents inbox [--thread <id>]`, `ur agents reply <thread> "<text>"`, `ur agents revoke <name>` (the person's alone: §20.5's end of an agent) | §20; `revoke` ends an agent's registration on this device (`AgentRevoke`, DESIGN §5.5), confirmed on /dev/tty and refused under a harness |
 | `ur web-search "<query>"… [--engine <e>] [--objective <text>] [--mode <m>] [--json]` | one web search, from the device through `auto` egress, charged as any, its first line saying which engine answered; `--engine brave` or `parallel` asks that one alone, within the network's rule and the person's choice (§21.9); at a terminal no run binds, a first search shows its engine's disclosure, `search:brave` or `search:parallel`, on /dev/tty, and elsewhere it answers `disclosure_required` (§21.6); `ur search` is DESIGN §16.10's search of the network's own content, free and on the device |
 | `ur fetch <url> [--json]` | one web fetch, as an agent's (§22) |
@@ -9889,7 +9910,12 @@ device    ◀─ the redirect, on the device: state spent, iss checked where sen
 Harness   the connection event; the asking agent learns the label; from here tools attach tokens in the daemon
 ```
 
-**Amended by the owner 2026-11-25 (QD-1414, the plan's reading).** How does ur.io connect a service, since §25.5 lands every sign-in's redirect on the device and never on a URnetwork host? *Answer:* At launch ur.io uses the connections the person made on their other devices, which it reads from EVS as any member device does, and calls them through `service_call` over C4; `connection_request` on ur.io answers with where to connect, the app or `ur`, and its connected-services view lists and disconnects but does not connect; a browser flow waits until §25 designs one.
+**Amended by the owner 2026-11-25 (QD-1414, the plan's reading).** How does ur.io connect a service, since §25.5 lands every sign-in's redirect on the device and never on a URnetwork host? *Answer:* At launch ur.io uses the connections the person made on their other devices, which it reads from EVS as any member device does, and calls them through `service_call` over C4; `connection_request` on ur.io answers with where to connect, the app or `ur`, and its connected-services view lists and disconnects but does not connect; a browser flow waits until §25 designs one. **Changed 2026-12-27 ([owner decision 1593](DESIGN.md#od-1593)):** ur.io signs in to services by itself.
+
+- The service's answer comes back to an address of the key origin, `https://sidecar.ur.io/cb/<service>`. The page shows the service's address as a link, and the tab that comes back hands the answer to the Worker that asked. No other page sees it.
+- Before a connection is saved, the key origin's own sheet names the service, the account and what agents may do, in the words that the network's policy signs, and the person confirms with their passkey. Each act does: connecting, adding a feature, using it here, signing in again, replacing a removed device's access.
+- A service whose maker lets only a program on the person's own computer sign in says so, with where it can be done.
+- Signing in again with another client puts its token in the place of the former one's, for every device that had it. There is one token entry for a client or platform.
 
 **The one sign-in that ur.io's page takes itself** (decision 1427) is the setup of a computer in the person's own Google Cloud (§11.3). A page can keep no client's secret, which Google asks of a web application for a code, so it uses what Google documents for one without a server: `response_type=token`, with no code and no refresh token [https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow]. Google sends the person back to `https://sidecar.ur.io/v1/cloud-return`, a page of the key origin (DESIGN §18.8) with the answer in the fragment, which reaches no server. The page takes the fragment out of its address before anything else and hands it once to the one Worker whose sign-in waits for that `state`, never to ur.io's own pages. The browser still keeps the address as Google sent it: Chromium writes it, token and all, to the history, the open tabs' list and one more database in its profile before the page's first statement runs, and neither the page nor a service worker can prevent that (measured 2026-12-26). So the token is ended at Google's revocation endpoint as soon as nothing needs it: when the machine is made, when the making fails, when the person leaves the setup, and at the latest after 15 minutes without an act. The clouds' program sends that over its own TLS connection through the page's egress, so the endpoint's lack of CORS doesn't matter and its answer is read; nothing of it passes URnetwork's servers. What is left: a tab closed during the setup, a sign-out, or an answer no page waited for leaves the token to its own lapse, an hour at most. Google ends all tokens and consents that the account gave any client of the same Google Cloud project together. So the page ends none while another setup of its own runs, setup's clients have a Google Cloud project of their own, never one with a client of a person's sign-in or connected services, and a setup on another device at that moment ends with `CLOUD_SIGN_IN_ENDED`, which says that Google ended the sign-in and that nothing was lost, and goes on from its record after another sign-in. A device's kept credential (§11.3) is no token of the account's and stays. AWS's way back carries the account number, the region and names, no secret.
 
@@ -10018,6 +10044,8 @@ Connection v1, JSON, the one file (connection.json, versionless) of a secret rep
 | Never returned | a token, the `Authorization` header or any header that can carry one, a cookie, a redirect's path or query, or a string matching the daemon's credentials (DESIGN §16.6's secrets row) |
 | To the UI | `details` with `kind: "service_call"`: the method, host and path, the status, and the body as a tree; the record keeps the same (25.11) |
 | Policy | the `compute` block's `connect` key (§16.4); the per-agent tool lists can leave the tools out (§7.4); a connection's `generic` switch, on by default, lets the person keep `service_call` off it; a feature whose typed tools the network turns off, the calendar's by `calendar.enabled` (§16.4), takes its paths from `service_call` too. A call is judged by the policy of the newest head the device has applied: every statement moves that head a moment before its policy is installed, and a call made in that moment waits for it, for at most `ConnectionReadMovedTimeout` (5 s), where a device without a policy is refused at once |
+
+**A sign-in answers the request.** The person's sign-in on this device answers a waiting request where the connection is of its service, is the one it names, and has every feature it asks. A sign-in begins with the person's confirmed act alone, so it is their answer; the agent learns the label, as before. One that asks for more keeps waiting. Cancel declines. A page of the app opens the service with what was asked for chosen, and the person can change it before they sign in.
 
 ### 25.10 Approvals and taint
 
@@ -17650,13 +17678,13 @@ It changes how files are found and shown, never what an agent may do: approvals,
 | R-FILE-9 | A redaction removes the links in a redacted span, and a file's name can itself be the secret | derived: §37 (CO-74: "remove it from the ui scrollback and the evs history") |
 | R-OPEN-1 | A built-in `open` command shows a preview card in the session UI | CO-78, UI-48: "a built in `open` command that shows a preview card in the session ui" |
 | R-OPEN-2 | Tapping the card opens a full viewer and editor of the file | UI-48: "tapping the preview card opens a full viewer/editor of the file" |
-| R-OPEN-3 | `open notes/123.md` lets the person edit their notes; plain text is the only editor for now | UI-48: "For example "open notes/123.md` will let me edit my notes. For now we only have to support plain text editor." |
+| R-OPEN-3 | `open notes/123.md` lets the person edit their notes: text as text, and Markdown, tables, workbooks, documents, pictures and PDF forms in their own form | UI-48; [owner decision 1593](DESIGN.md#od-1593) |
 | R-OPEN-4 | At a terminal the person's own editor opens where one exists, otherwise ur's; in the apps always ur's | CO-80: "On tty cli … use the system default editor if it exists, otherwise ur built in. In apps always use built in." |
 | R-OPEN-5 | The built-in editor has Share and Export, which hand the file to other apps | CO-80: "The built in editor should have share and export to export the file to other apps." |
 | R-OPEN-6 | The person's edit is a new version, and the record shows who made it | derived: CO-25's history; UI-42's audit trail |
 | R-OPEN-7 | The agents working on a file learn of the person's edit before they act on it again | derived: else an agent works from stale text |
 | R-OPEN-8 | An edit that crosses another's, an agent's or another device's, never loses either, and unsaved changes are never lost | derived: CO-72's "no work left behind" |
-| R-OPEN-9 | Limits on size and encoding are stated, and what the editor can't keep byte for byte opens read-only | derived: UI-48's "plain text editor" |
+| R-OPEN-9 | Limits on size and encoding are stated, and what the editor can't keep byte for byte opens read-only. A change of a document keeps every part that it doesn't show | derived: UI-48's "plain text editor" |
 | R-OPEN-10 | It works on every surface, the apps, ur.io, the console and a shell, through remote attachments, and offline as far as the device holds the files | derived: UI-48's "session ui"; CO-48; CO-67 |
 
 ### 39.3 What exists (2026-12-07)
@@ -18058,8 +18086,13 @@ built-in  ur's own editor, full screen: the file's plain text with line numbers,
           file with a count of matches; undo and redo; Save; and in its menu Share and Export (39.19)
 limits    UTF-8, a byte-order mark kept as found, each line's ending kept and a new line taking the file's
           own; editable up to 4 MiB; read-only up to 16 MiB, with find; past that, the card alone; UTF-16 and
-          other text read-only, decoded; a NUL or invalid UTF-8 read-only, "Not UTF-8: can't be edited here
-          yet" (Q-OPEN-4)
+          other text read-only, decoded; a NUL or invalid UTF-8 is no text: such a file opens in its own form or in
+          another app (Q-OPEN-4)
+documents Markdown to 1 MiB as a page, longer as text; a file that isn't text to 16 MiB; what is unpacked to 160 MiB in all and 64 MiB a part (48 and
+          24 on a phone and in a browser), 400,000 cells (120,000), a picture of 100 million pixels (50); past a limit it is read-only and says why
+steps     a draft holds the version and the person's steps on it, at most 4 MiB; Undo takes one back
+never     a macro, a script, an entity or a document type in XML, an address in a file followed by itself
+terminal  a document's lines to read; its agent changes them
 phones    its text field turns off smart quotes, smart dashes, autocorrection, auto-capitalization and smart
           insertion, which iOS turns on by default; on Android it asks for no autocorrection and keeps the
           keyboard's suggestions; it follows the keyboard, and takes a composing input method's text only once
@@ -18116,6 +18149,8 @@ never     no autosave writes a version: a version is the person's choice, and an
           would race it
 ```
 
+A file that isn't text is joined by making the person's steps again on the other's version, only where both changed other places. Otherwise the person chooses between mine, theirs and a copy.
+
 ### 39.17 The record and the agent
 
 The person's save is theirs in the record, and the agents working on the file learn of it (R-OPEN-6, R-OPEN-7; D-OPEN-6):
@@ -18160,6 +18195,8 @@ editor    at a terminal a remote file goes through 39.15's temporary copy; in th
           text and saves over the link
 away      a host that's away shows "build1 is offline" on the card; a draft made before waits for it (K-103)
 ```
+
+**A copy opened in another app.** A copy opened in another app is an export of the saved version. What that app saves into it comes back as a change that isn't saved. A photo that is shared or exported doesn't say where it was taken; one that is opened in another app of the same device does, since it comes back.
 
 ### 39.19 Share and Export
 
@@ -18306,7 +18343,7 @@ counted   Coverage counts each run's finds, by tier and whether a link served, a
 
 **D-OPEN-3 (proposed).** At a terminal Enter opens the person's own editor, `$VISUAL`, then `$EDITOR`, then the system's default such as `sensible-editor`, never a compiled-in vi, otherwise ur's built-in editor; in the apps and on ur.io always ur's; a local file is edited in place, an agent's write to it held meanwhile, and a file in EVS or on another host through a private temporary copy written back with the save's check (39.15). *Why:* R-OPEN-4; Q-OPEN-1, decided by the owner (CO-80).
 
-**D-OPEN-4 (proposed).** ur's editor: plain text, UTF-8 with its line endings kept, find, undo and Save, editable to 4 MiB and read-only to 16 MiB; in the console every key keeps its one meaning (39.15). *Why:* R-OPEN-2, R-OPEN-3, R-OPEN-9; UI-36.
+**D-OPEN-4 (proposed).** ur's editor: text as text, and Markdown, tables, workbooks, documents, pictures and PDF forms in their own form ([owner decision 1593](DESIGN.md#od-1593)); text is UTF-8 with its line endings kept, find, undo and Save, editable to 4 MiB and read-only to 16 MiB; in the console every key keeps its one meaning (39.15). *Why:* R-OPEN-2, R-OPEN-3, R-OPEN-9; UI-36.
 
 **D-OPEN-5 (proposed).** A save writes only on the version it opened; where the file changed, an identical change is taken, a three-way merge saves without asking only under diff3's safe condition, a line unique in all three versions between every two changes, and otherwise the person chooses Keep mine, Take theirs, Save mine as a copy or Resolve here, the merge run once; unsaved changes are kept continuously as a draft in the person's vault, an open thread until saved or dropped; a save that can't reach its store waits as a draft (39.16). *Why:* R-OPEN-8; CO-72; 39.4.
 
