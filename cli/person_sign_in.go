@@ -41,6 +41,8 @@ var (
 	errUrPersonStopped  = errors.New("nothing changed: nobody signed in")
 	errUrPersonHarness  = errors.New("this is yours alone: run it yourself at a terminal, never through an agent")
 	errUrPersonNoAnswer = errors.New("the server answered no sign-in")
+	// the server's urSignInAgainCode
+	errUrPersonOldSignIn = errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
 )
 
 type urPersonSignIn struct {
@@ -385,7 +387,7 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 		refused.Repair = nil
 	}
 	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
-		return errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
+		return errUrPersonOldSignIn
 	}
 	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(path, status, answer)}
 }

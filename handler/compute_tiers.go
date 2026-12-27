@@ -125,15 +125,17 @@ func computePrivatePrices(list *model.ComputePriceList, ledger *model.ComputeLed
 
 // The device's additional fields are constructed only after authorization.
 type computePrivateTiers struct {
-	SalesOpen   bool                          `json:"sales_open"`
-	Plans       []*sidecar.ComputePlan        `json:"plans"`
-	PriceList   *computePrivatePriceList      `json:"price_list"`
-	NetworkPlan string                        `json:"network_plan"`
-	Period      *sidecar.ComputePeriod        `json:"period,omitempty"`
-	OtherPlan   *sidecar.ComputeOtherPlan     `json:"other_plan,omitempty"`
-	Paygo       *ComputePaygoBody             `json:"paygo"`
-	MayBuy      bool                          `json:"may_buy"`
-	Requests    []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
+	SalesOpen   bool                      `json:"sales_open"`
+	Plans       []*sidecar.ComputePlan    `json:"plans"`
+	PriceList   *computePrivatePriceList  `json:"price_list"`
+	NetworkPlan string                    `json:"network_plan"`
+	Period      *sidecar.ComputePeriod    `json:"period,omitempty"`
+	OtherPlan   *sidecar.ComputeOtherPlan `json:"other_plan,omitempty"`
+	Paygo       *ComputePaygoBody         `json:"paygo"`
+	MayBuy      bool                      `json:"may_buy"`
+	// ComputeApiCaller.BuysSignedIn; absent for every other caller.
+	BuysSignedIn bool                          `json:"buys_signed_in,omitempty"`
+	Requests     []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
 }
 
 // The mount supplies the same catalog reader for both surfaces.
@@ -283,8 +285,8 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	answer := &computePrivateTiers{
 		SalesOpen: controller.ComputeSalesShown(env, ctx, caller.NetworkId),
 		Plans:     public.Plans, PriceList: prices,
-		MayBuy: caller.MayBuy(),
-		Paygo:  ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
+		MayBuy: caller.MayBuy(), BuysSignedIn: caller.BuysSignedIn(),
+		Paygo: ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,
 	}
 	if row != nil && level != 0 {
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
