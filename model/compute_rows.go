@@ -557,6 +557,9 @@ type ComputePaygo struct {
 	FirstPaid  bool
 	State      ComputePaygoState
 	UpdateTime time.Time
+	// Why the last setup that a person finished isn't used, empty for none. No column of the table
+	// (compute_paygo_setup_ended.go).
+	SetupRefused ComputePaygoRefusal
 }
 
 // Whether the row is one §48.9 allows under settings: a subscription, positive amounts, a billing threshold within
