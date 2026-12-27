@@ -81,6 +81,10 @@ type tlsPublishTestBackend struct {
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	outcomeErr   error
+	// what the log's reading comes to, and whether a revoked grant stays in the engine all the same
+	catchUpErr error
+	lingers    bool
 	// where set, what the approved gate's effect comes to
 	effectErr error
 	// where set, what the certificate's order comes to
@@ -190,7 +194,7 @@ func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *Sideca
 		return nil
 	}
 	if self.outcomeState != "" {
-		action.Outcome = &SidecarOutcome{State: self.outcomeState}
+		action.Outcome = &SidecarOutcome{State: self.outcomeState, Err: self.outcomeErr}
 		return nil
 	}
 	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: slices.Clone(self.grantId)}
@@ -259,6 +263,19 @@ func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte
 		return self.refileExpiresMs, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF, nil
 	}
 	return 0, 0, ErrTlsRefileRefused
+}
+
+func (self *tlsPublishTestBackend) catchUp(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.catchUpErr
+}
+
+// Every grant stands until it is revoked.
+func (self *tlsPublishTestBackend) grantStands(grantId []byte, now time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.lingers || !slices.ContainsFunc(self.revoked, func(revoked []byte) bool { return bytes.Equal(revoked, grantId) })
 }
 
 func (self *tlsPublishTestBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {

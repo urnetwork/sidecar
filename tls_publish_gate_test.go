@@ -185,6 +185,23 @@ func (self *tlsPublishGateBackend) refilePredecessor(name string, grantId []byte
 	return tlsRefilePredecessorAt(self.world.engine.State(), self.world.hostId, name, grantId, now)
 }
 
+// What this device still has to file of a grant, filed, and then the log's state in the world's engine, as the follower's
+// read of the log leaves it.
+func (self *tlsPublishGateBackend) catchUp(ctx context.Context) error {
+	if err := self.world.sidecar.postPendingGrants(ctx); err != nil {
+		return err
+	}
+	state, err := self.world.net.log.State().Acl()
+	if err != nil {
+		return err
+	}
+	return self.world.engine.Install(state, nil)
+}
+
+func (self *tlsPublishGateBackend) grantStands(grantId []byte, now time.Time) bool {
+	return self.grants.grantStands(grantId, now)
+}
+
 func (self *tlsPublishGateBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
 	return tlsRefileCurrentAt(self.world.engine.State(), successor, predecessor, now)
 }
