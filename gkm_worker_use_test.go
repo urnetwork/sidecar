@@ -11,7 +11,24 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A state that answers stale_leaf_days, over a fixture's.
+type gkmDaysView struct {
+	sidecar.GkmAuthView
+	days uint32
+}
+
+func (self gkmDaysView) StaleLeafDays() (uint32, bool) { return self.days, 0 < self.days }
+
+func (self gkmDaysView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) {
+	at, err := self.GkmAuthView.At(pin)
+	if err != nil {
+		return nil, err
+	}
+	return gkmDaysView{GkmAuthView: at, days: self.days}, nil
+}
 
 // The use the client answers for one browser, nil for none.
 func gkmWorkerUseOf(t *testing.T, world *gkmFlowWorld, reader *gkmFlowDevice, worker *gkmWorldDevice) *sidecar.SidecarWorkerUse {
@@ -31,7 +48,7 @@ func gkmWorkerUseOf(t *testing.T, world *gkmFlowWorld, reader *gkmFlowDevice, wo
 
 // Gives the reader the world's state with stale_leaf_days, which the fixture's own view doesn't answer.
 func gkmWorkerUseState(world *gkmFlowWorld, reader *gkmFlowDevice, days uint32) {
-	reader.client.AuthAdvanced(gkmWorldStaleView{GkmAuthView: world.state(), days: days})
+	reader.client.AuthAdvanced(gkmDaysView{GkmAuthView: world.state(), days: days})
 }
 
 // A browser is stale from the first moment that its newest key is stale_leaf_days old, and live again with a new one.
