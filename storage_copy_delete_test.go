@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,6 +127,32 @@ func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 				t.Errorf("the next copy: %+v", record.Own)
 			}
 		})
+	}
+}
+
+// The device that holds the network's storage by now shows its copy from before, which nothing else would name.
+func TestTheHolderShowsItsCopyThatIsAhead(t *testing.T) {
+	take := newStorageTakeTestCopy(t, true)
+	sidecar, keeperId := take.device.sidecar, take.keeper.sidecarId
+	tracker := sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	tracker.inUse.HolderId = &keeperId
+	tracker.stateLock.Unlock()
+	take.designate()
+	for _, ahead := range []bool{false, true} {
+		answer := *take.answer
+		if ahead {
+			answer.State = StorageCopyAhead
+		}
+		sidecar.storageCopies().setOwn(&answer)
+		page, err := sidecar.StorageCopies(t.Context())
+		if err != nil || !page.HolderThis {
+			t.Fatalf("%+v %v", page, err)
+		}
+		at := slices.IndexFunc(page.Copies, func(row *StorageCopy) bool { return row.SidecarId == keeperId })
+		if ahead != (0 <= at) || ahead && (!page.Copies[at].CanDelete || page.Copies[at].CanAdd || page.Copies[at].CanTakeOver) {
+			t.Errorf("ahead %t: %+v", ahead, page.Copies)
+		}
 	}
 }
 
