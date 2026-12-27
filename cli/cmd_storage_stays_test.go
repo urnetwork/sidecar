@@ -12,7 +12,7 @@ import (
 // a person wrote stays on its line.
 func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 	scene := newTestUrMigrationScene()
-	stays := []*sidecar.StorageStaysMember{{Name: "Kim\n\u202e"}, {Name: "Jo"}, {Name: "Jo"}, {Name: "old-laptop", Device: true}, {NoDevice: true}}
+	stays := []*sidecar.StorageStaysMember{{Name: "Kim\n\u202e"}, {Name: "Jo"}, {Name: "Jo"}, {Name: "old-laptop", Device: true}, {Name: "Lee", NoDevice: true}, {NoDevice: true}}
 	deleteTime := time.Date(2027, time.March, 27, 9, 0, 0, 0, time.UTC)
 
 	look := scene.lookHome(&sidecar.DaemonStoragePlace{ClientId: scene.readmitId, This: true, Stays: stays})
@@ -28,7 +28,8 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 	for _, want := range []string{
 		"  What only its owner can move stays with URnetwork: passwords, mail, sessions and folders of Kim, Jo. It follows by itself once they open URnetwork on a device of theirs.\n",
 		"  Some of your own folders stay with URnetwork until old-laptop has moved them. Open URnetwork there.\n",
-		"  Some folders of another member stay with URnetwork, since no device that's left can open or move them.\n",
+		"  Some folders of Lee stay with URnetwork, since no device that's left can open or move them.\n",
+		"  No person's device can open or move some folders any more. They stay with URnetwork.\n",
 		"  URnetwork deletes what's still there on Mar 27, 2027.\n",
 	} {
 		if strings.Count(before, want) != 1 {

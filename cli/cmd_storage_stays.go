@@ -26,7 +26,7 @@ func urStorageStaysLines(migration *sidecar.DaemonStorageMigration, stays []*sid
 		device = urStorageMoveNamed(source.Name)
 		where = "on " + device
 	}
-	people, gone, devices := []string{}, []string{}, []string{}
+	people, gone, devices, unnamed := []string{}, []string{}, []string{}, false
 	for _, who := range stays {
 		names := &people
 		switch {
@@ -37,6 +37,10 @@ func urStorageStaysLines(migration *sidecar.DaemonStorageMigration, stays []*sid
 		}
 		name := who.Name
 		if urLastingName(name) == "" {
+			if who.NoDevice {
+				unnamed = true
+				continue
+			}
 			name = "another member"
 			if who.Device {
 				name = "another device of yours"
@@ -59,6 +63,9 @@ func urStorageStaysLines(migration *sidecar.DaemonStorageMigration, stays []*sid
 	}
 	if len(gone) != 0 {
 		lines = append(lines, fmt.Sprintf("Some folders of %s stay %s, since no device that's left can open or move them.", urStorageMoveNames(gone), where))
+	}
+	if unnamed {
+		lines = append(lines, fmt.Sprintf("No person's device can open or move some folders any more. They stay %s.", where))
 	}
 	if deleteTime := migration.StaysDeleteTime; deleteTime != nil && len(lines) != 0 {
 		lines = append(lines, fmt.Sprintf("URnetwork deletes what's still there on %s.", deleteTime.UTC().Format("Jan 2, 2006")))

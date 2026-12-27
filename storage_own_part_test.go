@@ -101,6 +101,71 @@ func TestAMoveLeavesToEachMemberWhatIsTheirs(t *testing.T) {
 	}
 }
 
+// A folder whose only device is parked or removed is still its member's: no device of an Owner joins its admins in a move,
+// which says that nobody's device can move it. What the person's own lost device made stays theirs to answer for, unless
+// another member had a part in it, and a folder that only a machine administers is nobody's to take without a word.
+func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	instance, _, _ := enrolledInstance(t)
+	running := newTestStorageSidecar(t, instance, stays.next.sidecarId)
+	now := time.UnixMilli(stays.net.timeMs)
+	check := func(label string, state *ConfigState, repoId Id, memberId Id) {
+		t.Helper()
+		home, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := storageMigrationReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storageUpgradeRights(state, stays.next.sidecarId, up, now); err != nil {
+			t.Fatal(err)
+		}
+		for _, repos := range [][]*SidecarMigrationRepo{home, up} {
+			if repo := testStorageRepo(t, repos, repoId); repo.JoinsAdmins() || repo.Stays == nil || *repo.Stays != memberId {
+				t.Fatalf("%s: %+v", label, repo)
+			}
+			if said := running.storageStays(state, repos); !slices.ContainsFunc(said, func(member *StorageStaysMember) bool {
+				return member.MemberId == memberId && member.NoDevice && !member.Device
+			}) {
+				t.Fatalf("%s isn't said: %+v", label, said)
+			}
+		}
+	}
+	// a state of its own for each, whose row of the device says what became of it
+	with := func(sidecarId Id, change func(row *bridge.SidecarRow)) *ConfigState {
+		t.Helper()
+		state := stays.net.log.State()
+		next := newConfigStateBuilder(state, state.n, state.chain, state.timeMs)
+		change(next.sidecarForWrite(sidecarId))
+		return next.finish()
+	}
+	check("parked", with(stays.member.sidecarId, func(row *bridge.SidecarRow) { row.ParkedAt = 1 }), stays.folderId, stays.memberId)
+	stays.net.revokeLost(stays.net.owner, stays.member.sidecarId)
+	state := stays.net.log.State()
+	check("removed", state, stays.folderId, stays.memberId)
+
+	stands := func(admins ...Id) *protocol.AclRepo {
+		row := &protocol.AclRepo{Kind: protocol.RepoKind_REPO_KIND_GENERAL}
+		for _, adminId := range admins {
+			row.Admins = append(row.Admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes()})
+		}
+		return row
+	}
+	lost := with(stays.holder.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = 1 })
+	if memberId := storageRepoStays(lost, stands(stays.holder.sidecarId), stays.next.sidecarId); memberId != nil {
+		t.Fatalf("what the person's own lost device made stays: %s", *memberId)
+	}
+	if memberId := storageRepoStays(lost, stands(stays.member.sidecarId, stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != stays.memberId {
+		t.Fatalf("a folder that another member had a part in: %v", memberId)
+	}
+	machine := with(stays.holder.sidecarId, func(row *bridge.SidecarRow) { row.MemberId, row.TagIds = nil, [][]byte{NewId().Bytes()} })
+	if memberId := storageRepoStays(machine, stands(stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != (Id{}) {
+		t.Fatalf("a folder that only a machine administers: %v", memberId)
+	}
+}
+
 // The person reads each of them once, and apart from the others those whose folders no device that is left can move.
 func TestAMoveSaysWhoseFoldersStay(t *testing.T) {
 	stays := newStorageStaysTestNet(t)
