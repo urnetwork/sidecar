@@ -7280,6 +7280,8 @@ allowlist  a strict_exp bearer reaches only:
                answers only the client of the sidecar scim_signer names (7.6; owner decision 321)
              POST /sidecar/cloud-invite requires 7.8's additional checks and a fresh ClientKey DPoP proof.
                It cannot mint a tagged or pre-approved key or grant admission (QD-2030).
+             POST /sidecar/enclave-invite requires the same proof, an Owner or Admin, and the network's
+               indexer enclave that the caller started (COMPUTE 11.10).
            every other route answers 403 "A sidecar token cannot call this route." (403, so the sdk does not
            sign out): no payment, purchase, redemption, rename, account, stats, provider or extender route;
            TestSidecarTokenRoutes runs §22.7's S1-S10 and an approval cancel with the allowlist on, so a
@@ -9549,6 +9551,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        /evs/v1/store/pair to another member device while its pairing is open (7.9's Local
                        stores; owner decision 816's answers 19 and 23);
                        POST /sidecar/cloud-invite (own membership, current binding and DPoP, 7.8);
+                       POST /sidecar/enclave-invite (an Owner's or Admin's, the same proof; COMPUTE 11.10);
                        GET /sidecar/scim-changes (the scim_signer's client only; 7.6);
                        GET /auth/refresh and POST /network/auth-client gain DPoP for strict_exp bearers (7.4)
   ```
@@ -35550,6 +35553,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /network/remove-client` | OwnClient (existing); on Community also an untagged, non-ephemeral sidecar client of the network, with a Signed `SidecarRevoke` (§7.4's allowlist) | Remove a client; on Community the revoking device's removal at api of the revoked sidecar's client, the statement verified under the caller's identity key and checked against api's member rows, kept only as the admin event, and refused for an unpairing's statement (reason `unpaired`), whose device stays a client (D-TEAM-38, D-TEAM-42; [owner decision 816](#od-816)) | §5.15, §7.10 |
 | `GET /auth/refresh` | Client (existing) | Refresh the client token, with DPoP for `strict_exp` bearers; one new error, `restore_required` | §5.15 |
 | `POST /sidecar/cloud-invite` | Client (current ordinary sidecar, own membership, strict_exp and fresh ClientKey DPoP) | Mint one untagged enrollment key for 300 to 900 seconds without preapproval | §7.8 |
+| `POST /sidecar/enclave-invite` | Client (an Owner's or Admin's current ordinary sidecar, strict_exp and fresh ClientKey DPoP) | Mint the one tagged enrollment key of an incarnation of the network's indexer enclave that the caller started | COMPUTE §11.10 |
 | `POST /sidecar/bind` | Client | Append a sidecar identity binding; also re-registration after a restore | §5.15 |
 | `GET /sidecar/identity/<sidecar_id>` | Client (own network, or one with an active §8.11 share) | Identity public key, algorithm, status and current binding; never `user_id` | §5.15 |
 | `GET /sidecar/signing-key/<hex hash>` | Client (own network only, QD-1735) | A signing key's bytes by its hash, which the caller checks | §5.15 |
