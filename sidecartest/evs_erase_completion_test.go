@@ -1,5 +1,5 @@
 // QD-1132's completion ERASE end to end, as QD-1137 has evs read it (§11.12's push and reconcile rows): sidecar.EvsClient
-// devices in the format2 gate against an evsservice.EvsEngine over FakeHost's stores, on the versionless world
+// devices against an evsservice.EvsEngine over FakeHost's stores, on the versionless world
 // (evs_write_versionless_test.go).
 
 package sidecartest

@@ -19,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A format2 gate whose purge mode a test sets.
+// The purge and drop modes, of which a test sets the purge's.
 type testFormat2Gate struct {
 	stateLock sync.Mutex
 	purge     sidecar.Format2Mode
