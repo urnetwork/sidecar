@@ -1650,6 +1650,12 @@ engine      from M13a (owner decisions 793, 794): the engine Worker, a classic d
             https://api.bringyour.com, for the api's model routes alone, so it reaches nothing but the key
             origin and the api; one runs a browser, under the Web Lock ur-engine
             (DESIGN-COMPUTE.md §6.5, §27.5)
+sockets     the page Worker's sockets component lets through exactly SidecarSocketSettings.Names (owner decisions
+            1150, 1440; D-SOCK-18): it listens for smtp/25/mx and dials ur/smtpedge and evs/store. Every other
+            listen and dial is refused
+words       a person's word on another device's store, and the quick burner's decision on a request, are given in
+            the key origin's sheet, which names the device, the number and what it opens; the Worker refuses both
+            from the page (owner decision 1441)
 sign-in     the hand-off from the ur.io session (owner decision 219): the page calls /auth/code-create and
             posts the one-time code; the key origin runs /auth/code-login, mints the page Worker's client with
             POST /network/auth-client and drops the network token, and re-mints the same way under its

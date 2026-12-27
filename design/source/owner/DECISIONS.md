@@ -9297,10 +9297,54 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: “we should use the same storage format everywhere. sidecar has never been released, we want to launch the latest format everywhere”: one format, with us and on every own device's store, from the first start. No switch, no gate opened step by step, no older form kept beside it.
     - Statement: the owner's own answer, 2026-12-27.
 
+1584. **May a device whose approval our servers can't see read a Community network's charges and spending?**
+    - Answer: Yes, where the owner's own sign-in brought it: whoever has that sign-in reads them on ur.io anyway. Removing the device, or ending its sign-in, ends the reading at once.
+    - Taken by the lead, 2026-12-27.
+
 1585. **Is deleting storage only watched at first?**
     - Answer: “Delete for real at once”: purge and drop are on from release day, with us and on own devices' stores. No time of watching is a condition any more.
     - Statement: the owner's own answer, 2026-12-27.
 
 1586. **What takes the place of that watching?**
     - Answer: The tests before the release have to prove that nothing readable is ever deleted, also with crashes, races, moves, old devices and restores. The delay before the bytes go stays. One switch stops deletion within a minute, without a release, and an alarm says when more is deleted than was replaced. Under owner decision 1585.
+    - Taken by the lead, 2026-12-27.
+
+1590. **Does a sign-in alone still end, suspend or restore a member's access, or remove other people's devices?**
+    - Answer: No. Our server takes these acts only with a statement signed by a device of the Owner or Admin, on ur.io by the passkey, the same act that the log gets. A limited sign-in is refused. The company's provider and a person who leaves by themselves have their own ways. Under owner decision 1316.
+    - Taken by the lead, 2026-12-27.
+
+1592. **Does a removed device's app stay signed in to URnetwork?**
+    - Answer: No, on every plan, also where its Sidecar hadn't run for 30 days and where our servers hold the log. The apps say so at the removal.
+    - Taken by the lead, 2026-12-27.
+
+1593. **Do the finished parts that waited for a later release come now?**
+    - Answer: “fully finish 1-4. write all the code now so that it can be tested in one batch”: passwords in other apps, automatic approvals that really check, claiming a name, direct connections between one's own devices, private tools for outside assistants, rights folder by folder, sharing wherever the storage is, the storage's move home and full copies, and changing files that are more than text are in the first release. It replaces whatever put them off.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1594. **May somebody use their own ChatGPT Plus or Pro plan in Sidecar?**
+    - Answer: “On at launch as open source”: by OpenAI's own sign-in for other programs, under its terms, on every plan of ours. The sign-in stays on the device where it was made, one person's plan never answers for somebody else, and use in the background needs the person's yes.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1595. **What holds for rights to single folders where nobody said otherwise?**
+    - Answer: Everyone whom no rule names writes everywhere. A rule for a role is kept as its people with the role's id, and a managing device files it again when the role changes. An agents' cloud computer counts as its sponsor. A push of merged files outside one's folders is refused with the ways that work.
+    - Taken by the lead, 2026-12-27.
+
+1596. **Who lets an outside assistant use the private tools?**
+    - Answer: The device or the enclave that serves them gives the assistant its token, only after the person's approval; our servers never do. The public tools' address stays as it is, and a private tool answers there with the person's own address.
+    - Taken by the lead, 2026-12-27.
+
+1597. **May a person's own computer serve the private tools to an outside assistant?**
+    - Answer: “Yes, own computer too (Recommended)”: on every plan, off until the person turns it on, each assistant approved singly with its rights and an end, and removable in every app. Encryption ends on that computer. Phones approve and don't serve.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1598. **Does MLS come back for group keys?**
+    - Answer: “We decided against mls for a simpler approach. I want to just standardize the simpler approach”: key deliveries are the one way, and MLS leaves the design and the code. Settles what owner decision 610 left open.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1599. **May somebody use their own Grok subscription in Sidecar?**
+    - Answer: “On at launch without asking”: with the same limits as a ChatGPT plan, and the page says plainly that xAI decides whether other apps may use it.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1601. **What if two devices open a first payment page at the same time?**
+    - Answer: A network has one open page for a first plan, a compute plan's or a Team's: the second device gets the same page, or ends the earlier one first. Where somebody pays twice all the same, the second payment doesn't renew and goes to support's list.
     - Taken by the lead, 2026-12-27.
