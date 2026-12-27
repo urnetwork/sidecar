@@ -599,6 +599,7 @@ func (self *AclState) indexRules() error {
 	for _, request := range self.rows.GetRequests() {
 		requestRuleIds[string(request.GetRuleId())] = true
 	}
+	requestRuleIds[string(aclAssistantRequestId)] = true
 	rowRules := self.rows.GetRules()
 	filedCount := len(rowRules)
 	rowRules = append(slices.Clip(rowRules), self.mailEnclaveRules()...)
