@@ -110,6 +110,8 @@ type StorageStateRecord struct {
 	// The stores of this network that this device's clients left for the one of a device, the newest last, until nothing of
 	// its member's is left there (storage_own_part.go).
 	StoresLeft []storageStateStoreLeft `json:"stores_left,omitempty"`
+	// The tags of the enclaves that this device saw the log name as the storage's holder (enclave_store_leave_held.go).
+	EnclavesHeld []Id `json:"enclaves_held,omitempty"`
 	// The network store this device held and moved up whole, and when its own clients left it: until MovedAnswerTime later it
 	// answers the Owner's other devices how that move ended (storage_follow.go).
 	StoreMovedUp *storageStateMovedUp `json:"store_moved_up,omitempty"`
@@ -298,6 +300,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, left := range self.StoresLeft {
 		record.StoresLeft = append(record.StoresLeft, storageStateStoreLeft{Store: *left.Store.clone(), LeftMs: left.LeftMs})
 	}
+	record.EnclavesHeld = slices.Clone(self.EnclavesHeld)
 	record.StoreRestored = self.StoreRestored.clone()
 	if self.HostedLogClaim != nil {
 		record.HostedLogClaim = newStorageStatePin(self.HostedLogClaim.pin())

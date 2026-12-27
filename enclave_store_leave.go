@@ -110,5 +110,6 @@ func (self *Sidecar) enclaveGives(ctx context.Context, tagId Id) (bool, error) {
 			return true, nil
 		}
 	}
-	return false, nil
+	// whoever made no move, or asks after the storage went on once more, goes by the log
+	return self.enclaveKeepsFolders(ctx, state, tagId)
 }

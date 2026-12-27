@@ -1,0 +1,113 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !sidecar_page
+
+package sidecar
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Before an enclave is deleted unasked a device that made no move goes by the log: it knows each enclave that it saw
+// named, counts one from before its own time, and none that came to a Team, whose storage goes into no enclave.
+func TestADeviceKnowsWhichEnclavesHadTheStorage(t *testing.T) {
+	world := newTestReopenWorld(t)
+	net, tagId := world.net, EnclaveIdTagAtom(world.enclaveId)
+	require := func(name string, state *ConfigState, tagId Id, device testConfigDevice, heldIds []Id, want bool) {
+		t.Helper()
+		if held := enclaveMayHaveHeld(state, tagId, device.sidecarId, heldIds); held != want {
+			t.Fatalf("%s: %t", name, held)
+		}
+	}
+	later := net.device("a later device", net.ownerMemberId)
+	net.admitDevice(net.owner, later, 0)
+	state := net.log.State()
+	require("never seen as the holder", state, tagId, net.owner, nil, false)
+	require("seen as the holder", state, tagId, net.owner, []Id{NewId(), tagId}, true)
+	require("from before this device", state, tagId, later, nil, true)
+	require("one that the log doesn't know", state, NewId(), net.owner, nil, true)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: testConfigId("the directory").Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
+	})
+	require("a Team since", net.log.State(), tagId, later, nil, true)
+	teamsId := testConfigId("the Team's enclave")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(net.incarnation("the Team's enclave's start"), teamsId))
+	last := net.device("the last device", net.ownerMemberId)
+	net.admitDevice(net.owner, last, 0)
+	require("one that came to a Team", net.log.State(), EnclaveIdTagAtom(teamsId), last, nil, false)
+
+	record := &StorageStateRecord{}
+	for range enclavesHeldMaxCount {
+		record.noteEnclaveHeld(NewId())
+	}
+	record.noteEnclaveHeld(tagId)
+	record.noteEnclaveHeld(tagId)
+	if len(record.EnclavesHeld) != enclavesHeldMaxCount || !slices.Contains(record.clone().EnclavesHeld, tagId) {
+		t.Fatalf("%d enclaves are kept", len(record.EnclavesHeld))
+	}
+}
+
+// What a move may have left on the enclave is every person's own folder, whoever made the move: that of the person who
+// asks too, which another Owner's move left. A network of one person has none, and nobody is asked about a deleted one.
+func TestTheLogSaysWhichFoldersAMoveLeaves(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	aloneId := NewId()
+	across.net.mustPost(across.holder, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: across.net.header(), RepoId: aloneId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	if left, err := storageReposLeftToPeople(across.net.log.State()); err != nil || slices.Contains(left, aloneId) {
+		t.Fatalf("one person's folder: %v, %v", left, err)
+	}
+
+	stays := newStorageStaysTestNet(t)
+	left, err := storageReposLeftToPeople(stays.net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repoId := range []Id{stays.ownVaultId, stays.vaultId, stays.ownFolderId, stays.folderId} {
+		if !slices.Contains(left, repoId) {
+			t.Fatalf("a folder that a move leaves is not among %v", left)
+		}
+	}
+	if slices.Contains(left, stays.sharedId) {
+		t.Fatal("a folder that every person's device administers")
+	}
+	stays.net.mustPost(stays.member, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: stays.net.header(), RepoId: stays.folderId.Bytes(), DeletionId: NewId().Bytes(),
+	})
+	if left, err := storageReposLeftToPeople(stays.net.log.State()); err != nil || slices.Contains(left, stays.folderId) {
+		t.Fatalf("a deleted folder: %v, %v", left, err)
+	}
+}
+
+// An opening is signed only where this device knows who has the storage: that one could wait for this very enclave with
+// its log held, and must be told before the enclave's log goes on.
+func TestNoOpeningIsAllowedWhileTheHolderIsUnknown(t *testing.T) {
+	world := newTestReopenWorld(t)
+	running, _, _ := newActTestSidecar(t)
+	running.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.net})
+	allow := func() error { return enclaveStoreAllowRestart(t.Context(), running, world.enclaveId) }
+	if err := allow(); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("with no store known: %v", err)
+	}
+	if waits, err := enclaveStoreMoveWaits(t.Context(), running, world.enclaveId); waits || !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("whether a move waits: %t, %v", waits, err)
+	}
+	for name, test := range map[string]struct {
+		holder  testConfigDevice
+		allowed bool
+	}{"the enclave has it": {world.holder, true}, "another device has it": {world.net.owner, false}} {
+		if err := running.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &test.holder.sidecarId}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := allow(); (err == nil) != test.allowed {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}
