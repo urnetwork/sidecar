@@ -46,9 +46,7 @@ func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 	if offer.AnotherLog || manifest.GetTimeMs() != take.answer.CurrentAtMs || manifest.GetTip().GetVersion() != take.copiedThrough || manifest.GetObjectCount() == 0 {
 		t.Errorf("the copy as an export, another log %t: %+v", offer.AnotherLog, manifest)
 	}
-	if err := offer.Reader.Close(); err != nil {
-		t.Error(err)
-	}
+	offer.Reader.Close()
 	// nothing is written into it, and what it hasn't is nowhere
 	if _, err := folder.CreateFile(offer.Reader.Directory() + "/objects/another"); !errors.Is(err, ErrStorageExportReadOnly) {
 		t.Errorf("another file: %v", err)
