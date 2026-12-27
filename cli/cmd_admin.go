@@ -27,9 +27,17 @@
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
 //	ur admin scim-changes                       GET /network/scim-changes, its first page
-//	ur admin idp add --issuer= --client-id=     POST /network/idp, a private_key_jwt IdP; a client_secret IdP is
-//	                                            refused here, before any consent, since the authorization URL and
-//	                                            the consent page carry the command's body: the console adds it
+//	ur admin idp add --issuer= --client-id=     POST /network/idp, a private_key_jwt IdP; with --client-auth=
+//	                                            client_secret its secret is asked for on /dev/tty with the echo off,
+//	                                            and never taken on the command line. The command's body, which the
+//	                                            authorization URL and the consent page carry, holds a commitment to
+//	                                            it alone; the secret follows once the person agreed
+//	                                            (sidecar.AdminCommandSecret)
+//	ur admin idp [list]|secret|remove|require   the Team's providers, a new client secret, a removal and whether the
+//	                                            Team takes its provider's sign-ins alone (cmd_admin_idp.go)
+//	ur admin idp readmit|repair                 somebody back in whom a removal left outside, and an Owner whom the
+//	                                            provider keeps out: the person's own sign-in in the terminal, no admin
+//	                                            token (cmd_admin_idp.go)
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
 //	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
@@ -48,9 +56,11 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -144,9 +154,19 @@ var (
 		run:   runUrAdminScimChanges,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
-		word:  "idp",
-		usage: []string{"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]"},
-		run:   runUrAdminIdp,
+		word: "idp",
+		usage: []string{
+			"  ur admin idp [list] [--device]",
+			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
+			"  ur admin idp secret <idp_id> [--device]",
+			"  ur admin idp remove <idp_id> [--device]",
+			"  ur admin idp require (on|off) [--device]",
+			"  ur admin idp readmit <member> --network=<name>",
+			"  ur admin idp repair [--network=<name>]",
+			"  ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]",
+			"  ur admin idp repair require off [--network=<name>]",
+		},
+		run: runUrAdminIdp,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word: "domains",
@@ -186,6 +206,19 @@ func init() {
 // Runs one Team command with an admin token got for it alone, by PKCE or with device the device grant, and answers
 // the command's body. The token and its DPoP key are dropped before this returns. Tests replace it.
 var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	return urAdminRunCommandWithHeader(ctx, cli, command, device, nil)
+}
+
+// urAdminRunCommand for a command that commits to a secret, which goes beside the consented body in a header api logs
+// nowhere, and nowhere before the person agreed. Tests replace it.
+var urAdminRunSecretCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool, secret *sidecar.AdminCommandSecret) ([]byte, error) {
+	header := http.Header{}
+	header.Set(sidecar.AdminCommandSecretHeader, secret.Header())
+	return urAdminRunCommandWithHeader(ctx, cli, command, device, header)
+}
+
+// Gets the command's token and runs it, with header beside its body.
+func urAdminRunCommandWithHeader(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool, header http.Header) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
@@ -196,6 +229,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 			return nil, err
 		}
 		defer grant.erase()
+		grant.header = header
 		return urcliRunCommand(ctx, env.urcliEnv, grant)
 	}
 	env, err := newUrcliEnv(cli)
@@ -207,6 +241,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 		return nil, err
 	}
 	defer grant.erase()
+	grant.header = header
 	return urcliRunCommand(ctx, env, grant)
 }
 
@@ -265,6 +300,11 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 	if err != nil {
 		return err
 	}
+	return urAdminAnswer(command, body, result)
+}
+
+// Decodes a Team command's answer as urAdminRun says.
+func urAdminAnswer(command *sidecar.AdminCommand, body []byte, result any) error {
 	if err := json.Unmarshal(body, result); err != nil {
 		return fmt.Errorf("the answer to %s %s does not parse", command.Method, command.Path)
 	}
@@ -693,44 +733,95 @@ func runUrAdminScimChanges(ctx context.Context, cli *urCli, options docopt.Opts)
 	return nil
 }
 
-// The IdP client authentications: ur admin adds a private_key_jwt IdP alone. A client_secret IdP's secret would ride
-// in the authorization URL ur prints and opens, and show on the consent page, so it is refused here before any of
-// that, as the server refuses such a command at its consent too; the console adds it from a signed-in session.
+// The IdP client authentications. A client_secret IdP's secret would show in the authorization URL ur prints and
+// opens, and on the consent page, so the command carries a commitment to it in its place, and
+// the server refuses at its consent a command that carries the secret.
 const (
 	urAdminIdpClientAuthPrivateKeyJwt = "private_key_jwt"
 	urAdminIdpClientAuthClientSecret  = "client_secret"
 )
 
-// ur admin idp add.
+// ur admin idp: add here, the rest in cmd_admin_idp.go.
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	switch {
+	case urOptionBool(options, "add"):
+	case urOptionBool(options, "repair"):
+		return runUrAdminIdpRepair(ctx, cli, options)
+	case urOptionBool(options, "readmit"):
+		return runUrAdminIdpReadmit(ctx, cli, options)
+	case urOptionBool(options, "secret"), urOptionBool(options, "remove"), urOptionBool(options, "require"):
+		return runUrAdminIdpChange(ctx, cli, options)
+	default:
+		return runUrAdminIdpList(ctx, cli, options)
+	}
 	issuer, _ := options.String("--issuer")
 	clientId, _ := options.String("--client-id")
 	clientAuth, _ := options.String("--client-auth")
 	if clientAuth == "" {
 		clientAuth = urAdminIdpClientAuthPrivateKeyJwt
 	}
-	switch clientAuth {
-	case urAdminIdpClientAuthPrivateKeyJwt:
-	case urAdminIdpClientAuthClientSecret:
-		return errors.New("a client_secret IdP is added from the console: ur admin's command rides in the authorization URL and shows on the consent page, and an IdP's secret never goes there")
-	default:
-		return fmt.Errorf("--client-auth takes private_key_jwt: %q", clientAuth)
+	if clientAuth != urAdminIdpClientAuthPrivateKeyJwt && clientAuth != urAdminIdpClientAuthClientSecret {
+		return fmt.Errorf("--client-auth takes private_key_jwt or client_secret: %q", clientAuth)
 	}
 	if issuer == "" || clientId == "" {
 		return errors.New("ur admin idp add takes --issuer and --client-id")
 	}
-	command, err := urAdminCommand("POST", "/network/idp", map[string]any{"issuer": issuer, "client_id": clientId, "client_auth": clientAuth})
-	if err != nil {
-		return err
-	}
+	value := map[string]any{"issuer": issuer, "client_id": clientId, "client_auth": clientAuth}
 	result := &struct {
 		IdpId string `json:"idp_id"`
 	}{}
-	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
-		return err
+	if clientAuth == urAdminIdpClientAuthClientSecret {
+		secret, err := readUrAdminIdpSecret(cli)
+		if err != nil {
+			return err
+		}
+		defer secret.Erase()
+		value["client_secret_commitment"] = secret.Commitment()
+		command, err := urAdminCommand("POST", "/network/idp", value)
+		if err != nil {
+			return err
+		}
+		body, err := urAdminRunSecretCommand(ctx, cli, command, urOptionBool(options, "--device"), secret)
+		if err != nil {
+			return err
+		}
+		if err := urAdminAnswer(command, body, result); err != nil {
+			return err
+		}
+	} else {
+		command, err := urAdminCommand("POST", "/network/idp", value)
+		if err != nil {
+			return err
+		}
+		if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+			return err
+		}
 	}
 	cli.printf("IdP %s added for %s: it signs people in to this team alone\n", result.IdpId, issuer)
 	return nil
+}
+
+// The IdP's client secret, typed or pasted on the terminal with the echo off, never from stdin or an argument.
+func readUrAdminIdpSecret(cli *urCli) (*sidecar.AdminCommandSecret, error) {
+	tty, err := cli.openTty()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	defer tty.Close()
+	fmt.Fprint(tty, "The provider's client secret (not shown): ")
+	typed, err := tty.readSecretLine()
+	fmt.Fprint(tty, "\n")
+	defer clear(typed)
+	if err != nil {
+		return nil, err
+	}
+	if len(typed) == 0 {
+		return nil, errors.New("no client secret was typed")
+	}
+	if sidecar.AdminCommandSecretMaxByteCount < len(typed) {
+		return nil, errors.New("the client secret is too long")
+	}
+	return sidecar.NewAdminCommandSecret(rand.Reader, typed)
 }
 
 // A domain as the domain routes answer it, with the TXT record that proves it.

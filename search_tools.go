@@ -278,6 +278,10 @@ type SearchToolCoverage struct {
 	Uncovered *int `json:"uncovered,omitempty"`
 	// searched, or an exclusion's reason.
 	State string `json:"state"`
+	// A mailbox or a group inbox that was left out.
+	Mail bool `json:"mail,omitempty"`
+	// What was left out of a repo that was searched without its index.
+	LeftOut *SearchLeftOut `json:"left_out,omitempty"`
 }
 
 // search's result.
@@ -792,6 +796,9 @@ func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
 		if message && self.retainedMail != nil {
 			signIn.merge(self.retainedMail(hit.Repo, month, messageId))
 		}
+		if entry := hit.mailEntry; entry != nil {
+			signIn.merge(MailSignInClassify(entry.From, entry.Subject, entry.Snippet, entry.OneTimeCode))
+		}
 		if signIn.Class == MailSignInNone || allowed() {
 			continue
 		}
@@ -963,11 +970,11 @@ func searchToolCoverageOf(progress *SearchProgress) []*SearchToolCoverage {
 	for _, coverage := range progress.Coverage {
 		rows = append(rows, &SearchToolCoverage{
 			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough,
-			LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All, State: coverage.State,
+			LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All, State: coverage.State, LeftOut: coverage.LeftOut,
 		})
 	}
 	for _, exclusion := range progress.Excluded {
-		row := &SearchToolCoverage{RepoId: exclusion.RepoId.String(), State: exclusion.Reason}
+		row := &SearchToolCoverage{RepoId: exclusion.RepoId.String(), State: exclusion.Reason, Mail: exclusion.Mail}
 		if exclusion.RefId != nil {
 			row.RefId = exclusion.RefId.String()
 		}

@@ -18,7 +18,8 @@
 // A confirmation is any program's to send, so the person unlocks this computer first, as a phone asks for its lock: once
 // for a start, before the app makes a client. A start with a recovery code asks for the code's unlock, which is the
 // graver one, and the binding of that very code takes it over in the same session, so nobody is asked twice. A computer
-// that can't ask starts the network all the same, or it could never be set up, and binds no code (daemon_recovery.go).
+// that can't ask starts the network all the same, or it could never be set up, and binds the first code alone, in the same
+// start (identity_recovery_first.go).
 
 package sidecar
 

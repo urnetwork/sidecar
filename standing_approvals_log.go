@@ -37,6 +37,8 @@ type standingApprovalFact struct {
 	// the uses taken, by index, and when the last was, 0 for none
 	usedIndexes map[uint32]bool
 	usedMs      int64
+	// what the last use that was done came to, by its kind's own reference
+	usedRef []byte
 	// a cancel ended it
 	closed   bool
 	closedOn Id
@@ -160,6 +162,8 @@ func standingFactKey(kind StandingApprovalKind, request *StoredApprovalRequest) 
 		}
 	case StandingApprovalTemplate, StandingApprovalFinish:
 		return request.ApprovalId().String()
+	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit:
+		return standingApprovalStartKey(kind, request)
 	default:
 		grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
 		return hex.EncodeToString(grantId[:])
@@ -241,6 +245,9 @@ func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*
 			}
 			fact.usedIndexes[use.GetUseIndex()] = true
 			fact.usedMs = max(fact.usedMs, entry.Header.Header.GetTimeMillis())
+			if use.GetState() == approvalUseState(ApprovalOutcomeDone) {
+				fact.usedRef = use.GetEffectRef()
+			}
 		}
 	}
 	return facts

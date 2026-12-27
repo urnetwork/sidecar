@@ -168,6 +168,7 @@ func runUrProgramSchedule(ctx context.Context, cli *urCli, options docopt.Opts) 
 			}
 			if pending == (sidecar.Id{}) {
 				pending = *result.ApprovalId
+				cli.waitedOn = append(cli.waitedOn, pending)
 				fmt.Fprintf(cli.stderr, "Waiting for approval %s on your devices.\n", pending)
 			}
 		default:

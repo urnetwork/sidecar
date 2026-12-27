@@ -226,6 +226,11 @@ func (self *approvalsUnlockAsking) prompt(ctx context.Context, asked *ApprovalUn
 	switch {
 	case asked.MailDomain != "":
 		prompt.Purpose = PersonUnlockMailReceive
+	case asked.Lasts && !asked.Key && asked.Outside:
+		prompt.Purpose = PersonUnlockApproveStartOutside
+	case asked.Lasts && !asked.Key:
+		// the unlock alone approves what lasts only where the person started it
+		prompt.Purpose = PersonUnlockApproveStart
 	case asked.Lasts && asked.Outside:
 		prompt.Purpose = PersonUnlockApproveLastingOutside
 	case asked.Lasts:

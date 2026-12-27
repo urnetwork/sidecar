@@ -46,6 +46,8 @@ type testCloudNetwork struct {
 	identityErr error
 	// the person's answer to an act, as a browser asks them; nil for an app, which has asked before
 	confirms func(act *cloudAct) error
+	// the devices' files can move into the store of a computer in the cloud
+	takesStore bool
 }
 
 // A network with this device and nothing admitted.
@@ -128,6 +130,11 @@ func (self *testCloudNetwork) cloudStoreHolder() (Id, bool, error) {
 		return Id{}, false, nil
 	}
 	return *self.holder, true, nil
+}
+
+// As the test says.
+func (self *testCloudNetwork) cloudTakesStore() bool {
+	return self.takesStore
 }
 
 // Asks nobody unless the test asks in the person's place.

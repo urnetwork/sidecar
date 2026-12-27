@@ -31,7 +31,8 @@
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
 // the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
 // there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
-// An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
+// An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
+// asks for before each web search; it accepts none.
 // Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
 
 package handler

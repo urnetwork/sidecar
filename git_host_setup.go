@@ -3,7 +3,8 @@
 // What a person set up for outside git hosts, on one device (DESIGN-THIRD-PASS.md entry 6, §57; CO-191, owner decisions
 // 1146, 1147): their SSH keys, the repositories they allowed, the hosts they confirmed, and the name their commits carry.
 // It is all in owner-bound secret repos of theirs, which no agent's tool reads or writes (harness_guard.go), and is
-// changed by an act of the person alone (Confirmed), or by the effect of a git_repository_use they approved (Allow).
+// changed by an act of the person alone (Confirmed), or by the effect of a git_repository_use they approved (Allow). In a
+// browser their presence key confirms each act that opens something (git_host_presence.go).
 //
 //	a repo for each key   git-key.json (git_host_key_record.go)
 //	one repo for the rest git-hosts.json marks it. Of two, as two devices starting at once may leave, every device takes
@@ -37,6 +38,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -49,7 +51,8 @@ const (
 var (
 	// A change without the person's own act.
 	ErrGitHostUnconfirmed = errors.New("git: only the person changes this, in the app")
-	// A device that may not hold the person's keys: another member's, a cloud computer, a page, or one that only reads.
+	// A device that may not hold the person's keys: another member's, a cloud computer, a page that isn't theirs, or one that
+	// only reads.
 	ErrGitHostDevice = errors.New("git: this device can't use your SSH keys")
 	// No key that opens the repository.
 	ErrGitHostNoKey = errors.New("git: there is no SSH key yet; the person adds one in Settings, Agents, Git and sign-ins")
@@ -117,6 +120,8 @@ type gitHostSetupArgs struct {
 	Changed func()
 	// Nil reads crypto/rand.
 	Random io.Reader
+	// The gate of what a browser saves (git_host_presence.go); nil asks nobody but in a browser, where it refuses.
+	Gate func(saving *harnessSaving) (*harnessSaveGate, error)
 }
 
 // A person's setup on one device: see the file header.
@@ -138,6 +143,10 @@ type GitHostSetup struct {
 	added      func(ctx context.Context, name string)
 	changed    func()
 	random     io.Reader
+	gate       func(saving *harnessSaving) (*harnessSaveGate, error)
+
+	// ur.io's page Worker alone sets it (InstallPageGitHostKeys)
+	page atomic.Pointer[gitHostPageRegistration]
 
 	// one new repository at a time on this device
 	makeLock sync.Mutex
@@ -160,7 +169,7 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	}
 	setup := &GitHostSetup{
 		sealer: gitHostKeySealer(args.Sealer), repos: args.Repos, settings: args.Settings, hosts: args.Hosts, allowed: args.Allowed, dial: args.Dial, dialOwn: args.DialOwn, ownAllowed: args.OwnAllowed,
-		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, changed: args.Changed, random: args.Random, opened: map[*gitHostKeyOpened]bool{},
+		clock: clockOrReal(args.Clock), log: args.Log, poke: args.Poke, names: args.Names, network: args.Network, suggest: args.Suggest, added: args.Added, changed: args.Changed, random: args.Random, gate: args.Gate, opened: map[*gitHostKeyOpened]bool{},
 	}
 	if setup.settings == nil {
 		setup.settings = DefaultGitHostSettings()
@@ -192,6 +201,9 @@ func newGitHostSetup(args *gitHostSetupArgs) (*GitHostSetup, error) {
 	if setup.suggest == nil {
 		setup.suggest = func(ctx context.Context) *GitPerson { return nil }
 	}
+	if setup.gate == nil {
+		setup.gate = (*Sidecar)(nil).openHarnessSave
+	}
 	if setup.random == nil {
 		setup.random = cryptorand.Reader
 	}
@@ -221,8 +233,8 @@ const (
 	gitHostActName
 )
 
-// The person whose own device this is and no enclave; for a key's use or change no page, and for a change one that
-// writes.
+// The person whose own device this is and no enclave; for a key's use or change a page only by its own purpose
+// (git_host_page.go), and for a change one that writes.
 func (self *GitHostSetup) member(act gitHostAct) (Id, error) {
 	me, err := self.sealer.host.self()
 	if err != nil {
@@ -230,7 +242,7 @@ func (self *GitHostSetup) member(act gitHostAct) (Id, error) {
 	}
 	changes := act == gitHostActChange || act == gitHostActName
 	noKey := act == gitHostActShow || act == gitHostActName
-	if me.MemberId == nil || !me.Platform.deviceValid() || me.Platform == DeviceSealPlatformPage && !noKey || changes && me.ReadOnly {
+	if me.MemberId == nil || !me.Platform.deviceValid() || me.Platform == DeviceSealPlatformPage && self.sealer.pagePurpose == nil && !noKey || changes && me.ReadOnly {
 		return Id{}, ErrGitHostDevice
 	}
 	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
@@ -817,6 +829,8 @@ func (self *GitHostSetup) SetRepository(ctx context.Context, confirmed bool, add
 		return err
 	} else if entry == nil {
 		return ErrGitHostNoKey
+	} else if err := self.confirmRepository(ctx, address, entry, cloudComputers); err != nil {
+		return err
 	}
 	return self.changeRepository(ctx, address, func(repository *GitHostRepository) (*GitHostRepository, error) {
 		if repository == nil {
@@ -854,6 +868,12 @@ func (self *GitHostSetup) ConfirmHost(ctx context.Context, confirmed bool, addre
 	}
 	if ownConnection && !gitHostOwnPort(address.Port) {
 		return ErrGitHostOwnUnneeded
+	}
+	if _, err := self.member(gitHostActChange); err != nil {
+		return err
+	}
+	if err := self.confirmPin(ctx, address, pin, ownConnection); err != nil {
+		return err
 	}
 	return self.changeRow(ctx, gitHostRowPath(gitHostConfirmedDirectory, hostName), func(memberId Id, content []byte) (any, error) {
 		host, err := self.confirmedOf(content, hostName)

@@ -155,7 +155,7 @@ func TestAKeyHereApprovesWhatIsListedAndTakenBack(t *testing.T) {
 		{action: open, kind: StandingApprovalProgramShare,
 			act: `share the program "Morning digest" with anyone who has a URnetwork account at https://xn--bcher-kva.example/abcd2345`},
 		{action: schedule, kind: StandingApprovalProgramSchedule,
-			act: `let the program "Morning digest" run by itself on Laptop, "weekly mon,tue,wed,thu,fri 07:00", for up to $2.00 a run and $40.00 a month, ` +
+			act: `let the program "Morning digest" run by itself on Laptop, "weekly mon,tue,wed,thu,fri 07:00", for up to 2.00 US dollars a run and 40.00 US dollars a month, ` +
 				`where it may send mail, write to calendars, use connected services and send requests to websites without asking`},
 		{action: testKeyRepository(t, GitHostAskFirst), kind: StandingApprovalRepository, act: "let all your agents read the git repository code.example/acme/app"},
 		{action: testKeyRepository(t, GitHostAskCloud), kind: StandingApprovalRepository, act: "let agents on your cloud computers read the git repository code.example/acme/app"},

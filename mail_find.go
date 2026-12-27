@@ -4,7 +4,8 @@
 // be another device's:
 //
 //	here      one search of this device's own engine over the mailbox and the member's groups, spam and trash left out,
-//	          its best hits in one answer. No other device is asked: what is typed here goes no further
+//	          its best hits in one answer. No other device is asked: what is typed here goes no further. Mail without an
+//	          index is found by its senders, subjects and first words, and the answer says what was left out (LeftOut)
 //	paired    the receiver runs that search and answers over the pairing, as it does for a list: bound to its own
 //	          member, whatever repos the request names. Neither end keeps what was typed, or logs it
 //	away      while the receiver is away, over what this device kept of its lists and messages (mail_remote_cache.go):
@@ -56,6 +57,9 @@ type MailFindResult struct {
 	Hits []*MailFindHit `json:"hits"`
 	// There may be more: past the bounds, or in mail that no index covers yet.
 	Limited bool `json:"limited,omitempty"`
+	// What of the mail wasn't searched, where the engine knows it: "no matches" is then no whole answer. Limited is set
+	// with it.
+	LeftOut *SearchLeftOut `json:"left_out,omitempty"`
 	// The receiver is away: only what this device kept of its mail was searched. Set on the paired device alone.
 	Kept bool `json:"-"`
 }
@@ -96,7 +100,8 @@ func (self *MailClient) findHere(ctx context.Context, args *MailFindArgs) (*Mail
 	if len(args.RepoIds) != 0 {
 		repoIds = slices.DeleteFunc(slices.Clone(repoIds), func(repoId Id) bool { return !slices.Contains(args.RepoIds, repoId) })
 	}
-	result := &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut()}
+	result := &MailFindResult{Hits: []*MailFindHit{}, Limited: 0 < join.LeftOut(), LeftOut: self.searchLeftOut(join)}
+	result.Limited = result.Limited || result.LeftOut != nil
 	if len(repoIds) == 0 {
 		// no repo would be every repo
 		result.Limited = result.Limited || len(args.RepoIds) != 0
@@ -126,10 +131,14 @@ func (self *MailClient) findIn(ctx context.Context, search func(ctx context.Cont
 	defer stream.Close()
 	defer context.AfterFunc(ctx, stream.Close)()
 	places := map[string]int{}
+	leftOut := result.LeftOut
 	for {
 		page, progress, done, err := stream.Next()
+		result.LeftOut = leftOut.With(progress.LeftOut)
+		result.Limited = result.Limited || result.LeftOut != nil
 		if err != nil {
-			if found := mailFindMatches(result); len(found.Hits) != 0 && ctx.Err() != nil {
+			// a search without an index says how far it got in its time, and that is an answer without a hit too
+			if found := mailFindMatches(result); (len(found.Hits) != 0 || found.LeftOut != nil && found.LeftOut.BeforeMillis != 0) && ctx.Err() != nil {
 				found.Limited = true
 				return found, nil
 			}

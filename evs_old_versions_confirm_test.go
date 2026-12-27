@@ -34,9 +34,17 @@ func TestOldVersionsConfirmTellsTheWindow(t *testing.T) {
 			t.Errorf("%s: told %q for %q, want %q", path, got, saver.asked[i], want)
 		}
 	}
-	// the lines above are those of the bytes that were signed, which are others for another file
-	if bytes.Equal(saver.seen[0], saver.seen[1]) {
-		t.Error("two files were confirmed by the same bytes")
+	// what the key confirms holds the lines, and so the file
+	confirmed := [][]byte{}
+	for i, path := range []string{"a.md", "b.md"} {
+		content, err := oldVersionsConfirmed(repoId, "a deletion", saver.facts[i])
+		if err != nil || !bytes.Contains(content, []byte(path)) {
+			t.Errorf("%s: confirmed %q, %v", path, content, err)
+		}
+		confirmed = append(confirmed, content)
+	}
+	if bytes.Equal(confirmed[0], confirmed[1]) {
+		t.Error("two files are confirmed by the same content")
 	}
 	gone := func(*oldVersionsNamedPlace) ([]*ApprovalLine, error) { return nil, ErrEvsDropPreviewMissing }
 	if err := acts.confirm(t.Context(), repoId, "a deletion", gone); !errors.Is(err, ErrEvsDropPreviewMissing) || len(saver.asked) != 2 {

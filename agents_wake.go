@@ -9,7 +9,9 @@
 //	sender    counted by the verified sending sidecar, the push's signer, never by from; a support notice counts as one
 //	          sender, support (Q-SUP-11); a message that came by deposit by its depositor, as its ingester checked it
 //	          (agents_deposit.go), never its ingester
-//	person    a person's input (a prompt, a steer, a follow-up, an Answer in the app) starts the agent's counts again
+//	person    a person's input (a prompt, a steer, a follow-up, an Answer in the app) starts the agent's counts again,
+//	          and so does a turn that their own message to the agent starts (owner decision 1477); such a message is
+//	          counted nowhere, since one starts one turn at most and no agent writes it (AllowPerson)
 //	window    sliding: a wake older than WakeWindow no longer counts
 //	outside   a message from outside the agent's member, another member's device or agent, a tagged sidecar the member
 //	          does not sponsor, or a sender no config names (SKILL-M13-01, D-SKILL-11): it wakes no agent unless it
@@ -104,6 +106,15 @@ func (self *AgentWakeLimiter) Allow(agent AgentName, sender string, threadMessag
 	}
 	counts.wakes = append(counts.wakes, now)
 	counts.senderWakes[sender] = append(senderWakes, now)
+	return true, ""
+}
+
+// Whether the person's own message, the threadMessageCount'th of its thread, is handed on: the thread's bound alone holds
+// for it.
+func (self *AgentWakeLimiter) AllowPerson(threadMessageCount int) (bool, AgentWakeRefusal) {
+	if self.settings.ThreadMessageMax < threadMessageCount {
+		return false, AgentWakeRefusalThread
+	}
 	return true, ""
 }
 

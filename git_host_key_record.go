@@ -7,6 +7,7 @@
 //	git-key.json  the public half in the clear, the private one sealed, versionless, so no older copy stays
 //	repo's id     names the key in a repository's row, and stays when the person makes a new one in its place
 //	enclaves      none: a person's cloud computer gets no copy
+//	ur.io         its Worker is one of the devices once it stands as one (git_host_page.go)
 //	former        the devices that had this key and are the person's no more. Only the host can end that, so the page
 //	              says it until a new key stands here
 
@@ -127,6 +128,18 @@ type gitHostKeySealHost struct {
 	deviceSealHost
 }
 
+// See deviceSealHost: a page is one of the person's devices while its Worker may hold these keys (git_host_page.go).
+func (self *gitHostKeySealHost) self() (*deviceSealSelf, error) {
+	me, err := self.deviceSealHost.self()
+	if err != nil || !sidecarEnrolledPageLeg {
+		return me, err
+	}
+	if host, ok := self.deviceSealHost.(*deviceSealSidecarHost); ok && host.sidecar.gitHostPageMember(me) {
+		me.Platform = DeviceSealPlatformPage
+	}
+	return me, nil
+}
+
 // See deviceSealHost: an enclave is refused whatever else its admission says.
 func (self *gitHostKeySealHost) consented(device Id, memberId Id) (bool, error) {
 	enclave, err := self.deviceSealHost.enclave(device)
@@ -136,12 +149,16 @@ func (self *gitHostKeySealHost) consented(device Id, memberId Id) (bool, error) 
 	return self.deviceSealHost.consented(device, memberId)
 }
 
-// base for these keys alone, leaving base as it is. It has no page purpose, so ur.io's Worker holds no key by it.
+// base for these keys alone, leaving base as it is. Only the page's own build has a page purpose.
 func gitHostKeySealer(base *DeviceSealer) *DeviceSealer {
 	if _, scoped := base.host.(*gitHostKeySealHost); scoped {
 		return base
 	}
-	return &DeviceSealer{host: &gitHostKeySealHost{deviceSealHost: base.host}, settings: base.settings, clock: base.clock}
+	sealer := &DeviceSealer{host: &gitHostKeySealHost{deviceSealHost: base.host}, settings: base.settings, clock: base.clock}
+	if sidecarEnrolledPageLeg {
+		sealer.pagePurpose = gitHostKeyPagePurpose
+	}
+	return sealer
 }
 
 // Registers git-key.json as a record the keeper keeps the sealed copies of, on the person's own devices alone.

@@ -117,3 +117,31 @@ func testBudgetRaiseAnswerOf(t *testing.T, approvalId Id, agentId Id, amount uin
 	}
 	return reference
 }
+
+// Take back on any device of the person's ends a raise that is spent: the computer that asked reads the cancel at its next
+// poll and keeps to the limit from before (owner decision 1472). One that is over has nothing left to end.
+func TestATakenBackRaiseLiftsNoLimit(t *testing.T) {
+	agentId := NewId()
+	expire := time.Now().Add(100 * 365 * 24 * time.Hour).Truncate(time.Millisecond)
+	world, request := testBudgetRaised(t, agentId, ComputeBudgetPeriodMonth, testBudgetUsd(12), expire, func(world *testApprovalWorld, approvalId Id) {})
+	approvalId := request.ApprovalId()
+	if raises := world.gate.computeBudgetRaises(agentId, world.clock.Now()); len(raises) != 1 {
+		t.Fatalf("%d raises before the take back", len(raises))
+	}
+	cancel, err := proto.Marshal(world.signedCancel(world.spend.phone, approvalId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.log.stateLock.Lock()
+	world.log.approvalIdCancels[approvalId] = cancel
+	world.log.stateLock.Unlock()
+	if err := world.inbox.pollCancel(t.Context(), approvalId, expire); err != nil || world.state(approvalId).Cancel != nil {
+		t.Errorf("a raise that is over: %v, %+v", err, world.state(approvalId).Cancel)
+	}
+	if err := world.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if raises := world.gate.computeBudgetRaises(agentId, world.clock.Now()); len(raises) != 0 {
+		t.Errorf("the limit is still lifted after the take back: %+v", raises[0])
+	}
+}

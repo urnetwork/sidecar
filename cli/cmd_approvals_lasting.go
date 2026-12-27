@@ -45,6 +45,11 @@ var urLastingKinds = map[sidecar.StandingApprovalKind]urLastingKind{
 	sidecar.StandingApprovalDevice:   {what: "Open a shell", ends: urLastingLosesAccess},
 	sidecar.StandingApprovalNetwork:  {what: "Share access", ends: "The other network and yours can't reach each other this way any more."},
 	sidecar.StandingApprovalAccess:   {what: "Access request", ends: urLastingLosesAccess},
+
+	sidecar.StandingApprovalExpose:        {what: "Let your network in", ends: "Your network's devices can't reach this any more."},
+	sidecar.StandingApprovalEgress:        {what: "The way to the internet", ends: "It goes back to automatic. This asks you to approve it once more."},
+	sidecar.StandingApprovalGroupAddress:  {what: "A group's mail address", ends: "The address is deleted. This asks you to approve it once more."},
+	sidecar.StandingApprovalSpendingLimit: {what: "A higher spending limit", ends: "The limit from before counts again. What was spent stays spent."},
 }
 
 // Why nothing was taken back, by the daemon's refusal. One that ended before is no failure (urApprovalsTakeBackGone).
@@ -94,8 +99,15 @@ func urLastingTitle(approval *sidecar.StandingApproval) string {
 	if approval.Kind == sidecar.StandingApprovalTemplate && approval.Action != "" {
 		what += " of " + urLastingName(approval.Action)
 	}
+	name := urLastingName(approval.Name)
+	switch {
+	case approval.Kind == sidecar.StandingApprovalEgress:
+		name = map[string]string{"none": "none", "exits": "through your own devices"}[approval.EgressMode]
+	case approval.Period != "":
+		name += " a " + urLastingName(approval.Period)
+	}
 	parts := []string{what}
-	for _, part := range []string{urLastingName(approval.Name), urLastingName(approval.Host)} {
+	for _, part := range []string{name, urLastingName(approval.Host)} {
 		if part != "" && !slices.Contains(parts, part) {
 			parts = append(parts, part)
 		}
@@ -118,6 +130,9 @@ func urLastingLines(approval *sidecar.StandingApproval) []string {
 	}
 	if approval.NetworkId != nil {
 		lines = append(lines, "with network "+approval.NetworkId.String())
+	}
+	if approval.ForAgentId != nil {
+		lines = append(lines, "for the agent "+approval.ForAgentId.String())
 	}
 
 	approvedOn := urLastingDevice(approval.ApprovedOnName, approval.ApprovedOn)
@@ -294,6 +309,8 @@ func runUrApprovalsTakeBack(ctx context.Context, cli *urCli, network string, opt
 		return errors.New(words)
 	case reply.TakenBack == nil:
 		return errors.New("no answer came: this may or may not have ended, and ur approvals lasting says which")
+	case reply.TakenBack.AsksId != nil:
+		cli.printf("it stands until you approve this: ur approve %s\n", reply.TakenBack.AsksId)
 	case reply.TakenBack.Untold:
 		cli.printf("taken back, though your other devices don't show it yet\n")
 	default:

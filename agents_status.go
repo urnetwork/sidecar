@@ -4,7 +4,10 @@
 // member's agents repo, versionless (DESIGN §11.7), so only the newest stands, written mechanically with no model call:
 //
 //	{"state": "working|waiting|idle|blocked|offline", "activity": "<= 200 chars", "task": "<= 120 chars",
-//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "work": <optional bounded plan>}
+//	 "updated": "<RFC 3339, UTC>", "run_id": "<32 hex>" | "", "stopped": true, "work": <optional bounded plan>}
+//
+// stopped is there only for an agent that was stopped and has had no prompt since, which its person's message doesn't
+// start (owner decision 1477).
 //
 // A plan can include needs_you and oldest. Without a plan, a positive count and its oldest wait can
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
@@ -94,6 +97,9 @@ type AgentStatus struct {
 	Updated time.Time
 	// The run the status is of, zero for none.
 	RunId Id
+	// The agent was stopped and has had no prompt since: until then nothing starts a turn of it, a message of its
+	// person's neither.
+	Stopped bool
 	// The current reported plan for the person's views, when present.
 	Work *AgentWorkSnapshot `json:"work,omitempty"`
 	// Only in the absence of a status plan, including before the first reported goal.
@@ -107,6 +113,7 @@ type agentStatusWire struct {
 	Task      string            `json:"task"`
 	Updated   string            `json:"updated"`
 	RunId     string            `json:"run_id"`
+	Stopped   bool              `json:"stopped,omitempty"`
 	Work      json.RawMessage   `json:"work,omitempty"`
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
 }
@@ -167,6 +174,7 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		Task:      status.Task,
 		Updated:   agentCardTimeText(status.Updated),
 		RunId:     agentCardIdText(status.RunId),
+		Stopped:   status.Stopped,
 		WorkWaits: status.WorkWaits,
 	}
 	if status.Work != nil {
@@ -220,7 +228,7 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 	if settings.StatusMaxByteCount < len(data)-workByteCount {
 		return nil, fmt.Errorf("%w: past %d bytes", ErrAgentStatusInvalid, settings.StatusMaxByteCount)
 	}
-	status := &AgentStatus{State: AgentState(wire.State), Activity: wire.Activity, Task: wire.Task}
+	status := &AgentStatus{State: AgentState(wire.State), Activity: wire.Activity, Task: wire.Task, Stopped: wire.Stopped}
 	if !status.State.valid() {
 		return nil, fmt.Errorf("%w: state", ErrAgentStatusInvalid)
 	}
@@ -513,6 +521,11 @@ type AgentStatusRead struct {
 	Trusted bool
 	// The versions passed over, each alarmed once a push, newest first.
 	PassedOver []uint64
+}
+
+// Whether the agent was stopped and waits for a prompt, as its last status says.
+func (self *AgentStatusRead) stopped() bool {
+	return self.Status != nil && self.Status.Stopped && self.State != AgentStateOffline && self.State != AgentStateWorking
 }
 
 // The status of card's agent in memberId's agents repo: its newest version its writer pushed (see the file header),
@@ -988,6 +1001,7 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 				status.State = member.Busy
 				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
 			}
+			status.Stopped = native.wasStopped()
 			native.projectWorkSnapshot(snapshot, now)
 			if member.RunId == status.RunId && status.RunId != (Id{}) {
 				waits = agentStatusObservedWaits(&member)

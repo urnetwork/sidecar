@@ -14,7 +14,8 @@
 //	address  looked up and checked as on every other way: one loopback, private, link-local or overlay address refuses
 //	         the whole answer, and the connection is pinned to what was checked
 //
-// A page and a cloud computer have no own connection.
+// A cloud computer has no own connection, and neither has a browser, where such a host is refused by a name of its own: only
+// an app reaches it.
 
 package sidecar
 
@@ -28,6 +29,8 @@ import (
 var (
 	// The person's team sends git through its exit, which carries no such port.
 	ErrGitHostOwnOff = errors.New("git: your team sends git hosts through its own exit, which can't reach this host's port")
+	// A device that has no own connection, as a browser, and never gets one.
+	ErrGitHostOwnNever = errors.New("git: a browser can't reach this host's port; an app on a phone or a computer can")
 	// A host whose port the ways out carry.
 	ErrGitHostOwnUnneeded = errors.New("git: this host doesn't need the device's own connection")
 )
@@ -47,8 +50,11 @@ func gitHostOwnPort(port int) bool {
 }
 
 // Nil where the network's policy leaves the device's own connection to its members, ErrGitHostOwnOff where git goes by
-// the team's exits. Any other error refuses too.
+// the team's exits, and ErrGitHostOwnNever on a device that has none. Any other error refuses too.
 func (self *gitHostEgress) OwnAllowed() error {
+	if self.ownNever {
+		return ErrGitHostOwnNever
+	}
 	route, err := self.choice()
 	if err != nil {
 		return err
