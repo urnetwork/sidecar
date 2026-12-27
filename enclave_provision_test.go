@@ -209,4 +209,14 @@ func TestNoEnclaveProvider(t *testing.T) {
 	if !device.NoEnclaveProvider() {
 		t.Fatal("the provider is gone")
 	}
+	// a template needs none, and only a device that may open enclaves of its own takes one
+	if answer := *device.EnclaveProvider(); answer != (EnclaveProviderAnswer{None: true, Templates: true}) {
+		t.Fatalf("a default device answers %+v", answer)
+	}
+	settings.Enclave.Client.Rooms = false
+	for _, without := range []*Sidecar{device, {}, nil} {
+		if answer := *without.EnclaveProvider(); answer != (EnclaveProviderAnswer{None: true}) {
+			t.Fatalf("a device without enclaves answers %+v", answer)
+		}
+	}
 }
