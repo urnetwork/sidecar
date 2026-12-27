@@ -578,6 +578,20 @@ func TestASignOutCantTakeAnOpenStoreThatIsntListed(t *testing.T) {
 	}
 }
 
+// A host's file system one of whose stores something still has open.
+type testHeldStore struct {
+	StorageFsStores
+	StorageFs
+	name string
+}
+
+func (self *testHeldStore) RemoveStorageRoot(directory string) error {
+	if directory == self.name {
+		return ErrStorageHeld
+	}
+	return self.StorageFsStores.RemoveStorageRoot(directory)
+}
+
 // A browser keeps the files of an export or a takeout beside the stores while its page takes them. They are nobody's
 // storage: a sign-out isn't told of a move for them, and removes them with the stores.
 func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
@@ -610,6 +624,15 @@ func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// one that is still open keeps no other here
+	component.fs = &testHeldStore{StorageFsStores: disk.(StorageFsStores), StorageFs: disk, name: network + StorageExportRoomSuffix}
+	if err := component.storesElsewhere()(testNetworkId, nil); !errors.Is(err, ErrStorageHeld) {
+		t.Errorf("a store that is open: %v", err)
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 1 || entries[0].Name() != network+StorageExportRoomSuffix {
+		t.Errorf("beside the open one stay %v, %v", entries, err)
+	}
+	component.fs = disk
 	if err := component.storesElsewhere()(testNetworkId, nil); err != nil {
 		t.Fatal(err)
 	}
