@@ -955,14 +955,37 @@ func (self *Sidecar) SaveAclPolicyWithSubjects(ctx context.Context, source []byt
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
-	if err != nil {
-		return nil, err
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		writer, plan, err := self.aclPlanAtRef(ctx, source, subjects, false)
+		if err != nil {
+			return nil, err
+		}
+		if plan.Digest != digest {
+			return nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
+		}
+		return AclSave(ctx, writer, plan)
+	})
+}
+
+// Makes a save a person confirmed. save plans at the newest verified state, holds its plan to what they confirmed and
+// saves it. The log may take an entry between that plan and its base, another device's statement say, and the plan is
+// refused then with nothing saved (ErrAclSaveStale). The person has nothing new to look at, so save is made again over
+// the entry, as often as the writer plans one base again under a moved tip (PublishAttemptCount). They are asked again
+// only where the config head moved or save finds that what they confirmed changed (§7's native ACL confirmation).
+func (self *Sidecar) saveOverNewEntries(ctx context.Context, save func() (*bridge.AuthPin, error)) (*bridge.AuthPin, error) {
+	attemptCount := 1
+	if authority, ok := self.authority().(*ConfigAuthority); ok {
+		if writer := authority.client.aclPolicyWriter(); writer != nil {
+			attemptCount = writer.settings.PublishAttemptCount
+		}
 	}
-	if plan.Digest != digest {
-		return nil, fmt.Errorf("%w: the config ref or its policy changed. Run the ACL preview again", ErrAclSaveUnconfirmed)
+	for {
+		pin, err := save()
+		attemptCount -= 1
+		if attemptCount <= 0 || !errors.Is(err, ErrAclSaveStale) || ctx.Err() != nil {
+			return pin, err
+		}
 	}
-	return AclSave(ctx, writer, plan)
 }
 
 // The document's tests over this device's last verified state, as `ur acl test` runs them with no network: a config

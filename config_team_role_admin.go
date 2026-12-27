@@ -605,12 +605,14 @@ func (self *Sidecar) SaveTeamRole(ctx context.Context, change *TeamRoleChange, d
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	writer, plan, err := self.teamRolePlanAtRef(ctx, change, subjects, false)
-	if err != nil {
-		return nil, err
-	}
-	if plan.Digest != digest {
-		return nil, fmt.Errorf("%w: the team's rules, roles or addresses changed. Look at the change again", ErrAclSaveUnconfirmed)
-	}
-	return AclSave(ctx, writer, plan.Save)
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		writer, plan, err := self.teamRolePlanAtRef(ctx, change, subjects, false)
+		if err != nil {
+			return nil, err
+		}
+		if plan.Digest != digest {
+			return nil, fmt.Errorf("%w: the team's rules, roles or addresses changed. Look at the change again", ErrAclSaveUnconfirmed)
+		}
+		return AclSave(ctx, writer, plan.Save)
+	})
 }
