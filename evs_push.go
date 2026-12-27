@@ -779,8 +779,8 @@ var ErrEvsPinPushNoMount = errors.New("evs: a git-mode ref's pin push needs a mo
 //	file mode  a statement with no change on the ref's head
 //	git mode   the UPDATE of one tip, old_tip = new_tip, with no FORCE, commit, blob, tag, source or change, built on
 //	           the version and chain replay applied under the ref's publish lock on a device that mounts the repo
-//	           (evs_local_pin.go); it moves no local ref. A tag ref, a ref with no tip and a ref stopped on this device
-//	           take none
+//	           (evs_local_pin.go), and through the bundled git on every other (evs_git_reset.go); it moves no local ref. A
+//	           tag ref, a ref with no tip and a ref stopped on this device take none
 //	nothing    a name with no head and a deleted ref: their next push creates the ref, and evs holds its pin at or
 //	           above the repo's newest set (QD-803)
 //
@@ -855,10 +855,12 @@ func (self *EvsRepo) pinPushRef(ctx context.Context, refId Id, refName []byte) (
 				pusher, ok := self.client.localTier.(evsLocalPinPusher)
 				return pusher, ok
 			}()
-			if pusher == nil {
-				return nil, ErrEvsPinPushNoMount
+			if pusher != nil {
+				if result, err := pusher.pinPush(ctx, self.repoId, refId); !errors.Is(err, ErrEvsPinPushNoMount) {
+					return result, err
+				}
 			}
-			return pusher.pinPush(ctx, self.repoId, refId)
+			return self.pinPushBundled(ctx, refId, refName)
 		}
 		sealed, err := self.client.sealWrite(ctx, plan, repoKey)
 		if err != nil {

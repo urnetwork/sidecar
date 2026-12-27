@@ -63,6 +63,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -318,6 +319,8 @@ type evsGitReplayOptions struct {
 	// Sees each version's push, its sealed metadata opened, before any of its objects is written; an error ends the
 	// replay there.
 	provenance func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error
+	// Keeps the token paths that stopped versions changed, for a store that can set a stopped branch back.
+	keepsTaints bool
 }
 
 // A version applyUpdate writes: its ref, its number and the chains before and at it.
@@ -343,7 +346,10 @@ type EvsGitReplayState struct {
 	Kind      protocol.EvsRefKind
 	StoppedAt uint64
 	Stopped   [][2]uint64
-	Tips      []EvsGitReplayTip
+	// The token paths that the stopped versions changed, as EvsGitRef.Tainted has them, which the push that re-creates
+	// the ref after its DELETE writes or removes.
+	Tainted []EvsTaintedPath
+	Tips    []EvsGitReplayTip
 }
 
 // A version that moved a ref's tip, and the tip it left, nil for none.
@@ -402,6 +408,8 @@ type evsGitExportRef struct {
 	// refused version to the DELETE that ended it (0 while it stands): what a source naming a version reads
 	tips    []evsGitExportTip
 	stopped [][2]uint64
+	// what the stopped versions changed, kept where the options ask (evs_git_reset.go)
+	tainted []EvsTaintedPath
 }
 
 // The tip a ref's version left, nil for none.
@@ -543,7 +551,7 @@ func (self *evsGitExport) ref(head *EvsVerifiedHead) *evsGitExportRef {
 			if kept := self.options.resume[head.RefId]; kept != nil && kept.RefId == head.RefId {
 				ref.name, ref.passed, ref.chain = kept.Name, kept.Passed, kept.Chain
 				ref.tip, ref.exists, ref.lastTip, ref.kind = kept.Tip, kept.Exists, kept.LastTip, kept.Kind
-				ref.stoppedAt, ref.stopped = kept.StoppedAt, kept.Stopped
+				ref.stoppedAt, ref.stopped, ref.tainted = kept.StoppedAt, kept.Stopped, slices.Clone(kept.Tainted)
 				for _, moved := range kept.Tips {
 					ref.tips = append(ref.tips, evsGitExportTip{version: moved.Version, tip: moved.Tip})
 				}
@@ -562,6 +570,7 @@ func (self *evsGitExportRef) kept() *EvsGitReplayState {
 	state := &EvsGitReplayState{
 		RefId: self.refId, Name: self.name, Passed: self.applied, Chain: self.appliedChain, Tip: self.tip, Exists: self.exists,
 		LastTip: self.lastTip, Kind: self.kind, StoppedAt: self.stoppedAt, Stopped: self.stopped,
+		Tainted: slices.Clone(self.tainted),
 	}
 	for _, moved := range self.tips {
 		state.Tips = append(state.Tips, EvsGitReplayTip{Version: moved.version, Tip: moved.tip})
@@ -621,9 +630,13 @@ func (self *evsGitExport) replay(ctx context.Context, ref *evsGitExportRef, upTo
 		if err := self.apply(ctx, ref, statement); err != nil {
 			return err
 		}
+		if err := self.noteTaints(ctx, ref, statement); err != nil {
+			return err
+		}
 		ref.pass(statement)
 		ref.applied, ref.appliedChain = ref.passed, ref.chain
 	}
+	self.noteStanding(ref)
 	return nil
 }
 
@@ -636,6 +649,7 @@ func (self *evsGitExport) refuse(ref *evsGitExportRef, statement *EvsVerifiedSta
 		pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 		if judge := self.repo.client.prefixJudge(); judge != nil && signerId != nil {
 			judge.alarm(self.repo.repoId, ref.refId, *signerId, prefixRefusal.Path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
+			judge.noteStop(self.repo.repoId, &EvsPrefixStop{RefId: ref.refId, Name: ref.name, Version: statement.Version, SignerSidecarId: *signerId, Path: prefixRefusal.Path})
 		}
 	} else {
 		self.repo.client.alarm(self.repo.repoId, ref.refId, SidecarEvsAlarmVersionRule, "", nil)
@@ -787,7 +801,7 @@ func (self *evsGitExport) apply(ctx context.Context, ref *evsGitExportRef, state
 		}
 		return err
 	}
-	ref.tip, ref.exists = checked.NewTip, true
+	ref.tip, ref.exists, ref.tainted = checked.NewTip, true, nil
 	ref.tips = append(ref.tips, evsGitExportTip{version: statement.Version, tip: checked.NewTip})
 	if creating && ref.name == nil {
 		// the name its creating push sealed, which the check held to the ref's id

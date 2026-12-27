@@ -749,6 +749,9 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 		if ref.StuckAt != 0 {
 			ref.Stopped[len(ref.Stopped)-1][1] = statement.Version
 			ref.StuckAt = 0
+			if judge, err := engine.repo.prefixJudge(); err == nil && judge != nil {
+				judge.dropStop(engine.mount.RepoId, ref.RefId, false)
+			}
 		}
 		if ref.Tip != nil {
 			ref.LastTip = ref.Tip
@@ -801,6 +804,12 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 	// the repository holds already (a client's push, a restored state), which no evs tip reaches yet
 	for _, commit := range checked.Commits {
 		self.store.reachable[commit.Oid] = true
+	}
+	if ref.Deleted && 0 < len(ref.Tainted) {
+		// made again after a stop
+		if judge, err := engine.repo.prefixJudge(); err == nil && judge != nil {
+			judge.dropStop(engine.mount.RepoId, ref.RefId, true)
+		}
 	}
 	ref.Tip, ref.Peeled, ref.TipVersion, ref.Deleted, ref.Tainted = checked.NewTip, checked.Peeled, statement.Version, false, nil
 	self.taintPlaces = nil
@@ -1011,6 +1020,11 @@ func (self *EvsGitSyncEngine) prefixAlarm(refId Id, statement *EvsVerifiedStatem
 	pushId, _ := IdFromBytes(statement.Statement.Push.GetPushId())
 	if judge := self.client.prefixJudge(); judge != nil && signerId != nil {
 		judge.alarm(repoId, refId, *signerId, path, statement.Version, &pushId, SidecarEvsAlarmDetailRefused, 1)
+		stop := &EvsPrefixStop{RefId: refId, Version: statement.Version, SignerSidecarId: *signerId, Path: path}
+		if ref, err := self.state.gitRef(refId); err == nil {
+			stop.Name = ref.Name
+		}
+		judge.noteStop(repoId, stop)
 		return
 	}
 	self.client.log.Warningf("[evs]alarm %s (%s) on repo %s ref %s", SidecarEvsAlarmPrefixRule, SidecarEvsAlarmDetailRefused, repoId, refId)

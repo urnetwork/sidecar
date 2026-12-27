@@ -483,7 +483,16 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 	}
 	ignoredCount := 0
 	seen := []*EvsPrefixIgnored{}
-	defer func() { self.noteSeen(repo.repoId, seen) }()
+	gitMode := result.head.Head.GetRefMode() == protocol.EvsRefMode_EVS_REF_GIT
+	defer func() {
+		if gitMode && 0 < len(seen) {
+			// a git branch isn't repaired path by path: it is set back whole (evs_git_reset.go)
+			oldest := seen[len(seen)-1]
+			self.noteStop(repo.repoId, &EvsPrefixStop{RefId: refId, Version: oldest.CommitVersion, SignerSidecarId: oldest.SignerSidecarId, Path: path})
+			return
+		}
+		self.noteSeen(repo.repoId, seen)
+	}()
 	for {
 		verified := current.replies[0]
 		verdict, err := self.verdictOfPath(ctx, repo, refId, verified, nil)
@@ -503,7 +512,11 @@ func (self *evsPrefixJudge) effective(ctx context.Context, repo *EvsRepo, path s
 			if 0 < ignoredCount {
 				ignoredThrough = newestVersion
 			} else if record != nil && 0 < record.IgnoredThrough {
-				self.dropSeen(repo.repoId, refId, path)
+				if gitMode {
+					self.dropStop(repo.repoId, refId, false)
+				} else {
+					self.dropSeen(repo.repoId, refId, path)
+				}
 			}
 			if err := note(accepted, ignoredThrough); err != nil {
 				return fail(err)
