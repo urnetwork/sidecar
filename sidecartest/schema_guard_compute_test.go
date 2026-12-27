@@ -37,6 +37,8 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 	"compute-3": {
 		{Kind: MetadataFamilyTable, Name: "compute_charge_lot"}, {Kind: MetadataFamilyTable, Name: "compute_charge_total"},
 		{Kind: MetadataFamilyTable, Name: "compute_charge_pruned"}, {Kind: MetadataFamilyTable, Name: "compute_account"},
+		// the times in which nothing could spend the account's credit (owner decision 1507)
+		{Kind: MetadataFamilyTable, Name: "compute_credit_closed"},
 		// an operator's hold and its projection (CARCH-M12-01, QD-1438)
 		{Kind: MetadataFamilyTable, Name: "compute_abuse_hold"}, {Kind: MetadataFamilyRedis, Name: "{cmp_}:"},
 	},
@@ -73,7 +75,7 @@ var testComputeRowFamilies = map[string][]MetadataFamily{
 		{Kind: MetadataFamilyRedis, Name: "{cmpr_}"}, {Kind: MetadataFamilyRedis, Name: "{cmps}"}, {Kind: MetadataFamilyRedis, Name: "{cmpa}"},
 		{Kind: MetadataFamilyTable, Name: "compute_search_flag"}, {Kind: MetadataFamilyTable, Name: "search_signer_nonce"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_cursor"},
-		{Kind: MetadataFamilyTable, Name: "search_signer_engine_day"},
+		{Kind: MetadataFamilyTable, Name: "search_signer_engine_day"}, {Kind: MetadataFamilyTable, Name: "search_signer_float"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_operator_stop"},
 		{Kind: MetadataFamilyTable, Name: "search_signer_facilitator"}, {Kind: MetadataFamilyTable, Name: "search_signer_screen"},
 	},

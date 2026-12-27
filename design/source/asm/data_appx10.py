@@ -732,6 +732,10 @@ TABLES = _replace(TABLES, _QUOTAT,
      "chosen) and `grace_end_time`, which §19.4's grace pass writes and which last until the grace ends (D-QUOTA-18; "
      "owner decision 816); daily usage per network and meter; debits until applied; usage batches by id", 'MG2',
      '§20.14'))
+TABLES = _insert_after(TABLES, _QUOTAT,
+    ('`network_plan_end`', 'api',
+     "The day a network's plan ended, whether the person ended it, and since when neither a plan nor credit pays for "
+     "what it stores with us (owner decision 1504)", 'its own', '§20.14'))
 _TW = [r for r in SERVICES if r[0] == 'taskworker (existing)']
 assert len(_TW) == 1 and _TW[0][2].count('usage rollups and Stripe meters; ') == 1, 'taskworker row moved'
 SERVICES = _replace(SERVICES, 'taskworker (existing)',

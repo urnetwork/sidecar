@@ -511,11 +511,21 @@ type ComputeLotRow struct {
 	RefundUntil       *time.Time `json:"refund_until,omitempty"`
 }
 
+// A time in which nothing could spend the network's credit, which made it last longer (§48.7).
+type ComputeCreditExtension struct {
+	// The days by which the end of the credit moved.
+	DayCount  int       `json:"day_count"`
+	StartTime time.Time `json:"start_time"`
+	EndTime   time.Time `json:"end_time"`
+}
+
 // What GET /compute/statement answers.
 type ComputeStatement struct {
 	Month string                 `json:"month"`
 	Rows  []*ComputeStatementRow `json:"rows"`
 	Lots  []*ComputeLotRow       `json:"lots"`
+	// Those that ended in the month, newest first; none from a service of before them.
+	Extensions []*ComputeCreditExtension `json:"extensions,omitempty"`
 }
 
 // The dimension §9.13's breakdowns read.
@@ -1184,6 +1194,13 @@ type computeLotAnswer struct {
 	RefundUntilMs     *int64 `json:"refund_until_ms"`
 }
 
+// One statement extension's body.
+type computeExtensionAnswer struct {
+	DayCount    int    `json:"day_count"`
+	StartTimeMs *int64 `json:"start_time_ms"`
+	EndTimeMs   *int64 `json:"end_time_ms"`
+}
+
 // An optional time from optional Unix milliseconds.
 func computeOptionalTimeOf(millis *int64) *time.Time {
 	if millis == nil {
@@ -1204,6 +1221,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		Month *string                      `json:"month"`
 		Rows  []*computeStatementRowAnswer `json:"rows"`
 		Lots  []*computeLotAnswer          `json:"lots"`
+
+		Extensions []*computeExtensionAnswer `json:"extensions"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeStatementRoute,
@@ -1216,7 +1235,7 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		return nil, err
 	}
 	if answer.Month == nil || *answer.Month != month || answer.Rows == nil || answer.Lots == nil ||
-		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) {
+		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) || settings.AnswerMaxRowCount < len(answer.Extensions) {
 		return nil, computeReplyError(computeStatementRoute, "another month, no rows or lots, or too many")
 	}
 	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}}
@@ -1274,6 +1293,15 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			ReversedTime:     computeOptionalTimeOf(lot.ReversedTimeMs),
 			LapsedNanoUsd:    lapsed,
 			RefundedNanoUsd:  lot.RefundedNanoUsd, RefundableNanoUsd: lot.RefundableNanoUsd, RefundUntil: computeOptionalTimeOf(lot.RefundUntilMs),
+		})
+	}
+	for index, extension := range answer.Extensions {
+		if extension == nil || extension.DayCount <= 0 || extension.StartTimeMs == nil || extension.EndTimeMs == nil ||
+			*extension.EndTimeMs < *extension.StartTimeMs {
+			return nil, computeReplyError(computeStatementRoute, "extension %d's days or times", index)
+		}
+		statement.Extensions = append(statement.Extensions, &ComputeCreditExtension{
+			DayCount: extension.DayCount, StartTime: computeTimeOf(*extension.StartTimeMs), EndTime: computeTimeOf(*extension.EndTimeMs),
 		})
 	}
 	return statement, nil

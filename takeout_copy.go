@@ -151,7 +151,7 @@ func (self *Takeout) Begin(ctx context.Context, args *TakeoutArgs) error {
 	copied := &TakeoutCopy{
 		CopyId: NewId(), PlaceId: args.Place.Id, PlaceName: args.Place.Name, FolderName: folderName, Logins: args.Logins, BegunMillis: begun.UnixMilli(),
 	}
-	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+	return self.beginAt(args.Place, func(ctx context.Context, running *takeoutRunning) error {
 		folder := &takeoutFolder{folder: args.Place.Folder, name: folderName}
 		if err := self.dropJournal(func(run int) bool { return true }); err != nil {
 			return self.ended(err)
@@ -187,7 +187,7 @@ func (self *Takeout) GoOn(ctx context.Context, args *TakeoutArgs) error {
 	if args.Place == nil || args.Place.Folder == nil {
 		return &TakeoutError{Problem: TakeoutProblemFolderGone}
 	}
-	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+	return self.beginAt(args.Place, func(ctx context.Context, running *takeoutRunning) error {
 		folder := &takeoutFolder{folder: args.Place.Folder, name: state.Copy.FolderName}
 		if err := self.checkUnfinished(folder, state, args.Place.Id == state.Copy.PlaceId); err != nil {
 			return self.ended(err)
@@ -199,6 +199,19 @@ func (self *Takeout) GoOn(ctx context.Context, args *TakeoutArgs) error {
 			return self.ended(err)
 		}
 		return self.ended(self.copyAll(ctx, running, args.Place, folder))
+	})
+}
+
+// Begins what copies into place, whose folder hears of the cancel and of the end (TakeoutFolderEnder).
+func (self *Takeout) beginAt(place *TakeoutPlace, work func(ctx context.Context, running *takeoutRunning) error) error {
+	ender, ok := place.Folder.(TakeoutFolderEnder)
+	if !ok {
+		return self.begin(true, work)
+	}
+	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+		defer ender.EndCopy()
+		defer context.AfterFunc(ctx, ender.CancelCopy)()
+		return work(ctx, running)
 	})
 }
 
@@ -1017,13 +1030,14 @@ func (self *Takeout) Cancel() {
 	}
 }
 
-// Waits until what runs has ended, and answers how: nil for a copy that is whole and where nothing runs.
+// Waits until what runs has ended, and answers how it did, or how the last one did where nothing runs: nil for a copy that
+// is whole.
 func (self *Takeout) Wait(ctx context.Context) error {
 	self.stateLock.Lock()
-	running := self.running
+	running, endedErr := self.running, self.endedErr
 	self.stateLock.Unlock()
 	if running == nil {
-		return nil
+		return endedErr
 	}
 	select {
 	case <-running.done:
@@ -1038,6 +1052,13 @@ func (self *Takeout) copies() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.running != nil && self.running.copies
+}
+
+// Whether a copy stopped and waits for GoOn, as far as this device's state was read.
+func (self *Takeout) stopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.state != nil && self.state.Copy != nil && (self.running == nil || !self.running.copies)
 }
 
 // Forgets the stopped copy. Its files stay where they are.
@@ -1103,7 +1124,7 @@ func (self *Takeout) locked() {
 	release := self.still()
 	defer release()
 	self.stateLock.Lock()
-	self.state, self.counted, self.countErr, self.asksWord = nil, nil, TakeoutProblemNone, false
+	self.state, self.counted, self.countErr, self.endedErr, self.asksWord = nil, nil, TakeoutProblemNone, nil, false
 	self.stateLock.Unlock()
 	self.tell()
 }

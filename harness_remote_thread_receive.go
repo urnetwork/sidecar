@@ -255,13 +255,29 @@ func (self *harnessThreadReceiver) take(ctx context.Context, agent *harnessAgent
 		local.Origin = HarnessUnknownOrigin("member device " + self.peer.String())
 		if guest != nil {
 			local.Origin.work = harnessGuestWork(guest, self.peer)
+			local.Origin.guest = &harnessGuestAuthor{Device: self.peer, Name: self.link.grant.local.core.deviceMemberName(self.peer)}
 		}
 	}
 	if local.SetField("message", m.Body) != nil || !self.current(ctx, agent, row) {
 		return false
 	}
+	takeBack := func() {}
+	if guest != nil {
+		// what comes of it is kept for the person here to read first
+		answers, err := self.link.grant.local.core.guestAnswers()
+		if err != nil {
+			return false
+		}
+		if takeBack, err = answers.begin(local.Origin.work.guests[0], row.Name, row.Run, m.Body, mode == HarnessRpcSteer); err != nil {
+			return false
+		}
+	}
 	response, err := agent.remoteSessionCommand(ctx, local)
-	if err != nil || response == nil || !response.Success || !self.current(ctx, agent, row) {
+	if err != nil || response == nil || !response.Success {
+		takeBack()
+		return false
+	}
+	if !self.current(ctx, agent, row) {
 		return false
 	}
 	if command == nil {

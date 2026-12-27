@@ -292,6 +292,9 @@ func (self *SearchSigner) Refill(ctx context.Context) (*SearchRefillResult, erro
 	}
 	float.daysGauge.Set(result.Days)
 	float.balanceGauge.Set(float64(result.Balance) * float64(webSearch.AssetUnitNanoUsd))
+	if err := self.store.recordFloat(ctx, self.payerAddress, result.Balance, now); err != nil {
+		return result, err
+	}
 	if result.Balance < self.settings.FloatLowAmount {
 		self.alarm(SearchSignerAlarmFloatLow, "the payer holds less USDC than its low mark: send it more, or searches stop when it is spent")
 	}

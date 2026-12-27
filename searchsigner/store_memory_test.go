@@ -20,11 +20,13 @@ import (
 
 // One test's MG-S1. Safe for concurrent use.
 type memorySearchSignerStore struct {
-	operator         int64
-	stateLock        sync.Mutex
-	nonces           map[string]*searchSignerNonce
-	days             map[string]*searchSignerDayTotals
-	engineDays       map[string]uint64
+	operator   int64
+	stateLock  sync.Mutex
+	nonces     map[string]*searchSignerNonce
+	days       map[string]*searchSignerDayTotals
+	engineDays map[string]uint64
+	// what the payer held at the last refill pass
+	floatBalance     uint64
 	cursors          map[string]*searchSignerPosition
 	facilitatorTimes map[sidecar.WebSearchAddress]time.Time
 	// the screen's lists by name (SRCH-M13-05)
@@ -226,6 +228,16 @@ func (self *memorySearchSignerStore) clearStop(ctx context.Context) error {
 		return err
 	}
 	delete(self.cursors, searchSignerCursorStop)
+	return nil
+}
+
+func (self *memorySearchSignerStore) recordFloat(ctx context.Context, payer sidecar.WebSearchAddress, balance uint64, now time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.callWithLock("recordFloat"); err != nil {
+		return err
+	}
+	self.floatBalance = balance
 	return nil
 }
 

@@ -334,8 +334,8 @@ type daemonStorageJobs struct {
 	stateLock  sync.Mutex
 	exports    map[Id]*daemonStorageExportJob
 	migrations map[Id]*daemonStorageMigrationJob
-	// the checks and restores of an export under way (daemon_storage_restore.go)
-	restoreCount int
+	// the checks and restores of an export and the takeouts under way (hold)
+	heldCount int
 	// the jobs' goroutines, which wait joins
 	group sync.WaitGroup
 }
@@ -406,7 +406,7 @@ func (self *Daemon) storageJobsActive() bool {
 func (self *daemonStorageJobs) active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if 0 < self.restoreCount {
+	if 0 < self.heldCount {
 		return true
 	}
 	for _, job := range self.exports {

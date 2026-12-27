@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/urnetwork/sidecar"
@@ -53,9 +54,14 @@ func (self *urPersonSignIn) computeSend(ctx context.Context, method string, path
 }
 
 func (self *urComputePerson) checkout(ctx context.Context, cli *urCli, review *sidecar.ComputeTierReview) (*sidecar.ComputeCheckout, error) {
-	checkout, _, err := self.client.Checkout(ctx, self.sale.args, review)
+	checkout, sent, err := self.client.Checkout(ctx, self.sale.args, review)
 	if errors.Is(err, sidecar.ErrComputeReviewMoved) {
 		return nil, errors.New("the plan or its price changed since it was shown. Nothing was bought: run it again to see it as it is now")
+	}
+	var refused *sidecar.SidecarApiError
+	if err != nil && sent && self.sale.args.Tier != 0 && (!errors.As(err, &refused) || refused.Code == "") {
+		// a plan in force is changed at once, on the card that pays for it
+		return nil, fmt.Errorf("the answer got lost. If you already pay for a plan by card, it may have changed and the card may have been charged: run `ur compute plan` to see it before you try again (%w)", err)
 	}
 	if err != nil {
 		return nil, urComputePersonRefusal(err)

@@ -204,7 +204,13 @@ func computeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.State = account.State
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
-			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
+			if expire := settings.CreditExpireTimeOf(account.CreditExpireTime); expire != nil {
+				closed, err := model.ComputeCreditClosedLastInTx(env, ctx, tx, networkId)
+				if err != nil {
+					return err
+				}
+				state.CreditExpireTime = computeCreditClosedExpire(settings, closed, *expire, now)
+			}
 		}
 		if state.State == model.ComputeAccountStateSuspended {
 			suspended, err := model.ComputeStorageSuspendedInTx(env, ctx, tx, networkId, false)

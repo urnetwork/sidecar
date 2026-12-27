@@ -59,8 +59,10 @@
 // and holds no grant, the grant row passes any sidecar client of the network, the view's MayListen and MayPublish
 // having let the caller in as the network's own, and the rows that are no policy stand as above: client, port, host,
 // network, screen, cert and 17.2.10's narrowing. The time box reads the registration's stated expiry
-// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and at most CommunityPublishMaxLifetime
-// ahead, ProbationPublishMaxLifetime on probation or restricted; none is refused. Each call states it again and is
+// (SocketRegistration.GrantExpireMillis; QD-1576), which must be ahead of now and within what caps the network
+// elsewhere (publishLifetimeCap): CommunityPublishMaxLifetime on Free, ProbationPublishMaxLifetime on probation or
+// restricted, and nothing for Pro and Team, whose networks have this view too while they keep their own log; none is
+// refused, and a publish with no end states sidecar.SocketPublishNoEndMillis. Each call states it again and is
 // judged again, so the heartbeat that reaches a stated expiry revokes the lease. The store keeps what the last call
 // stated with the lease, and Find (find.go) carries it as the ticket's grant_expire_time_millis, so the listener and the
 // edge end the ticket's streams there, and refuses a lease whose stated expiry has come, as it refuses a run-out grant
@@ -893,18 +895,14 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if !facts.Verified {
 		return tlsListenRefused("an unverified network")
 	}
-	// time box: the registration's stated expiry, never none
-	var lifetimeCap time.Duration
-	switch facts.Standing {
-	case sidecar.AbuseStandingProbation, sidecar.AbuseStandingRestricted:
-		lifetimeCap = self.settings.ProbationPublishMaxLifetime
-	case sidecar.AbuseStandingStandard, sidecar.AbuseStandingTrusted:
-		lifetimeCap = self.settings.CommunityPublishMaxLifetime
-	default:
-		return tlsListenRefused("no publishing in the network's standing")
+	// time box: the registration's stated expiry, never none, and the cap of the network's plan as on a projection: a
+	// Pro network that keeps its own log has this view too, and nothing caps it
+	lifetimeCap, capped, known := self.publishLifetimeCap(facts, now)
+	if !known {
+		return tlsListenRefused("no publishing in the network's standing or tier")
 	}
 	statedMillis := check.Registration.GrantExpireMillis
-	if statedMillis <= now.UnixMilli() || lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
+	if statedMillis <= now.UnixMilli() || capped && lifetimeCap < time.UnixMilli(statedMillis).Sub(now) {
 		return tlsListenRefused("a registration past its time box")
 	}
 	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {

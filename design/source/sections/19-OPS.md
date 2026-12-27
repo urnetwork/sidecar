@@ -1117,9 +1117,10 @@ sidecar:
   downgrade_grace: observe   # 19.4's grace pass (owner decision 816): observe logs each warning and deletion it would
                              # make and makes none; warn sends the warnings and deletes nothing; on does both, set by an
                              # operator once observe's log names only networks that truly downgraded
-  own_storage: {enabled: false}  # §20.7 (owner decision 1188): a new Community or Pro network keeps its own storage. One way:
-                             # the first process that reads it on writes the time into network_log_rule, and turning it
-                             # off again changes nothing; never listed to a client. In the server, not joined yet
+  plan_limits: {enabled: true}  # §20.5 (owner decision 1496): the plans' limits. The one switch that is on where no file names
+                             # it: closed, a plan's counts refuse nobody, while abuse caps, the rates our servers take,
+                             # mail's daily amounts and a spent balance go on refusing. Read again within a minute.
+                             # That Free and Pro networks keep their own storage has no switch (§20.7, owner decision 1493)
   reseed: false              # 19.10, site loss only
   restore_hold: false        # 19.10's restore: while true, api answers every public route but its status route,
                              # the token exchange among them, 503 with Retry-After 60, and connect's CreateContract

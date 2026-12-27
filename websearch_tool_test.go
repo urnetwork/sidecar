@@ -386,6 +386,9 @@ func TestWebSearchToolStubRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := testWebSearchToolAnswer()
+	if stub.Engine != WebSearchEngineParallel || len(stub.PassedOver) != 0 {
+		t.Fatalf("the stub's engine %q, passed over %v", stub.Engine, stub.PassedOver)
+	}
 	if stub.Call.Objective != "synthetic objective" || !slices.Equal(stub.Call.Queries, []string{"synthetic keyword query"}) ||
 		stub.Call.Mode != "fast" || stub.Results != 2 || stub.AnswerSha256[:2] != "aa" || len(stub.Nonce) != 64 ||
 		len(stub.Transaction) != 64 || stub.PriceNanoUsd != 12_000_000 || stub.Text != "[web_search: 2 results; not kept]" {

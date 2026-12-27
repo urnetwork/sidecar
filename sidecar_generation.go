@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"sync/atomic"
+	"time"
 )
 
 // A leg's start that failed on a sealed file of the network's subprotocol store, which the leg wraps the store's
@@ -44,6 +45,8 @@ type sidecarLeg interface {
 	restorers() []SidecarRestorer
 	// The running generation's dispatcher's counters, zero with none.
 	subprotocolStats() SidecarSubprotocolStats
+	// SidecarStatus.DeviceLimitRetryAt of the running generation, zero with none.
+	deviceLimitRetryAt() time.Time
 	// Closes each component, once the last generation has ended.
 	close()
 }
@@ -59,6 +62,8 @@ type sidecarLegGeneration interface {
 	reconcileComponents()
 	// The generation's dispatcher's counters.
 	subprotocolStats() SidecarSubprotocolStats
+	// When its client next tries, held off because the network was at its plan's number of devices; zero for not so.
+	deviceLimitRetryAt() time.Time
 	// Ends the client and everything on it and joins them. The generation's ctx has already ended.
 	closeAndWait()
 }

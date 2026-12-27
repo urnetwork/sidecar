@@ -403,6 +403,44 @@ func TestNewSidecarRunsTheEnrolledGeneration(t *testing.T) {
 	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
 }
 
+// A platform whose clients the network's number of devices holds off until a time, zero for not held off.
+type testDeviceLimitPlatform struct {
+	*testSidecarPlatform
+	retryTime *MonitorValue[time.Time]
+}
+
+func (self *testDeviceLimitPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	platformClient, err := self.testSidecarPlatform.OpenClient(ctx, args)
+	if err == nil {
+		platformClient.DeviceLimitHold = func() (time.Time, bool) {
+			retryTime, _ := self.retryTime.Get()
+			return retryTime, !retryTime.IsZero()
+		}
+	}
+	return platformClient, err
+}
+
+// A device that the network's number of devices holds off says so while it is offline, with the time of its next try,
+// and no more once it is connected or the hold has ended. A platform that knows of no hold says nothing.
+func TestStatusSaysThatTheNetworksDeviceLimitHoldsTheDeviceOff(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := &testDeviceLimitPlatform{testSidecarPlatform: newTestSidecarPlatform(), retryTime: NewMonitorValue(time.Time{})}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.awaitOpened(t, 1)
+	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1)); !status.DeviceLimitRetryAt.IsZero() {
+		t.Errorf("held off until %s with no hold", status.DeviceLimitRetryAt)
+	}
+	retryTime := time.Now().Add(15 * time.Minute)
+	platform.retryTime.Set(retryTime)
+	if status := sidecar.Status(); !status.DeviceLimitRetryAt.Equal(retryTime) {
+		t.Errorf("held off until %s, want %s", status.DeviceLimitRetryAt, retryTime)
+	}
+	platform.connected.Set(true)
+	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1)); !status.DeviceLimitRetryAt.IsZero() {
+		t.Error("a connected device says that it is held off")
+	}
+}
+
 // A Sidecar with no enrollment stays Unenrolled and opens no client.
 func TestUnenrolledSidecarOpensNoClient(t *testing.T) {
 	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
@@ -715,6 +753,34 @@ func TestLostKeychainIsUnenrolledKeystoreLost(t *testing.T) {
 	}
 	if len(platform.openedClients()) != 0 {
 		t.Error("a lost keychain opened a client")
+	}
+}
+
+// A pass that wrote the network's name down before it found the keys lost still takes the network out: the record it began
+// with is the same one. Another device's record isn't.
+func TestLostKeysAreTheSameNetworksWithItsNameWritten(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	observed, ok := sidecar.networkRecordOf(enrollment.networkId)
+	if !ok {
+		t.Fatal("no record")
+	}
+	if err := instance.setNetworkName(enrollment.networkId, enrollment.sidecarId, observed.NetworkName+" harbor"); err != nil {
+		t.Fatal(err)
+	}
+	another := observed
+	another.ClientId = NewId()
+	leave := func(record *SidecarNetworkRecord) bool {
+		return sidecar.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: sidecar.lifecycleGeneration(), lostNetworkRecord: record})
+	}
+	if leave(&another) {
+		t.Error("another device's record took the network offline")
+	}
+	if !leave(&observed) {
+		t.Error("the network's own record, without its name, was taken for another's")
 	}
 }
 

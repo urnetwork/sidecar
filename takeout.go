@@ -165,6 +165,16 @@ type TakeoutPlace struct {
 	FreeByteCount func() int64
 }
 
+// A place's Folder whose Commit waits for somebody, as a browser's page: optional. A sign-out and a lock wait for the copy
+// to end, so without it they would wait for them too.
+type TakeoutFolderEnder interface {
+	// The copy is cancelled: a Commit that waits returns now, and nothing more is written. It can be called during any other
+	// call, and again.
+	CancelCopy()
+	// The copy has ended, however it did, and has no writer open. The place may be copied into again.
+	EndCopy()
+}
+
 // One part of the copy.
 type TakeoutPart struct {
 	Kind      TakeoutPartKind `json:"kind"`

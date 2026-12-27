@@ -354,6 +354,24 @@ func TestWebSearchSurplusReachesTheBroker(t *testing.T) {
 			t.Fatalf("the dispute %v, not %v", dispute, want)
 		}
 	}
+	// a charge of Brave's names Brave, by its provider's number or, where this build knows none, by its catalog endpoint
+	for name, change := range map[string]func(charge *ComputeChargeRow){
+		"by its provider": func(charge *ComputeChargeRow) { charge.Provider = 11 },
+		"by its endpoint": func(charge *ComputeChargeRow) {
+			charge.Provider, charge.CatalogId = 999, "search/brave/context"
+		},
+	} {
+		charge := world.charge(NewId(), 5*time.Minute)
+		charge.Units = ComputeUnits{Searches: 1}
+		change(charge)
+		before := len(fetch.sent(t))
+		if err := component.check.disputes.Dispute(t.Context(), &WebSearchChargeDispute{Charge: charge, Charged: 1}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if sent := fetch.sent(t); len(sent) != before+1 || sent[before].Provider != WebSearchEngineBrave {
+			t.Fatalf("%s: %v", name, sent[before:])
+		}
+	}
 }
 
 // Two of the member's devices raise the same surplus, and api keeps one dispute for its request id.

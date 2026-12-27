@@ -62,10 +62,10 @@ var harnessGuestTools = map[string]bool{
 	HarnessToolJobRead: true, HarnessToolJobWait: true, HarnessToolJobStop: true, HarnessToolResultRead: true,
 	HarnessToolAskPerson: true, harnessToolContextEdit: true, harnessToolToolsLoad: true, "mentor_ask": true,
 	HarnessToolThreadsList: true, HarnessToolMemoryNote: true,
-	HarnessToolList: true, harnessToolRuns: true, inferModelsListToolName: true,
+	"harness_list": true, harnessToolRuns: true, inferModelsListToolName: true,
 	HarnessToolComputeBalance: true, HarnessToolComputeSpend: true, "enclave_list": true,
 	AgentToolRegister: true, AgentToolSummary: true, AgentToolList: true, AgentToolFind: true, AgentToolInbox: true,
-	AgentToolClose: true, AgentToolWorkPlan: true, AgentToolWorkItems: true,
+	AgentToolWorkPlan: true, AgentToolWorkItems: true,
 	HarnessToolSupportList: true, HarnessToolSupportRead: true,
 	// ur is its own help here; a command it runs is judged as that command's tool
 	harnessToolUr: true,
@@ -83,7 +83,7 @@ var harnessGuestTools = map[string]bool{
 // The tools that write where others can read it, refused for a guest with ErrHarnessGuestOut. git and jj do by a push.
 var harnessGuestOutTools = map[string]bool{
 	HarnessToolEvsWrite: true, HarnessToolEvsDelete: true, HarnessToolRecordAppend: true, HarnessToolThreadFile: true,
-	HarnessToolReportProblem: true,
+	HarnessToolReportProblem: true, AgentToolClose: true,
 }
 
 // Whom the call is for: whom its agent worked for as the call began, which a parked call keeps.
@@ -174,8 +174,10 @@ func (self *harnessAgent) guestModelRefusal(selection *InferCatalogResolution) e
 	case len(guests) == 0:
 		return nil
 	case !self.guestsStand(guests):
+		self.holdGuests(TeamAgentHeldEnded)
 		return ErrHarnessGuestEnded
 	case selection == nil || selection.Entry == nil || !harnessRunBudgetBinds(selection.Entry) && selection.Entry.Kind != InferCatalogKindLocal:
+		self.holdGuests(TeamAgentHeldModel)
 		return ErrHarnessGuestModel
 	}
 	return nil

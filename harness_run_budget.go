@@ -197,6 +197,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 		if harnessGuestShort(ledger, chain, worstCase) {
 			failure := refuse(fmt.Sprintf("the spending limit of the teammate this work is for has no room for the call's worst case of %d nano-USD", worstCase))
 			failure.Budget = ComputeBudgetNameGuest
+			self.holdGuests(TeamAgentHeldLimit)
 			return nil, failure
 		}
 		return nil, refuse("the budget of a run this one was launched from has no room for the call's worst case")

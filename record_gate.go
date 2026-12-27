@@ -593,6 +593,10 @@ func (self *Sidecar) InstallApprovalGateIfAbsent(sources *ApprovalGateSources) (
 	return self.installApprovalGate(sources, true)
 }
 
+// Told of each gate that a Sidecar installs, once it stands. They must return promptly. The owning files register them
+// during package initialization.
+var approvalGateListeners = []func(sidecar *Sidecar){}
+
 // Wires the inbox and router to the gate, checking for a concurrent installation when the caller requires an empty slot.
 func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbsent bool) (*ApprovalGate, func(), error) {
 	if onlyIfAbsent {
@@ -611,6 +615,9 @@ func (self *Sidecar) installApprovalGate(sources *ApprovalGateSources, onlyIfAbs
 	remove := self.installGate(gate, onlyIfAbsent)
 	if remove == nil {
 		return nil, nil, nil
+	}
+	for _, listener := range approvalGateListeners {
+		listener(self)
 	}
 	return gate, remove, nil
 }

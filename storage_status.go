@@ -290,6 +290,10 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	for _, entry := range sources {
 		entry.source(state)
 	}
+	if state.Full && state.HolderThis && state.Holder == "" && state.HolderId != nil {
+		// the mode of a device's own store has no name for it, and "Storage full on" says one
+		state.Holder = self.deviceNames()[*state.HolderId]
+	}
 	if fillStorageSwitching != nil {
 		fillStorageSwitching(self, state)
 	}
