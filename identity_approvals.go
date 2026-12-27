@@ -120,6 +120,8 @@ type SidecarApprovalItem struct {
 	// An admission's and its alarm's: the device is a browser that acts for its member, by the mark that approving signs or
 	// that its admission has. What asks for the yes says ApprovalBrowserMeaning first.
 	Browser bool
+	// Approving lets a browser in, which signs out its member's closed ones (AdmissionSignsOut).
+	letsInBrowser bool
 	// An invited person's first device: the invite this device made, whose proof the device showed, and whom approving
 	// lets in. Nil for any other item.
 	Invite *SidecarApprovalInvite
@@ -379,8 +381,8 @@ func (self *sidecarApprovalRecord) admissionRequest() (*SidecarAdmissionRequest,
 
 // Signs an admission's or an OwnerConfirm's statement as an act of origin's, the presence check where the log covers it.
 // When it admits or confirms a page Worker, workerId, the act also carries §7.10's stale revocations of that member's
-// other Workers this device reads as stale, posted first (identity_act_stale.go). A read of their last use that fails
-// revokes nothing, and the admission goes on: no revocation is signed without the evidence.
+// other Workers this device reads as stale, posted first (identity_act_stale.go): exactly those that the person was shown,
+// or the act is ErrSidecarSignsOutChanged and nothing is signed (identity_signs_out.go).
 func (self *Sidecar) runAdmissionAct(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, memberId Id,
 	workerId *Id, signedType bridge.SignedType, statement proto.Message, confirm *protocol.OwnerConfirm) error {
 	act, err := self.newAct(origin)
@@ -404,10 +406,10 @@ func (self *Sidecar) runWorkerAct(ctx context.Context, act *sidecarAct, check Si
 	}
 	if workerId != nil {
 		revocations, err := act.AddStaleRevocations(ctx, memberId, workerId)
-		switch {
-		case err != nil:
-			self.log.Infof("[identity]no stale Worker revoked with this admission: %s", err)
-		case self.log.V(1).Enabled():
+		if err != nil {
+			return err
+		}
+		if self.log.V(1).Enabled() {
 			self.log.Infof("[identity]%d stale Workers revoked with this admission, %d offered", len(revocations.Revoked), len(revocations.Offered))
 		}
 	}
@@ -448,8 +450,7 @@ func sidecarDecideAdmissionAlarm(ctx context.Context, self *Sidecar, authority S
 		}
 		// the member's OwnerConfirm of an admin-admitted page Worker carries §7.10's stale revocations
 		var workerId *Id
-		if admission := authority.Admission(*item.SidecarId); item.MemberId != nil && admission != nil && admission.Row != nil &&
-			sidecarRunsInPage(admission.Row.GetCapabilities()) {
+		if item.letsInBrowser(authority) {
 			workerId = item.SidecarId
 		}
 		memberId := Id{}
@@ -566,6 +567,8 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			Proposal:     self.proposalStanding(authority, item),
 			Decisions:    kind.eligible(self, authority, item),
 			Browser:      kind.letsIn && item.browserDevice(authority),
+
+			letsInBrowser: item.letsInBrowser(authority),
 		}
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)

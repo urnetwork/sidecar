@@ -238,8 +238,9 @@ func (self *fs97World) install() {
 	self.t.Cleanup(running.InstallWorkerUseView(self.view))
 }
 
-// The owner's device admits worker, a page Worker of the owner, by ur approve's path: the act that carries its stale
-// revocations; then every verifier applies what landed. The act's error.
+// The owner's device admits worker, a page Worker of the owner, by ur approve's path: the person is shown which ones it signs
+// out, and shown again where they are others by then, and the act carries their revocations; then every verifier applies
+// what landed. The act's error.
 func (self *fs97World) admit(worker *sidecartest.AdmissionDevice) error {
 	self.t.Helper()
 	running := self.device.Sidecar()
@@ -252,7 +253,17 @@ func (self *fs97World) admit(worker *sidecartest.AdmissionDevice) error {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	err = running.DecideApproval(self.ctx, approvalId, sidecar.SidecarDecisionApprove, sidecar.SidecarActConfirmed, nil)
+	for range 2 {
+		items, readErr := running.PendingApprovals()
+		if readErr != nil {
+			self.t.Fatal(readErr)
+		}
+		shown := running.AdmissionSignsOut(self.ctx, items)[approvalId]
+		err = running.DecideApproval(sidecar.WithSignsOutShown(self.ctx, shown.Ids()), approvalId, sidecar.SidecarDecisionApprove, sidecar.SidecarActConfirmed, nil)
+		if !errors.Is(err, sidecar.ErrSidecarSignsOutChanged) {
+			break
+		}
+	}
 	self.suite.Sync()
 	return err
 }
@@ -570,11 +581,11 @@ func TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked(t *testing.T
 	world := newFs97World(t)
 	early := world.enroll("owner page worker early")
 	world.calendar.Advance(fs97StaleAfter)
-	// the act's first answer decides; the post's re-check, its second, finds that the Worker ran
+	// the first answer is shown and the second decides; the post's re-check, the third, finds that the Worker ran
 	answers := 0
 	world.view.SetBeforeAnswer(func() {
 		answers += 1
-		if answers == 2 {
+		if answers == 3 {
 			world.view.SetUse(early.SidecarId, world.calendar.Now())
 		}
 	})

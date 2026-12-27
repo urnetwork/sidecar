@@ -42,7 +42,20 @@ var testWorkerLastChange = time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UT
 func (self *testWorkerUseView) set(workerId Id, stale bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.uses[workerId] = &SidecarWorkerUse{WorkerId: workerId, Stale: stale, LastChange: testWorkerLastChange}
+	self.uses[workerId] = &SidecarWorkerUse{WorkerId: workerId, Stale: stale, StaleDays: 90, LastChange: testWorkerLastChange}
+}
+
+// The Workers it calls stale, without a read.
+func (self *testWorkerUseView) staleIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []Id{}
+	for workerId, use := range self.uses {
+		if use.Stale {
+			ids = append(ids, workerId)
+		}
+	}
+	return ids
 }
 
 func (self *testWorkerUseView) WorkerUses(ctx context.Context, workerIds []Id) ([]*SidecarWorkerUse, error) {
@@ -125,6 +138,15 @@ func (self *testStaleWorld) admitWorker() Id {
 	return workerId
 }
 
+// The context of a yes whose person was shown the member's browsers that are closed now.
+func (self *testStaleWorld) shown(t *testing.T) context.Context {
+	if self.sidecar.workerUseView() == nil {
+		return WithSignsOutShown(t.Context(), nil)
+	}
+	pageIds := self.sidecar.pageWorkerIds(self.authority, self.memberId, &self.newWorkerId)
+	return WithSignsOutShown(t.Context(), slices.DeleteFunc(self.view.staleIds(), func(id Id) bool { return !slices.Contains(pageIds, id) }))
+}
+
 // An act admitting the new Worker, with the stale revocations it carries.
 func (self *testStaleWorld) admissionAct(t *testing.T) (*sidecarAct, *SidecarStaleRevocations) {
 	t.Helper()
@@ -139,7 +161,7 @@ func (self *testStaleWorld) admissionAct(t *testing.T) (*sidecarAct, *SidecarSta
 	}); err != nil {
 		t.Fatal(err)
 	}
-	revocations, err := act.AddStaleRevocations(t.Context(), self.memberId, &self.newWorkerId)
+	revocations, err := act.AddStaleRevocations(self.shown(t), self.memberId, &self.newWorkerId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +515,7 @@ func TestPageWorkerAdmissionCarriesStaleRevocations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := world.sidecar.DecideApproval(t.Context(), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+	if err := world.sidecar.DecideApproval(world.shown(t), approvalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
 	}
 	posts := world.deltaApi.postsSoFar()

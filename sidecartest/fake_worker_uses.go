@@ -74,6 +74,7 @@ func (self *FakeWorkerUses) WorkerUses(ctx context.Context, workerIds []sidecar.
 		if lastChange, ok := self.uses[workerId]; ok {
 			uses = append(uses, &sidecar.SidecarWorkerUse{
 				WorkerId: workerId, LastChange: lastChange, Stale: FakeWorkerStaleAfter <= now.Sub(lastChange),
+				StaleDays: int64(FakeWorkerStaleAfter / (24 * time.Hour)),
 			})
 		}
 	}

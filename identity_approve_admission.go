@@ -75,7 +75,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}
 	// a page Worker's admission carries §7.10's stale revocations of its member's other Workers (D-TEAM-29)
 	var workerId *Id
-	if sidecarRunsInPage(request.Capabilities) || request.browser != nil && request.browser.Mode == BrowserAdmissionMemberPage {
+	if item.letsInBrowser(authority) {
 		workerId = &request.SidecarId
 	}
 	var confirm *protocol.OwnerConfirm

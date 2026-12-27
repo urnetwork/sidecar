@@ -22,6 +22,10 @@ type sidecarWorkerUses struct {
 	uses   map[Id]SidecarWorkerUse
 	readAt time.Time
 	reads  bool
+	// when each Worker was last read, whatever the answer said of it, and when a read for a person's yes last failed
+	// (identity_signs_out.go)
+	readAts  map[Id]time.Time
+	failedAt time.Time
 }
 
 // Installs view as what says when page Workers last ran, replacing any before; the answer removes it, if it is still the
@@ -31,6 +35,7 @@ func (self *Sidecar) InstallWorkerUseView(view SidecarWorkerUseView) func() {
 		self.workerUses.stateLock.Lock()
 		defer self.workerUses.stateLock.Unlock()
 		self.workerUses.view, self.workerUses.readAt = view, time.Time{}
+		self.workerUses.readAts, self.workerUses.failedAt = nil, time.Time{}
 	}()
 	var once sync.Once
 	return func() {
@@ -74,7 +79,13 @@ func (self *Sidecar) readWorkerUses(ctx context.Context, workerIds []Id) (map[Id
 	if self.workerUses.uses == nil {
 		self.workerUses.uses = map[Id]SidecarWorkerUse{}
 	}
+	if self.workerUses.readAts == nil {
+		self.workerUses.readAts = map[Id]time.Time{}
+	}
+	now := self.clock.Now()
+	self.workerUses.failedAt = time.Time{}
 	for _, workerId := range workerIds {
+		self.workerUses.readAts[workerId] = now
 		if use, ok := uses[workerId]; ok {
 			self.workerUses.uses[workerId] = use
 		} else {

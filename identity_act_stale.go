@@ -43,8 +43,9 @@ type SidecarWorkerUse struct {
 	WorkerId Id
 	// When its newest ReaderKey was made, or it was let in where that is later. A Worker that runs makes one within 7 days.
 	LastChange time.Time
-	// stale_leaf_days have passed since.
-	Stale bool
+	// stale_leaf_days have passed since: StaleDays, as they count here.
+	Stale     bool
+	StaleDays int64
 }
 
 // What says when page Workers last ran: this device's gkm client (GkmGroupClient.WorkerUses). Safe for concurrent use.
@@ -82,8 +83,10 @@ func sidecarRunsInPage(capabilities uint32) bool {
 	return capabilities&(uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)|configCapabilityBrowser) != 0
 }
 
-// The member's admitted page Workers: its devices that run in a browser, not revoked, the one being admitted left out.
-func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id) []*AclSidecar {
+// The member's admitted page Workers: its devices that run in a browser, not revoked. Left out are the one being admitted
+// and signer, the device that signs, nil for none: a browser that signs is open, though gkm may not have its new key yet,
+// and one that revoked itself first would take what it signs with it.
+func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id, signer *SidecarIdentity) []*AclSidecar {
 	workers := []*AclSidecar{}
 	for _, device := range authority.MemberDevices(memberId) {
 		row := device.Row
@@ -92,7 +95,7 @@ func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id)
 			continue
 		}
 		sidecarId, err := IdFromBytes(row.GetSidecarId())
-		if err != nil || (admittedId != nil && sidecarId == *admittedId) {
+		if err != nil || (admittedId != nil && sidecarId == *admittedId) || (signer != nil && sidecarId == signer.SidecarId) {
 			continue
 		}
 		workers = append(workers, device)
@@ -104,7 +107,7 @@ func sidecarPageWorkers(authority SidecarAuthority, memberId Id, admittedId *Id)
 // offer. memberDevice says which this device is: the member's consented device, or an admin's, which offers none.
 func (self *Sidecar) sidecarStaleWorkers(ctx context.Context, authority SidecarAuthority, memberId Id, admittedId *Id,
 	memberDevice bool) ([]Id, []MemberDevice, error) {
-	workers := sidecarPageWorkers(authority, memberId, admittedId)
+	workers := sidecarPageWorkers(authority, memberId, admittedId, self.currentIdentity())
 	if len(workers) == 0 {
 		return nil, nil, nil
 	}
@@ -161,9 +164,11 @@ func (self *sidecarAct) proposedStatementBytes(statement proto.Message) ([]byte,
 
 // Adds, before every statement already in the act, SidecarRevoke{reason: removed} for each of memberId's page Workers
 // this device reads as stale (§7.10's stale row), admittedId being the Worker the act admits or confirms, which is never
-// one of them. A Worker whose revocation needs k > 1 goes as its own AuthorityProposal. Answers what it revoked and,
-// on the member's own consented device, what it offers. The act must be a person's confirmation, as an admission's
-// is; with no view installed nothing is revoked.
+// one of them, and only as the person was shown (identity_signs_out.go): another list than theirs is
+// ErrSidecarSignsOutChanged, and a yes that says nothing of a list revokes nobody. A Worker whose revocation needs k > 1
+// goes as its own AuthorityProposal. Answers what it revoked and, on the member's own consented device, what it offers. The
+// act must be a person's confirmation, as an admission's is; with no view installed, or one that doesn't answer, nothing
+// is revoked: no revocation is signed without the evidence.
 func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, admittedId *Id) (*SidecarStaleRevocations, error) {
 	if self.ran {
 		return nil, ErrSidecarActState
@@ -173,6 +178,10 @@ func (self *sidecarAct) AddStaleRevocations(ctx context.Context, memberId Id, ad
 	}
 	memberDevice := self.sidecar.consentedFor(self.authority, memberId)
 	stale, offered, err := self.sidecar.sidecarStaleWorkers(ctx, self.authority, memberId, admittedId, memberDevice)
+	if err != nil {
+		self.sidecar.log.Infof("[identity]no stale Worker revoked with this admission: %s", err)
+	}
+	stale, err = self.sidecar.signedOut(ctx, stale)
 	if err != nil {
 		return nil, err
 	}

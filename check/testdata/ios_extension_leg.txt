@@ -352,6 +352,7 @@ identity_revoke_plan.go
 identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
+identity_signs_out.go
 identity_worker_use.go
 keys_instance.go
 keys_keychain.go
