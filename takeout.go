@@ -21,7 +21,6 @@
 package sidecar
 
 import (
-	"context"
 	"errors"
 )
 
@@ -73,7 +72,11 @@ const (
 	TakeoutLeftLoginsHere TakeoutLeftKind = "logins_here"
 	// The Team's things that this member can open and that go into an Owner's copy.
 	TakeoutLeftTeam TakeoutLeftKind = "team"
-	// What couldn't be read. A finished copy's.
+	// What other members of the Team keep to themselves, where this member could open it.
+	TakeoutLeftMembers TakeoutLeftKind = "members"
+	// Branches that single devices keep to themselves, with work that may not be on a shared one.
+	TakeoutLeftDrafts TakeoutLeftKind = "drafts"
+	// What can't be read now.
 	TakeoutLeftUnread TakeoutLeftKind = "unread"
 )
 
@@ -182,10 +185,10 @@ type TakeoutLeft struct {
 // The copy that runs or stopped.
 type TakeoutCopy struct {
 	CopyId Id `json:"copy_id"`
-	// TakeoutPlace's Id and Name, and the name of the copy's own folder in it, "" for ZIP files
+	// TakeoutPlace's Id and Name, and the name of the copy's own folder in it, for ZIP files too
 	PlaceId     string `json:"place_id"`
 	PlaceName   string `json:"place_name"`
-	FolderName  string `json:"folder_name,omitempty"`
+	FolderName  string `json:"folder_name"`
 	Logins      bool   `json:"logins,omitempty"`
 	BegunMillis int64  `json:"begun_ms"`
 	// How far it is. The total grows and shrinks with what the network holds.
@@ -214,7 +217,8 @@ type TakeoutStanding struct {
 	State TakeoutState `json:"state"`
 	// The network's plan has ended or isn't paid, and it can only be read.
 	ReadOnly bool `json:"read_only,omitempty"`
-	// What was counted, none before it was. While it is counted they come one after another.
+	// What was counted, none before it was. While it is counted they come one after another. The logins are among them
+	// where there are any, also for a copy that leaves them out.
 	Parts      []*TakeoutPart `json:"parts,omitempty"`
 	Left       []*TakeoutLeft `json:"left,omitempty"`
 	LoginCount int64          `json:"login_count,omitempty"`
@@ -259,55 +263,4 @@ func (self *Sidecar) Takeout() *Takeout {
 		return nil
 	}
 	return storage.takeout
-}
-
-// Calls callback after each change of what Standing answers, at most a few times a second while a copy runs, until
-// remove.
-func (self *Takeout) AddCallback(callback func()) (remove func()) {
-	callbackId := self.callbacks.Add(callback)
-	return func() { self.callbacks.Remove(callbackId) }
-}
-
-// Where it stands. It reads this device alone and counts nothing.
-func (self *Takeout) Standing(ctx context.Context) (*TakeoutStanding, error) {
-	return &TakeoutStanding{State: TakeoutIdle}, nil
-}
-
-// Counts what there is, and goes on after it returns. While a copy runs, or a count, it does nothing. The parts come
-// one after another.
-func (self *Takeout) Measure() {
-}
-
-// The room of a place for a copy that begins there, or goes on there where it is the stopped one's. It writes nothing.
-func (self *Takeout) Room(ctx context.Context, place *TakeoutPlace, logins bool) (*TakeoutRoom, error) {
-	return nil, &TakeoutError{Problem: TakeoutProblemUnavailable}
-}
-
-// Begins a copy at a place, and goes on after it returns: a *TakeoutError refuses it.
-func (self *Takeout) Begin(ctx context.Context, args *TakeoutArgs) error {
-	return &TakeoutError{Problem: TakeoutProblemUnavailable}
-}
-
-// Goes on with the stopped copy, at args.Place.
-func (self *Takeout) GoOn(ctx context.Context, args *TakeoutArgs) error {
-	return &TakeoutError{Problem: TakeoutProblemUnavailable}
-}
-
-// Ends a count or stops the copy, without waiting for it: what is there stays.
-func (self *Takeout) Cancel() {
-}
-
-// Waits until what runs has ended, and answers how: nil for a copy that is whole and where nothing runs.
-func (self *Takeout) Wait(ctx context.Context) error {
-	return nil
-}
-
-// Forgets the stopped copy. Its files stay where they are.
-func (self *Takeout) ClearStopped(ctx context.Context) error {
-	return nil
-}
-
-// Forgets the finished one. Its files stay.
-func (self *Takeout) ClearDone(ctx context.Context) error {
-	return nil
 }
