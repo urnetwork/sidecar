@@ -732,6 +732,8 @@ enum EnclaveStopCause {
 message EnclaveBootstrap {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes network_id = 3; EnclaveRole role = 4; string image_version = 5;
   bytes payload_root_sha256 = 6; string broker_url = 7; bytes sidecar_id = 8; string cloud = 9;
+  // The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+  bool reopens_store = 10;
 }
 message EnclaveCreateRequest {
   string shape = 1; repeated string provider_preference = 2; EnclaveRole role = 3; bytes bootstrap = 4;
@@ -810,6 +812,26 @@ message EnclaveCatalogShape {
   string provider = 1; string shape_id = 2; string cpu = 3; string label = 4; int64 hour_nano_usd = 5;
   string region_claim = 6;
 }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreHead { bytes repo_id = 1; bytes ref_id = 2; uint64 version = 3; bytes chain = 4; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreLook { uint64 after = 1; bool read = 2; bytes rows_sha256 = 3; uint64 rows_from = 4; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreLookResult {
+  bytes signed_genesis = 1; repeated bytes entries = 2; bytes rows = 3; AuthPin pin = 4; bool more = 5;
+  repeated EnclaveStoreHead heads = 6;
+}
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreReopen {
+  bytes network_id = 1; bytes genesis_sha256 = 2; bytes enclave_id = 3; uint64 incarnation = 4; bytes sidecar_id = 5;
+  bytes identity_key_sha256 = 6; bytes bootstrap_sha256 = 7; bytes evidence_sha256 = 8; bytes holder_sidecar_id = 9;
+  AuthPin read = 10; AuthPin tip = 11; repeated EnclaveStoreHead heads = 12; bytes statements_sha256 = 13;
+  bytes settings_sha256 = 14; int64 not_after_ms = 15;
+}
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreOpen { bytes signed_reopen = 1; repeated bytes statements = 2; bytes sealed_settings = 3; }
+// The formats by which an Owner's device opens the storage on an enclave's disk again (its commit)
+message EnclaveStoreOpenResult { AuthPin tip = 1; string refusal = 2; }
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
@@ -1344,6 +1366,11 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
+	// NOT SAID: write it here
+	{enum: "MessageType", name: "ENCLAVE_STORE_LOOK", number: 0x140f, question: "its commit"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_LOOK_RESULT", number: 0x1410, question: "its commit"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_OPEN", number: 0x1411, question: "its commit"},
+	{enum: "MessageType", name: "ENCLAVE_STORE_OPEN_RESULT", number: 0x1412, question: "its commit"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
