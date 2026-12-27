@@ -81,6 +81,9 @@ type DirectoryClientArgs struct {
 	// Announces nothing that no person chose to show: no run, and no repo for predating the directory
 	// (SidecarDirectorySettings.AnnounceUnasked, which Sidecar.DirectoryClient reads).
 	HoldUnasked bool
+	// The repos that the person whose device this is noted as not shown to their team, as their vault holds them now
+	// (git_repository_unshown.go): an error where that can't be read, and nil where nobody notes any.
+	UnshownRepos func(ctx context.Context) (map[Id]bool, error)
 	// Each run's taint, which a run's item carries as written (directory_run.go, RECORD-M6-16); nil reads every run
 	// tainted.
 	Runs RecordRunView
@@ -113,6 +116,8 @@ type DirectoryClient struct {
 	// what a repo predating the directory is announced under (DirectoryClientArgs.RepoDisplayName), nil for none
 	repoDisplayName func(repoId Id) string
 	holdUnasked     bool
+	// the person's notes (DirectoryClientArgs.UnshownRepos), nil for none
+	unshownRepos func(ctx context.Context) (map[Id]bool, error)
 	// each run's taint, for a run's item (DirectoryClientArgs.Runs)
 	runView RecordRunView
 	// the network every card and repo file names, and the signer of this sidecar's (DirectoryClientArgs)
@@ -134,6 +139,8 @@ type DirectoryClient struct {
 	fold *DirectoryFold
 	// the highest version of each repo's item this client wrote, until the copy reads it back
 	repoWrittenVersions map[Id]uint64
+	// the repos of which a reading of the person's notes showed none (directoryUnshownPass)
+	repoUnnoted map[Id]bool
 	// this sidecar's run announcements (directory_run.go, which no ios_extension leg links), made at the first Runs:
 	// held as any, so this file, which the forwarding leg links, names none of their types
 	runs any
@@ -209,11 +216,13 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 
 		repoDisplayName: args.RepoDisplayName,
 		holdUnasked:     args.HoldUnasked,
+		unshownRepos:    args.UnshownRepos,
 		runView:         runView,
 		networkId:       args.NetworkId,
 		sign:            args.Sign,
 
 		repoWrittenVersions: map[Id]uint64{},
+		repoUnnoted:         map[Id]bool{},
 		parts:               map[string]any{},
 	}
 	self.reader = self.newReader()
@@ -631,6 +640,7 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		Clock:          self.settings.ClockOrReal(),
 		Settings:       self.settings.Directory,
 		HoldUnasked:    !self.settings.Directory.AnnounceUnasked,
+		UnshownRepos:   self.unshownRepos,
 		RecordSettings: self.settings.Record,
 		Log:            self.log,
 		Writer:         record.Writer(),
