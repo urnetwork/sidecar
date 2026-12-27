@@ -226,50 +226,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "passkey",
 			why: "§15.8's passkeys for outside sites, ES256 (COSE -7), the one algorithm every relying party accepts",
 		},
-		"mls_ciphersuite.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_credential.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_engine_real.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_external.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_framing.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_group.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_groupinfo.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_keypackage.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_leafnode.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_state.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
-		"mls_treekem.go ed25519": {
-			question: "QD-1733",
-			why:      "MLS's Ed25519 leaf signature keys in the dark code, whose ML-DSA freeze stays later; its credential carries the double key",
-		},
 		"page_member_presence_browser.go p-256": {
 			row: "presence",
 			why: "the browser authenticator's presence key, a P-256 point, beside the deciding device's double signature",

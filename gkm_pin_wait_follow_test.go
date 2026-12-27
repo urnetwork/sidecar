@@ -59,7 +59,7 @@ func TestADevicesKeyClientAsksItsOwnLog(t *testing.T) {
 	networkId := device.currentIdentity().NetworkId
 	device.networkId = &networkId
 	device.instance, _ = newIdentityTestSecrets(t, networkId)
-	args, err := device.GkmGroupClientArgs(nil, nil)
+	args, err := device.GkmGroupClientArgs(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

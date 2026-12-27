@@ -12,9 +12,18 @@ func NewTools(limits *Limits) *Tools {
 	return &Tools{limits: limits}
 }
 
-func (self *Tools) KindOf(name string, content []byte) string { return string(KindOf(name, content)) }
+func (self *Tools) KindOf(name string, content []byte) (kind string) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			mended(fault)
+			kind = string(KindOther)
+		}
+	}()
+	return string(KindOf(name, content))
+}
 
-func (self *Tools) Apply(name string, content []byte, steps []byte) ([]byte, error) {
+func (self *Tools) Apply(name string, content []byte, steps []byte) (changed []byte, err error) {
+	defer mend(&err)
 	file, err := Open(name, content, self.limits)
 	if err != nil {
 		return nil, err
@@ -29,7 +38,8 @@ func (self *Tools) Merge(name string, base []byte, steps []byte, theirs []byte) 
 	return Merge(name, base, steps, theirs, self.limits)
 }
 
-func (self *Tools) Text(name string, content []byte) (string, bool, error) {
+func (self *Tools) Text(name string, content []byte) (text string, ok bool, err error) {
+	defer mend(&err)
 	if KindOf(name, content) == KindPicture {
 		return "", false, nil
 	}
@@ -40,7 +50,8 @@ func (self *Tools) Text(name string, content []byte) (string, bool, error) {
 	return Text(file)
 }
 
-func (self *Tools) WithText(name string, content []byte, text string) ([]byte, error) {
+func (self *Tools) WithText(name string, content []byte, text string) (changed []byte, err error) {
+	defer mend(&err)
 	file, err := Open(name, content, self.limits)
 	if err != nil {
 		return nil, err
@@ -51,4 +62,12 @@ func (self *Tools) WithText(name string, content []byte, text string) ([]byte, e
 	return file.Content()
 }
 
-func (self *Tools) WithoutLocation(content []byte) ([]byte, bool) { return WithoutLocation(content) }
+func (self *Tools) WithoutLocation(content []byte) (changed []byte, hadLocation bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			mended(fault)
+			changed, hadLocation = content, false
+		}
+	}()
+	return WithoutLocation(content)
+}

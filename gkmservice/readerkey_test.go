@@ -171,7 +171,7 @@ func TestGkmParkedDevicesReaderKeyWaitsForItsLift(t *testing.T) {
 		t.Errorf("after the lift: %d", status)
 	}
 	// a read_only device keeps its upkeep under r (D-KEYS-26)
-	readOnly := fixture.newSidecar("sc-read-only", &GkmSidecarFacts{MemberDevice: true, ReadOnly: true})
+	readOnly := fixture.newSidecar("sc-read-only", &GkmSidecarFacts{ReadOnly: true})
 	fixture.auth.grant(readOnly.sidecarId, world.repoId, sidecar.AclEvsRead)
 	now := fixture.clock.Now()
 	signed, _, err := sidecar.NewGkmReaderKey(readOnly.sidecarId, now, now.Add(sidecar.GkmReaderKeyLifetime), readOnly.sign)
@@ -183,68 +183,13 @@ func TestGkmParkedDevicesReaderKeyWaitsForItsLift(t *testing.T) {
 	}
 }
 
-// GET /gkm/welcomes answers each pointer with its Welcome, only for groups the token reaches, and passes over a
-// pointer whose Welcome is not there.
-func TestGkmWelcomesAnswerOnlyGroupsTheTokenReaches(t *testing.T) {
-	fixture := newGkmFixture(t)
-	repoA, groupA := testId("repo-a"), testId("group-a")
-	repoB, groupB := testId("repo-b"), testId("group-b")
-	fixture.placeRepo(repoA, "meta-1", protocol.EvsRepoState_EVS_REPO_ACTIVE)
-	fixture.fileForm(repoA, "meta-1", 1, groupA)
-	fixture.placeRepo(repoB, "meta-2", protocol.EvsRepoState_EVS_REPO_ACTIVE)
-	fixture.fileForm(repoB, "meta-2", 1, groupB)
-	device := testId("sc-device")
-	fixture.auth.admit(device, memberDeviceFacts(testId("member-m")))
-	fixture.auth.grant(device, repoA, sidecar.AclEvsRead)
-	fixture.auth.grant(device, repoB, sidecar.AclEvsRead)
-	pointer := func(groupId sidecar.Id, clusterId string, refByte byte, withWelcome bool) []byte {
-		ref := bytes.Repeat([]byte{refByte}, gkmKeyPackageRefByteCount)
-		key := GkmWelcomePointerKey(device, groupId, 1)
-		fixture.put("meta-1", key, fixture.marshal(&protocol.GkmWelcomePointer{GroupId: groupId.Bytes(), Epoch: 1, KeyPackageRef: ref}))
-		if withWelcome {
-			fixture.put(clusterId, GkmWelcomeKey(groupId, 1), []byte("welcome of "+string(refByte)))
-		}
-		return ref
-	}
-	refA := pointer(groupA, "meta-1", 'a', true)
-	refB := pointer(groupB, "meta-2", 'b', true)
-	pointer(testId("group-c"), "meta-1", 'c', false)
-	welcomes := func(token string) []*protocol.GkmWelcomeEntry {
-		recorder := fixture.serve(http.MethodGet, "/gkm/welcomes", token, nil)
-		reply := &protocol.GkmWelcomesReply{}
-		if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), reply) != nil {
-			t.Fatalf("welcomes: %d", recorder.Code)
-		}
-		return reply.GetWelcomes()
-	}
-	onlyA := welcomes(fixture.token(device, repoScope(repoA, "r")))
-	if len(onlyA) != 1 || !bytes.Equal(onlyA[0].GetKeyPackageRef(), refA) || string(onlyA[0].GetWelcome()) != "welcome of a" {
-		t.Errorf("a token reaching group a: %v", onlyA)
-	}
-	both := welcomes(fixture.token(device, repoScope(repoA, "r"), repoScope(repoB, "r")))
-	if len(both) != 2 || !bytes.Equal(both[1].GetKeyPackageRef(), refB) || string(both[1].GetWelcome()) != "welcome of b" {
-		t.Errorf("a token reaching both: %v", both)
-	}
-	// a group whose repo the state no longer lets it read is passed over
-	fixture.auth.drop(device, repoB)
-	if afterDrop := welcomes(fixture.token(device, repoScope(repoA, "r"), repoScope(repoB, "r"))); len(afterDrop) != 1 {
-		t.Errorf("after repo b's drop: %v", afterDrop)
-	}
-	if recorder := fixture.serve(http.MethodGet, "/gkm/welcomes", fixture.token(device, repoScope(repoA, "deposit")), nil); recorder.Code != http.StatusForbidden {
-		t.Errorf("a deposit-only token: %d", recorder.Code)
-	}
-}
-
-// A ReaderKey and KeyPackage from a deposit-only token are refused, as QD-177 names for the route matrix.
+// A ReaderKey from a deposit-only token is refused, as QD-177 names for the route matrix, and so is its read.
 func TestGkmDepositOnlyTokenReachesNoUpkeepRoute(t *testing.T) {
 	world := newGkmReaderKeyWorld(t)
 	fixture := world.fixture
 	depositToken := fixture.token(world.device.sidecarId, repoScope(world.repoId, "deposit"))
 	if status := world.upload(depositToken, world.readerKey(sidecar.GkmReaderKeyLifetime)); status != http.StatusForbidden {
 		t.Errorf("POST reader-key: %d", status)
-	}
-	if recorder := fixture.serve(http.MethodPost, "/gkm/key-packages", depositToken, fixture.marshal(&protocol.GkmKeyPackagesRequest{})); recorder.Code != http.StatusForbidden {
-		t.Errorf("POST key-packages: %d", recorder.Code)
 	}
 	if recorder := fixture.serve(http.MethodGet, "/gkm/reader-key/"+sidecar.EvsKeyId(world.device.sidecarId), depositToken, nil); recorder.Code != http.StatusForbidden {
 		t.Errorf("GET reader-key: %d", recorder.Code)

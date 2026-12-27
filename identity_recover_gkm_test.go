@@ -1,9 +1,8 @@
 //go:build !sidecar_http
 
 // CORE-M2-06's row on KEYS-M2-24's real recovery client and the fake gkm: a recovered device ranked past the config
-// group's first 1,000 live member devices, so entitled to no leaf there (§7.9's leaves rule, §5.6's reads row), anchors
-// on its RecoveryWrap and reads the config by it: it holds the newest generation with no self-join and no commit, and
-// serves reads from it.
+// group's first 1,000 live member devices (§7.9, §5.6's reads row) anchors on its RecoveryWrap and reads the config by
+// it: it holds the newest generation, writes nothing at gkm, and serves reads from it.
 
 package sidecar_test
 
@@ -16,8 +15,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A state that ranks one device past the first 1,000 leaves of a leaf-ranked group, as §7.9's leaves rule does to the
-// 1,001st live member device.
+// A state that ranks one device past the first 1,000 of the config group, as §7.9 does to the 1,001st live member
+// device.
 type recoverTestRankedView struct {
 	*sidecartest.FakeGkmAuthView
 	pastSeats sidecar.Id
@@ -40,11 +39,13 @@ func TestARecoveredDevicePastTheFirstThousandReadsByItsRecoveryWrap(t *testing.T
 		t.Fatalf("the anchor: %v", err)
 	}
 	progress := world.run()
-	if progress.SelfJoined || progress.Leaf || progress.Generation != 2 || progress.Waiting != nil {
+	if progress.Generation != 2 || progress.Waiting != nil {
 		t.Fatalf("a device past the first 1,000: %+v", progress)
 	}
-	if slices.Contains(world.store.callsOf("r"), "CommitEpoch") {
-		t.Error("a device entitled to no leaf committed")
+	for _, route := range []string{"UploadWraps", "UploadRecoveryWraps", "ClaimGeneration"} {
+		if slices.Contains(world.store.callsOf("r"), route) {
+			t.Errorf("a device past the first 1,000 called %s", route)
+		}
 	}
 	key, err := r.client.CurrentRepoKey(world.ctx, world.repoId)
 	if err != nil || key.Generation() != 2 {

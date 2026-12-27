@@ -18,8 +18,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A new device that api gives a log from its newest base on: it takes the log's own base, and none that a config
-// writer's device or a removed one signed past it. It holds no state of that base then, says whose it is, isn't
+// A new device that api gives a log from its newest base on: it takes the log's own base, whichever config writer's
+// device signed it, and none that such a device or a removed one signed past the log. It holds no state of that base then, says whose it is, isn't
 // admitted, and says the same after a restart.
 func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 	for _, program := range []struct {
@@ -32,7 +32,7 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 		{name: "a device that was given the genesis"},
 	} {
 		t.Run(program.name, func(t *testing.T) {
-			world := newConfigFollowWorld(t, 3, func() *sidecar.SidecarConfigFollowerSettings {
+			world := newConfigFollowWorld(t, 4, func() *sidecar.SidecarConfigFollowerSettings {
 				settings := sidecar.DefaultSidecarConfigFollowerSettings()
 				settings.TrustFirstUse = program.firstTrust
 				settings.ConfigClient = sidecar.DefaultConfigClientSettings()
@@ -52,11 +52,13 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 			}
 			for i, c := range []struct {
 				name string
-				// who signs the base in the log's place, nil edit for nobody
+				// who signs the base in the log's place where it is not the first device, and what they change in it
 				byRemoved bool
+				bySecond  bool
 				edit      func(rows *bridge.ProjectionRows, removed sidecar.Id)
 			}{
 				{name: "the log's own"},
+				{name: "the log's own, by another device of the Owner", bySecond: true},
 				{name: "everybody an Owner", edit: func(rows *bridge.ProjectionRows, removed sidecar.Id) {
 					for _, member := range rows.GetMembers() {
 						member.Role = bridge.MemberRole_MEMBER_ROLE_OWNER
@@ -75,18 +77,25 @@ func TestEachProgramHoldsTheFirstBaseItIsGivenToTheLog(t *testing.T) {
 				network.AdmitMember(owner, "guest", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 				removed := network.Device("lost tablet", owner.MemberId)
 				network.AdmitDevice(owner, removed, 0)
+				second := network.Device("laptop", owner.MemberId)
+				network.AdmitDevice(owner, second, 0)
 				network.MustLand(network.Sign(owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
 					network.Revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
 				network.Fold(true)
 				network.AdmitMember(owner, "second guest", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 				first := network.Fold(true).GetVersion()
 				signer := owner
-				if c.edit != nil {
-					if c.byRemoved {
-						signer = removed
-					}
+				switch {
+				case c.byRemoved:
+					signer = removed
+				case c.bySecond:
+					signer = second
+				}
+				if c.edit != nil || signer != owner {
 					network.ReplaceStoredBase(cluster, first, signer, func(header *bridge.ProjectionHeader, rows *bridge.ProjectionRows) {
-						c.edit(rows, removed.SidecarId)
+						if c.edit != nil {
+							c.edit(rows, removed.SidecarId)
+						}
 					})
 				}
 				network.DeleteStoredBefore(cluster, first)

@@ -69,8 +69,7 @@ func (self *gkmTestHandler) taken() []*GkmHintWake {
 	return append([]*GkmHintWake(nil), self.wakes...)
 }
 
-// While a handler is held, each group gets one wake. V0 keeps the full generation and draft MLS
-// keeps the latest epoch and its generation even when an older epoch arrives last.
+// While a handler is held, each group gets one wake, at its newest generation even when an older one arrives last.
 func TestGkmHintsCoalesceABurstIntoOneWake(t *testing.T) {
 	clock := newGkmTestClock()
 	hints, err := NewGkmHints(context.Background(), &GkmHintsArgs{Clock: clock})
@@ -80,29 +79,21 @@ func TestGkmHintsCoalesceABurstIntoOneWake(t *testing.T) {
 	defer hints.Close()
 	handler := newGkmTestHandler(true)
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_COMMIT, handler.handle)
-	groupId := NewId()
-	legacyGroupId := NewId()
-	commit := func(groupId Id, epoch, version uint64) PushNotice {
-		return gkmTestNotice(t, PushTopicGkmGroup(groupId), version, &protocol.GkmHint{
-			GroupId: groupId.Bytes(), Epoch: epoch, Kind: protocol.GkmHintKind_GKM_HINT_COMMIT,
+	groupId, otherGroupId := NewId(), NewId()
+	commit := func(groupId Id, generation uint64) PushNotice {
+		return gkmTestNotice(t, PushTopicGkmGroup(groupId), generation, &protocol.GkmHint{
+			GroupId: groupId.Bytes(), Kind: protocol.GkmHintKind_GKM_HINT_COMMIT,
 		})
 	}
-	legacy := func(epoch, generation uint64) PushNotice {
-		version, err := GkmGroupVersion(epoch, generation)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return commit(legacyGroupId, epoch, version)
-	}
-	hints.Receive(commit(groupId, 0, 1))
+	hints.Receive(commit(groupId, 1))
 	<-handler.entered
 	generation := uint64(1<<32 + 7)
-	hints.Receive(commit(groupId, 0, generation-1))
-	hints.Receive(legacy(2, 1))
-	hints.Receive(commit(groupId, 0, generation))
-	hints.Receive(legacy(3, 2))
-	hints.Receive(commit(groupId, 0, generation-2))
-	hints.Receive(legacy(2, 5))
+	hints.Receive(commit(groupId, generation-1))
+	hints.Receive(commit(otherGroupId, 2))
+	hints.Receive(commit(groupId, generation))
+	hints.Receive(commit(otherGroupId, 5))
+	hints.Receive(commit(groupId, generation-2))
+	hints.Receive(commit(otherGroupId, 3))
 	close(handler.release)
 	<-handler.entered
 	<-handler.entered
@@ -110,16 +101,16 @@ func TestGkmHintsCoalesceABurstIntoOneWake(t *testing.T) {
 	if len(wakes) != 3 {
 		t.Fatalf("%d wakes, want 3", len(wakes))
 	}
-	if *wakes[1].GroupId != groupId || wakes[1].Epoch != 0 || wakes[1].Generation != generation {
-		t.Errorf("the coalesced generation wake %+v", wakes[1])
+	if *wakes[1].GroupId != groupId || wakes[1].Generation != generation {
+		t.Errorf("the coalesced wake %+v", wakes[1])
 	}
-	if *wakes[2].GroupId != legacyGroupId || wakes[2].Epoch != 3 || wakes[2].Generation != 2 {
-		t.Errorf("the coalesced draft MLS wake %+v", wakes[2])
+	if *wakes[2].GroupId != otherGroupId || wakes[2].Generation != 5 {
+		t.Errorf("the other group's coalesced wake %+v", wakes[2])
 	}
 }
 
 // A hint lost on its way is recovered at the next resync, every ResyncInterval; a resync notice, a hint that does not
-// decode and a kind no handler takes yet each come to the resync too.
+// decode and a kind its topic does not carry each come to the resync too.
 func TestGkmHintsLostHintRecoveredAtResync(t *testing.T) {
 	clock := newGkmTestClock()
 	settings := DefaultGkmSettings()
@@ -173,14 +164,14 @@ func TestGkmHintsPastTheBoundDropAndResync(t *testing.T) {
 	resyncs := make(chan struct{}, 16)
 	hints.AddResync(func(ctx context.Context) { resyncs <- struct{}{} })
 	handler := newGkmTestHandler(true)
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WELCOME, handler.handle)
-	welcome := func(groupId Id) PushNotice {
-		return gkmTestNotice(t, PushTopicGkm, 1, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_WELCOME, GroupId: groupId.Bytes()})
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, handler.handle)
+	ask := func(groupId Id) PushNotice {
+		return gkmTestNotice(t, PushTopicGkm, 1, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_WRAP_PENDING, GroupId: groupId.Bytes()})
 	}
-	hints.Receive(welcome(NewId()))
+	hints.Receive(ask(NewId()))
 	<-handler.entered
 	for i := 0; i < 3; i += 1 {
-		hints.Receive(welcome(NewId()))
+		hints.Receive(ask(NewId()))
 	}
 	if dropped := hints.DroppedCount(); dropped != 1 {
 		t.Errorf("%d dropped, want 1", dropped)
@@ -204,11 +195,11 @@ func TestGkmHintsSubscribeToBothTopics(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := newGkmTestHandler(false)
-	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW, handler.handle)
+	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, handler.handle)
 	if topicCallbacks[PushTopicGkm] == nil || topicCallbacks[PushTopicGkmGroupPrefix] == nil {
 		t.Fatalf("subscribed to %v", topicCallbacks)
 	}
-	topicCallbacks[PushTopicGkm](gkmTestNotice(t, PushTopicGkm, 3, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_KEY_PACKAGES_LOW}))
+	topicCallbacks[PushTopicGkm](gkmTestNotice(t, PushTopicGkm, 3, &protocol.GkmHint{Kind: protocol.GkmHintKind_GKM_HINT_PENDING}))
 	<-handler.entered
 	hints.Close()
 	if len(topicCallbacks) != 0 {

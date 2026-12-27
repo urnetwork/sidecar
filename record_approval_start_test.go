@@ -119,7 +119,7 @@ func TestUnlockApprovesWhatThePersonStarts(t *testing.T) {
 		start := testStarts(t, world.hostId)[i]
 		request := world.putDetail(world.hostId, start.action, start.detail)
 		item := world.listed(world.remote, request.ApprovalId())
-		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId())
+		asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId(), nil)
 		if err != nil || item.Channel != ApprovalChannelUnlock || item.UnlockRefused != "" || item.Review != asked.Review || item.Code != asked.Code {
 			t.Errorf("%s: %v, listed %+v", start.name, err, item)
 			continue
@@ -170,7 +170,7 @@ func TestUnlockLeavesWhatThePersonDidNotStart(t *testing.T) {
 			}
 			start := testStarts(t, world.hostId)[i]
 			request := world.putDetail(world.hostId, start.action, start.detail)
-			if asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId()); !errors.Is(err, refused.err) || asked != nil {
+			if asked, err := world.remote.UnlockAsk(t.Context(), request.ApprovalId(), nil); !errors.Is(err, refused.err) || asked != nil {
 				t.Errorf("%s, %s: asks %+v, %v", start.name, refused.name, asked, err)
 			}
 			if item := world.listed(world.remote, request.ApprovalId()); item.Channel == ApprovalChannelUnlock || slices.Contains(item.Decisions, SidecarDecisionApprove) {
@@ -184,7 +184,7 @@ func TestUnlockLeavesWhatThePersonDidNotStart(t *testing.T) {
 	world := newTestStartWorld(t, testStartedByPerson)
 	start := testStarts(t, world.requesterId)[0]
 	other := world.putDetail(world.requesterId, start.action, start.detail)
-	if _, err := world.remote.UnlockAsk(t.Context(), other.ApprovalId()); err == nil {
+	if _, err := world.remote.UnlockAsk(t.Context(), other.ApprovalId(), nil); err == nil {
 		t.Error("another computer's start is approved here")
 	}
 	start = testStarts(t, world.hostId)[0]
@@ -198,7 +198,7 @@ func TestUnlockLeavesWhatThePersonDidNotStart(t *testing.T) {
 	world.log.stateLock.Lock()
 	world.log.pending = world.log.pending[:1]
 	world.log.stateLock.Unlock()
-	asked, err := world.remote.UnlockAsk(t.Context(), outside.ApprovalId())
+	asked, err := world.remote.UnlockAsk(t.Context(), outside.ApprovalId(), nil)
 	if err != nil || !asked.Outside {
 		t.Fatalf("a start beside content from outside: %+v, %v", asked, err)
 	}

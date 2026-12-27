@@ -380,7 +380,7 @@ var computeInvariantMatrix = []*computeInvariant{
 			},
 			{
 				area:      "CACL",
-				point:     "repo keys by per-generation wraps, never an MLS leaf; one member's mailbox a seat",
+				point:     "repo keys by per-generation wraps, never a leaf; one member's mailbox a seat",
 				pkg:       ".",
 				tests:     []string{"TestEnclaveTakesWrapsNeverALeaf", "TestMailboxSeatOneMemberOnly"},
 				milestone: computeMilestoneM14,

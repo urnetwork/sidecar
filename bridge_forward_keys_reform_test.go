@@ -296,7 +296,7 @@ func (self *testForwarderWorld) genRotateBody(groupId Id, repoId Id, generation 
 		Auth: state.Pin(), TimeMs: state.TimeMs(), HoldersSha256: self.holdersSha256(),
 	}
 	if 1 < generation {
-		linkKey, err := gkmDeriveKey(repoKey, repoId, EvsKeyPurposeLink, generation, nil)
+		linkKey, err := gkmDeriveKey(repoKey, repoId, EvsKeyPurposeLink, generation)
 		if err != nil {
 			self.t.Fatal(err)
 		}

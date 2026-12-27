@@ -1,6 +1,6 @@
 package gkmschedule
 
-// The wraps of a new recovery code while gkm hasn't read of the code yet (v0): the device that bound it tries again within
+// The wraps of a new recovery code while gkm hasn't read of the code yet: the device that bound it tries again within
 // seconds, each time after twice as long, and not only at the next entry of the log or an hour on, since a first code opens
 // nothing until its wraps stand. On the world's clock, which only the test moves; the hint intake has a clock of its own that
 // stands still, so no resync hides a try.
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -37,7 +36,6 @@ func newRecoveryRetryWorld(t *testing.T) *recoveryRetryWorld {
 	ctx, cancel := context.WithTimeout(world.Ctx, time.Minute)
 	t.Cleanup(cancel)
 	world.Ctx = ctx
-	world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) { settings.DraftMls = false })
 	writer := world.AddMember("writer", false)
 	world.Grant(true, writer)
 	world.Creator(writer)

@@ -55,16 +55,6 @@ func (self *GkmGroupClient) TestAdoptedForm(repoId Id) (Id, bool, error) {
 	return form.groupId, true, nil
 }
 
-// Moves the repo's epoch pin to an epoch this client's engine adopted, with its header.
-func (self *GkmGroupClient) TestHoldEpoch(repoId Id, group MlsGroup, header []byte) error {
-	return self.advancePins(repoId, func(pins *gkmRepoPins) {
-		pins.groupId = group.GroupId()
-		pins.epoch = group.Epoch()
-		pins.epochAuthenticator = group.EpochAuthenticator()
-		pins.epochHeader = header
-	})
-}
-
 // Marks the held generation of a repo as poisoned, as a ladder that does not chain on it does.
 func (self *GkmGroupClient) TestPoisonGeneration(repoId Id, generation uint64) error {
 	held, err := self.heldGeneration(repoId, generation)
@@ -110,13 +100,13 @@ func (self *GkmGroupClient) TestHeldGeneration(repoId Id, generation uint64) (ke
 	return held.key, held.poisoned, true, nil
 }
 
-// The repo's pins as this client keeps them: its group, its newest adopted epoch and its newest generation.
-func (self *GkmGroupClient) TestPins(repoId Id) (groupId Id, epoch uint64, generation uint64, err error) {
+// The repo's pins as this client keeps them: its group and its newest generation.
+func (self *GkmGroupClient) TestPins(repoId Id) (groupId Id, generation uint64, err error) {
 	pins, err := self.repoPins(repoId)
 	if err != nil {
-		return Id{}, 0, 0, err
+		return Id{}, 0, err
 	}
-	return pins.groupId, pins.epoch, pins.generation, nil
+	return pins.groupId, pins.generation, nil
 }
 
 // The log the repo's records are named of, nil for none.
@@ -149,19 +139,6 @@ func (self *GkmGroupClient) TestCreateDraft(repoId Id) (kept bool, signed bool, 
 // hold a commitment some statement names to the secret itself.
 func (self *EvsRepoKey) TestCommitmentOfKey() []byte {
 	return gkmCommitment(self.repoId, self.generation, self.repoKey)
-}
-
-// The Welcome watches the repo's pending record holds, as epoch and joiner count, with the group and epoch the
-// record names them current at: what the keychain holds, whether or not it still holds at this client's pins.
-func (self *GkmGroupClient) TestWelcomeWatches(repoId Id) (groupId Id, epoch uint64, watchEpochs []uint64, err error) {
-	record, err := self.manager(repoId).pendingRecord()
-	if err != nil {
-		return Id{}, 0, nil, err
-	}
-	for _, watch := range record.welcomeWatches {
-		watchEpochs = append(watchEpochs, watch.epoch)
-	}
-	return record.watchGroupId, record.watchEpoch, watchEpochs, nil
 }
 
 // Takes the repo's flow as a flow that waits on gkm holds it, until the answer is called.

@@ -10,9 +10,9 @@
 //	             a proposal never cosigned expiring at its not_after, the threshold field raising k and lowering it
 //	n <= 2       an AdminSet of two that asks a threshold above 1 is refused, since n <= 2 forces k = 1, so either
 //	             admin alone changes the AdminSet or removes the other, and a third AdminSet member makes it 2
-//	seats        the 1,001st live member device, most of the first 1,000 one member's (no member-device cap), is
-//	             wrapped in the config group and the team directory's alike: it reads both, commits nothing, and
-//	             moves into the first 1,000 when a leaf-entitled device is revoked, nothing shrinking
+//	seats        the 1,001st live member device, most of the first 1,000 one member's (no member-device cap), holds
+//	             the keys of the config group and the team directory's as the first 1,000 do, and moves into them when
+//	             one of them is revoked, no other holder dropped
 //	admissions   §20.4's Team config_admissions, 5,000 at full scale, member devices and agents, every one landing at
 //	             api and every reader with no member-device cap, the count every reader takes the same
 //	ephemeral    FS-19's log part under a Team's Admin: an ephemeral the Admin's device admitted writes no config head,
@@ -378,12 +378,11 @@ func teamRowTwoForceOne(t testing.TB, net *TeamNet) {
 }
 
 // §22.7's seats in a Team (owner decisions 144, 182; D-KEYS-23): LeafEntitledCount member devices, nine in ten one
-// member's, then the 1,001st, which every reader ranks past the first 1,000 alike in the config group and the team
-// directory's: it reads the directory (ACL's directory default) and is no leaf there or in the config group, its
-// admission's signer writing its first wrap and committing no Add; a wrapped device's admission writes the new
-// device's first wrap; the revocation of a leaf-entitled device by a wrapped one rotates and commits no Remove, and
-// moves the first wrapped device into the first 1,000, where it keeps reading the directory; and no admission meets a
-// member-device cap. Readers are compared at each base and at the end.
+// member's, then the 1,001st, which every reader ranks past the first 1,000: it reads the directory (ACL's directory
+// default) and holds the keys of the directory's group and of the config's as they do, its admission's signer writing
+// its first wrap; its own admission of a device writes that one's first wrap; the revocation of one of the first 1,000
+// by a device past them rotates, drops that one holder alone in both groups and moves the first device past them in;
+// and no admission meets a member-device cap. Readers are compared at each base and at the end.
 func teamRowSeats(t testing.TB, net *TeamNet) {
 	owner := net.Owner()
 	count := net.settings.LeafEntitledCount
@@ -418,12 +417,18 @@ func teamRowSeats(t testing.TB, net *TeamNet) {
 			return fmt.Errorf("the device past the leaves: rank %d, live %t, entitled %t", rank, live, state.LeafEntitled(last.SidecarId))
 		}
 		for _, repoId := range []sidecar.Id{configRepoId, directoryId} {
-			if sidecar.GkmLeafEntitled(state, repoId, last.SidecarId, now) || !sidecar.GkmLeafEntitled(state, repoId, devices[count-1].SidecarId, now) {
-				return fmt.Errorf("repo %s: the 1,000th or the 1,001st device's entitlement", repoId)
+			holders, err := sidecar.KeyHolders(state, repoId, now)
+			if err != nil {
+				return fmt.Errorf("repo %s's key holders: %w", repoId, err)
 			}
-			if wrapped := sidecar.GkmWrappedMembers(state, repoId, now); !slices.Equal(wrapped, []sidecar.Id{last.SidecarId}) {
-				return fmt.Errorf("repo %s's wrapped members %v", repoId, wrapped)
+			for _, device := range devices {
+				if !holders.Contains(sidecar.GkmHolderLeaf, device.SidecarId.Bytes()) {
+					return fmt.Errorf("repo %s: %s holds no key", repoId, device.Name)
+				}
 			}
+		}
+		if wrapped := state.WrappedMembers(); !slices.Equal(wrapped, []sidecar.Id{last.SidecarId}) {
+			return fmt.Errorf("the devices past the first %d: %v", count, wrapped)
 		}
 		if !slices.Contains(acl.RepoReaders(directoryId, now), last.SidecarId) {
 			return errors.New("the device past the leaves does not read the directory")
@@ -449,7 +454,8 @@ func teamRowSeats(t testing.TB, net *TeamNet) {
 	if commits := net.State().MayCommit(last.SidecarId, next.SidecarId); commits.Add || !commits.FirstWrap {
 		t.Fatalf("a wrapped signer's admission commits %+v", commits)
 	}
-	// next, wrapped, revokes a leaf-entitled device of m's: it rotates and commits no Remove, and last moves in
+	// next, past the first 1,000, revokes one of them, a device of m's: it rotates, and last moves in
+	before := net.State()
 	leaf := devices[slices.IndexFunc(devices[3:], func(device *AdmissionDevice) bool { return device.MemberId == memberM })+3]
 	net.MustLand(net.Sign(next, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.Revocation(leaf, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, 0)))
 	net.EveryAcl(func(state *sidecar.ConfigState, acl *sidecar.AclState) error {
@@ -460,8 +466,12 @@ func teamRowSeats(t testing.TB, net *TeamNet) {
 			return errors.New("the revocation moved no entitlement to the first wrapped device, or one past it")
 		}
 		for _, repoId := range []sidecar.Id{configRepoId, directoryId} {
-			if !sidecar.GkmLeafEntitled(state, repoId, last.SidecarId, now) {
-				return fmt.Errorf("repo %s: the moved device is not entitled", repoId)
+			dropped, err := sidecar.GkmHoldersDropped(before, state, repoId, now)
+			if err != nil {
+				return fmt.Errorf("repo %s's dropped holders: %w", repoId, err)
+			}
+			if len(dropped) != 1 || !dropped.Contains(sidecar.GkmHolderLeaf, leaf.SidecarId.Bytes()) {
+				return fmt.Errorf("repo %s: the revocation dropped %d holders, not the revoked device alone", repoId, len(dropped))
 			}
 		}
 		readers := acl.RepoReaders(directoryId, now)

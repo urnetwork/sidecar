@@ -25,7 +25,8 @@ type Table struct {
 }
 
 // The table of a text. name says no more than its ending. An error says that it has too many cells.
-func NewTable(name string, text string, limits *Limits) (*Table, error) {
+func NewTable(name string, text string, limits *Limits) (_ *Table, err error) {
+	defer mend(&err)
 	table := &Table{limits: limits, separator: ','}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".tsv", ".tab":

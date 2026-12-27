@@ -61,7 +61,7 @@ func TestFs140IslandComparesNoOtherLog(t *testing.T) {
 
 // FI-10's reading across two current stores (D-PROTO-26): a store's device and an island's, whose logs differ from
 // position 1, conflict at a generation's commitment or a ref's chain, as their HeadCheck compares them, and never at
-// their auth pins or an epoch's authenticator, at each of which the same two devices read as of one store conflict.
+// their auth pins, at which the same two devices read as of one store conflict.
 func TestFi10ReadsOnlyGensAndRefsAcrossStores(t *testing.T) {
 	networkId := sidecar.Id{0x4e}
 	store := sidecartest.NewFakeHeadCheckApi(networkId)
@@ -82,9 +82,6 @@ func TestFi10ReadsOnlyGensAndRefsAcrossStores(t *testing.T) {
 		across bool
 	}{
 		{name: "auth pin", set: func(*sidecartest.HeadCheckSidecar, string) {}},
-		{name: "epoch", set: func(side *sidecartest.HeadCheckSidecar, label string) {
-			side.Device.Heads.SetGroup(&protocol.GroupHead{GroupId: fs140GroupId.Bytes(), Epoch: 3, EpochAuthenticator: fs17Digest(label)})
-		}},
 		{name: "generation", across: true, set: func(side *sidecartest.HeadCheckSidecar, label string) {
 			side.Device.Heads.SetGen(&protocol.GenHead{GroupId: fs140GroupId.Bytes(), Generation: 3, Commitment: fs17Digest(label)})
 		}},

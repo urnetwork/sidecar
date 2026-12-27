@@ -13,6 +13,12 @@ import (
 
 // base with steps is one file, theirs the other; both came from base. ok is false where they can't be joined.
 func Merge(name string, base []byte, steps []byte, theirs []byte, limits *Limits) (merged []byte, ok bool) {
+	defer func() {
+		if fault := recover(); fault != nil {
+			mended(fault)
+			merged, ok = nil, false
+		}
+	}()
 	kind := KindOf(name, base)
 	if kind != KindOf(name, theirs) || kind != KindWorkbook && kind != KindWord && kind != KindPdf {
 		return nil, false

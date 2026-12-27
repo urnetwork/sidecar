@@ -35,10 +35,6 @@ func newGkmMovedVouchWorld(t *testing.T) *gkmMovedVouchWorld {
 	world.grant(true, world.theirs)
 	world.phone, world.laptop, world.writer = world.flows[world.a], world.flows[world.b], world.flow(world.theirs)
 	world.sleeper, world.joiner = world.flows[world.c], world.flows[world.x]
-	for _, device := range []*gkmFlowDevice{world.phone, world.laptop, world.writer, world.sleeper, world.joiner} {
-		device.mls = nil
-		device.restart()
-	}
 	world.carried, _ = stageMovedGkmGroup(t, world.gkmFlowWorld, world.stateFor(), world.phone, false, world.phone, world.laptop, world.writer, world.sleeper)
 	return world
 }
@@ -247,7 +243,7 @@ func TestGkmMovedFormsAreFollowedToTheOneThatIsVouchedFor(t *testing.T) {
 	if adopted, err := world.sleeper.client.AdoptReform(world.ctx, repoId); err != nil || !adopted {
 		t.Errorf("the sleeper follows the forms: %v, %v", adopted, err)
 	}
-	if groupId, _, _, err := world.sleeper.client.TestPins(repoId); err != nil || groupId != newestId {
+	if groupId, _, err := world.sleeper.client.TestPins(repoId); err != nil || groupId != newestId {
 		t.Errorf("the sleeper holds group %s, not %s: %v", groupId, newestId, err)
 	}
 }

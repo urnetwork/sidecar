@@ -264,7 +264,7 @@ func TestNetworkLabelTableWritesNothingUnchanged(t *testing.T) {
 	if err := table.SetZoneLabel(zone); err != nil {
 		t.Fatal(err)
 	}
-	store.failWritesAfter(0)
+	store.failWrites(true)
 	if err := table.SetZoneLabel(zone); err != nil {
 		t.Fatalf("an unchanged zone wrote: %v", err)
 	}

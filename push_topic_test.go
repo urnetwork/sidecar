@@ -1,9 +1,6 @@
 package sidecar
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 func TestPushTopicClasses(t *testing.T) {
 	groupId := NewId()
@@ -38,35 +35,6 @@ func TestPushTopicClasses(t *testing.T) {
 		}
 		if got := PushTopicRaisesClock(c.topic); got != c.raising {
 			t.Errorf("%q: raises %t", c.topic, got)
-		}
-	}
-}
-
-func TestGkmGroupVersion(t *testing.T) {
-	for _, c := range []struct {
-		epoch      uint64
-		generation uint64
-		version    uint64
-	}{
-		{epoch: 0, generation: 1, version: 1},
-		{epoch: 1, generation: 0, version: 1 << 24},
-		{epoch: 3, generation: 5, version: 3<<24 + 5},
-		{epoch: 1<<40 - 1, generation: 1<<24 - 1, version: 1<<64 - 1},
-	} {
-		version, err := GkmGroupVersion(c.epoch, c.generation)
-		if err != nil || version != c.version {
-			t.Errorf("(%d, %d): %d, %v", c.epoch, c.generation, version, err)
-		}
-	}
-	// a rotation without a commit raises it, and a commit raises it past every generation before it
-	before, _ := GkmGroupVersion(7, 1<<24-1)
-	after, _ := GkmGroupVersion(8, 0)
-	if after <= before {
-		t.Errorf("%d then %d", before, after)
-	}
-	for _, c := range [][2]uint64{{0, 1 << 24}, {1 << 40, 0}} {
-		if _, err := GkmGroupVersion(c[0], c[1]); !errors.Is(err, ErrGkmGroupVersion) {
-			t.Errorf("(%d, %d): %v", c[0], c[1], err)
 		}
 	}
 }

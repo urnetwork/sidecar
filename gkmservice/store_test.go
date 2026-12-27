@@ -14,45 +14,53 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-func TestRepoAckKeysFollowOnlyTheReposForms(t *testing.T) {
+// What a shred deletes is chosen by the repo's own forms, in their order, each group with its matching owner marker;
+// another repo's groups are none of it, and one form that does not read answers none at all.
+func TestGkmRepoGroupsFollowOnlyTheReposForms(t *testing.T) {
 	f := newGkmFixture(t)
 	cluster := f.cluster("meta-1")
 	repo, other := testId("held-repo"), testId("other-repo")
 	first, next := testId("first-group"), testId("next-group")
-	keys, err := RepoAckKeys(f.ctx, cluster, repo)
-	if err != nil || len(keys) != 0 {
-		t.Fatalf("empty repo: keys=%v err=%v", keys, err)
+	groups, err := readGkmRepoGroups(f.ctx, cluster, repo, f.settings, false)
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("empty repo: groups=%v err=%v", groups, err)
 	}
+	f.placeRepo(repo, "meta-1", protocol.EvsRepoState_EVS_REPO_ACTIVE)
 	f.fileForm(repo, "meta-1", 1, first)
 	f.fileForm(repo, "meta-1", 2, next)
 	f.fileForm(other, "meta-1", 1, testId("other-group"))
-	keys, err = RepoAckKeys(f.ctx, cluster, repo)
-	if err != nil || !slices.Equal(keys, []string{GkmAckRedisKey(first), GkmAckRedisKey(next)}) {
-		t.Fatalf("repo's groups: keys=%v err=%v", keys, err)
+	groups, err = readGkmRepoGroups(f.ctx, cluster, repo, f.settings, false)
+	if err != nil || !slices.Equal(groups, []gkmRepoGroup{{seq: 1, groupId: first, owned: true}, {seq: 2, groupId: next, owned: true}}) {
+		t.Fatalf("repo's groups: groups=%v err=%v", groups, err)
 	}
 	f.put("meta-1", GkmFormKey(repo, 3), []byte("malformed synthetic form"))
-	keys, err = RepoAckKeys(f.ctx, cluster, repo)
-	if err == nil || keys != nil {
-		t.Fatalf("malformed form returned keys=%v err=%v", keys, err)
+	groups, err = readGkmRepoGroups(f.ctx, cluster, repo, f.settings, false)
+	if err == nil || groups != nil {
+		t.Fatalf("malformed form returned groups=%v err=%v", groups, err)
 	}
 }
 
-// A form cannot select another repository's Redis hash without its own matching owner marker.
-func TestRepoAckKeysRequireTheStoredGroupOwner(t *testing.T) {
+// A form cannot select another repository's group without its own matching owner marker.
+func TestGkmRepoGroupsRequireTheStoredGroupOwner(t *testing.T) {
 	f := newGkmFixture(t)
 	cluster := f.cluster("meta-1")
 	repo, other, group := testId("held"), testId("other"), testId("group")
+	f.placeRepo(repo, "meta-1", protocol.EvsRepoState_EVS_REPO_ACTIVE)
 	body := f.marshal(&protocol.GroupForm{RepoId: repo.Bytes(), GroupId: group.Bytes(), Generation: 1})
 	f.put("meta-1", GkmFormKey(repo, 1), f.marshal(&bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_GROUP_FORM)}))
-	check := func() {
-		t.Helper()
-		if keys, err := RepoAckKeys(f.ctx, cluster, repo); err == nil || keys != nil {
-			t.Fatalf("group without the matching owner returned keys %v, error %v", keys, err)
+	if groups, err := readGkmRepoGroups(f.ctx, cluster, repo, f.settings, false); !errors.Is(err, errGkmStoreFault) || groups != nil {
+		t.Fatalf("group without an owner returned %v, error %v", groups, err)
+	}
+	// the last pass may find the marker an interrupted one deleted, and then deletes no object by it
+	if groups, err := readGkmRepoGroups(f.ctx, cluster, repo, f.settings, true); err != nil || len(groups) != 1 || groups[0].owned {
+		t.Fatalf("the last pass over a group without an owner returned %v, error %v", groups, err)
+	}
+	f.put("meta-1", GkmGroupOwnerKey(group), f.marshal(&protocol.GkmGroupOwner{RepoId: other.Bytes(), NetworkId: sidecar.Id(f.networkId).Bytes()}))
+	for _, final := range []bool{false, true} {
+		if groups, err := readGkmRepoGroups(f.ctx, cluster, repo, f.settings, final); !errors.Is(err, errGkmStoreFault) || groups != nil {
+			t.Fatalf("another repo's group returned %v, error %v, final=%v", groups, err, final)
 		}
 	}
-	check()
-	f.put("meta-1", GkmGroupOwnerKey(group), f.marshal(&protocol.GkmGroupOwner{RepoId: other.Bytes(), NetworkId: sidecar.Id(f.networkId).Bytes()}))
-	check()
 }
 
 // gkm rereads evs's repo/ by the key evs writes, which this package builds without linking evs.
@@ -73,28 +81,15 @@ func TestGkmObjectKeysHoldQd442sForms(t *testing.T) {
 		got  string
 		want string
 	}{
-		{got: GkmEpochKey(groupId, 7), want: "gkm/" + hexGroup + "/epoch/00000000000000000007"},
 		{got: GkmGenerationKey(groupId, 2), want: "gkm/" + hexGroup + "/gen/00000000000000000002"},
 		{got: GkmFormKey(repoId, 1), want: "gkm/repo/" + sidecar.EvsKeyId(repoId) + "/00000000000000000001"},
-		{got: GkmGroupInfoKey(groupId), want: "gkm/" + hexGroup + "/group-info"},
-		{got: GkmWelcomeKey(groupId, 3), want: "gkm/" + hexGroup + "/welcome/00000000000000000003"},
+		{got: GkmGroupOwnerKey(groupId), want: "gkm/" + hexGroup + "/owner"},
+		{got: GkmGroupClosedKey(groupId), want: "gkm/" + hexGroup + "/closed"},
 		{got: GkmReaderKeyKey(sidecarId), want: "gkm/rk/" + sidecar.EvsKeyId(sidecarId)},
 	} {
 		if key.got != key.want {
 			t.Errorf("%s, want %s", key.got, key.want)
 		}
-	}
-	ref := bytes.Repeat([]byte{0xab}, gkmKeyPackageRefByteCount)
-	key, err := GkmKeyPackageKey(sidecarId, ref)
-	if err != nil || key != "gkm/kp/"+sidecar.EvsKeyId(sidecarId)+"/"+string(bytes.Repeat([]byte("ab"), 32)) {
-		t.Errorf("a KeyPackage's key %s: %v", key, err)
-	}
-	if _, err := GkmKeyPackageKey(sidecarId, ref[:31]); !errors.Is(err, sidecar.ErrGkmMalformed) {
-		t.Errorf("a short ref: %v", err)
-	}
-	gotRef, claim, ok := parseGkmKeyPackageListKey(GkmKeyPackagePrefix(sidecarId), key+gkmKeyPackageClaimKeySuffix)
-	if !ok || !claim || !bytes.Equal(gotRef, ref) {
-		t.Errorf("a claim's key read back as %x %v %v", gotRef, claim, ok)
 	}
 	if number, ok := parseGkmKeyNumber("18446744073709551615"); !ok || number != ^uint64(0) {
 		t.Errorf("the largest number: %d %v", number, ok)
@@ -112,15 +107,15 @@ func TestGkmGroupObjectsLandOnTheReposClusterAcrossARestart(t *testing.T) {
 	writes := 0
 	fixture := newGkmFixtureWith(t, func(settings *GkmServiceSettings, deps *GkmEngineDeps) {
 		deps.testServes = map[string]func(engine *GkmEngine, request *GkmRequest){
-			// a commit, as KEYS-M2-14's handler writes it: on the request's cluster
-			"POST /gkm/groups/{group_id}/epochs/{n}": func(engine *GkmEngine, request *GkmRequest) {
+			// a claim's create, on the request's cluster
+			"POST /gkm/groups/{group_id}/gen/{g}": func(engine *GkmEngine, request *GkmRequest) {
 				writes += 1
-				key := GkmEpochKey(*request.GroupId, uint64(writes))
-				writeCtx, ok := request.SpendWrites(request.Cluster, "", engine.settings.Prices.create(len("epoch")))
+				key := GkmGenerationKey(*request.GroupId, uint64(writes))
+				writeCtx, ok := request.SpendWrites(request.Cluster, "", engine.settings.Prices.create(len("generation")))
 				if !ok {
 					return
 				}
-				if _, err := createGkmObject(writeCtx, request.Cluster, key, []byte("epoch"), engine.settings.ObjectMaxByteCount); err != nil {
+				if _, err := createGkmObject(writeCtx, request.Cluster, key, []byte("generation"), engine.settings.ObjectMaxByteCount); err != nil {
 					request.Unavailable()
 					return
 				}
@@ -132,7 +127,7 @@ func TestGkmGroupObjectsLandOnTheReposClusterAcrossARestart(t *testing.T) {
 	fixture.auth.admit(writer, memberDeviceFacts(testId("member-m")))
 	fixture.auth.grant(writer, repoId, sidecar.AclEvsWrite)
 	token := fixture.token(writer, repoScope(repoId, "rw"))
-	commitPath := "/gkm/groups/" + sidecar.EvsKeyId(groupId) + "/epochs/1"
+	claimPath := "/gkm/groups/" + sidecar.EvsKeyId(groupId) + "/gen/1"
 	formsPath := "/gkm/repos/" + sidecar.EvsKeyId(repoId) + "/forms"
 
 	// before evs places the repo: 404, which the process keeps 5 s
@@ -149,19 +144,19 @@ func TestGkmGroupObjectsLandOnTheReposClusterAcrossARestart(t *testing.T) {
 		t.Errorf("a placed repo once the 404 cleared: %d", recorder.Code)
 	}
 
-	if recorder := fixture.serve(http.MethodPost, commitPath, token, nil); recorder.Code != http.StatusOK {
-		t.Fatalf("a commit: %d", recorder.Code)
+	if recorder := fixture.serve(http.MethodPost, claimPath, token, nil); recorder.Code != http.StatusOK {
+		t.Fatalf("a claim: %d", recorder.Code)
 	}
-	if fixture.object("meta-2", GkmEpochKey(groupId, 1)) == nil || fixture.object("meta-1", GkmEpochKey(groupId, 1)) != nil {
+	if fixture.object("meta-2", GkmGenerationKey(groupId, 1)) == nil || fixture.object("meta-1", GkmGenerationKey(groupId, 1)) != nil {
 		t.Error("the group's object is not on the repo's cluster alone")
 	}
 	// place_new moves to the first cluster, and the process restarts with nothing cached
 	fixture.host.Blobs.SetNewRepoClusterId("meta-1")
 	fixture.start()
-	if recorder := fixture.serve(http.MethodPost, commitPath, token, nil); recorder.Code != http.StatusOK {
-		t.Fatalf("a commit after the restart: %d", recorder.Code)
+	if recorder := fixture.serve(http.MethodPost, claimPath, token, nil); recorder.Code != http.StatusOK {
+		t.Fatalf("a claim after the restart: %d", recorder.Code)
 	}
-	if fixture.object("meta-2", GkmEpochKey(groupId, 2)) == nil || fixture.object("meta-1", GkmEpochKey(groupId, 2)) != nil {
+	if fixture.object("meta-2", GkmGenerationKey(groupId, 2)) == nil || fixture.object("meta-1", GkmGenerationKey(groupId, 2)) != nil {
 		t.Error("the restarted process resolved another cluster")
 	}
 }
@@ -265,20 +260,16 @@ func TestGkmRepoAndFormCachesHoldAnAnswerAtMostTheirTtl(t *testing.T) {
 	}
 }
 
-// D-TEST-2: gkm's store suite on the fakes its engine's tests run on, FakeBlobs and FakeRedis, with gkm's own key
-// builders. server/gkm runs the same suite on server's clusters and Redis.
+// D-TEST-2: gkm's store suite on the fake its engine's tests run on, FakeBlobs, with gkm's own key builders.
+// server/gkm runs the same suite on server's clusters.
 func TestGkmStoreSuiteOnTheFakes(t *testing.T) {
 	fixture := newGkmFixture(t)
 	sidecartest.RunGkmStoreSuite(t, &sidecartest.GkmStoreSuiteTarget{
-		Cluster:            fixture.cluster("meta-1"),
-		Redis:              fixture.host.Redis,
-		EpochKey:           GkmEpochKey,
-		GenerationKey:      GkmGenerationKey,
-		GenerationPrefix:   GkmGenerationPrefix,
-		GroupInfoKey:       GkmGroupInfoKey,
-		GroupPrefix:        GkmGroupPrefix,
-		KeyPackageKey:      GkmKeyPackageKey,
-		KeyPackageClaimKey: GkmKeyPackageClaimKey,
-		AckRedisKey:        GkmAckRedisKey,
+		Cluster:          fixture.cluster("meta-1"),
+		GenerationKey:    GkmGenerationKey,
+		GenerationPrefix: GkmGenerationPrefix,
+		GroupOwnerKey:    GkmGroupOwnerKey,
+		GroupPrefix:      GkmGroupPrefix,
+		ReaderKeyKey:     GkmReaderKeyKey,
 	})
 }

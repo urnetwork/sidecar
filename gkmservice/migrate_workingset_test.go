@@ -128,10 +128,10 @@ func TestGkmMigrateStreamWorkingSet(t *testing.T) {
 			heapprobe.Sample()
 		}
 	}, 4*1024*1024)
-	heapprobe.Run(t, "GKM source ack inventory and shred", func() {
-		ackKeys, err := RepoAckKeys(t.Context(), cluster, world.repoId)
-		if err != nil || len(ackKeys) != 512 {
-			t.Fatalf("source group inventory has %d keys: %v", len(ackKeys), err)
+	heapprobe.Run(t, "GKM source group inventory and shred", func() {
+		groups, err := readGkmRepoGroups(t.Context(), cluster, world.repoId, &settings, false)
+		if err != nil || len(groups) != 512 {
+			t.Fatalf("source group inventory has %d groups: %v", len(groups), err)
 		}
 		heapprobe.Sample()
 		for _, final := range []bool{false, true} {

@@ -1,4 +1,4 @@
-// §10.5's deliveries, which carry RK_g to a holder outside the MLS tree: a ReaderWrap to a sidecar's ReaderKey,
+// §10.5's deliveries, the one way RK_g reaches a holder: a ReaderWrap to a sidecar's ReaderKey,
 // a DelegationWrap to a Delegation's reader key, and a RecoveryWrap to a member's recovery key. Each is
 // HPKE-XWing (QD-441): KEM 0x647a, HKDF-SHA256, AES-128-GCM, base mode, through crypto/hpke's Sender, since
 // hpke.Seal takes no AAD, and each is enc || ct, 1,168 bytes.

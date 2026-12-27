@@ -242,8 +242,8 @@ func TestGkmLegacyStoredFormHasTheSameColdAndWarmLookup(t *testing.T) {
 		t.Fatalf("the bounded latest reply took a legacy oversized form: %d", result.Code)
 	}
 	cluster := fixture.cluster("meta-2")
-	if keys, err := RepoAckKeys(fixture.ctx, cluster, world.repoId); err != nil || len(keys) != 1 || keys[0] != GkmAckRedisKey(world.groupId) {
-		t.Fatalf("reading a legacy ack inventory: %v %v", keys, err)
+	if groups, err := readGkmRepoGroups(fixture.ctx, cluster, world.repoId, fixture.settings, false); err != nil || len(groups) != 1 || groups[0].groupId != world.groupId {
+		t.Fatalf("reading the oversized form's group: %v %v", groups, err)
 	}
 	settings := *fixture.settings
 	settings.ObjectMaxByteCount = int64(len(form)) - 1

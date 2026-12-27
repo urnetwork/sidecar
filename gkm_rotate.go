@@ -1,11 +1,11 @@
 // §10.5's Rotate (KEYS-M2-20; D-KEYS-6, D-KEYS-9, D-KEYS-15; DESIGN-DETAILS 6.2.4), one code path for every cause
-// and every rotator, a leaf, a wrapped member device and an agent alike:
+// and every rotator, a member device and an agent alike:
 //
 //	pre      a writer, or in the config and directory groups any standing holder that is not read_only; a holder or
 //	         covered at this state; RK_g* held and this state at or past gen/<g*>'s pin (R1, R2)
 //	1 draft  H = KeyHolders at (this state, now); RK' random; cause REMOVE iff the state requires it or the parent
-//	         is poisoned, else the cause asked for; a leaf_wrap only on a clean tree (R5); a drop key for a kind that
-//	         takes deposits; the delivery set counted into wrap_count; RK' and the Signed GenRotate persisted in the
+//	         is poisoned, else the cause asked for; a drop key for a kind that takes deposits;
+//	         the delivery set counted into wrap_count; RK' and the Signed GenRotate persisted in the
 //	         keychain's draft before anything is staged
 //	2 stage  every delivery STAGED before the claim (gkm_deliver.go); gkm takes one only while gen/<g*+1> is absent,
 //	         so a 409 or 403 while a claim of it stands is the 412 below met early: the next pass reads gen/ and
@@ -23,13 +23,12 @@
 //	              with it
 //	         unknown  GET gen/<g*+1>: this device's commitment is 201, another's is 412, none repeats the same bytes
 //
-// MLS commits never raise the generation: a Remove is a commit plus this separate claim (D-KEYS-15). A read_only
-// device signs no rotation. A restart resumes from the draft: the same RK' and the same Signed bytes go to the claim,
-// and the deliveries are staged again; a draft whose delivery set no longer has the count it signed, a ReaderKey
-// having lapsed or appeared since, is dropped and drawn afresh, since nothing of it stands at gen/. So is a draft whose
-// time_ms is more than RotateDraftMaxAge off the time a fresh one would carry, since gkm's claim check refuses a time
-// past its 10 minutes of skew at every try, and one that names another group than the pinned one, as a re-form leaves
-// a rotation of the old group's (QD-1147).
+// A read_only device signs no rotation. A restart resumes from the draft: the same RK' and the same Signed bytes go to
+// the claim, and the deliveries are staged again; a draft whose delivery set no longer has the count it signed, a
+// ReaderKey having lapsed or appeared since, is dropped and drawn afresh, since nothing of it stands at gen/. So is a
+// draft whose time_ms is more than RotateDraftMaxAge off the time a fresh one would carry, since gkm's claim check
+// refuses a time past its 10 minutes of skew at every try, and one that names another group than the pinned one, as a
+// re-form leaves a rotation of the old group's (QD-1147).
 //
 // Calls testHookSecret through the ladder's own functions at every key made or opened.
 
@@ -288,16 +287,6 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	client := self.client
 	parent := top.generation.Rotate
 	draftName := gkmRepoRecordName(self.repoId, "draft")
-	// the rotator's own epoch, when it is a leaf
-	var group MlsGroup
-	var roster []MlsMember
-	if loaded, err := client.loadGroup(pins.groupId); err == nil {
-		group = loaded
-		roster = loaded.Roster()
-	} else if !errors.Is(err, ErrMlsGroupUnknown) && !errors.Is(err, ErrMlsNotMember) {
-		return nil, nil, err
-	}
-
 	if encoded, err := client.getRecord(draftName); err == nil {
 		stored, decodeErr := decodeGkmRotateDraft(encoded)
 		clear(encoded)
@@ -311,9 +300,9 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 			// at, since a clock set back leaves a draft dated ahead of it
 			fresh := 0 < client.settings.RotateDraftMaxAge && at.Sub(draftAt).Abs() <= client.settings.RotateDraftMaxAge &&
 				bytes.Equal(rotate.GetGroupId(), pins.groupId.Bytes())
-			// In v0 a claim must cover the current recovery bindings. If another log entry overtook an
-			// unclaimed draft, rebuild it at the new pin before staging another generation.
-			current := !client.KeyDeliveryOnly() || rotate.GetAuth().GetVersion() == state.Pin().GetVersion()
+			// a claim must cover the current recovery bindings: where another log entry overtook an unclaimed draft, it
+			// is made again at the new pin
+			current := rotate.GetAuth().GetVersion() == state.Pin().GetVersion()
 			// A LATE delivery refused since the draft poisons the parent, which takes no successor but a REMOVE (§10.9).
 			caused := !top.poisoned || GkmCause(rotate.GetCause()) == GkmCauseRemove
 			if draftState, stateErr := state.At(rotate.GetAuth()); chains && fresh && current && caused && stateErr == nil {
@@ -321,15 +310,12 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 				if err != nil {
 					return nil, nil, err
 				}
-				leafWrapped := rotate.GetLeafWrap() != nil
-				if !leafWrapped || group != nil && group.Epoch() == rotate.GetLeafWrap().GetEpoch() {
-					targets, err := self.deliverySet(ctx, draftState, holders, draftAt, roster, leafWrapped)
-					if err != nil {
-						return nil, nil, err
-					}
-					if uint32(len(targets)) == rotate.GetWrapCount() && bytes.Equal(holders.Sha256(), rotate.GetHoldersSha256()) {
-						return stored, targets, nil
-					}
+				targets, err := self.deliverySet(ctx, draftState, holders, draftAt)
+				if err != nil {
+					return nil, nil, err
+				}
+				if uint32(len(targets)) == rotate.GetWrapCount() && bytes.Equal(holders.Sha256(), rotate.GetHoldersSha256()) {
+					return stored, targets, nil
 				}
 			}
 		}
@@ -381,23 +367,7 @@ func (self *gkmGroupManager) rotateDraft(ctx context.Context, state GkmAuthView,
 	if gkmRepoTakesDeposits(state.Repo(self.repoId)) {
 		args.DropNotAfter = at.Add(client.settings.DropKeyLifetime)
 	}
-	// R5: a leaf_wrap only if this device is a leaf of its epoch and that tree holds holders alone
-	leafWrapped := group != nil
-	for _, member := range roster {
-		if !holders.Contains(GkmHolderLeaf, member.SidecarId.Bytes()) {
-			leafWrapped = false
-		}
-	}
-	if leafWrapped {
-		kek, err := MlsKek(group, self.repoId)
-		if err != nil {
-			return nil, nil, err
-		}
-		defer clear(kek)
-		args.LeafWrapKek = kek
-		args.LeafWrapEpoch = group.Epoch()
-	}
-	targets, err := self.deliverySet(ctx, state, holders, at, roster, leafWrapped)
+	targets, err := self.deliverySet(ctx, state, holders, at)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -563,16 +533,16 @@ func (self *gkmGroupManager) takeWinner(ctx context.Context, state GkmAuthView, 
 
 // Judges gen/<g> as gkm serves it, on parent, gen/<g-1> as this device holds it and nil at generation 1, opens its
 // key where this device can, and keeps it (§10.9's rotation checks, R1 and R6): the STAGED deliveries to this device
-// are judged with it; its key comes by its leaf_wrap where this device adopted that epoch, else by a delivery to a
-// ReaderKey it holds; one that fails its checks is kept as poisoned and alarmed naming its signer; one that passes
-// moves the generation pin; and one this device cannot open is asked for late. The error is a wait, ErrGkmAuthAhead
-// while its pin is above this state, or a store's failure, never a refusal.
+// are judged with it; its key comes by a delivery to a ReaderKey it holds; one that fails its checks is kept as
+// poisoned and alarmed naming its signer; one that passes moves the generation pin; and one this device cannot open is
+// asked for late. The error is a wait, ErrGkmAuthAhead while its pin is above this state, or a store's failure, never a
+// refusal.
 func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state GkmAuthView, groupId Id, generation *GkmGeneration, parent *GkmGeneration, parentPoisoned bool, now time.Time) (*gkmHeldGeneration, error) {
 	client := self.client
 	rotate := generation.Rotate
 	generationNumber := rotate.GetGeneration()
 
-	// what this device can read of it: its own deliveries, and the leaf_wrap's tree where it holds that epoch
+	// what this device can read of it: its own deliveries
 	deliveries, err := self.ownDeliveries(ctx, state, groupId, generationNumber)
 	if err != nil {
 		return nil, err
@@ -581,12 +551,6 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 	for _, delivery := range deliveries {
 		if GkmDeliveryKind(delivery.Body.GetDeliveryKind()) == GkmDeliveryStaged {
 			staged = append(staged, delivery)
-		}
-	}
-	var group MlsGroup
-	if leafWrap := rotate.GetLeafWrap(); leafWrap != nil {
-		if loaded, err := client.loadGroup(groupId); err == nil && loaded.Epoch() == leafWrap.GetEpoch() {
-			group = loaded
 		}
 	}
 	checkArgs := &GkmRotationCheckArgs{
@@ -601,9 +565,6 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 		if form != nil && parent.Rotate.GetGeneration() == form.generation {
 			checkArgs.movedParent = form
 		}
-	}
-	if group != nil {
-		checkArgs.LeafWrapRoster = group.Roster()
 	}
 	moved, err := client.movedFormFor(self.repoId, groupId, generationNumber)
 	if err != nil {
@@ -657,12 +618,12 @@ func (self *gkmGroupManager) holdGenerationInFlow(ctx context.Context, state Gkm
 	return held, nil
 }
 
-// RK_g of a generation this device parsed, by its leaf_wrap where this device's engine holds that epoch, else as its
-// keychain holds it elsewhere (HeldKey), else by a delivery to a ReaderKey it holds or to its covering Delegation's
-// reader key, each delivery judged at its own pin before its key is used (GkmUseDelivery). Nil when nothing this device
-// holds opens it. Every LATE delivery to this device is judged, opened or not, and those its checks refuse are returned,
-// each a poison of the generation (§10.9's poisoned row; FS-104); a STAGED one is the rotation check's. One that waits,
-// or whose pin this device no longer retains, is refused nothing.
+// RK_g of a generation this device parsed, as its keychain holds it elsewhere (HeldKey), else by a delivery to a
+// ReaderKey it holds or to its covering Delegation's reader key, each delivery judged at its own pin before its key is
+// used (GkmUseDelivery). Nil when nothing this device holds opens it. Every LATE delivery to this device is judged,
+// opened or not, and those its checks refuse are returned, each a poison of the generation (§10.9's poisoned row;
+// FS-104); a STAGED one is the rotation check's. One that waits, or whose pin this device no longer retains, is refused
+// nothing.
 func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, generation *GkmGeneration, deliveries []*GkmDelivery, now time.Time) (*EvsRepoKey, []*gkmRefusedDelivery, error) {
 	client := self.client
 	moved, err := client.movedFormFor(self.repoId, groupId, generation.Rotate.GetGeneration())
@@ -677,19 +638,6 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 		deliveryArgs := &GkmDeliveryCheckArgs{RepoId: self.repoId, Delivery: delivery, Generation: generation, GroupId: groupId, moved: moved, Now: now}
 		if deliveryVerdict, err := CheckDelivery(state, deliveryArgs); err == nil && deliveryVerdict.Refused {
 			refusedDeliveries = append(refusedDeliveries, &gkmRefusedDelivery{delivery: delivery, verdict: deliveryVerdict})
-		}
-	}
-	if leafWrap := generation.Rotate.GetLeafWrap(); leafWrap != nil && moved == nil {
-		if group, err := client.loadGroup(groupId); err == nil && group.Epoch() == leafWrap.GetEpoch() {
-			kek, err := MlsKek(group, self.repoId)
-			if err != nil {
-				return nil, nil, err
-			}
-			opened, err := OpenGkmLeafWrap(generation, kek)
-			clear(kek)
-			if err == nil {
-				return opened, refusedDeliveries, nil
-			}
 		}
 	}
 	heldKey := client.args.HeldKey
@@ -795,8 +743,8 @@ func (self *gkmGroupManager) poisonForDeliveries(groupId Id, generation *GkmGene
 	return nil
 }
 
-// A generation this device holds without its key, tried again: a late delivery, or its leaf_wrap's epoch, may have
-// come since. One it still cannot open is asked for late.
+// A generation this device holds without its key, tried again: a late delivery may have come since. One it still cannot
+// open is asked for late.
 func (self *gkmGroupManager) openHeldGenerationInFlow(ctx context.Context, state GkmAuthView, groupId Id, held *gkmHeldGeneration) error {
 	client := self.client
 	generationNumber := held.generation.Rotate.GetGeneration()

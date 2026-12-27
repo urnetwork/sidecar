@@ -93,7 +93,9 @@ type storageBackRecord struct {
 	MadeAtMs      int64  `json:"made_at_ms,omitempty"`
 	DeviceName    string `json:"device_name,omitempty"`
 	Own           bool   `json:"own,omitempty"`
-	UnknownCount  int64  `json:"unknown_count,omitempty"`
+	// it is this device's own full copy (storage_copy_back.go), whose log may have gone another way than the storage's
+	Copy         bool  `json:"copy,omitempty"`
+	UnknownCount int64 `json:"unknown_count,omitempty"`
 	// when the words' admission takes effect in the export's log, 0 for no wait
 	AdmitsAtMs int64 `json:"admits_at_ms,omitempty"`
 
