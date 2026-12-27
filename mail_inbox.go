@@ -69,6 +69,8 @@ const (
 	MailInboxSpamReasonSenderCheck = "sender_check"
 	// The mailbox's filter and its rules scored it at or past the threshold.
 	MailInboxSpamReasonFilter = "filter"
+	// The model that the person chose said so: MailInboxMessage.SpamModel (mail_spam_choice.go).
+	MailInboxSpamReasonModel = "model"
 )
 
 // The folders' words as the apps' and the daemon's calls name them (MailFolder). Format values: apps send them.
@@ -180,6 +182,10 @@ type MailInboxMessage struct {
 	Spam   bool     `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
+	// The model that said it is spam, by its name in the catalog, for the reason model alone.
+	SpamModel string `json:"spam_model,omitempty"`
+	// URnetwork was told that it is spam.
+	SpamReported bool `json:"spam_reported,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
 	SpamScore uint32 `json:"spam_score"`
 	// The person's verdict, spam or not_spam, "" for none.
@@ -404,7 +410,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
 		Archived:        flags.HasLabel(MailLabelArchive),
-		Labels:          append([]string{}, flags.Labels...),
+		Labels:          mailLabelsShown(flags.Labels),
+		SpamReported:    flags.HasLabel(MailLabelSpamReported),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
 		Trust:           string(MailTrustMember),
@@ -434,6 +441,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		switch {
 		case flags.VerdictSpam:
 			message.SpamReason = MailInboxSpamReasonVerdict
+		case flags.SpamModel != "":
+			message.SpamReason, message.SpamModel = MailInboxSpamReasonModel, flags.SpamModel
 		case entry.GetAuthResults().GetDmarc() == protocol.DmarcVerdict_DMARC_FAIL:
 			message.SpamReason = MailInboxSpamReasonSenderCheck
 		default:
@@ -828,6 +837,9 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		self.invalidateMonth(mailboxId, month)
 	}
 	self.noteBlockMoves(mailboxId, entries, flags)
+	if after == MailSpamClassSpam {
+		self.noteSpamReports()
+	}
 	result := &MailInboxFlagsResult{}
 	if flags.Verdict == "" {
 		return result, nil

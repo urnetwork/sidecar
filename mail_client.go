@@ -371,6 +371,7 @@ type MailClientArgs struct {
 type MailClient struct {
 	blocks    mailBlockCache
 	listRules mailListRuleParts
+	spam      mailSpamParts
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
