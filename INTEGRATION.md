@@ -22885,7 +22885,8 @@ product (TOOL-3, FIND-4 and NET-1) and 7 of the tests. Build 1039 (server `a58b1
 `e6ccee662`) ran 126 rows again, those the repairs touch among them: 125 passed, and NET-2's row, a fault of its test,
 passed on build 1041. So each of the 600 planned tests that have a row of their own has passed on every row it has, but
 not all on one build: that is for the campaign of `tests/RUN-ALL.md`. TIER-12's own test has none, since its bounds are
-an optimized build's; it passed by itself on build 254, and `TestE2eTier12`, which runs the same workload, on build 1029.
+an optimized build's; it passed by itself on such a build of the same day (server `dcc39cd7b`), and
+`TestE2eTier12`, which runs the same workload, on build 1029.
 That makes 601 planned tests that have passed here and 22 that cannot.
 <!-- /pass -->
 
