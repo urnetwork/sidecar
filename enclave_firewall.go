@@ -27,6 +27,8 @@
 //	             transport may go there: the boot reads its launch and the host's resolver there, and the one marked
 //	             dial that a caller names an address for checks it first (oauth_egress_direct.go, EgressAddressCheck).
 //	             The policy drops the rest, so no process routes around the tun
+//	             A container whose network is closed has two rules in front of all of these, which drop what comes from
+//	             it and what goes to it, in every mode
 //	postrouting  a container's traffic leaving by any interface but its own veth takes that interface's address
 //	             (masquerade), so the overlay sees the enclave's own /32 and, under direct, the provider's network the
 //	             host's address
@@ -258,12 +260,21 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 	chain("forward", "type filter hook forward priority filter; policy drop;", func() {
 		for _, network := range plan.Containers {
 			veth := quote(network.HostInterface)
+			if network.Closed {
+				// before every accept, a connection's replies too: nothing passes either way
+				line(2, "iifname %s drop", veth)
+				line(2, "oifname %s drop", veth)
+				continue
+			}
 			line(2, "iifname %s ip saddr != %s drop", veth, network.ContainerAddress)
 			line(2, "iifname %s meta nfproto ipv6 drop", veth)
 			line(2, "iifname %s oifname != %s ip daddr %s drop", veth, tun, inside)
 		}
 		line(2, "tcp dport %d drop", enclaveFirewallSmtpPort)
 		for _, network := range plan.Containers {
+			if network.Closed {
+				continue
+			}
 			veth := quote(network.HostInterface)
 			// the replies alone: what a container sends on a connection of a mode before is judged by this mode
 			line(2, "oifname %s ct state established,related accept", veth)
@@ -416,6 +427,29 @@ func (self *EnclaveHostFirewall) AdmitContainer(ctx context.Context, network *En
 		next := installed.clone()
 		admitted := *network
 		next.Containers = append(next.Containers, &admitted)
+		return next, nil
+	})
+}
+
+// Ends the closed state of an admitted container (EnclaveContainerNetwork.Closed): from here on the mode in force holds
+// for it as for any other. Its caller has seen that nothing which started in the closed state still runs. Refused where
+// the container isn't admitted; one that is open already stays so.
+func (self *EnclaveHostFirewall) OpenContainer(ctx context.Context, network *EnclaveContainerNetwork) error {
+	if network == nil {
+		return fmt.Errorf("%w: no container network", ErrEnclaveFirewallPlan)
+	}
+	return self.rewrite(ctx, func(installed *EnclaveFirewallPlan) (*EnclaveFirewallPlan, error) {
+		if installed == nil {
+			return nil, fmt.Errorf("%w: nothing installed to open a container in", ErrEnclaveFirewallFailed)
+		}
+		next := installed.clone()
+		i := slices.IndexFunc(next.Containers, func(admitted *EnclaveContainerNetwork) bool {
+			return admitted.HostInterface == network.HostInterface
+		})
+		if i < 0 {
+			return nil, fmt.Errorf("%w: a container that isn't admitted", ErrEnclaveFirewallPlan)
+		}
+		next.Containers[i].Closed = false
 		return next, nil
 	})
 }

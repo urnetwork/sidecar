@@ -444,6 +444,10 @@ type EnclaveContainerNetwork struct {
 	ContainerAddress netip.Addr
 	// The daemon's DNS port at the host end's address: the one input the enclave's namespaces take from the veth.
 	DnsPort int
+	// Nothing of the container's is carried anywhere, whatever the egress mode: the overlay and the internet alike. Its
+	// nameserver alone still answers. A room that sets up a skill from a link starts so (program_import_room.go), and
+	// only OpenContainer ends it.
+	Closed bool
 }
 
 // One path a container takes from outside.
@@ -878,6 +882,20 @@ func NewEnclaveContainer(args *EnclaveContainerArgs) (*EnclaveContainer, error) 
 // The container's plan, as data.
 func (self *EnclaveContainer) Plan() *EnclaveContainerPlan {
 	return self.plan
+}
+
+// Has every start of this container begin with its network closed (EnclaveContainerNetwork.Closed), so that nothing in
+// it ever ran with one. Refused once it started.
+func (self *EnclaveContainer) closeNetwork() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.state != enclaveContainerStopped {
+		return ErrEnclaveContainerState
+	}
+	network := *self.plan.Network
+	network.Closed = true
+	self.plan.Network = &network
+	return nil
 }
 
 // Starts the container: the kernel's settings checked, its root prepared, its veth admitted by the firewall before
