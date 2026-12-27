@@ -265,6 +265,7 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 	}
 	self.setNetworkStorageLimitsWithReason(networkId, &answer.QuotaLimits, answer.GraceReason)
 	// by the mode that these limits give
+	self.letIns.restored(answer.RestoredSinceMs)
 	self.noteRestoredSince(answer.RestoredSinceMs)
 	return nil
 }
