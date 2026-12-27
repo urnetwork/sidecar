@@ -334,7 +334,8 @@ ROUTES = _replace(ROUTES, '`POST /dns/records`',
     ('`POST /dns/records`', "Service token (aud `dns`); §8.10's gate for §8 `admin` on `dns:<host>` (I-8)",
      "The same for sidecars and §16's tools; under a decision, a retry under its `Idempotency-Key: <effect_key>` gets "
      "the stored result while its `approval_use` row lasts, else §16.6's spend check consumes a use in the write's "
-     "transaction (D-MCP-11, D-MCP-12)", '§12.8'))
+     "transaction (D-MCP-11, D-MCP-12); on Community no use is kept, and one marked `approval.again` writes nothing "
+     "and gets 409 `use_not_kept`", '§12.8'))
 ROUTES = _replace(ROUTES, '`POST /smtp/dkim-keys`',
     ('`POST /smtp/dkim-keys`', 'Client with `mail_send`', "Publish DKIM selectors: the network's and replying burners'",
      '§14.14'))
@@ -915,6 +916,11 @@ ROUTES = _insert_after(ROUTES, '`GET /auth/refresh`',
  'Client (current ordinary sidecar, own membership, strict_exp and fresh ClientKey DPoP)',
  'Mint one untagged enrollment key for 300 to 900 seconds without preapproval',
  '§7.8'))
+ROUTES = _insert_after(ROUTES, '`POST /sidecar/cloud-invite`',
+    ('`POST /sidecar/enclave-invite`',
+ "Client (an Owner's or Admin's current ordinary sidecar, strict_exp and fresh ClientKey DPoP)",
+ "Mint the one tagged enrollment key of an incarnation of the network's indexer enclave that the caller started",
+ 'DESIGN-COMPUTE.md §11.10'))
 ROUTES = _replace(ROUTES, '`GET /sidecar/signing-key/<hex hash>`',
     ('`GET /sidecar/signing-key/<hex hash>`',
  'Client (own network only, QD-1735)',

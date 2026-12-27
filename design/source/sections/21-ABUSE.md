@@ -94,7 +94,7 @@ Breakers act early: `<root>` cannot be replaced, and listings also block platfor
 
 | State | Entry | Effect |
 |---|---|---|
-| probation | under 7 days old | same-network mail deposits only (D-SMTP-14); 1 endpoint, publishes ≤24 h; ≤5 user RRsets (`probation_dns_entries`), none A, AAAA or CNAME; no name sent to review, aliases or outbound shares |
+| probation | under 7 days old | same-network mail deposits only (D-SMTP-14); 1 endpoint, a page and the own host that leads to it as one (owner decision 1544), publishes ≤24 h; ≤5 user RRsets (`probation_dns_entries`), none A, AAAA or CNAME; no name sent to review, aliases or outbound shares |
 | standard | 7+ days old, in no other state | tier defaults (§20); internet mail 24 h after `POST /mail/enable` (§14.7) |
 | trusted | tier `team` with a verified `network_domain` row; its `team` grant, not its line, in window across the last 30 days with no unresolved `invoice.payment_failed`; no action in 90 days but one lifted as wrong; it falls to standard when its Team lapses, its domain stops verifying or an action ends its 90 days | Team thresholds (§14.8); brand use |
 | restricted | a host, label or network kill, or a network halt, within 30 days, unless lifted as wrong; a burner label's halt, a no-strike action (21.4) and a quota suspension (§20.7) never count | probation limits; internet mail resumes after the halt at Community caps |
