@@ -23,6 +23,8 @@ import (
 const (
 	// A device that waits to join the network, which is no request of the record (ApprovalAdmissionMeaning).
 	ApprovalNoteDoesAdmitDevice = "does_admit_device"
+	// Beside it where the device is a browser (ApprovalBrowserMeaning).
+	ApprovalNoteDoesAdmitBrowser = "does_admit_browser"
 	// A recovery that somebody started (ApprovalRecovery): whose code it was, the reader's own or another's; what
 	// becomes of it, for an Owner's, whose code lets one device in by itself, for an Owner's that takes the other
 	// signatures too, and for anybody else's; that this device can't stop it, since a code of the same
@@ -104,6 +106,7 @@ const (
 // The English sentences by id.
 var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesAdmitDevice:     "The new device gets access to your network. Approve only if it shows the same safety number.",
+	ApprovalNoteDoesAdmitBrowser:    "This is a browser. While ur.io is open in it, the code that the site sends can act for the person who uses it, and can let in other devices that keep their access.",
 	ApprovalNoteDoesRecoverMine:     "Somebody used your recovery code. If it wasn't you, it has to be stopped before the device gets in.",
 	ApprovalNoteDoesRecoverAsk:      "Somebody used this person's recovery code. Ask them in another way whether it was them.",
 	ApprovalNoteDoesRecoverOwner:    "The new device gets in three days after the recovery started, unless an Owner or another device of this person stops it.",
@@ -170,6 +173,12 @@ func approvalDoes(id string) *ApprovalNote {
 // What letting in a device that waits does, for the page of its admission, which has no action to render.
 func ApprovalAdmissionMeaning() *ApprovalNote {
 	return approvalDoes(ApprovalNoteDoesAdmitDevice)
+}
+
+// What letting in a browser does beside it, said before the yes wherever one is given (SidecarApprovalItem.Browser; lead's
+// decision 1550).
+func ApprovalBrowserMeaning() *ApprovalNote {
+	return approvalDoes(ApprovalNoteDoesAdmitBrowser)
 }
 
 // What a card of kind Kind says of the recovery it is about (SidecarApprovalItem's fields; owner decisions 1343, 1355 and

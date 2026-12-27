@@ -151,9 +151,12 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		code    int
 		opens   bool
 		decides bool
+		// the device says that it is a browser
+		browser bool
 		says    string
 	}{
 		{name: "yes", answer: "yes", code: urExitOk, opens: true, decides: true, says: ": approve"},
+		{name: "yes to a browser", answer: "yes", code: urExitOk, opens: true, decides: true, browser: true, says: ": approve"},
 		{name: "no", answer: "n", code: urExitOk, opens: true, says: "nothing changed"},
 		{name: "no terminal", code: urExitFailed, says: "terminal"},
 		{name: "another device was faster", answer: "yes", gone: true, code: urExitFailed, opens: true, says: "waits no more"},
@@ -164,7 +167,7 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 		if !test.gone {
 			target.items = []*sidecar.SidecarApprovalItem{{
 				ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmission, SidecarId: &sidecarId, SafetyNumber: number,
-				Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny},
+				Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}, Browser: test.browser,
 			}}
 		}
 		daemon := startTestControlDaemon(t, target, nil)
@@ -191,6 +194,9 @@ func TestApproveDeviceOpensAndAsks(t *testing.T) {
 			if asked := test.opens && !test.gone; asked != strings.Contains(tty.written.String(), shown) {
 				t.Errorf("%s: %q on the terminal: %v, want %v", test.name, shown, !asked, asked)
 			}
+		}
+		if said := strings.Contains(tty.written.String(), sidecar.ApprovalBrowserMeaning().Text); said != test.browser {
+			t.Errorf("%s: what a browser can do was said: %v", test.name, said)
 		}
 	}
 }
