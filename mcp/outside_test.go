@@ -172,7 +172,7 @@ func testOutsideRefused(t *testing.T, err error, refusal *McpError) {
 func TestMcpOutsideAssistantOverHttp(t *testing.T) {
 	env := newTestOutsideEnv(t, false, sidecar.AssistantAreaFiles)
 	// a second network of the same computer is never reached, and doesn't make the call ambiguous
-	otherId, _ := env.daemon.host(t, sidecar.SidecarStateReady, env.clock)
+	otherId, _ := env.daemon.host(t, sidecar.SidecarStateOnline, env.clock)
 	session := env.connect(t)
 	ctx, cancel := context.WithTimeout(context.Background(), mcpTestTimeout)
 	defer cancel()

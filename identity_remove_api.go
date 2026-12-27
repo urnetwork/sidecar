@@ -286,9 +286,20 @@ func sidecarOwnRemoveRefused(err error) bool {
 	return sidecarBearerRefused(err) || sidecarRefreshEndsClient(err)
 }
 
+// Whether the log holds sidecarId as revoked. Its removal at api is then due whatever it did since, and a view that reads
+// the row calls no revoked Worker stale.
+func (self *Sidecar) revokedInLog(sidecarId Id) bool {
+	authority := self.authority()
+	if authority == nil {
+		return false
+	}
+	admission := authority.Admission(sidecarId)
+	return admission != nil && admission.Row.GetRevokedAt() != 0
+}
+
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
-// unposted where its Worker holds a leaf again. An error means api did not answer or the re-check did not run, and it
-// stays.
+// unposted where its Worker ran again, unless the log holds the Worker as revoked. An error means api did not answer or
+// the re-check did not run, and it stays.
 func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendingRemove) error {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
@@ -314,7 +325,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 			return fmt.Errorf("%w: this device's client goes once its sign-out is in the log", ErrSidecarActPending)
 		}
 	}
-	if remove.stale != nil {
+	if remove.stale != nil && !self.revokedInLog(remove.stale.workerId) {
 		post, err := self.recheckStaleRevocation(ctx, remove.stale)
 		if err != nil {
 			return err

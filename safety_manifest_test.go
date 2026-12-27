@@ -52,7 +52,7 @@ func TestSafetyManifestParses(t *testing.T) {
 	if runtime := manifest.RuntimeFor("darwin/arm64"); runtime == nil || runtime.ApiVersion != 22 || runtime.Version != "1.22.0" {
 		t.Errorf("darwin's runtime %+v", runtime)
 	}
-	for _, platform := range []string{"ios/arm64", "android/arm64", "darwin/amd64", "windows/arm64"} {
+	for _, platform := range []string{"ios/arm64", "android/arm64", "freebsd/amd64", "windows/arm64"} {
 		if manifest.RuntimeFor(platform) != nil {
 			t.Errorf("a runtime for %s", platform)
 		}
@@ -97,7 +97,7 @@ func TestSafetyManifestRefusals(t *testing.T) {
 		{name: "an unknown class", data: edit(func(manifest map[string]any) { model(manifest, 0)["device_classes"] = []string{"watch"} })},
 		{name: "no class", data: edit(func(manifest map[string]any) { model(manifest, 0)["device_classes"] = []string{} })},
 		{name: "a runtime for a phone", data: edit(func(manifest map[string]any) { runtime(manifest, 0)["platform"] = "ios/arm64" })},
-		{name: "a runtime for a platform with no helper", data: edit(func(manifest map[string]any) { runtime(manifest, 0)["platform"] = "darwin/amd64" })},
+		{name: "a runtime for a platform with no helper", data: edit(func(manifest map[string]any) { runtime(manifest, 0)["platform"] = "freebsd/amd64" })},
 		{name: "two runtimes for one platform", data: edit(func(manifest map[string]any) { runtime(manifest, 1)["platform"] = "darwin/arm64" })},
 		{name: "a runtime with no API version", data: edit(func(manifest map[string]any) { runtime(manifest, 0)["api_version"] = 0 })},
 		{name: "a runtime with no version", data: edit(func(manifest map[string]any) { runtime(manifest, 0)["version"] = "latest" })},

@@ -83,7 +83,7 @@ func newEnclaveRoomHost(device *Sidecar) (EnclaveProvisionSource, *EnclaveLifecy
 	keeper := &EnclaveKeeper{Store: store, Clock: device.clock, Observe: host.observe, RevokeLost: host.revokeEnded}
 	return host, &EnclaveLifecycle{
 		Sidecar: device, Store: store, Keeper: keeper, DecideRemoval: host.Decide,
-		Status: host.status, Revoke: host.revoke, Retire: host.retire,
+		Status: host.status, Revoke: host.revoke, sweep: host.sweep, Retire: host.retire,
 	}, nil
 }
 
@@ -602,10 +602,18 @@ func (self *enclaveRoomHost) status(ctx context.Context, target EnclaveLifecycle
 	return status, nil
 }
 
-// The removal's revocation, on the person's approved removal: every incarnation of the enclave that still stands, each by
-// this device's own signed act, and for a mail indexer the end of its designation. A guest that was admitted after its
-// enclave's removal is revoked without an effect's key.
+// The removal's revocation, on the person's approved removal: every incarnation that still stands, and for a mail indexer
+// the end of its designation.
 func (self *enclaveRoomHost) revoke(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
+	if err := self.sweep(ctx, target, effectKey); err != nil {
+		return err
+	}
+	return self.device.retireEnclaveIndexer(ctx, target.EnclaveId)
+}
+
+// Revokes every incarnation of the enclave that still stands, each by this device's own signed act. A guest that was
+// admitted after its enclave's removal is revoked without an effect's key.
+func (self *enclaveRoomHost) sweep(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 	if len(effectKey) != 0 && len(effectKey) != sha256.Size {
 		return ErrSidecarGateDenied
 	}
@@ -622,7 +630,7 @@ func (self *enclaveRoomHost) revoke(ctx context.Context, target EnclaveLifecycle
 			return err
 		}
 	}
-	return self.device.retireEnclaveIndexer(ctx, target.EnclaveId)
+	return nil
 }
 
 // The revocation of a room that ended without signing its own. The broker's machine is gone the moment it stops, so a

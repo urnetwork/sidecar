@@ -2,10 +2,10 @@
 
 package fault
 
-// FS-97's resync-during-a-retry row (TestFs97AWorkerThatResyncsBeforeThePostOrDuringARetryIsNotRevoked) with the
+// FS-97's run-during-a-retry row (TestFs97AWorkerThatRunsBeforeThePostOrDuringARetryIsNotRevoked) with the
 // owner's device's first generation's repost of pending statements held at its start (sidecar_generation.go's
 // sidecar.generation.repost.before) until an admission act's post has failed, then run to its end before the Worker
-// resyncs: the repost posts nothing of an act kept after its start, so the stale revocation the resync then drops never
+// runs again: the repost posts nothing of an act kept after its start, so the stale revocation the run then drops never
 // lands, and the row's retry lands the admission alone. Before, a repost the scheduler ran that late read the act's
 // statements and posted the revocation while the Worker was still stale, which is how the row once failed under
 // landcheck's load ("no verdict at 6": the revocation landed after the retry's admission and the row's sync). Nothing
@@ -26,7 +26,7 @@ const (
 )
 
 // A repost the scheduler runs only after an admission act's post failed posts none of that act's statements, and the
-// retry after the Worker resyncs lands the admission alone.
+// retry after the Worker runs again lands the admission alone.
 func TestFs97ARepostRunLateLeavesTheActToItsRetry(t *testing.T) {
 	var barriers *sidecartest.BarrierDriver
 	world := newFs97WorldOn(t, func(net *sidecartest.Net) {
@@ -40,8 +40,7 @@ func TestFs97ARepostRunLateLeavesTheActToItsRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	early := world.enroll("owner page worker early")
-	world.groups.Advance(fs97StaleAfter)
-	world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafRemoved, world.groups.Now().Add(-fs97StaleAfter))
+	world.calendar.Advance(fs97StaleAfter)
 	tip := world.suite.Tip().GetVersion()
 	if _, err := world.net.Faults().Add(&sidecartest.FaultPlan{
 		Op: sidecartest.FaultOpHttp, KeyPrefix: "/network/config/delta", Result: sidecartest.FailBeforeApply,
@@ -71,11 +70,11 @@ func TestFs97ARepostRunLateLeavesTheActToItsRetry(t *testing.T) {
 		t.Fatalf("the repost landed %+v of an act kept after its start", landed)
 	}
 
-	// the Worker resyncs, and the row's retry drops the revocation and lands the admission alone
-	world.setLeaves(early.SidecarId, sidecar.SidecarStaleLeafLive, world.groups.Now())
+	// the Worker runs again, and the row's retry drops the revocation and lands the admission alone
+	world.view.SetUse(early.SidecarId, world.calendar.Now())
 	if err := world.device.Sidecar().PostPendingStatements(world.ctx); err != nil {
 		t.Fatal(err)
 	}
 	world.suite.Sync()
-	world.requireAct("resynced during the retry", world.landedAfter(tip), nil, second.SidecarId)
+	world.requireAct("ran during the retry", world.landedAfter(tip), nil, second.SidecarId)
 }

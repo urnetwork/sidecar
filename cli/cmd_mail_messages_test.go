@@ -45,6 +45,8 @@ type testUrMailTerminalClient struct {
 	place *sidecar.MailPlace
 	// the person's rule (cmd_mail_rule_test.go), nil for a mailbox that keeps none
 	rules *testUrMailRules
+	// where their mail goes on to (cmd_mail_forwarding_test.go), nil for a mailbox that is not asked
+	forwarding *testUrMailForwarding
 }
 
 func (self *testUrMailTerminalClient) Place(ctx context.Context) (*sidecar.MailPlace, error) {
@@ -481,6 +483,45 @@ func TestUrMailSearchNamesMessages(t *testing.T) {
 	}
 }
 
+// Where the mail is on another device of the person's, ur mail search asks that one through mail.find, and says when only
+// what this device keeps was searched. Any other refusal is the search's own.
+func TestUrMailSearchOnAPairedDevice(t *testing.T) {
+	client := newTestUrMailTerminalClient()
+	refusal := error(&sidecar.MailOnReceiverError{})
+	cli, terminal := startTestUrMailTerminal(t, client, []*sidecar.DaemonMethod{{
+		Name:    sidecar.DaemonMethodSearch,
+		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return nil, refusal },
+	}})
+	older, newer := testUrMailInboxMessage(1, "").Id, testUrMailInboxMessage(3, "").Id
+	client.inbox.found = &sidecar.MailFindResult{Limited: true, Kept: true, Hits: []*sidecar.MailFindHit{
+		{Id: older, TimeMillis: 1794312000000, From: "Ada <ada@sender.example>", Subject: testUrMailHostile}, {Id: newer, TimeMillis: 1794398400000, Subject: "Ferry"},
+	}}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--older", "--limit=7", "--json"); code != urExitOk {
+		_, stderr := terminal.output()
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	stdout, _ := terminal.output()
+	reply := &urMailSearchReply{}
+	if err := json.Unmarshal([]byte(stdout), reply); err != nil || len(reply.Messages) != 2 || reply.Messages[0].Id != newer || reply.Messages[1].Id != older ||
+		reply.Messages[1].Time != "2026-11-10T12:00:00Z" || len(reply.Partial) != 1 || !strings.Contains(reply.Partial[0], "is away") {
+		t.Fatalf("it answered %q, %v", stdout, err)
+	}
+	if args := client.inbox.finds[0]; args.Text != "ferry times" || !args.Older || args.Limit != 7 || args.Spam || args.Trash {
+		t.Errorf("the other device was asked %+v", args)
+	}
+	client.inbox.found = &sidecar.MailFindResult{}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--older"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if stdout, stderr := terminal.output(); stdout != "no messages\n" || stderr != "" {
+		t.Errorf("all of the mail searched there: %q and %q", stdout, stderr)
+	}
+	refusal = errors.New("the index is being built")
+	if code := testUrRun(cli, "mail", "search", "ferry times"); code == urExitOk || len(client.inbox.finds) != 2 {
+		t.Errorf("another refusal: exit %d after %d searches there", code, len(client.inbox.finds))
+	}
+}
+
 // What the daemon holds of one send, as mail.on_approval's methods answer.
 type testUrMailSends struct {
 	stateLock sync.Mutex
@@ -770,7 +811,8 @@ func TestUrMailSendWaitsForItsApproval(t *testing.T) {
 }
 
 // An answer goes to the Reply-To from the address the message arrived at, with its text quoted and no control in it. Mail
-// to a category, to no address of the person's, and from a sender whose address would not show is not answered.
+// to a category is answered from the category's address alone. Mail to no address of the person's, and from a sender whose
+// address would not show, is not answered.
 func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 	sends := &testUrMailSends{outcomes: []string{"queued"}}
 	client := newTestUrMailTerminalClient()
@@ -806,7 +848,6 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 		change func(read *sidecar.MailInboxRead)
 		err    error
 	}{
-		{change: func(read *sidecar.MailInboxRead) { read.BurnerLabel = "otter-4821" }, err: errUrMailCategory},
 		{change: func(read *sidecar.MailInboxRead) { read.ReplyFrom = "" }, err: errUrMailNoReplyFrom},
 		{change: func(read *sidecar.MailInboxRead) { read.Headers, read.From = nil, "nobody" }, err: errUrMailNoSender},
 		{change: func(read *sidecar.MailInboxRead) {
@@ -820,8 +861,18 @@ func TestUrMailReplyStartsAsTheAppsStartOne(t *testing.T) {
 		}
 		*client.inbox.read = before
 	}
-	if len(sends.sent()) != 2 {
-		t.Errorf("%d answers went out", len(sends.sent()))
+	client.inbox.read.BurnerLabel, client.inbox.read.ReplyFrom = "otter-4821", "shop@otter-4821.acme.root.example"
+	if code, stderr := reply("--from=desk@acme.root.example"); code != urExitFailed || !strings.Contains(stderr, errUrMailCategory.Error()) {
+		t.Errorf("a category's from another address: exit %d, %q", code, stderr)
+	}
+	if code, stderr := reply(); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if len(sends.sent()) != 3 {
+		t.Fatalf("%d answers went out", len(sends.sent()))
+	}
+	if sent := sends.sent()[2]; !sent.Category || sent.From != "shop@otter-4821.acme.root.example" || sends.sent()[0].Category {
+		t.Errorf("a category's answer is %+v", sent)
 	}
 }
 

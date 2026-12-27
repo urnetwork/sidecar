@@ -226,7 +226,7 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 			}
 			// the log may have gone on meanwhile
 			if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
-				_, err = self.sidecar.signMemberRevoke(ctx, plan, nil, nil)
+				_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
 			}
 		}
 		switch {

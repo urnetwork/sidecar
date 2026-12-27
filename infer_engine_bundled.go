@@ -44,8 +44,9 @@ type InferBundledHostArgs struct {
 
 // An app's own engine as a host. See the file comment. Safe for concurrent use.
 type inferBundledHost struct {
-	libraryPath  string
-	capabilities string
+	libraryPath string
+	// the device as JSON, a computer's with how fast it reads its memory, measured when it is first asked
+	capabilities func() string
 	helper       *inferEngineHelper
 	clock        Clock
 	// how many bytes the OS still lets this app take, 0 where it doesn't say
@@ -93,21 +94,27 @@ func newInferBundledHost(args *InferBundledHostArgs, backend inferEngineBackend,
 	if slices.Contains(inferPhonePlatforms, platform) {
 		class = InferDeviceClassPhone
 	}
-	capabilities, err := json.Marshal(&inferHostCapabilities{InferDeviceCapabilities: InferDeviceCapabilities{
+	device := &inferHostCapabilities{InferDeviceCapabilities: InferDeviceCapabilities{
 		Platform:        platform,
 		Class:           class,
 		MemoryByteCount: args.MemoryByteCount,
 		UnifiedMemory:   platform == "darwin/arm64" || platform == "ios/arm64",
 		Accelerators:    []InferAccelerator{InferAcceleratorCpu},
-	}})
-	if err != nil {
+	}}
+	if _, err := json.Marshal(device); err != nil {
 		return nil, err
 	}
 	return &inferBundledHost{
-		libraryPath:  args.LibraryPath,
-		capabilities: string(capabilities),
-		clock:        clockOrReal(args.Clock),
-		freeMemory:   newInferAppFreeMemory(),
+		libraryPath: args.LibraryPath,
+		capabilities: sync.OnceValue(func() string {
+			if class == InferDeviceClassDesktop {
+				device.MemoryBytesPerSecond = measureInferMemoryRate(settings)
+			}
+			capabilities, _ := json.Marshal(device)
+			return string(capabilities)
+		}),
+		clock:      clockOrReal(args.Clock),
+		freeMemory: newInferAppFreeMemory(),
 		helper: &inferEngineHelper{
 			ctx:      context.Background(),
 			backend:  backend,
@@ -122,7 +129,7 @@ func newInferBundledHost(args *InferBundledHostArgs, backend inferEngineBackend,
 
 // See SidecarLocalInferenceHost.
 func (self *inferBundledHost) Capabilities() string {
-	return self.capabilities
+	return self.capabilities()
 }
 
 // See SidecarLocalInferenceHost: the whole file the pull vouches for, on one engine.

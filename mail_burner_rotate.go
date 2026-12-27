@@ -15,6 +15,8 @@
 //	         label already burned writes nothing; receivers refuse it from its end on in any case, and DNS from the
 //	         same pass's PublishBurnedLabels on (mail_burner_bounce.go). It leaves the
 //	         category's vault entries and mail as they are, unlike Burn, since the category lives on
+//	paired   on a device paired with the receiver the rotation goes through the receiver, under the use this device's
+//	         gate reserved (mail_burner_rotate_remote.go)
 //	chain    BurnerCategories maps each of this member's labels to its category's current one, the label with no
 //	         successor its chain reaches: what the inbox lists a category by and counts its unread mail under (B14)
 //
@@ -80,6 +82,12 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if localPart, _, ok := strings.Cut(dnsAsciiLower(strings.TrimSpace(args.Address)), "@"); ok {
 		name = localPart
 	}
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return remote.rotateBurner(ctx, label, name, args)
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -87,12 +95,9 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if binding.Api == nil {
 		return nil, fmt.Errorf("%w: no api to read the burner limits through", ErrMailUnbound)
 	}
-	row := self.networkRow()
-	if binding.Network != nil {
-		row = binding.Network()
-	}
-	if row.Root == "" || row.Label == "" {
-		return nil, ErrMailConfigNoZone
+	zone, err := self.burnerZone()
+	if err != nil {
+		return nil, err
 	}
 	mailboxId, err := self.mailboxId()
 	if err != nil {
@@ -124,31 +129,12 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if !ValidMailLocalPart(name) {
 		return nil, fmt.Errorf("%w: no name to keep", ErrMailBurnerInvalid)
 	}
-	zone := MailZone{Root: strings.TrimSuffix(dnsAsciiLower(row.Root), "."), Net: dnsAsciiLower(row.Label)}
-	answer := func(current *MailBurnerInfo, previous *MailBurnerInfo) *MailBurnerRotated {
-		return &MailBurnerRotated{
-			Address:         name + "@" + current.Label + "." + zone.Domain(),
-			Label:           current.Label,
-			PreviousAddress: name + "@" + label + "." + zone.Domain(),
-			PreviousLabel:   label,
-			EndsMillis:      previous.EndsMillis,
-			Current:         current,
-			Previous:        previous,
-		}
-	}
 	if rotated.Successor != "" {
-		// the same rotation asked again, a lost answer's retry among them, answers the rotation that stands while its
-		// label is still the category's current one; anything else is a second rotation of an old address
 		current, err := config.Burner(ctx, rotated.Successor)
 		if err != nil && !errors.Is(err, ErrMailConfigAddressAbsent) {
 			return nil, err
 		}
-		stoppedNow := rotated.EndsMillis == rotated.RotatedMillis
-		if current != nil && current.Predecessor == label && current.Successor == "" &&
-			current.State != protocol.MailBurnerState_MAIL_BURNER_BURNED && stoppedNow == args.StopNow {
-			return answer(current, rotated), nil
-		}
-		return nil, ErrMailBurnerRotated
+		return mailBurnerRotationStanding(zone, name, current, rotated, args.StopNow)
 	}
 	// a rotation makes a burner, so it meets a new burner's limits
 	if err := self.checkBurnerLimits(ctx, binding, burners, settings, false); err != nil {
@@ -165,7 +151,7 @@ func (self *MailClient) RotateBurner(ctx context.Context, args *MailBurnerRotate
 	if err != nil {
 		return nil, err
 	}
-	result := answer(rotation.Current, rotation.Previous)
+	result := mailBurnerRotationOf(zone, name, rotation.Current, rotation.Previous)
 	if args.StopNow {
 		if err := self.retireBurnerSelectors(ctx, label); err != nil {
 			self.log.Warningf("[mail]a rotated label's selectors did not retire yet: %v", err)

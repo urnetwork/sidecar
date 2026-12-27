@@ -113,6 +113,7 @@ func runUrApproveBrowser(ctx context.Context, cli *urCli, options docopt.Opts) e
 	default:
 		fmt.Fprintf(tty, "Admit browser device %s as read-only for your member account.\n", target)
 	}
+	urPrintSignsOut(tty, args.SignsOut)
 	fmt.Fprintf(tty, "Compare every digit with the safety number on the browser.\n%s\n", sidecar.FormatSafetyNumber(preview.SafetyNumber))
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, "Do the numbers match, and do you approve the access shown?")

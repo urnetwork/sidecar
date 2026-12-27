@@ -70,8 +70,7 @@ func TestServicePageDisconnectOnly(t *testing.T) {
 	}
 }
 
-// The Worker answers with the existing connection surface. It raises
-// no sign-in request and never attempts a browser callback.
+// A service that has no client for the page is named to the agent as one to connect elsewhere, and no sign-in to it begins.
 func TestConnectionRequestOnPageNamesWhereToConnect(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	ctx := testConnectContext(t)
@@ -81,7 +80,7 @@ func TestConnectionRequestOnPageNamesWhereToConnect(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the app") || !strings.Contains(err.Error(), "ur connect") {
 		t.Fatal("missing instructions for another device", err)
 	}
-	if _, err := page.Connector.Begin(ctx, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google"}); !errors.Is(err, sidecar.ErrConnectRefused) {
+	if _, err := page.Connector.Begin(ctx, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"}}); !errors.Is(err, sidecar.ErrConnectionService) {
 		t.Fatal("a page opened a browser flow", err)
 	}
 	if len(connect.google.Presentations()) != 0 {

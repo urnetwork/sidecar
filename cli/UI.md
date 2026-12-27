@@ -865,7 +865,7 @@ service-settings-7-9-admin-settings-command (QD-1131), in the shape `ur admin di
 
 ```text
 ur admin settings [--network=<name>]    the three as this device honors them, and the authorization features
-ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--network=<name>]
+ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--direct-links=on|off] [--network=<name>]
                                         sign the options given into the config head, after a yes on /dev/tty
 ur admin settings --feature=<feature> [--network=<name>]
                                         turn an authorization feature on, after a yes on /dev/tty
@@ -882,6 +882,10 @@ ur admin settings --feature=<feature> [--network=<name>]
   `ur install` reads `record_required` from its running daemon and writes the fail-closed form while it is
   set; while it is set, the daemon reads a fail-open install as changed, so its runs taint until the install runs
   again.
+- `--direct-links` is on until an Owner or Admin turns it off: two devices of the network reach each other directly
+  where they can, faster and off the relays, which shows each one's internet address to the other. Off, everything
+  between them goes through relays, from each device's next verified base. Never direct, whatever it says: a guest, a
+  device of another network, and an exit that a model's calls leave by.
 - `--feature` turns on one of DESIGN-COMPUTE §16.6's authorization features, `agent_repos`, `compute_policy`,
   `listeners` or `enclaves` (CACL-M11-03), and no command turns one off. With no option the command prints each with
   whether this device may turn it on and, where not, why: this release does not implement it, the services serving

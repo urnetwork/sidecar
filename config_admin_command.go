@@ -10,6 +10,9 @@
 // place. api recomputes cmd from the request it serves and refuses a mismatch, so a token consented for one command
 // changes nothing else: another method, path or body, even one that differs only in a value, has another digest.
 //
+// A member act's statement (§7.10, identity_member_act.go) is no part of the digest: a device signs it for a few minutes
+// once the person consented, and api checks it against the command that carries it, its network, act and person or clients.
+//
 // The authorization request carries the command as one RFC 9396 authorization_details entry of type
 // AdminCommandDetailsType, beside the consent code ur-cli shows in its terminal, which the consent page shows beside
 // the command so the person can match the two (§7.8's consent row):
@@ -310,8 +313,49 @@ func (self *AdminCommand) Validate() error {
 	return nil
 }
 
+// The top-level member of a body in which a device's own signature goes beside the command, and the paths that take one.
+const adminCommandStatementName = "statement"
+
+var adminCommandStatementPaths = []string{
+	"/network/member-remove", "/network/member-suspend", "/network/member-restore", "/network/remove-client", "/network/remove-clients",
+}
+
+// The command as it is sent once a device signed statement for it: the same command to its digest. ErrAdminCommandInvalid
+// for a path that takes none, and for a body that is no object.
+func (self *AdminCommand) WithStatement(statement []byte) (*AdminCommand, error) {
+	members := map[string]json.RawMessage{}
+	if !slices.Contains(adminCommandStatementPaths, self.Path) || json.Unmarshal(self.Body, &members) != nil || members == nil {
+		return nil, fmt.Errorf("%w: a command that takes no statement", ErrAdminCommandInvalid)
+	}
+	encoded, err := json.Marshal(statement)
+	if err != nil {
+		return nil, err
+	}
+	members[adminCommandStatementName] = encoded
+	body, err := json.Marshal(members)
+	if err != nil {
+		return nil, err
+	}
+	signed := &AdminCommand{Method: self.Method, Path: self.Path, Body: body}
+	return signed, signed.Validate()
+}
+
+// canonicalBody without the statement that a device adds to it.
+func (self *AdminCommand) consentedBody(canonicalBody []byte) ([]byte, error) {
+	members := map[string]json.RawMessage{}
+	if !slices.Contains(adminCommandStatementPaths, self.Path) || json.Unmarshal(canonicalBody, &members) != nil || members[adminCommandStatementName] == nil {
+		return canonicalBody, nil
+	}
+	delete(members, adminCommandStatementName)
+	body, err := json.Marshal(members)
+	if err != nil {
+		return nil, err
+	}
+	return CanonicalJson(body)
+}
+
 // The command's cmd claim: base64url(SHA-256(method || 0x00 || path || 0x00 || JCS(body))), unpadded, with zero
-// bytes in JCS's place for a command with no body.
+// bytes in JCS's place for a command with no body, and a member act's body without its statement.
 func (self *AdminCommand) Digest() (string, error) {
 	if err := self.Validate(); err != nil {
 		return "", err
@@ -319,7 +363,10 @@ func (self *AdminCommand) Digest() (string, error) {
 	canonicalBody := []byte{}
 	if 0 < len(self.Body) {
 		var err error
-		if canonicalBody, err = CanonicalJson(self.Body); err != nil {
+		if canonicalBody, err = CanonicalJson(self.Body); err == nil {
+			canonicalBody, err = self.consentedBody(canonicalBody)
+		}
+		if err != nil {
 			return "", fmt.Errorf("%w: the body: %w", ErrAdminCommandInvalid, err)
 		}
 	}
