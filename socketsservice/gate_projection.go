@@ -380,6 +380,7 @@ func (self *SocketProjectionGate) View(networkId connect.Id) (SocketGateView, er
 		edgeNetworkId: edgeNetworkId,
 		edgeSet:       edgeSet,
 		scopes:        &self.scopes,
+		clock:         self.clock,
 	}
 	return network.view, nil
 }
@@ -410,7 +411,8 @@ func (self *SocketProjectionGate) ConsentListen(networkId connect.Id, scope stri
 	if !found {
 		return fmt.Errorf("%w: a scope the state does not hold", ErrSocketListenRefused)
 	}
-	if resolved.MemberId != (sidecar.Id{}) && (sidecarId == nil || !projection.snapshot.Acl.ConsentedFor(sidecar.Id(*sidecarId), resolved.MemberId)) {
+	if resolved.MemberId != (sidecar.Id{}) && (sidecarId == nil || !projection.snapshot.Acl.ConsentedFor(sidecar.Id(*sidecarId), resolved.MemberId) &&
+		!projection.snapshot.Acl.EnclavePublishesFor(sidecar.Id(*sidecarId), resolved.MemberId, self.clock.Now())) {
 		return fmt.Errorf("%w: not a consented device of the scope's member", ErrSocketListenRefused)
 	}
 	return nil
@@ -735,6 +737,7 @@ type socketProjectionView struct {
 	edgeSet       bool
 	// The gate's scope source as it stands when a check asks.
 	scopes *atomic.Pointer[SocketScopeSource]
+	clock  sidecar.Clock
 }
 
 // The Team scope label names in the snapshot, false for none or with no source.
@@ -929,10 +932,12 @@ func (self *socketProjectionView) PublishGrant(request *SocketGateRequest, appMo
 	return grant
 }
 
-// See SocketGateView: the identity key the log admits for the sidecar, while its admission stands.
+// See SocketGateView: the identity key the log admits for the sidecar, while its admission stands, an agents' enclave's
+// while a publish grant of its own does.
 func (self *socketProjectionView) IdentityKey(sidecarId connect.Id) ([]byte, bool) {
 	publicKey := self.snapshot.Config.IdentityKey(sidecar.Id(sidecarId))
-	if len(publicKey) == 0 || !self.snapshot.Acl.Admitted(sidecar.Id(sidecarId)) {
+	if len(publicKey) == 0 || !self.snapshot.Acl.Admitted(sidecar.Id(sidecarId)) &&
+		!self.snapshot.Acl.EnclavePublishes(sidecar.Id(sidecarId), self.clock.Now()) {
 		return nil, false
 	}
 	return bytes.Clone(publicKey), true

@@ -104,7 +104,7 @@ type GitTool struct {
 	// can't know it.
 	personOf func(ctx context.Context) (*GitPerson, error)
 	// Where hosts and personOf are nil, this device's own, looked up at each use; nil for a Harness with no Sidecar.
-	deviceOf func() *gitHostDevice
+	deviceOf func() gitHostPersonSource
 	// The client a call's commits are committed by, nil while the network has no identity.
 	clientOf func() *Id
 	// Where unsupported commands are counted, nil for nowhere.
@@ -495,7 +495,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if hosts != nil {
 		// what a child's run publishes by itself goes to its parent's remote alone, never to an outside host
 		_, publishes := ctx.Value(harnessBranchRemote{}).(string)
-		outside = &gitHostCall{HarnessRun: run, source: hosts, place: gitOwnHostStore(opened.GitFileSystem), directory: opened.mainDirectory, mark: func() error { return gitMarkUntrusted(fileSystem) }, away: publishes}
+		outside = &gitHostCall{gitHostAgentRun: run, source: hosts, place: gitOwnHostStore(opened.GitFileSystem), directory: opened.mainDirectory, mark: func() error { return gitMarkUntrusted(fileSystem) }, away: publishes}
 		connectHost, pushHost = outside.connect, outside.push
 	}
 	if personOf != nil && (parsed.jj || gitCommandCommits(parsed.Command)) {

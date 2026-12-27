@@ -4,6 +4,10 @@
 // D-MCP-25, I-7, I-9, I-13; SEARCH-M10-29): search, search.agents and search.status take the search tools' arguments
 // (search_tools.go) on the call's network, so `ur search` and an agent read the same results.
 //
+//	networks  scope all searches every network the daemon hosts and names each hit's (daemon_search_all.go,
+//	          daemon_search_agents_all.go): a person's own terminal's alone. A harness's shell is refused it and searches
+//	          one network a call, as an MCP session and a Harness run do
+//	verify    search.verify opens possible hits of the session's searches as reads (daemon_search_verify.go)
 //	control   a search that asks for progress gets search.progress notifications on its session until it answers;
 //	          include first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 //	          the system reports (§5.8; §16.7's pid ancestry), and a caller whose process cannot be read gets no
@@ -114,6 +118,10 @@ type DaemonSearchBackends struct {
 	Secret func(sidecar *Sidecar) (func(text []byte) bool, error)
 	// The person's sign_in_mail switch, which a hit showing sign-in mail is withheld by (QD-1617): Sidecar.SignInMail.
 	SignInMail func(ctx context.Context, sidecar *Sidecar) HarnessSignInMail
+	// Whether a harness run's process made the call, or one that cannot be told from it: DaemonCall.UnderHarness.
+	UnderHarness func(ctx context.Context, call *DaemonCall) bool
+	// Opens a hit's document to check it: Sidecar.openSearchDocument. A test's seam.
+	openDocument func(ctx context.Context, sidecar *Sidecar, tools *SearchTools, ref *SearchHitRef) (*searchOpenedText, error)
 	// Called once an ended control session's engines ended what it held: a test's seam, nil otherwise.
 	sessionEnded func(session Id)
 }
@@ -131,6 +139,8 @@ type daemonSearchParams struct {
 type daemonSearchAgentsParams struct {
 	SearchAgentsToolArgs
 	Network string `json:"network,omitempty"`
+	// all, or empty for the call's network.
+	Scope string `json:"scope,omitempty"`
 }
 
 // search.status' control params.
@@ -211,6 +221,19 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 			return sidecar.SignInMail(ctx)
 		}
 	}
+	underHarness := backends.UnderHarness
+	if underHarness == nil {
+		underHarness = func(ctx context.Context, call *DaemonCall) bool {
+			return call.UnderHarness(ctx)
+		}
+	}
+	// every network at once is a person's own search: an agent's shell names one network a call
+	allAdmitted := func(ctx context.Context, call *DaemonCall) error {
+		if underHarness(ctx, call) {
+			return errDaemonSearchAllPerson
+		}
+		return nil
+	}
 	sessions := &daemonSearchSessions{endedHook: backends.sessionEnded}
 	decode := func(call *DaemonCall, params any) error {
 		if len(call.Params) == 0 {
@@ -275,6 +298,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					if params.Mail {
 						return nil, ErrSearchToolArguments
 					}
+					if err := allAdmitted(ctx, call); err != nil {
+						return nil, err
+					}
 					return daemonSearchAll(ctx, call, params, envOf, matcherOf)
 				}
 				tools, env, err := envOf(call)
@@ -312,12 +338,23 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 			},
 		},
 		{
-			Name:    DaemonMethodSearchAgents,
-			Network: true,
+			Name:        DaemonMethodSearchAgents,
+			Network:     true,
+			allNetworks: daemonSearchAllScope,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 				params := &daemonSearchAgentsParams{}
 				if err := decode(call, params); err != nil {
 					return nil, err
+				}
+				switch params.Scope {
+				case "":
+				case "all":
+					if err := allAdmitted(ctx, call); err != nil {
+						return nil, err
+					}
+					return daemonSearchAgentsAll(ctx, call, params, envOf, matcherOf)
+				default:
+					return nil, ErrSearchToolArguments
 				}
 				tools, env, err := envOf(call)
 				if err != nil {
@@ -355,6 +392,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					if params.Network != "" || len(params.Repos) > 0 {
 						return nil, ErrSearchToolArguments
 					}
+					if err := allAdmitted(ctx, call); err != nil {
+						return nil, err
+					}
 					if len(call.Networks) == 0 {
 						return nil, ErrSidecarSearchUnavailable
 					}
@@ -386,6 +426,7 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				return tools.Status(&params.SearchStatusToolArgs)
 			},
 		},
+		daemonSearchVerifyMethod(backends, envOf, matcherOf),
 	}
 }
 

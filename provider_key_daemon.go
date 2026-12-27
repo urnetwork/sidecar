@@ -49,6 +49,8 @@ const (
 	DaemonMethodProviderKeyRemove  = "provider_key.remove"
 
 	DaemonMethodProviderKeyMembers    = "provider_key.members"
+	DaemonMethodProviderKeyEnclave    = "provider_key.enclave"
+	DaemonMethodProviderKeySetEnclave = "provider_key.enclave.set"
 	DaemonMethodProviderKeySetMembers = "provider_key.members.set"
 )
 
@@ -213,6 +215,16 @@ func (self *ProviderKeyDaemonArgs) Methods() []*DaemonMethod {
 		}),
 		method(DaemonMethodProviderKeyRemove, true, func() any { return &DaemonProviderKeySlugParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return struct{}{}, sidecar.RemoveProviderKey(ctx, params.(*DaemonProviderKeySlugParams).Slug, SidecarActConfirmed)
+		}),
+		method(DaemonMethodProviderKeyEnclave, false, func() any { return &ProviderKeyEnclaveArgs{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			id, err := ParseId(params.(*ProviderKeyEnclaveArgs).Id)
+			if err != nil {
+				return nil, ErrProviderKeyEnclave
+			}
+			return sidecar.ProviderKeyEnclave(ctx, id)
+		}),
+		method(DaemonMethodProviderKeySetEnclave, true, func() any { return &ProviderKeyEnclaveArgs{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			return sidecar.SetProviderKeyEnclave(ctx, params.(*ProviderKeyEnclaveArgs), SidecarActConfirmed)
 		}),
 		method(DaemonMethodProviderKeyMembers, false, func() any { return &DaemonProviderKeyListParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return sidecar.MemberProviderKeys()

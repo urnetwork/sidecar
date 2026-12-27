@@ -91,6 +91,8 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 			}
 			return mailSendMayAsk(plan.binding, plan)(ctx)
 		},
+
+		asksPerson: content.asksEach,
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
@@ -455,7 +457,7 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
 	// a use on a device or presence decision approves its internet recipients from now on (owner decision 280)
-	if spend, ok := ApprovalSpendFromContext(ctx); ok {
+	if spend, ok := ApprovalSpendFromContext(ctx); ok && !self.content.asksEach {
 		queued := []string{}
 		for _, recipient := range result.Recipients {
 			// a same-network deposit waiting for its Community holder is no internet recipient (WaitingFor)

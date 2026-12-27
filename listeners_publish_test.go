@@ -35,24 +35,8 @@ type testListenersFiles struct {
 	stateLock sync.Mutex
 	manual    bool
 	err       error
-	// the repo keeps every version (sidecar.ListenersKeptFiles)
-	kept bool
 	// what the device knows to be missing for a write to land
 	missing error
-}
-
-// See sidecar.ListenersKeptFiles.
-func (self *testListenersFiles) KeepsVersions() bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.kept
-}
-
-// The repo keeps every version, or the newest alone, from now on.
-func (self *testListenersFiles) keep(kept bool) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.kept = kept
 }
 
 func (self *testListenersFiles) FileWaits() error {
@@ -579,8 +563,8 @@ func TestListenersPublishFailedWriteKeepsAdditionsOut(t *testing.T) {
 	}
 }
 
-// A write that cannot land for what the device itself knows to be missing, its verified state in its first second or a
-// store that takes no versionless file, is not tried: none begins, none is counted or warned of, and the log says once
+// A write that cannot land for what the device itself knows to be missing, as its verified state in its first second,
+// is not tried: none begins, none is counted or warned of, and the log says once
 // what the list waits for. The publisher looks again PublishDelay later on its own timer, and writes at the first look
 // that finds nothing missing, not PublishMinInterval after a try that had to fail.
 func TestListenersPublishWaitsForWhatIsMissing(t *testing.T) {

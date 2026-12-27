@@ -2,7 +2,7 @@
 
 package sidecar
 
-// The classifier's files on a device (safety_fetch.go; SAFE-M13-05): fetched from a local TLS release host into the
+// The classifier's files on a device (safety_fetch.go; SAFE-M13-05): taken from a local TLS api into the
 // models' and the engine's safety directories, resumed after a cut, refusing a corrupted file, Ready only once every
 // file is verified, the switch off and a file off its pin each answering unavailable, and a device that runs no
 // classifier fetching nothing.
@@ -10,11 +10,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,69 +24,87 @@ import (
 	"testing"
 )
 
-// A release host: each file by name under /files/, by Range from a byte on, and the faults a test sets.
+// The api as a device takes a release's files from it: each file's index and chunks by its SHA-256, and the faults a test
+// sets. What it served is kept by the file's name.
 type testSafetyReleaseHost struct {
 	server *httptest.Server
+	// the download's, with chunks small enough that a test's file has several
+	inferSettings *InferSettings
 
 	stateLock sync.Mutex
-	files     map[string][]byte
-	// a name's next answer stops after this many bytes, the connection dropped
-	cutAt map[string]int
-	// a name's answers carry one byte changed
+	files     map[string]*testSafetyReleaseFile
+	// a name's chunk that is refused once
+	refuseOnce map[string]int
+	// a name's chunks carry one byte changed
 	corrupt map[string]bool
-	// each request: the name and its Range header
+	// where set, no request is answered before it closes
+	hold chan struct{}
+	// each request: the name and "index" or the chunk's number
 	requests []string
 }
 
-// A release host, closed at the test's end.
+// One file the host serves.
+type testSafetyReleaseFile struct {
+	name    string
+	content []byte
+	index   *InferModelIndex
+}
+
+// A host, closed at the test's end.
 func newTestSafetyReleaseHost(t *testing.T) *testSafetyReleaseHost {
 	t.Helper()
-	host := &testSafetyReleaseHost{files: map[string][]byte{}, cutAt: map[string]int{}, corrupt: map[string]bool{}}
+	settings := DefaultInferSettings()
+	settings.ModelChunkMinByteCount = 1
+	settings.ModelChunkByteCount = 4096
+	settings.ModelFetchRetryInterval = 0
+	settings.ModelChunkFetchConcurrency = 1
+	host := &testSafetyReleaseHost{inferSettings: settings, files: map[string]*testSafetyReleaseFile{}, refuseOnce: map[string]int{}, corrupt: map[string]bool{}}
 	host.server = httptest.NewTLSServer(http.HandlerFunc(host.serve))
 	t.Cleanup(host.server.Close)
 	return host
 }
 
-// Serves one file, whole or from a byte on.
+// Serves one file's index or one of its chunks.
 func (self *testSafetyReleaseHost) serve(writer http.ResponseWriter, request *http.Request) {
-	name := strings.TrimPrefix(request.URL.Path, "/files/")
-	content, cut, corrupt := func() ([]byte, int, bool) {
+	parts := strings.Split(strings.TrimPrefix(request.URL.Path, "/compute/models/"), "/")
+	hold := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.requests = append(self.requests, name+" "+request.Header.Get("Range"))
-		cut := self.cutAt[name]
-		delete(self.cutAt, name)
-		return self.files[name], cut, self.corrupt[name]
+		return self.hold
 	}()
-	if content == nil {
+	if hold != nil {
+		<-hold
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	file := self.files[parts[0]]
+	if file == nil || len(parts) < 2 {
 		http.NotFound(writer, request)
 		return
 	}
-	if corrupt {
-		content = bytes.Clone(content)
-		content[len(content)/2] ^= 0xff
+	if parts[1] == "index" {
+		self.requests = append(self.requests, file.name+" index")
+		writer.Write(file.index.Bytes())
+		return
 	}
-	start := 0
-	if header := request.Header.Get("Range"); header != "" {
-		from, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(header, "bytes="), "-"))
-		if err != nil || len(content) <= from {
-			writer.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-			return
-		}
-		start = from
-		writer.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(content)-1, len(content)))
-		writer.Header().Set("Content-Length", strconv.Itoa(len(content)-start))
-		writer.WriteHeader(http.StatusPartialContent)
-	} else {
-		writer.Header().Set("Content-Length", strconv.Itoa(len(content)))
-		writer.WriteHeader(http.StatusOK)
+	n, err := strconv.Atoi(parts[len(parts)-1])
+	_, ok := file.index.Chunk(n)
+	if parts[1] != "chunks" || err != nil || !ok {
+		http.NotFound(writer, request)
+		return
 	}
-	body := content[start:]
-	if 0 < cut && cut < len(body) {
-		writer.Write(body[:cut])
-		writer.(http.Flusher).Flush()
-		panic(http.ErrAbortHandler)
+	self.requests = append(self.requests, file.name+" "+strconv.Itoa(n))
+	if refused, ok := self.refuseOnce[file.name]; ok && refused == n {
+		delete(self.refuseOnce, file.name)
+		http.Error(writer, "refused", http.StatusForbidden)
+		return
 	}
+	start := int64(n) * self.inferSettings.ModelChunkByteCount
+	body := bytes.Clone(file.content[start:min(start+self.inferSettings.ModelChunkByteCount, int64(len(file.content)))])
+	if self.corrupt[file.name] {
+		body[len(body)/2] ^= 0xff
+	}
+	writer.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	writer.Write(body)
 }
 
@@ -110,12 +125,17 @@ func (self *testSafetyReleaseHost) set(fault func()) {
 }
 
 // The pin of content served as name.
-func (self *testSafetyReleaseHost) pin(name string, content []byte) *SafetyManifestFile {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.files[name] = content
-	digest := sha256.Sum256(content)
-	return &SafetyManifestFile{Name: name, Url: self.server.URL + "/files/" + name, ByteCount: int64(len(content)), Sha256: hex.EncodeToString(digest[:])}
+func (self *testSafetyReleaseHost) pin(t *testing.T, name string, content []byte) *SafetyManifestFile {
+	t.Helper()
+	index, err := InferModelIndexBuild(bytes.NewReader(content), self.inferSettings.ModelChunkByteCount, self.inferSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.set(func() {
+		self.files[index.FileSha256()] = &testSafetyReleaseFile{name: name, content: content, index: index}
+	})
+	return &SafetyManifestFile{Name: name, Url: "https://publisher.example/files/" + name, ByteCount: int64(len(content)), Sha256: index.FileSha256(),
+		IndexSha256: index.IndexSha256()}
 }
 
 // The platform this test runs on, where it is a desktop that runs the ur-engine helper.
@@ -136,18 +156,18 @@ func testSafetyStoreManifest(t *testing.T, host *testSafetyReleaseHost, platform
 	if err != nil {
 		t.Fatal(err)
 	}
-	vocabulary := host.pin("prompt-guard.spm.model", testSafetyModelWithCharsmap(t).proto())
+	vocabulary := host.pin(t, "prompt-guard.spm.model", testSafetyModelWithCharsmap(t).proto())
 	manifest := &SafetyManifest{
 		Version:     1,
 		Release:     "2026.11.27-test",
-		Confusables: host.pin("confusables.txt", confusables),
+		Confusables: host.pin(t, "confusables.txt", confusables),
 		Runtimes: []*SafetyManifestRuntime{{Platform: platform, Version: "1.22.0", ApiVersion: 22,
-			Library: host.pin("libonnxruntime.test", bytes.Repeat([]byte("runtime "), 4096))}},
+			Library: host.pin(t, "libonnxruntime.test", bytes.Repeat([]byte("runtime "), 4096))}},
 		Models: []*SafetyManifestModel{
-			{Name: SafetyModelPromptGuard22M, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
-				Model: host.pin("Llama-Prompt-Guard-2-22M-ur-int8.onnx", bytes.Repeat([]byte("22m weights "), 8192)), Vocabulary: vocabulary},
-			{Name: SafetyModelPromptGuard86M, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
-				Model: host.pin("Llama-Prompt-Guard-2-86M-ur-int8.onnx", bytes.Repeat([]byte("86m weights "), 16384)), Vocabulary: vocabulary},
+			{Name: SafetyModelGuardSmall, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
+				Model: host.pin(t, "prompt-injection-guard-small.onnx", bytes.Repeat([]byte("22m weights "), 8192)), Vocabulary: vocabulary},
+			{Name: SafetyModelGuardBase, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
+				Model: host.pin(t, "prompt-injection-guard-base.onnx", bytes.Repeat([]byte("86m weights "), 16384)), Vocabulary: vocabulary},
 		},
 	}
 	data, err := json.Marshal(manifest)
@@ -175,7 +195,9 @@ func newTestSafetyStore(t *testing.T, host *testSafetyReleaseHost, manifest *Saf
 		},
 		ModelDirectory:  InferModelDirectory(local),
 		EngineDirectory: engineDirectory,
+		ApiUrl:          host.server.URL,
 		Transport:       host.server.Client().Transport,
+		InferSettings:   host.inferSettings,
 		FreeByteCount: func(directory string) (int64, error) {
 			return 1024 * 1024 * 1024 * 1024, nil
 		},
@@ -186,7 +208,7 @@ func newTestSafetyStore(t *testing.T, host *testSafetyReleaseHost, manifest *Saf
 	return store
 }
 
-// A desktop's fetch: the runtime to the engine's safety directory, the 86M, its vocabulary and the table to the
+// A desktop's fetch: the runtime to the engine's safety directory, base, its vocabulary and the table to the
 // models', each reported to its whole size; Ready only after; the set's tokenizer and table parsed; the pins the engine
 // scorer reads.
 func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
@@ -214,7 +236,7 @@ func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
 	if err != nil || !store.Ready() {
 		t.Fatalf("after a fetch: %v", err)
 	}
-	if set.Release != "2026.11.27-test" || set.Model.Name != SafetyModelPromptGuard86M || set.Model.ThresholdBasisPoints != 1800 {
+	if set.Release != "2026.11.27-test" || set.Model.Name != SafetyModelGuardBase || set.Model.ThresholdBasisPoints != 1800 {
 		t.Errorf("the set %+v", set)
 	}
 	if filepath.Dir(set.ModelPath) != filepath.Join(InferModelDirectory(local), "safety") || set.Runtime == nil ||
@@ -239,8 +261,8 @@ func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
 	if runtime, err := store.Runtime(context.Background()); err != nil || runtime.Path != set.Runtime.Path {
 		t.Errorf("the runtime: %+v, %v", runtime, err)
 	}
-	parts, _ := filepath.Glob(filepath.Join(local, "*", "safety", "*"+safetyPartSuffix))
-	if len(parts) != 0 {
+	parts, err := os.ReadDir(filepath.Join(InferModelDirectory(local), "safety", safetyPartDirectoryName))
+	if err != nil || len(parts) != 0 {
 		t.Errorf("parts left: %v", parts)
 	}
 	// a second fetch keeps what is in place on its pin and asks the host for nothing
@@ -250,7 +272,7 @@ func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
 	}
 }
 
-// A phone fetches the 22M, its vocabulary and the table, and no runtime, which its app embeds.
+// A phone fetches small, its vocabulary and the table, and no runtime, which its app embeds.
 func TestSafetyModelStoreOnAPhone(t *testing.T) {
 	host := newTestSafetyReleaseHost(t)
 	store := newTestSafetyStore(t, host, testSafetyStoreManifest(t, host, "linux/amd64", true), "ios/arm64", InferDeviceClassPhone, t.TempDir())
@@ -258,7 +280,7 @@ func TestSafetyModelStoreOnAPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	set, err := store.Classifier()
-	if err != nil || set.Model.Name != SafetyModelPromptGuard22M || set.Runtime != nil {
+	if err != nil || set.Model.Name != SafetyModelGuardSmall || set.Runtime != nil {
 		t.Fatalf("a phone's set %+v, %v", set, err)
 	}
 	for _, request := range host.taken() {
@@ -271,38 +293,39 @@ func TestSafetyModelStoreOnAPhone(t *testing.T) {
 	}
 }
 
-// A cut leaves its part, which the next fetch resumes from the byte it reached, by a Range request.
+// A cut leaves the chunks that came, which the next fetch does not ask for again.
 func TestSafetyModelStoreResumesAfterACut(t *testing.T) {
 	host := newTestSafetyReleaseHost(t)
 	manifest := testSafetyStoreManifest(t, host, "linux/amd64", true)
 	model := manifest.ModelFor(InferDeviceClassPhone).Model
-	half := int(model.ByteCount / 2)
-	host.set(func() { host.cutAt[model.Name] = half })
+	host.set(func() { host.refuseOnce[model.Name] = 5 })
 	local := t.TempDir()
 	store := newTestSafetyStore(t, host, manifest, "ios/arm64", InferDeviceClassPhone, local)
-	if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !strings.Contains(err.Error(), "resumes") {
+	if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !errors.Is(err, ErrInferDownloadUnavailable) {
 		t.Fatalf("a cut fetch: %v", err)
 	}
-	part := filepath.Join(InferModelDirectory(local), "safety", model.Name+safetyPartSuffix)
-	if info, err := os.Stat(part); err != nil || info.Size() != int64(half) {
-		t.Fatalf("the part after the cut: %v", err)
-	}
-	if store.Ready() {
-		t.Fatal("ready with a part")
+	if _, err := os.Stat(filepath.Join(InferModelDirectory(local), "safety", model.Name)); !errors.Is(err, os.ErrNotExist) || store.Ready() {
+		t.Fatalf("after the cut: ready %t, %v", store.Ready(), err)
 	}
 	host.taken()
 	if err := store.Fetch(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(host.taken(), fmt.Sprintf("%s bytes=%d-", model.Name, half)) {
-		t.Errorf("the fetch did not resume at byte %d", half)
+	asked := []string{}
+	for _, request := range host.taken() {
+		if strings.HasPrefix(request, model.Name+" ") {
+			asked = append(asked, strings.TrimPrefix(request, model.Name+" "))
+		}
+	}
+	if len(asked) == 0 || asked[0] != "5" {
+		t.Errorf("the next fetch asked for %v, not from chunk 5 on", asked)
 	}
 	if !store.Ready() {
 		t.Error("not ready after the resumed fetch")
 	}
 }
 
-// A file whose bytes miss their pin is deleted, part and all, and never loaded; the next fetch starts it over.
+// A file whose bytes miss their pin is never put in place or loaded; the next fetch brings it.
 func TestSafetyModelStoreRefusesACorruptedFile(t *testing.T) {
 	host := newTestSafetyReleaseHost(t)
 	manifest := testSafetyStoreManifest(t, host, "linux/amd64", true)
@@ -310,25 +333,36 @@ func TestSafetyModelStoreRefusesACorruptedFile(t *testing.T) {
 	host.set(func() { host.corrupt[model.Name] = true })
 	local := t.TempDir()
 	store := newTestSafetyStore(t, host, manifest, "ios/arm64", InferDeviceClassPhone, local)
-	if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !strings.Contains(err.Error(), "not the release's file") {
+	if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !errors.Is(err, ErrInferDownloadCorrupt) {
 		t.Fatalf("a corrupted file: %v", err)
 	}
-	directory := filepath.Join(InferModelDirectory(local), "safety")
-	for _, name := range []string{model.Name, model.Name + safetyPartSuffix} {
-		if _, err := os.Stat(filepath.Join(directory, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s is left: %v", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(InferModelDirectory(local), "safety", model.Name)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is in place: %v", model.Name, err)
 	}
 	if _, err := store.Classifier(); store.Ready() || !errors.Is(err, ErrSafetyUnavailable) {
 		t.Errorf("a classifier from a corrupted file: %v", err)
 	}
 	host.set(func() { delete(host.corrupt, model.Name) })
-	host.taken()
-	if err := store.Fetch(context.Background(), nil); err != nil {
-		t.Fatal(err)
+	if err := store.Fetch(context.Background(), nil); err != nil || !store.Ready() {
+		t.Fatalf("the next fetch: %v", err)
 	}
-	if !slices.Contains(host.taken(), model.Name+" ") {
-		t.Errorf("the fetch did not start the file over")
+}
+
+// A file whose chunks fit its index and whose whole misses the manifest's SHA-256: an index that names another file is
+// refused by its pin, and a file pinned to neither goes.
+func TestSafetyModelStoreHoldsTheWholeToTheManifest(t *testing.T) {
+	host := newTestSafetyReleaseHost(t)
+	manifest := testSafetyStoreManifest(t, host, "linux/amd64", true)
+	model := manifest.ModelFor(InferDeviceClassPhone).Model
+	other := host.pin(t, "other.onnx", bytes.Repeat([]byte("bad weights "), 8192))
+	host.set(func() { host.files[model.Sha256] = host.files[other.Sha256] })
+	local := t.TempDir()
+	store := newTestSafetyStore(t, host, manifest, "ios/arm64", InferDeviceClassPhone, local)
+	if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || store.Ready() {
+		t.Fatalf("another file in the model's place: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(InferModelDirectory(local), "safety", model.Name)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it is in place: %v", err)
 	}
 }
 
@@ -368,7 +402,7 @@ func TestSafetyModelStoreSwitchOffAndAFileOffItsPin(t *testing.T) {
 	if err := store.Fetch(context.Background(), nil); err != nil || !store.Ready() {
 		t.Fatalf("a fetch over a file off its pin: %v", err)
 	}
-	if !slices.Contains(host.taken(), set.Model.Model.Name+" ") {
+	if !slices.Contains(host.taken(), set.Model.Model.Name+" 0") {
 		t.Errorf("the file off its pin was not fetched again")
 	}
 }
@@ -395,12 +429,8 @@ func TestSafetyModelStoreUnavailableWithoutABuild(t *testing.T) {
 	if _, err := excluded.Classifier(); !errors.Is(err, ErrSafetyUnavailable) {
 		t.Errorf("an excluded device's classifier: %v", err)
 	}
-	source, err := SafetyReleaseManifest(DefaultSafetySettings())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, store := range []*SafetyModelStore{
-		newTestSafetyStore(t, host, source, "ios/arm64", InferDeviceClassPhone, t.TempDir()),
+		newTestSafetyStore(t, host, &SafetyManifest{Version: safetyManifestVersion}, "ios/arm64", InferDeviceClassPhone, t.TempDir()),
 		newTestSafetyStore(t, host, manifest, "windows/amd64", InferDeviceClassDesktop, t.TempDir()),
 	} {
 		if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !strings.Contains(err.Error(), "pins no classifier") {
@@ -427,30 +457,5 @@ func TestSafetyModelStoreChecksFilesInPlace(t *testing.T) {
 	}
 	if requests := host.taken(); len(requests) != 0 {
 		t.Errorf("a check reached the host: %v", requests)
-	}
-}
-
-// A redirect to a host the settings do not name is refused, and so is one off https.
-func TestSafetyModelStoreRefusesARedirectElsewhere(t *testing.T) {
-	host := newTestSafetyReleaseHost(t)
-	manifest := testSafetyStoreManifest(t, host, "linux/amd64", true)
-	store := newTestSafetyStore(t, host, manifest, "ios/arm64", InferDeviceClassPhone, t.TempDir())
-	request, err := http.NewRequest(http.MethodGet, "https://elsewhere.example/model.onnx", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	from, _ := http.NewRequest(http.MethodGet, host.server.URL+"/files/model.onnx", nil)
-	if err := store.checkRedirect(request, []*http.Request{from}); err == nil {
-		t.Error("a redirect to another host")
-	}
-	request.URL.Scheme = "http"
-	request.URL.Host = from.URL.Host
-	if err := store.checkRedirect(request, []*http.Request{from}); err == nil {
-		t.Error("a redirect off https")
-	}
-	store.settings.FetchRedirectHostSuffixes = []string{"releases.example"}
-	request, _ = http.NewRequest(http.MethodGet, "https://assets.releases.example/release/model.onnx", nil)
-	if err := store.checkRedirect(request, []*http.Request{from}); err != nil {
-		t.Errorf("a redirect to a release host the settings name: %v", err)
 	}
 }

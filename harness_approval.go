@@ -121,7 +121,8 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// These tools prepare a single batch or request inside Execute. Repeating
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
-		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush:
+		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush,
+			SidecarActionGivenFolderChange:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {

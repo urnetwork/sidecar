@@ -496,7 +496,7 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, ErrMailClientInvalid
 		}
 		act := &mailRemoteAct{kind: SidecarActionAliasCreate, effectKey: request.EffectKey}
-		created, err := self.CreateBurner(withMailRemoteAct(ctx, act), &MailBurnerCreateArgs{Site: request.Site})
+		created, err := self.CreateBurner(withMailRemoteAct(ctx, act), &MailBurnerCreateArgs{Site: request.Site, Spare: request.Spare})
 		self.noteRemoteServed()
 		reply := &mailRemoteBurnerCreated{EffectRef: act.effectRef()}
 		switch {
@@ -583,6 +583,11 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(answer, nil)
+	case MailRemoteCallFillCopy, MailRemoteCallFillSave:
+		if err := self.remotePeerConsented(ctx); err != nil {
+			return nil, nil, err
+		}
+		return self.serveRemoteFill(ctx, call, body)
 	case MailRemoteCallVaultEntries:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

@@ -91,6 +91,8 @@ type mcpDnsRecordsOut struct {
 	// <label>.<root>; empty while the network has no label.
 	Apex  string `json:"apex"`
 	Alias string `json:"alias,omitempty"`
+	// The alias takes and sends no mail: an earlier network received mail there.
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// The serial of the zone's last write.
 	Version uint64             `json:"version"`
 	Records []*mcpDnsRecordOut `json:"records"`
@@ -257,7 +259,7 @@ func addDnsTools(catalog *McpCatalog) {
 		}
 		result.Member()
 		result.SetSource("dns:zone")
-		out := &mcpDnsRecordsOut{Apex: zone.Apex(), Alias: zone.Alias, Version: zone.Version, Records: []*mcpDnsRecordOut{}}
+		out := &mcpDnsRecordsOut{Apex: zone.Apex(), Alias: zone.Alias, AliasNoMail: zone.AliasNoMail, Version: zone.Version, Records: []*mcpDnsRecordOut{}}
 		for _, recordSet := range zone.RecordSets {
 			out.Records = append(out.Records, &mcpDnsRecordOut{
 				Name: recordSet.Name, Type: recordSet.Type, Ttl: recordSet.Ttl, Kind: recordSet.Kind,

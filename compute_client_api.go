@@ -418,6 +418,10 @@ type ComputeCheckoutArgs struct {
 	MonthLimitNanoUsd int64 `json:"month_limit_nano_usd,omitempty"`
 	// A compute tier (§48.5), alone; zero for credits.
 	Tier ComputeTier `json:"tier,omitempty"`
+	// The tier holds from the next renewal and nothing is charged now (compute_tier_renewal.go), where RenewsTier is
+	// still what the plan renews as, zero for nothing.
+	AtRenewal  bool        `json:"at_renewal,omitempty"`
+	RenewsTier ComputeTier `json:"renews_tier,omitempty"`
 }
 
 // What POST /compute/checkout answers: the url a surface opens, which no log carries; or, for a tier the network
@@ -426,6 +430,8 @@ type ComputeCheckout struct {
 	Url        string    `json:"url,omitempty"`
 	ExpireTime time.Time `json:"expire_time,omitempty"`
 	Changed    bool      `json:"changed,omitempty"`
+	// From when a change from the next renewal holds.
+	StartMs int64 `json:"start_ms,omitempty"`
 }
 
 // What POST /compute/promo/redeem answers: the redemption's lot, which lapses at its expire time (§9.11).
@@ -1031,6 +1037,9 @@ func computeCheckoutArgsOf(settings *ComputeClientSettings, args *ComputeCheckou
 	if purchase.AutoRenew != "" || purchase.BelowNanoUsd != 0 || purchase.TopUpPackCredits != 0 || purchase.MonthLimitNanoUsd != 0 {
 		return nil, computeRenewalUnavailable()
 	}
+	if err := purchase.checkRenewal(); err != nil {
+		return nil, computeArgsError(computeCheckoutRoute, "%v", err)
+	}
 	if purchase.Tier != 0 {
 		if purchase.Tier.String() == "" {
 			return nil, computeArgsError(computeCheckoutRoute, "a compute tier is mini, pro or ultra")
@@ -1059,7 +1068,7 @@ func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *Compu
 	if err != nil {
 		return nil, err
 	}
-	return answer.checkout(settings, args.Tier)
+	return answer.checkout(settings, args)
 }
 
 // What api answers a checkout, a field nil where the answer left it out.
@@ -1067,11 +1076,18 @@ type computeCheckoutAnswer struct {
 	Url          *string `json:"url"`
 	ExpireTimeMs *int64  `json:"expire_time_ms"`
 	Changed      bool    `json:"changed"`
+	StartMs      int64   `json:"start_ms"`
 }
 
-// A session's url and expiry, or tier, 0 for credits, changed in place.
-func (self *computeCheckoutAnswer) checkout(settings *ComputeClientSettings, tier ComputeTier) (*ComputeCheckout, error) {
-	if self.Changed && tier != 0 && self.Url == nil {
+// What it answers args: a page to pay on, or a plan changed in place.
+func (self *computeCheckoutAnswer) checkout(settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
+	if args.AtRenewal {
+		if !self.Changed || self.Url != nil || self.StartMs <= 0 {
+			return nil, computeReplyError(computeCheckoutRoute, "no change from a renewal")
+		}
+		return &ComputeCheckout{Changed: true, StartMs: self.StartMs}, nil
+	}
+	if self.Changed && args.Tier != 0 && self.Url == nil {
 		return &ComputeCheckout{Changed: true}, nil
 	}
 	if self.Url == nil || self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
@@ -1090,7 +1106,7 @@ func ReadComputeCheckout(body []byte, tier ComputeTier) (*ComputeCheckout, error
 	if json.Unmarshal(body, answer) != nil {
 		return nil, computeReplyError(computeCheckoutRoute, "not an answer")
 	}
-	return answer.checkout(DefaultComputeClientSettings(), tier)
+	return answer.checkout(DefaultComputeClientSettings(), &ComputeCheckoutArgs{Tier: tier})
 }
 
 // The renewals as the balance states them.

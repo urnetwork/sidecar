@@ -85,7 +85,7 @@ func (self *AclState) PublishedNames(now time.Time) []*AclPublishedName {
 	publishers := make([]aclResolved, 0, len(self.sidecars))
 	for i := range self.sidecars {
 		subjects[i] = AclSidecarSubject(self.sidecars[i].id)
-		if resolved := self.resolve(&subjects[i], nowMs); resolved.deny == 0 {
+		if resolved := self.resolvePublisher(&subjects[i], nowMs); resolved.deny == 0 {
 			publishers = append(publishers, resolved)
 		}
 	}
@@ -122,7 +122,7 @@ func (self *AclState) publishHeldElsewhere(sidecarId Id, socketName string, host
 	elsewhere := false
 	for i := range self.sidecars {
 		subject := AclSidecarSubject(self.sidecars[i].id)
-		resolved := self.resolve(&subject, nowMs)
+		resolved := self.resolvePublisher(&subject, nowMs)
 		if resolved.deny != 0 {
 			continue
 		}
@@ -151,7 +151,7 @@ func (self *AclState) publishGrantedElsewhere(sidecarId Id, socketName string, h
 			continue
 		}
 		subject := AclSidecarSubject(self.sidecars[i].id)
-		resolved := self.resolve(&subject, nowMs)
+		resolved := self.resolvePublisher(&subject, nowMs)
 		if resolved.deny != 0 {
 			continue
 		}

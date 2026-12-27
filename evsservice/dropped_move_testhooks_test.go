@@ -5,7 +5,9 @@ package evsservice
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +85,78 @@ func TestMoveGoesPastDroppedSegments(t *testing.T) {
 		t.Fatalf("the copy left out %+v of %d deleted segments: %v", result, deleted, err)
 	}
 	world.checkMoved(mirror, nil, 3, contents[2]).checkKeptSegment(written)
+}
+
+// A DROP whose job has not ended when its store moves, not begun or killed after its first DELETE, takes its segments at
+// the store it moved to: the replayed push puts it in that store's table, and the job there deletes what the move carried.
+func TestMoveCarriesAPendingDropToItsJob(t *testing.T) {
+	for _, deletedCount := range []int{0, 1} {
+		world := newDropIndexClientWorld(t)
+		contents, preview := world.segmentsAndPreview()
+		written := world.segments()
+		world.dropAndWriteOn(preview)
+		deleted := 0
+		for _, key := range slices.Sorted(maps.Keys(written)) {
+			if deleted == deletedCount {
+				break
+			}
+			deleted += world.deleteDroppedSegments(map[string]bool{key: true})
+		}
+		mirror := world.moveMirror()
+		if _, err := mirror.SyncMigrationForTest(world.ctx); err != nil {
+			t.Fatalf("the copy: %v", err)
+		}
+		next := world.checkMoved(mirror, nil, 3, contents[2])
+		next.runDropJob()
+		next.checkKeptSegment(written)
+		next.checkDroppedVersionReaders(next.mirrored(), 3, contents[2])
+	}
+}
+
+// Runs the site's drop job, resolve, mark and deletes its own, until it ends.
+func (self *dropIndexClientWorld) runDropJob() {
+	t := self.t
+	t.Helper()
+	host, settings, events := self.host.ServiceHost(), dropTestSettings(), &dropJobEvents{}
+	resolver, err := NewDropResolve(host, &DropResolveDeps{Settings: settings, EvsSettings: self.engine.settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, err := NewDropMark(host, &DropMarkDeps{Settings: settings, EvsSettings: self.engine.settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	format2, horizon := &fakeDropFormat2{mode: sidecar.Format2On}, &fakeDropHorizon{events: events}
+	deleter, err := NewDropDelete(host, &DropDeleteDeps{Format2: format2, Settings: settings, EvsSettings: self.engine.settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := NewDropJob(host, &DropJobDeps{
+		Resolver: resolver, Marker: marker, Verifier: &fakeDropVerifier{events: events}, Deleter: deleter, Locks: &fakeDropLocks{answer: EvsAuthAllowed},
+		Horizon: horizon, Format2: format2, Settings: settings, EvsSettings: self.engine.settings, Instance: testId("moved drop job"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := []string{}
+	for range 20 {
+		if err := publishHddFigures(self.ctx, host.Redis, &HddFigures{
+			ClusterId: "seg-1", TimeMs: self.clock.Now().UnixMilli(), DriveOpsPerSecond: 10, CapacityOps: 1000,
+		}, 1000*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		horizon.horizon = self.clock.Now()
+		result, err := job.Run(self.ctx, "meta-1", self.repoId)
+		if err != nil {
+			t.Fatalf("the drop job: %v, after the waits %v", err, waits)
+		}
+		if result.Ended {
+			return
+		}
+		waits = append(waits, result.Waiting)
+		self.clock.Advance(max(time.Minute, result.Next.Sub(self.clock.Now())))
+	}
+	t.Fatalf("the drop job did not end: it waited %v", waits)
 }
 
 // A DROP that commits while the copy runs, past the head it listed: the source serves the versions as zeros at once, and

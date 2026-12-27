@@ -41,13 +41,8 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	cryptorand "crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +53,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -73,22 +69,13 @@ var (
 	ErrMailPasskeyInvalid = errors.New("mail vault: passkey request invalid")
 )
 
-// WebAuthn's identifiers and flags (WebAuthn §5.8.1, §6.1) beside presence_auth_data.go's.
+// WebAuthn's identifiers (WebAuthn §5.8.1); fill/passkey.go has its bytes.
 const (
-	// The authenticator data's backup-eligible and backup-state flags: the key is in the vault, which every consented
-	// device of the owner reads, so it is a synced credential.
-	mailPasskeyAuthFlagBackupEligible byte = 0x08
-	mailPasskeyAuthFlagBackupState    byte = 0x10
 	// The client data's types.
 	mailPasskeyCreateType = "webauthn.create"
 	mailPasskeyGetType    = "webauthn.get"
 	// An Android app's origin, the base64url of its signing certificate's SHA-256 after it.
 	mailPasskeyAndroidOriginPrefix = "android:apk-key-hash:"
-	// The attestation format the registration carries.
-	mailPasskeyAttestationNone = "none"
-	// CBOR's major types this file writes beside record_presence_cbor.go's (RFC 8949 §3.1).
-	mailPasskeyCborMajorUnsigned byte = 0
-	mailPasskeyCborMajorNegative byte = 1
 )
 
 // What a passkey ceremony takes (AN-8). A non-positive maximum lets nothing it bounds through, so a ceremony that
@@ -208,33 +195,19 @@ func (self *MailVault) CreatePasskey(ctx context.Context, args *MailPasskeyCreat
 	}
 
 	// one key and one credential id for every attempt, so a retry over a racing write writes the same passkey
-	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	made, err := fill.NewPasskey()
 	if err != nil {
 		return nil, fmt.Errorf("%w: no key", ErrMailPasskeyInvalid)
 	}
-	privateKey, err := key.Bytes()
-	if err != nil {
-		return nil, fmt.Errorf("%w: no key", ErrMailPasskeyInvalid)
-	}
-	testHookSecret("vault_passkey_key", privateKey)
-	publicPoint, err := key.PublicKey.Bytes()
-	if err != nil {
-		return nil, fmt.Errorf("%w: no key", ErrMailPasskeyInvalid)
-	}
-	publicKey, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		return nil, fmt.Errorf("%w: no key", ErrMailPasskeyInvalid)
-	}
-	var credentialId Id
-	// never fails: since Go 1.24 a broken system generator crashes the program instead
-	cryptorand.Read(credentialId[:])
+	testHookSecret("vault_passkey_key", made.PrivateKey)
+	credentialId := Id(made.Id)
 	createdMillis := uint64(max(1, self.clock.Now().UnixMilli()))
 	passkey := &protocol.VaultPasskey{
 		CredentialId: credentialId.Bytes(),
 		RpId:         args.RpId,
 		UserHandle:   bytes.Clone(args.UserHandle),
 		UserName:     args.UserName,
-		PrivateKey:   privateKey,
+		PrivateKey:   made.PrivateKey,
 		Created:      createdMillis,
 	}
 
@@ -260,20 +233,16 @@ func (self *MailVault) CreatePasskey(ctx context.Context, args *MailPasskeyCreat
 		}
 	}
 
-	flags := presenceAuthFlagUserPresent | mailPasskeyAuthFlagBackupEligible | mailPasskeyAuthFlagBackupState | presenceAuthFlagAttestedData
-	if args.Client.UserVerified {
-		flags |= presenceAuthFlagUserVerified
-	}
-	authenticatorData := mailPasskeyAuthenticatorData(args.RpId, flags, mailPasskeyAttestedCredential(credentialId, publicPoint))
+	authenticatorData, attestationObject := made.Register(args.RpId, args.Client.UserVerified)
 	return &MailPasskeyRegistration{
 		CredentialId:       credentialId,
 		RpId:               args.RpId,
 		UserHandle:         bytes.Clone(args.UserHandle),
 		AuthenticatorData:  authenticatorData,
-		AttestationObject:  mailPasskeyAttestationObject(authenticatorData),
+		AttestationObject:  attestationObject,
 		ClientDataJson:     clientDataJson,
-		PublicKey:          publicKey,
-		PublicKeyAlgorithm: presenceCoseAlgEs256,
+		PublicKey:          made.PublicKey,
+		PublicKeyAlgorithm: fill.PasskeyAlgorithmEs256,
 		Created:            time.UnixMilli(int64(createdMillis)),
 	}, nil
 }
@@ -342,22 +311,11 @@ func (self *MailVault) PasskeyAssertion(ctx context.Context, args *MailPasskeyAs
 		return nil, err
 	}
 	passkey := signing.entry.GetPasskey()
-	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), passkey.GetPrivateKey())
+	testHookSecret("vault_passkey_key", passkey.GetPrivateKey())
+	testHookBarrier("mail.passkey.assert.sign", "")
+	authenticatorData, signature, err := fill.Assert(passkey.GetPrivateKey(), args.RpId, signing.clientDataHash, args.Client.UserVerified)
 	if err != nil {
 		return nil, fmt.Errorf("%w: a passkey out of shape", ErrMailVaultEntryInvalid)
-	}
-	testHookSecret("vault_passkey_key", passkey.GetPrivateKey())
-
-	flags := presenceAuthFlagUserPresent | mailPasskeyAuthFlagBackupEligible | mailPasskeyAuthFlagBackupState
-	if args.Client.UserVerified {
-		flags |= presenceAuthFlagUserVerified
-	}
-	authenticatorData := mailPasskeyAuthenticatorData(args.RpId, flags, nil)
-	digest := sha256.Sum256(append(bytes.Clone(authenticatorData), signing.clientDataHash...))
-	testHookBarrier("mail.passkey.assert.sign", "")
-	signature, err := ecdsa.SignASN1(cryptorand.Reader, key, digest[:])
-	if err != nil {
-		return nil, fmt.Errorf("%w: the signature failed", ErrMailPasskeyInvalid)
 	}
 	return &MailPasskeyAssertion{
 		CredentialId:      signing.credentialId,
@@ -493,44 +451,15 @@ func mailVaultAnswerOf(entry *protocol.VaultEntry) *protocol.VaultEntry {
 
 // ErrMailPasskeyInvalid unless rpId is a lowercase host name with a registrable domain.
 func mailPasskeyCheckRpId(rpId string) error {
-	if rpId == "" || rpId != dnsAsciiLower(rpId) || strings.HasSuffix(rpId, ".") {
+	if !fill.CheckRpId(rpId) {
 		return fmt.Errorf("%w: an rp id out of shape", ErrMailPasskeyInvalid)
-	}
-	if _, ok := mailRegistrableDomain(rpId); !ok {
-		return fmt.Errorf("%w: an rp id with no registrable domain", ErrMailPasskeyInvalid)
 	}
 	return nil
 }
 
 // Whether entry's site holds rpId (the file header's site row).
 func mailPasskeySiteHolds(entry *protocol.VaultEntry, rpId string) bool {
-	rpDomain, ok := mailRegistrableDomain(rpId)
-	if !ok {
-		return false
-	}
-	for _, site := range entry.GetUrls() {
-		host := mailPasskeyHostOf(site)
-		if host == "" {
-			continue
-		}
-		if domain, ok := mailRegistrableDomain(host); ok && domain == rpDomain {
-			return true
-		}
-	}
-	return false
-}
-
-// The lowercase host a URL or a bare host name names, "" for none.
-func mailPasskeyHostOf(site string) string {
-	site = strings.TrimSpace(site)
-	parsed, err := url.Parse(site)
-	if err != nil || parsed.Host == "" {
-		parsed, err = url.Parse("https://" + site)
-		if err != nil || parsed.Host == "" {
-			return ""
-		}
-	}
-	return dnsAsciiLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	return fill.HoldsRpId(entry.GetUrls(), rpId)
 }
 
 // The client data and its hash for a ceremony of ceremonyType at rpId (the file header's client row): the built
@@ -607,55 +536,4 @@ func mailPasskeyAllows(allowed [][]byte, credentialId Id) bool {
 		}
 	}
 	return false
-}
-
-// WebAuthn §6.1's authenticator data: the rp id's SHA-256, flags, a zero signature counter, then attested, the
-// attested credential data of a registration, nil for an assertion.
-func mailPasskeyAuthenticatorData(rpId string, flags byte, attested []byte) []byte {
-	rpIdHash := sha256.Sum256([]byte(rpId))
-	authenticatorData := make([]byte, 0, presenceAuthDataFixedSize+len(attested))
-	authenticatorData = append(authenticatorData, rpIdHash[:]...)
-	authenticatorData = append(authenticatorData, flags)
-	authenticatorData = binary.BigEndian.AppendUint32(authenticatorData, 0)
-	return append(authenticatorData, attested...)
-}
-
-// WebAuthn §6.5.1's attested credential data: a zero AAGUID, the credential id's length and bytes, and the public key
-// as a COSE_Key of ES256 (RFC 9053 §7.1.1) in CTAP2's canonical CBOR: kty 2, alg -7, crv 1, x, y, in that order.
-func mailPasskeyAttestedCredential(credentialId Id, publicPoint []byte) []byte {
-	attested := make([]byte, presenceAuthAaguidSize)
-	attested = binary.BigEndian.AppendUint16(attested, uint16(len(credentialId)))
-	attested = append(attested, credentialId[:]...)
-	// publicPoint is SEC 1's uncompressed point: 0x04, x, y
-	x, y := publicPoint[1:33], publicPoint[33:65]
-	attested = presenceCborAppendHead(attested, presenceCborMajorMap, 5)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorUnsigned, 1)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorUnsigned, presenceCoseKeyTypeEc2)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorUnsigned, 3)
-	// -7 is CBOR's negative 6
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorNegative, uint64(-1-presenceCoseAlgEs256))
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorNegative, 0)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorUnsigned, presenceCoseCurveP256)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorNegative, 1)
-	attested = presenceCborAppendHead(attested, presenceCborMajorBytes, uint64(len(x)))
-	attested = append(attested, x...)
-	attested = presenceCborAppendHead(attested, mailPasskeyCborMajorNegative, 2)
-	attested = presenceCborAppendHead(attested, presenceCborMajorBytes, uint64(len(y)))
-	return append(attested, y...)
-}
-
-// WebAuthn §6.5's attestation object with attestation format none, in CTAP2's canonical CBOR: fmt, attStmt, authData.
-func mailPasskeyAttestationObject(authenticatorData []byte) []byte {
-	text := func(out []byte, value string) []byte {
-		out = presenceCborAppendHead(out, presenceCborMajorText, uint64(len(value)))
-		return append(out, value...)
-	}
-	object := presenceCborAppendHead(nil, presenceCborMajorMap, 3)
-	object = text(object, "fmt")
-	object = text(object, mailPasskeyAttestationNone)
-	object = text(object, "attStmt")
-	object = presenceCborAppendHead(object, presenceCborMajorMap, 0)
-	object = text(object, "authData")
-	object = presenceCborAppendHead(object, presenceCborMajorBytes, uint64(len(authenticatorData)))
-	return append(object, authenticatorData...)
 }

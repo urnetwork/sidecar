@@ -58,12 +58,11 @@ func (self *epochPurgeSink) set(purger *evsservice.Purger) {
 	self.purger = purger
 }
 
-// Turns the gate's purge mode on and starts the engine's purge, which takes every commit from now on. Its DELETEs
+// Turns the purge on and starts the engine's purge, which takes every commit from now on. Its DELETEs
 // are not paced, since the world's clock moves only when a test moves it.
 func (self *epochWorld) startPurger() *evsservice.Purger {
 	self.t.Helper()
-	network := connect.Id(self.networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q], purge: on}\n", network, network)
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: on}\n", connect.Id(self.networkId).String())
 	if err := self.host.Gates.Set(gates); err != nil {
 		self.t.Fatal(err)
 	}
@@ -130,7 +129,7 @@ func (self *epochWorld) slotKeyCount(slotId sidecar.Id) int {
 // No version of path opens on a fresh device: the newest, and each one its history shows.
 func (self *epochWorld) requireNoVersionOpens(when string, path string, versionCount int) {
 	self.t.Helper()
-	fresh := self.format2Device("r")
+	fresh := self.device("r", nil)
 	out := &bytes.Buffer{}
 	if _, err := fresh.repo.ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true}, out); err == nil {
 		self.t.Fatalf("%s: %s opened, %d bytes", when, path, out.Len())
@@ -150,7 +149,7 @@ func (self *epochWorld) requireNoVersionOpens(when string, path string, versionC
 // No version of path but its newest opens on a fresh device.
 func (self *epochWorld) requireNoPriorVersionOpens(when string, path string, versionCount int) {
 	self.t.Helper()
-	fresh := self.format2Device("r")
+	fresh := self.device("r", nil)
 	history, err := fresh.repo.History(self.ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true})
 	if err != nil || len(history.Versions) != versionCount {
 		self.t.Fatalf("%s: the history of %s: %v %v", when, path, history, err)
@@ -164,8 +163,8 @@ func (self *epochWorld) requireNoPriorVersionOpens(when string, path string, ver
 }
 
 func TestEvsEraseOfASlotKeyedVersionlessPathLeavesNoVersionEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	w := world.device("w", nil)
 	path := "notes/draft.bin"
 	if _, err := w.writeSetting(path, versionlessContent("draft 0", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -205,16 +204,16 @@ func TestEvsEraseOfASlotKeyedVersionlessPathLeavesNoVersionEndToEnd(t *testing.T
 		t.Fatalf("the ERASE changed the segments: %v, were %v", after, segments)
 	}
 	world.requireNoVersionOpens("after the ERASE", path, 4)
-	erasures, err := world.format2Device("v").repo.Erasures(world.ctx)
+	erasures, err := world.device("v", nil).repo.Erasures(world.ctx)
 	if err != nil || len(erasures) != 1 {
 		t.Fatalf("the erasures read back: %v %v", erasures, err)
 	}
 }
 
 func TestEvsClosureRewritesAVersionlessFileInANewSlotEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path := "index/shard.bin"
 	if _, err := w.writeSetting(path, versionlessContent("shard one", 2*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -283,9 +282,9 @@ func TestEvsClosureRewritesAVersionlessFileInANewSlotEndToEnd(t *testing.T) {
 }
 
 func TestEvsClosureOfAVersionlessFileInAGeneralRepoLeavesNoPriorVersionEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
+	world := newEpochWorld(t)
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path := "index/all.bin"
 	if _, err := w.writeSetting(path, versionlessContent("all with the entry", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -318,9 +317,9 @@ func TestEvsClosureOfAVersionlessFileInAGeneralRepoLeavesNoPriorVersionEndToEnd(
 }
 
 func TestEvsVersionlessKeyIsDrawnAgainAfterARemoveGenerationEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path := "cache/blob.bin"
 	if _, err := w.writeSetting(path, versionlessContent("blob 0", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatalf("the first write: %v", err)
@@ -387,8 +386,8 @@ func TestEvsVersionlessKeyIsDrawnAgainAfterARemoveGenerationEndToEnd(t *testing.
 }
 
 func TestEvsRekeyKeepsAVersionlessPathsSettingEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
-	w := world.format2Device("w")
+	world := newEpochWorld(t)
+	w := world.device("w", nil)
 	clip := versionlessContent("clip", 40*1024)
 	note := versionlessContent("note", 1024)
 	doc := versionlessContent("doc", 2048)
@@ -449,8 +448,8 @@ func TestEvsRekeyKeepsAVersionlessPathsSettingEndToEnd(t *testing.T) {
 }
 
 func TestEvsSlotKeysOfAPathCreatedAgainListsEveryLifeEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	w := world.device("w", nil)
 	path := "notes/again.bin"
 	if _, err := w.writeSetting(path, versionlessContent("first life", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)

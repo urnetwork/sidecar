@@ -94,7 +94,8 @@ func TestDaemonTakeoutAsksForTheUnlock(t *testing.T) {
 	if reply.Takeout.State != TakeoutDone || testTakeoutFiles(t, reply.Takeout.Finished.Path)["Logins/logins.csv"] != "a password" {
 		t.Errorf("it stands at %+v", reply.Takeout)
 	}
-	if reply := daemon.call(DaemonMethodTakeoutClearDone, &DaemonTakeoutParams{}); reply.Takeout.State != TakeoutIdle {
+	// the copy counted everything, so the next one can begin at once
+	if reply := daemon.call(DaemonMethodTakeoutClearDone, &DaemonTakeoutParams{}); reply.Takeout.State != TakeoutReady || reply.Takeout.Finished != nil {
 		t.Errorf("cleared, it stands at %+v", reply.Takeout)
 	}
 }

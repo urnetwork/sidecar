@@ -452,8 +452,6 @@ type EvsWritePlan struct {
 	// the ref's name bytes and the repo's kind, which a write's versioning is decided from (evs_write_versionless.go)
 	refName  []byte
 	repoKind protocol.RepoKind
-	// whether the network admits format 2, looked up once for the whole plan (admitsFormat2); nil before that
-	format2 *bool
 	// the blobs the plan holds until it is sealed, a git plan's writes' bytes and every plan's diffs, which its caller
 	// closes with it (closeContents), and the budget they share (owner decision 814)
 	contents []*Blob
@@ -1319,8 +1317,9 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		resolved.Versioning = versioning
 		write = &resolved
 	}
-	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && !evsListenersVersioned(write.Versioning) {
-		return nil, fmt.Errorf("%w: a listeners file of versioning %d", ErrEvsWriteInvalid, write.Versioning)
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS &&
+		write.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
+		return nil, fmt.Errorf("%w: the listeners repo keeps only the newest file version", ErrEvsWriteInvalid)
 	}
 	if evsPlanIsFormat2(write, verified) {
 		// a versionless version, or one over versionless content (EVS2-M10-15)

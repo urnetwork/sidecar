@@ -28,8 +28,10 @@ import (
 // One command a test's ur-cli ran, the network its sign-in had to be for, and whether by the device grant.
 type testUrAdminRun struct {
 	command *sidecar.AdminCommand
-	network *urAdminNetwork
-	device  bool
+	// what the daemon signed for it, nil for a command that takes nothing
+	statement []byte
+	network   *urAdminNetwork
+	device    bool
 }
 
 // Replaces ur-cli's run for a test: each command is recorded, and answered by answer.
@@ -41,7 +43,16 @@ func installTestUrAdminRun(t *testing.T, answer func(command *sidecar.AdminComma
 		*runs = append(*runs, testUrAdminRun{command: command, network: network, device: device})
 		return []byte(answer(command)), nil
 	}
-	t.Cleanup(func() { urAdminRunCommand = previous })
+	previousSigned := urAdminRunSignedCommand
+	urAdminRunSignedCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, network *urAdminNetwork, device bool, sign urAdminSign) ([]byte, error) {
+		statement, err := sign(ctx)
+		if err != nil {
+			return nil, err
+		}
+		*runs = append(*runs, testUrAdminRun{command: command, statement: statement, network: network, device: device})
+		return []byte(answer(command)), nil
+	}
+	t.Cleanup(func() { urAdminRunCommand, urAdminRunSignedCommand = previous, previousSigned })
 	return runs
 }
 
@@ -191,6 +202,11 @@ type testUrAdminMembersTarget struct {
 	planned   int
 	// what signing answers, nil for what looking does
 	signErr error
+	// how often the person was asked for their key: once by each hold, each act without one and each statement
+	prompts int
+	// the acts signed for the server alone, and what signing one answers
+	acts   []*sidecar.MemberActSubject
+	actErr error
 	// the network each call named, by its method
 	networks []string
 }
@@ -213,8 +229,40 @@ func (self *testUrAdminMembersTarget) planOf(memberId sidecar.Id) *sidecar.Membe
 	return &plan
 }
 
+// Holds what signMemberRevoke signs, where the log can be read.
+func (self *testUrAdminMembersTarget) holdMemberRemoval(ctx context.Context, network string, params *urMemberRevokeParams) (*urMemberHold, error) {
+	self.networks = append(self.networks, urMethodAdminMemberHold+" "+network)
+	if self.actErr != nil {
+		return nil, self.actErr
+	}
+	self.prompts += 1
+	time.Sleep(self.promptTime)
+	hold := &urMemberHold{statement: []byte("removes " + params.MemberId.String()), notAfter: time.Now().Add(time.Minute)}
+	if self.planErr == nil {
+		hold.file = func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+			return self.fileMemberRevoke(params)
+		}
+	}
+	return hold, nil
+}
+
+func (self *testUrAdminMembersTarget) signMemberAct(ctx context.Context, network string, subject *sidecar.MemberActSubject) ([]byte, error) {
+	self.networks = append(self.networks, urMethodAdminMemberStatement+" "+network)
+	if self.actErr != nil {
+		return nil, self.actErr
+	}
+	self.prompts += 1
+	self.acts = append(self.acts, subject)
+	return []byte(subject.Kind.String() + " " + subject.MemberId.String()), nil
+}
+
 func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, network string, params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	self.networks = append(self.networks, urMethodAdminMemberAct+" "+network)
+	self.prompts += 1
+	return self.fileMemberRevoke(params)
+}
+
+func (self *testUrAdminMembersTarget) fileMemberRevoke(params *urMemberRevokeParams) (*sidecar.MemberRevocation, error) {
 	self.loses = append(self.loses, params.LoseInboxes)
 	if self.signErr != nil {
 		return nil, self.signErr
@@ -227,7 +275,6 @@ func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, netw
 		return nil, sidecar.ErrMemberPlanChanged
 	}
 	self.signs = append(self.signs, params.MemberId)
-	time.Sleep(self.promptTime)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
@@ -307,6 +354,10 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	if len(*runs) != 1 || (*runs)[0].command.Path != "/network/member-remove" || len(target.signs) != 1 || target.signs[0] != memberId {
 		t.Fatalf("a yes: %d runs, signs %v", len(*runs), target.signs)
 	}
+	// one check of the person's key for both, and the consent page shows the command without what the device signed
+	if string((*runs)[0].statement) != "removes "+memberId.String() || string((*runs)[0].command.Body) != `{"member_id":"`+memberId.String()+`"}` || target.prompts != 1 {
+		t.Errorf("the denial went out as %s with %q after %d checks", (*runs)[0].command.Body, (*runs)[0].statement, target.prompts)
+	}
 	if !strings.Contains(stdout.String(), "landed at 42") ||
 		!strings.Contains(stdout.String(), "1 client(s) deactivated, 0 auth key(s) revoked, 0 API key(s) deleted") {
 		t.Errorf("the output: %s", stdout.String())
@@ -340,6 +391,47 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A device that signs nothing, as one whose person says no to the key's check, asks the server for nothing.
+func TestAdminMemberActsWithoutASignatureDoNothing(t *testing.T) {
+	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}, actErr: errors.New("the person said no")}
+	daemon := startTestControlDaemon(t, target, nil)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
+	for _, verb := range []string{"remove", "suspend", "restore"} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		code := cli.main(t.Context(), []string{"ur", "admin", "members", verb, sidecar.NewId().String()})
+		if code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 || !strings.Contains(stderr.String(), "nothing changed: the person said no") {
+			t.Errorf("%s: exit %d, %d runs, signs %v: %s", verb, code, len(*runs), target.signs, stderr)
+		}
+	}
+}
+
+// A hold is filed once, for the removal it was signed for, and not after the server's statement ended.
+func TestAHeldRemovalIsFiledOnceAndForItself(t *testing.T) {
+	memberId, holds := sidecar.NewId(), newUrMemberHolds()
+	hold := func(notAfter time.Time) string {
+		return holds.keep(&urMemberRevokeParams{Network: "alpha", MemberId: memberId}, &urMemberHold{notAfter: notAfter, file: func(ctx context.Context) (*sidecar.MemberRevocation, error) {
+			return nil, nil
+		}})
+	}
+	kept := hold(time.Now().Add(time.Minute))
+	for name, params := range map[string]*urMemberRevokeParams{
+		"no hold": {Network: "alpha", MemberId: memberId}, "another person's": {Network: "alpha", MemberId: sidecar.NewId(), HoldId: kept},
+		"another network's": {Network: "beta", MemberId: memberId, HoldId: kept},
+	} {
+		if holds.take(params) != nil {
+			t.Errorf("%s was filed", name)
+		}
+	}
+	params := &urMemberRevokeParams{Network: "alpha", MemberId: memberId, HoldId: kept}
+	if holds.take(params) == nil || holds.take(params) != nil {
+		t.Error("a hold isn't filed exactly once")
+	}
+	if params.HoldId = hold(time.Now().Add(-time.Second)); holds.take(params) != nil {
+		t.Error("a hold was filed after its time")
 	}
 }
 
@@ -576,14 +668,15 @@ func TestAdminMembersRemoveOfOneNobodyKnowsWhileTheLogCantBeRead(t *testing.T) {
 	}
 }
 
-// The act method is a Confirm method: only a confirmed control call runs it; the plan is not.
+// The methods that sign are Confirm methods: only a confirmed control call runs one; the plan is not.
 func TestAdminMemberMethodsAreConfirmOnly(t *testing.T) {
 	methods := urAdminMemberMethods(&testUrAdminMembersTarget{})
 	confirmed := map[string]bool{}
 	for _, method := range methods {
 		confirmed[method.Name] = method.Confirm
 	}
-	if !confirmed[urMethodAdminMemberAct] || confirmed[urMethodAdminMemberPlan] || confirmed[urMethodAdminMemberOwed] {
+	if !confirmed[urMethodAdminMemberAct] || !confirmed[urMethodAdminMemberHold] || !confirmed[urMethodAdminMemberStatement] ||
+		confirmed[urMethodAdminMemberPlan] || confirmed[urMethodAdminMemberOwed] {
 		t.Errorf("the methods' confirmations: %v", confirmed)
 	}
 	if methods := urAdminMemberMethods(&testUrDaemonTarget{}); len(methods) != 0 {

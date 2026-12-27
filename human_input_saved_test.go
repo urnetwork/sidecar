@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 )
 
 // A saved value stays masked, owner-bound, destination-bound and absent
@@ -126,50 +125,6 @@ func TestHumanInputSavedRefusals(t *testing.T) {
 	refuse(destination, field)
 	if len(device.repos.deleted) != 1 || device.repos.deleted[0] != device.repos.created[0] {
 		t.Fatal("a failed save left a repo")
-	}
-}
-
-// A device asks core again after each change to its network, and knows no answer until then: saving a value, or using a
-// saved one, at that moment waits for the answer, where asking once would have refused the person's whole answer. An
-// answer that never comes, or that says no, refuses it.
-func TestHumanInputSavedWaitsToHearWhatTheNetworkKeeps(t *testing.T) {
-	_, _, _, device := newTestConnectionWorld(t)
-	ctx := context.Background()
-	store := &humanSecretStore{store: device.store, list: newTestRedactionList(t, &testRedactionListStore{}, 14)}
-	destination := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
-	field := HumanInputField{Label: "sample", Kind: "password"}
-	value := []byte("synthetic-private-input-three")
-	device.repos.versionless = false
-	waits := 0
-	late := func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits += 1
-		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
-			t.Errorf("waits %v for the answer", timeout)
-		}
-		return true, nil
-	}
-	never := func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
-
-	for _, refused := range []func(context.Context, time.Duration) (bool, error){never, nil} {
-		device.repos.awaitVersionless = refused
-		if err := store.Save(ctx, destination, field, value); !errors.Is(err, ErrHumanInputUnavailable) || len(device.repos.created) != 0 {
-			t.Fatalf("a save the network does not keep: %v, %d repos", err, len(device.repos.created))
-		}
-	}
-	device.repos.awaitVersionless = late
-	if err := store.Save(ctx, destination, field, value); err != nil {
-		t.Fatalf("a save whose answer came late: %v", err)
-	}
-	got, err := store.Open(ctx, destination, field.Label)
-	defer clear(got)
-	if err != nil || !bytes.Equal(got, value) || waits != 2 {
-		t.Fatalf("a saved value whose answer came late: %v, %d waits", err, waits)
-	}
-	for _, refused := range []func(context.Context, time.Duration) (bool, error){never, nil} {
-		device.repos.awaitVersionless = refused
-		if got, err := store.Open(ctx, destination, field.Label); !errors.Is(err, ErrHumanInputUnavailable) || got != nil {
-			t.Fatalf("a saved value with no answer: %v", err)
-		}
 	}
 }
 

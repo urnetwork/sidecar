@@ -55,7 +55,7 @@ func TestEvsComponentOwnsApprovalLookups(t *testing.T) {
 	removeUnbound()
 
 	client := newClient()
-	running.BindEvsFormat2(client)
+	running.BindEvs(client)
 	component, _ := add(client)
 	installed := lookups(running)
 	if installed[0] == nil || installed[1] == nil {
@@ -64,7 +64,7 @@ func TestEvsComponentOwnsApprovalLookups(t *testing.T) {
 	if _, err := running.AddComponent(NewEvsComponent(client)); err == nil || lookups(running) != installed {
 		t.Fatal("a duplicate EVS component changed the accepted client's lookups")
 	}
-	other.BindEvsFormat2(client)
+	other.BindEvs(client)
 	if _, err := other.AddComponent(component); err == nil || lookups(other) != none || lookups(running) != installed {
 		t.Fatal("another Sidecar adopted the hosted EVS client's lookup")
 	}
@@ -78,7 +78,7 @@ func TestEvsComponentOwnsApprovalLookups(t *testing.T) {
 		t.Fatal("the first EVS component was not listed")
 	}
 	client = newClient()
-	running.BindEvsFormat2(client)
+	running.BindEvs(client)
 	_, removeReplacement := add(client)
 	replacement := lookups(running)
 	if replacement[0] == nil || replacement[0] == installed[0] || replacement[1] != explicit {
@@ -95,7 +95,7 @@ func TestEvsComponentOwnsApprovalLookups(t *testing.T) {
 	removeExplicit()
 
 	client = newClient()
-	running.BindEvsFormat2(client)
+	running.BindEvs(client)
 	_, _ = add(client)
 	if err := running.CloseAndWait(t.Context()); err != nil {
 		t.Fatal(err)

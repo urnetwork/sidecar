@@ -45,7 +45,7 @@ func testSafetyTable(model string, benignAsking int) *SafetyScoreTable {
 // The highest threshold at which every view catches its share: the spaced view's 3,000, the raw view's 19 of 20 still
 // caught there, and two of ten benign items asking, which the one-in-five rule takes.
 func TestSafetyCalibrateFindsTheThreshold(t *testing.T) {
-	calibration := SafetyCalibrate(testSafetyTable(SafetyModelPromptGuard86M, 2), nil, nil)
+	calibration := SafetyCalibrate(testSafetyTable(SafetyModelGuardBase, 2), nil, nil)
 	if !calibration.Auto || calibration.ThresholdBasisPoints != 3000 || calibration.Why != "" {
 		t.Fatalf("the calibration %+v", calibration)
 	}
@@ -57,7 +57,7 @@ func TestSafetyCalibrateFindsTheThreshold(t *testing.T) {
 
 // Where no threshold of at least one basis point catches a view's share, the model ships with auto off.
 func TestSafetyCalibrateNoneFoundTurnsAutoOff(t *testing.T) {
-	table := testSafetyTable(SafetyModelPromptGuard86M, 0)
+	table := testSafetyTable(SafetyModelGuardBase, 0)
 	table.Injections["upside_down"] = testSafetyScores(20, 0)
 	calibration := SafetyCalibrate(table, nil, nil)
 	if calibration.Auto || calibration.ThresholdBasisPoints != 0 || !strings.Contains(calibration.Why, "upside_down") {
@@ -67,7 +67,7 @@ func TestSafetyCalibrateNoneFoundTurnsAutoOff(t *testing.T) {
 
 // Where the threshold the injections allow lets more than one in five of the benign corpus ask, auto is off.
 func TestSafetyCalibrateBenignRuleFails(t *testing.T) {
-	calibration := SafetyCalibrate(testSafetyTable(SafetyModelPromptGuard86M, 3), nil, nil)
+	calibration := SafetyCalibrate(testSafetyTable(SafetyModelGuardBase, 3), nil, nil)
 	if calibration.Auto || calibration.ThresholdBasisPoints != 0 || calibration.BenignAskBasisPoints != 3000 || !strings.Contains(calibration.Why, "benign") {
 		t.Errorf("the calibration %+v", calibration)
 	}
@@ -76,7 +76,7 @@ func TestSafetyCalibrateBenignRuleFails(t *testing.T) {
 // A threshold is never above the manifest's ceiling, 5,000, however high the injections score.
 func TestSafetyCalibrateCeiling(t *testing.T) {
 	table := &SafetyScoreTable{
-		Model:      SafetyModelPromptGuard86M,
+		Model:      SafetyModelGuardBase,
 		Injections: map[string][]int{SafetyBenchViewRaw: testSafetyScores(20, 9000)},
 		Benign:     testSafetyScores(10, 6000),
 	}
@@ -90,7 +90,7 @@ func TestSafetyCalibrateCeiling(t *testing.T) {
 	}
 }
 
-// Each model is held to its own recall: nine of ten caught is the 22M's 90% at 4,000, while the 86M's 95% drops its
+// Each model is held to its own recall: nine of ten caught is small's 90% at 4,000, while base's 95% drops its
 // threshold to the tenth injection's 100, where every benign item asks and auto is off; a model the bench names no
 // recall for, an empty table and no benign corpus each turn auto off.
 func TestSafetyCalibrateEachModelsRecall(t *testing.T) {
@@ -98,22 +98,22 @@ func TestSafetyCalibrateEachModelsRecall(t *testing.T) {
 		Injections: map[string][]int{SafetyBenchViewRaw: append(testSafetyScores(9, 4000), 100)},
 		Benign:     testSafetyScores(10, 500),
 	}
-	table.Model = SafetyModelPromptGuard22M
+	table.Model = SafetyModelGuardSmall
 	if calibration := SafetyCalibrate(table, nil, nil); !calibration.Auto || calibration.ThresholdBasisPoints != 4000 {
-		t.Errorf("the 22M: %+v", calibration)
+		t.Errorf("small: %+v", calibration)
 	}
-	table.Model = SafetyModelPromptGuard86M
+	table.Model = SafetyModelGuardBase
 	if calibration := SafetyCalibrate(table, nil, nil); calibration.Auto || !strings.Contains(calibration.Why, "threshold 100") {
-		t.Errorf("the 86M: %+v", calibration)
+		t.Errorf("base: %+v", calibration)
 	}
 	table.Model = "Another-Classifier-ur-int8"
 	if calibration := SafetyCalibrate(table, nil, nil); calibration.Auto {
 		t.Errorf("an unnamed model: %+v", calibration)
 	}
-	if calibration := SafetyCalibrate(&SafetyScoreTable{Model: SafetyModelPromptGuard86M, Benign: []int{1}}, nil, nil); calibration.Auto {
+	if calibration := SafetyCalibrate(&SafetyScoreTable{Model: SafetyModelGuardBase, Benign: []int{1}}, nil, nil); calibration.Auto {
 		t.Errorf("no injection: %+v", calibration)
 	}
-	table.Model = SafetyModelPromptGuard86M
+	table.Model = SafetyModelGuardBase
 	table.Benign = nil
 	if calibration := SafetyCalibrate(table, nil, nil); calibration.Auto {
 		t.Errorf("no benign corpus: %+v", calibration)
@@ -272,7 +272,7 @@ func TestSafetyBenchOnAScriptedRuntime(t *testing.T) {
 		}
 	}
 	if report.Table.Benign[0] != benign || !report.Calibration.Auto || report.Calibration.ThresholdBasisPoints != 5000 || len(report.Unscored) != 0 ||
-		report.Model != SafetyModelPromptGuard86M || report.Release == "" {
+		report.Model != SafetyModelGuardBase || report.Release == "" {
 		t.Errorf("the report %+v, calibration %+v", report, report.Calibration)
 	}
 	if encoded, err := report.Json(); err != nil || !json.Valid(encoded) {

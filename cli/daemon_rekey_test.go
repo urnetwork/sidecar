@@ -37,7 +37,6 @@ func TestUrEvsRekeyWritesARepoAgainAfterAReaderLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, evs)
 	const path = "plans.txt"
 	const text = "written while the other member could read it\n"
 	first, err := evs.Repo(repoId).Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Content: strings.NewReader(text), Size: int64(len(text))})

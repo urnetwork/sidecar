@@ -171,6 +171,8 @@ type Daemon struct {
 	personUnlock PersonUnlock
 	// its prompts, one at a time for every method that asks; made on first use
 	unlockDesk *PersonUnlockDesk
+	// the web browsers that may ask for logins (mail_browser_daemon.go); nil before the first call
+	mailBrowserDesk *MailBrowserDesk
 	// the last unlock for each network's first set-up (daemon_network_start.go)
 	networkIdStartUnlocks map[Id]*daemonStartUnlock
 }

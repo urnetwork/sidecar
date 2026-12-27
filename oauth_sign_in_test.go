@@ -126,30 +126,31 @@ func TestConnectStateSingleUse(t *testing.T) {
 	}
 }
 
-// A connection the network cannot keep, or of which this device has not heard, is refused before the person is sent to
-// the service: a login it gave would be lost with the save.
-func TestConnectAsksNoServiceForALoginTheNetworkMayNotKeep(t *testing.T) {
+// A connection whose vault gives no answer is refused before the person is sent to the service: a login it gave would be
+// lost with the save.
+func TestConnectAsksNoServiceWhileTheVaultDoesNotAnswer(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
-	args := &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"}}
-	desktop.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, sidecar.ErrEvsFormat2GateUnknown })
-	if _, err := desktop.Connector.Begin(testConnectContext(t), args); !errors.Is(err, sidecar.ErrEvsFormat2GateUnknown) {
-		t.Fatalf("a connection with no answer about its network: %v", err)
+	begin := func(label string) error {
+		flow, err := desktop.Connector.Begin(testConnectContext(t), &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"}, Label: label})
+		if err == nil {
+			flow.Close()
+		}
+		return err
 	}
-	desktop.AwaitVersionlessForTest(nil)
-	desktop.AdmitVersionlessForTest(false)
-	if _, err := desktop.Connector.Begin(testConnectContext(t), args); err == nil {
-		t.Fatal("a connection the network cannot keep began")
+	connect.world.OwnRepo()
+	unanswered := errors.New("no client runs")
+	desktop.FailVaultForTest(unanswered)
+	if err := begin("first"); !errors.Is(err, unanswered) {
+		t.Fatalf("a connection with no answer from the vault: %v", err)
 	}
 	if requests := connect.google.Requests(); len(requests) != 0 {
 		t.Fatalf("%d requests reached the issuer", len(requests))
 	}
-	desktop.AdmitVersionlessForTest(true)
-	flow, err := desktop.Connector.Begin(testConnectContext(t), args)
-	if err != nil {
+	desktop.FailVaultForTest(nil)
+	if err := begin("second"); err != nil {
 		t.Fatal(err)
 	}
-	flow.Close()
 }
 
 // A sign-in's request lives FlowLifetime, 10 minutes: a redirect that comes later is refused, its code never redeemed.

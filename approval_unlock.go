@@ -68,6 +68,7 @@ var approvalUnlockKinds = []SidecarActionKind{
 	SidecarActionMailUnsubscribe,
 	SidecarActionDeliveryReview,
 	SidecarActionGitPush,
+	SidecarActionGivenFolderChange,
 }
 
 // Whether a person decided on channel for one action: on another device, with a presence key or by the asking computer's

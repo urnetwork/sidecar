@@ -105,6 +105,7 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
 	"  ur mail cleanup                                 go through the senders worth a look, one by one\n" +
+	"  ur mail spam                                    what looks for spam, and whom your reports tell\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
 	"  ur mail waiting                                 your mail that has not gone out yet, each with its id\n" +
 	"  ur mail cancel <id>                             take one of them back\n" +

@@ -214,7 +214,6 @@ func (self *storageProgramKeeper) OpenHeld(ctx context.Context, args *StorageHel
 	settings := *args.Settings
 	store := &storageProgramHeldStore{
 		page: self.page, id: NewId(), networkId: args.NetworkId, settings: &settings, host: args.Host, hostedWoken: make(chan struct{}, 1),
-		format2: StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized(),
 	}
 	// the store asks its host as it opens
 	self.page.hosts.set(store.id, store)
@@ -442,8 +441,6 @@ type storageProgramHeldStore struct {
 	needed    func(sidecarId Id, version uint64) bool
 	// the log's state as last read, which is asked for again only where it moved
 	state *ConfigState
-	// what the store takes of format 2, as this program last gave it
-	format2 StorageFormat2
 }
 
 var _ StorageHeld = (*storageProgramHeldStore)(nil)
@@ -468,7 +465,6 @@ type storageProgramStoreCall struct {
 	MountId   Id                 `json:"mount_id,omitzero"`
 	ByteCount int64              `json:"byte_count,omitempty"`
 	On        bool               `json:"on,omitempty"`
-	Format2   StorageFormat2     `json:"format2,omitzero"`
 	// whether the store's log stopped for good, and the move and the tip it stops for
 	LogStopped  bool                     `json:"log_stopped,omitempty"`
 	MigrationId Id                       `json:"migration_id,omitzero"`
@@ -634,24 +630,6 @@ func (self *storageProgramHeldStore) Status() (*StorageServiceStatus, error) {
 // See StorageHeld.
 func (self *storageProgramHeldStore) SetCap(capByteCount int64) error {
 	return self.call(self.hold.ctx, "set_cap", &storageProgramStoreCall{ByteCount: capByteCount}, nil)
-}
-
-// See StorageHeld. It is what this program last gave the store, which nobody else gives one.
-func (self *storageProgramHeldStore) Format2() StorageFormat2 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.format2
-}
-
-// See StorageHeld.
-func (self *storageProgramHeldStore) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		// the store takes it also where the purge's first pass is not queued, which is the call's error then
-		self.format2 = format2.normalized()
-	}()
-	return self.call(ctx, "set_format2", &storageProgramStoreCall{Format2: format2}, nil)
 }
 
 // See StorageHeld.

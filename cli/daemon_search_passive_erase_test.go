@@ -53,7 +53,7 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 		},
 	})
 	if err := net.Fakes().Gates.Set(fmt.Sprintf(
-		"sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: false}\n",
+		"sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n",
 		networkId.String(), networkId.String())); err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +107,6 @@ func TestDaemonSearchCursorExpiresAfterPassiveVaultErase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	awaitPassiveVault(t, ctx, "format 1 writer admission", func(context.Context) (bool, error) {
-		admitted, known := writerEvs.Format2Gate()
-		return known && !admitted, nil
-	})
 	writerRepo := writerEvs.Repo(vault)
 	writerRefName := sidecar.RecordStreamRefName(writerId)
 	record, err := writer.Record()

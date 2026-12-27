@@ -51,6 +51,17 @@ const bridgeResolverHost = 53
 // The port of SMTP, which no link carries.
 const bridgeSmtpPort = 25
 
+// What is public unicast by its form and still no internet, as the enclave's firewall has it (enclaveFirewallInsidePrefixes):
+// protocol assignments, benchmarks, Azure's platform address, and IPv6's ranges that carry an IPv4 address inside.
+var bridgeNoInternetPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("168.63.129.16/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
 // What Route reads. Immutable once stored.
 type bridgeRouteState struct {
 	table *BridgeTable
@@ -200,7 +211,14 @@ func (self *Bridge) routeLink(entryState *BridgeEntryState, packet []byte) conne
 // route under every mode, since the physical path needs it. Under exits an IPv6 packet goes nowhere, answered through
 // the rejects row and counted (owner decision 482): no exit carries IPv6, and `ur tun` puts the host's IPv6 default
 // route through the tun beside IPv4's so it does not leave by today's route instead.
+//
+// A measured enclave has no physical path behind its tun, and its agents choose where they send, so what is no internet is
+// rejected there under every mode (owner decision 1468): an exit would answer for its own local network, or report the
+// person for asking.
 func (self *Bridge) routeDefault(state *bridgeRouteState, packet []byte) connect.UserNatClient {
+	if self.settings.EnclaveEgressNone && !bridgeRouteInternet(packet) {
+		return self.reject
+	}
 	switch state.egressMode {
 	case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
 		if bridgeRouteIpv6(packet) {
@@ -266,6 +284,32 @@ func bridgeRouteDestinationPort(packet []byte) (uint16, bool) {
 // Whether packet is IPv6, by its version, whatever else it holds.
 func bridgeRouteIpv6(packet []byte) bool {
 	return 0 < len(packet) && packet[0]>>4 == 6
+}
+
+// Whether packet goes to an address of the internet: public unicast, and none of bridgeNoInternetPrefixes. False for one
+// that doesn't read.
+func bridgeRouteInternet(packet []byte) bool {
+	var addr netip.Addr
+	switch {
+	case bridgeRouteIpv6(packet):
+		if len(packet) < bridgeIpv6HeaderByteCount {
+			return false
+		}
+		addr = netip.AddrFrom16([16]byte(packet[bridgeIpv6DestinationOffset : bridgeIpv6DestinationOffset+16])).Unmap()
+	case len(packet) < bridgeIpv4HeaderByteCount || packet[0]>>4 != 4:
+		return false
+	default:
+		addr = netip.AddrFrom4([4]byte(packet[bridgeIpv4DestinationOffset : bridgeIpv4DestinationOffset+4]))
+	}
+	if !bridgePublicUnicast(addr) {
+		return false
+	}
+	for _, prefix := range bridgeNoInternetPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether packet is IPv4 TCP to port 25.

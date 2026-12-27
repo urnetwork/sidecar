@@ -22,8 +22,9 @@ import (
 
 // MCP's refusals by text, and the Harness row each is.
 var harnessParityMcpRows = map[string]string{
-	"host reports are private to the person": "host status",
-	"MCP never reaches a secret repo":        "secret",
+	"host reports are private to the person":                                                                                "host status",
+	"what ended on the person's devices is written by those devices alone":                                                  "ends",
+	"MCP never reaches a secret repo":                                                                                       "secret",
 	"MCP never reads or writes the config repo: use team_members, team_agents, acl_grants and acl_check":                    "config",
 	"MCP never reads or writes the search index's files: use the search tools":                                              "index",
 	"MCP never reads or writes the team directory through evs: use the directory tools":                                     "directory",
@@ -88,12 +89,14 @@ func harnessParityCorpus() []*harnessParityCase {
 	refs := []string{"main", "ur/index", "feature"}
 	paths := []string{
 		"", "a", "a/b.txt", ".ur-index", ".ur-index/x", "x/.ur-index/y",
-		"hosts", "hosts/a.json", "hosts2/a", "x/hosts/a", "harness", "harness/", "harness/claude.json", "x/harness/y",
+		"hosts", "hosts/a.json", "hosts2/a", "ends", "ends/a.json", "ends2/a", "x/hosts/a", "harness", "harness/", "harness/claude.json", "x/harness/y",
 		"harness/threads", "harness/threads/entry", "harness/threads-old",
 		"drafts", "drafts/", "drafts/synthetic", "draftsheet", "x/drafts",
 		"session-claims", "session-claims/", "session-claims/x", "session-claims/attached/x", "x/session-claims", "session-claims-old",
 		"./session-claims", "/session-claims/x", "x/../session-claims/y", "session-claims/../notes",
 		"go-apps", "go-apps/", "go-apps/files/x", "x/go-apps/files/y", "go-apps-old", "./go-apps", "/go-apps/files/x", "x/../go-apps/y", "go-apps/../notes",
+		"calendar-offers", "calendar-offers/", "calendar-offers/answers", "x/calendar-offers/answers", "calendar-offers-old", "./calendar-offers", "/calendar-offers/answers",
+		"x/../calendar-offers/y", "calendar-offers/../notes",
 		"offers", "offers/", "offers/one.json", "offers-old",
 		"vault", "vault/ab", "vault/ab/entry", "vaults", "x/vault",
 		"rcpt", "rcpt/ab", "rcpts", "x/rcpt",

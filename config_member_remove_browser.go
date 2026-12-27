@@ -10,17 +10,19 @@
 //	         have says so
 //	keys     the plan names the shared inboxes whose keys would go with the person's devices, and the repos that would lose
 //	         what those moved in, as an app's does. Such a removal is held, with nothing asked, sent or signed, until the
-//	         person says yes to that loss too (MemberRemoval.LoseInboxes)
-//	order    the browser's key says yes to the statement itself, each time; then the plan is read once more; then the
-//	         denial goes out; then this device signs. Without the yes nothing is sent and nothing signed
-//	owed     what was asked of the server is kept first. A browser that closes between the denial and the signature finds
+//	         person says yes to that loss too (MemberRemoval.LoseInboxes), which the page alone can't say: the key origin's
+//	         sheet names each of them, or nothing is signed (sidecarAct.saysLosses)
+//	order    the browser's key says yes to the statements themselves, each time; then the plan is read once more; then
+//	         this device signs, what api asks for (identity_member_act.go) and the MemberRevoke, which it keeps to itself;
+//	         then the denial goes out with the first; then the second is filed. Without the yes nothing is signed or sent
+//	owed     what was asked of the server is kept first. A browser that closes between the denial and the filing finds
 //	         it at its next start (MemberRemovalsOwed), and so does one that never heard the answer. It is asked and signed
 //	         as any removal is, with another yes: the server then says that the person is gone already
 //	left     so is one that somebody else began, or the company's directory: the page passes on whom the server lists
 //	         (MemberRemovalsLeft)
 //
-// A person whom the log doesn't hold yet, who joined and whom nobody let in, has nothing to sign: the key's yes stands
-// before the denial alone.
+// A person whom the log doesn't hold yet, who joined and whom nobody let in, has nothing to file there: what api asks for
+// is all that is signed.
 
 package sidecar
 
@@ -67,7 +69,7 @@ type MemberRemoval struct {
 	networkId Id
 }
 
-// Names all that the person is asked, for their yes: another plan or another address is another removal.
+// Names all that the person is asked, for their yes: another plan, another address or another loss is another removal.
 func (self *MemberRemoval) Digest() string {
 	planId, held := "", byte(0)
 	losses := []*InboxKeys{}
@@ -201,13 +203,13 @@ func (self *Sidecar) personAsked(memberId Id, address string) (string, bool, err
 	return address, slices.ContainsFunc(known, func(each string) bool { return strings.EqualFold(each, address) }), nil
 }
 
-// Removes the person of shown as its digest names it: the browser's key confirms it, deny has the server deny them, and
-// this device signs. deny answers nil once they are denied, also where they were before, and wraps
-// ErrMemberAnswerUnknown where nobody knows; any other error says that nothing was done. ErrMemberPlanChanged where the
-// removal does something else by now, before anything is sent, and an *InboxKeysError where it loses keys and shown has no
-// LoseInboxes. ErrMemberRemovalOwed where the denial stands and the signature doesn't. The MemberRevocation is nil for a
-// person who had nothing to sign.
-func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, check SidecarPresenceCheck, deny func(ctx context.Context) error) (*MemberRevocation, error) {
+// Removes the person of shown as its digest names it: the browser's key confirms it, this device signs, deny has the server
+// deny them with statement, what the server asks for, and the MemberRevoke is filed. deny answers nil once they are denied,
+// also where they were before, and wraps ErrMemberAnswerUnknown where nobody knows; any other error says that nothing was
+// done. ErrMemberPlanChanged where the removal does something else by now, before anything is signed, and an *InboxKeysError
+// where it loses keys and shown has no LoseInboxes. ErrMemberRemovalOwed where the denial stands and the MemberRevoke
+// doesn't. The MemberRevocation is nil for a person who had nothing to file.
+func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, check SidecarPresenceCheck, deny func(ctx context.Context, statement []byte) error) (*MemberRevocation, error) {
 	digest := shown.Digest()
 	still := func() (*MemberRemoval, error) {
 		removal, err := self.PlanMemberRemoval(ctx, shown.MemberId, shown.Address)
@@ -220,61 +222,49 @@ func (self *Sidecar) RemoveMember(ctx context.Context, shown *MemberRemoval, che
 	if err != nil {
 		return nil, err
 	}
-	if removal.Plan == nil {
-		if err := self.confirmTeamAct(ctx, []byte("ur member denial 1 "+digest), func() []*ApprovalLine {
-			return harnessSaveFact(func(facts *harnessSaveFacts) {
-				facts.part(HarnessSaveWordMemberRemoved, "a person is removed").person(self.factsView(), removal.MemberId)
-			})
-		}); err != nil {
+	if removal.Plan != nil && !shown.LoseInboxes {
+		if err := removal.Plan.Held(); err != nil {
 			return nil, err
 		}
-		// they can be let in, or this person's role move, while the key is asked
-		if _, err := still(); err != nil {
-			return nil, err
+	}
+	held, err := self.holdMemberRemoval(ctx, removal.MemberId, removal.Plan, check, func() error {
+		// they can be let in, this person's role move or another loss come up, while the key is asked
+		if _, err := still(); err != nil || removal.Plan == nil {
+			return err
 		}
-		return nil, deny(ctx)
-	}
-	if err := removal.Plan.Held(); err != nil && !shown.LoseInboxes {
-		return nil, err
-	}
-	denied := false
-	revocation, err := self.signMemberRevoke(ctx, removal.Plan, check, &memberRevokeAsking{
-		person: self.confirmTeamAct,
-		confirmed: func() error {
-			if _, err := still(); err != nil {
-				return err
-			}
-			// what the person's devices moved in is signed for while they still stand (sidecar_moved_again.go)
-			state, err := self.memberRevokeState()
-			if err != nil {
-				return err
-			}
-			if err := self.signMovedAgainBefore(ctx, state, state.movedRemoval(removal.Plan.DeviceIds, &removal.MemberId)); err != nil && !shown.LoseInboxes {
-				return err
-			}
-			// the log may have gone on meanwhile; what is lost was asked about above, and that signing only saves some of it
-			if _, newest, err := self.newestMemberRevokePlan(ctx, removal.MemberId); err != nil {
-				return err
-			} else if newest.PlanId() != removal.Plan.PlanId() {
-				return ErrMemberPlanChanged
-			}
-			if err := self.keepRemovalOwed(removal); err != nil {
-				return err
-			}
-			if err := deny(ctx); err != nil {
-				if !errors.Is(err, ErrMemberAnswerUnknown) {
-					return errors.Join(err, self.dropRemovalOwed(removal.MemberId))
-				}
-				return err
-			}
-			denied = true
-			return nil
-		},
+		// what the person's devices moved in is signed for while they still stand (sidecar_moved_again.go)
+		state, err := self.memberRevokeState()
+		if err != nil {
+			return err
+		}
+		if err := self.signMovedAgainBefore(ctx, state, state.movedRemoval(removal.Plan.DeviceIds, &removal.MemberId)); err != nil && !shown.LoseInboxes {
+			return err
+		}
+		// the log may have gone on meanwhile; what is lost was asked about above, and that signing only saves some of it
+		if _, newest, err := self.newestMemberRevokePlan(ctx, removal.MemberId); err != nil {
+			return err
+		} else if newest.PlanId() != removal.Plan.PlanId() {
+			return ErrMemberPlanChanged
+		}
+		return nil
 	})
-	switch {
-	case !denied:
+	if err != nil {
 		return nil, err
-	case err != nil && !errors.Is(err, ErrSidecarActPending):
+	}
+	if removal.Plan == nil {
+		return nil, deny(ctx, held.Statement)
+	}
+	if err := self.keepRemovalOwed(removal); err != nil {
+		return nil, err
+	}
+	if err := deny(ctx, held.Statement); err != nil {
+		if !errors.Is(err, ErrMemberAnswerUnknown) {
+			return nil, errors.Join(err, self.dropRemovalOwed(removal.MemberId))
+		}
+		return nil, err
+	}
+	revocation, err := held.File(ctx)
+	if err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return nil, fmt.Errorf("%w: %w", ErrMemberRemovalOwed, err)
 	}
 	// signed and kept, so the statement goes again by itself: nothing is owed any more

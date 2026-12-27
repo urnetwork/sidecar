@@ -665,10 +665,6 @@ func (self *ConnectFlow) beginNew(ctx context.Context, args *ConnectArgs, member
 		return false, fmt.Errorf("%w: an egress other than auto or direct", ErrConnectionInvalid)
 	}
 	self.genericOff = args.GenericOff
-	// judged now, before the browser opens, and again by the save
-	if err := self.store.awaitKept(ctx); err != nil {
-		return false, err
-	}
 	entries, err := self.store.list(ctx, memberId)
 	if err != nil {
 		return false, err

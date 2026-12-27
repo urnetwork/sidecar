@@ -35,20 +35,6 @@ import (
 
 var Fs74 = Register("FS-74", "", []Tier{TierT2, TierT3}, Fs74DisjointHeadsOnEvs)
 
-// The default world at format 2 throughout: every instance, every device, and the network in the format2 gate.
-func fs74EvsWorldSettings() *EvsWorldSettings {
-	settings := DefaultEvsWorldSettings()
-	settings.Format2 = DefaultEvsWorldFormat2Settings()
-	settings.InstanceFormats = map[string]uint32{}
-	for _, instance := range settings.Instances {
-		settings.InstanceFormats[instance] = sidecar.EvsRepoFormat2
-	}
-	for _, device := range settings.Devices {
-		device.Format2 = true
-	}
-	return settings
-}
-
 // No settings version counts in these rows: none is written.
 func fs74NoAdmin(signer sidecar.Id) bool {
 	return false
@@ -174,7 +160,7 @@ func (self *fs74Written) documentsLive() Invariant {
 
 // See the file header.
 func Fs74DisjointHeadsOnEvs(net *Net) *Schedule {
-	world := NewEvsWorld(net, fs74EvsWorldSettings())
+	world := NewEvsWorld(net, DefaultEvsWorldSettings())
 	written := newFs74Written(world)
 	paths := map[string]string{"notes/harbor.md": "writerA", "notes/lighthouse.md": "writerB"}
 	contents := map[string][]byte{

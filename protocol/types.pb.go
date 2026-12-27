@@ -66,7 +66,10 @@ const (
 	MessageType_ENCLAVE_SETTINGS_RESULT MessageType = 5129 // DESIGN-COMPUTE §11.7's steps in the person's own
 	// cloud; peer RPC, the device that made B sending the admitted
 	// incarnation its settings sealed to P (QD-1543)
-	MessageType_ENCLAVE_MODEL_OPEN  MessageType = 5130 // DESIGN-COMPUTE §30.8, StreamOpen metadata (QD-2023)
+	MessageType_ENCLAVE_MODEL_OPEN MessageType = 5130 // DESIGN-COMPUTE §30.8, StreamOpen metadata (QD-2023)
+	MessageType_GIT_HOST           MessageType = 5131
+	MessageType_GIT_HOST_RESULT    MessageType = 5132 // DESIGN-COMPUTE §57.4; peer RPC on the control class too, an agents'
+	// enclave asking a device of its sponsor (owner decision 1593)
 	MessageType_STORAGE_COPY        MessageType = 5133
 	MessageType_STORAGE_COPY_RESULT MessageType = 5134 // §11.13; peer RPC between a network's own devices about the full
 	// copies of its storage; JSON bodies (storage_copy_peer.go)
@@ -135,6 +138,8 @@ var (
 		5128: "ENCLAVE_SETTINGS",
 		5129: "ENCLAVE_SETTINGS_RESULT",
 		5130: "ENCLAVE_MODEL_OPEN",
+		5131: "GIT_HOST",
+		5132: "GIT_HOST_RESULT",
 		5133: "STORAGE_COPY",
 		5134: "STORAGE_COPY_RESULT",
 		5377: "TLS_EDGE_OPEN",
@@ -195,6 +200,8 @@ var (
 		"ENCLAVE_SETTINGS":         5128,
 		"ENCLAVE_SETTINGS_RESULT":  5129,
 		"ENCLAVE_MODEL_OPEN":       5130,
+		"GIT_HOST":                 5131,
+		"GIT_HOST_RESULT":          5132,
 		"STORAGE_COPY":             5133,
 		"STORAGE_COPY_RESULT":      5134,
 		"TLS_EDGE_OPEN":            5377,
@@ -254,7 +261,7 @@ var File_protocol_types_proto protoreflect.FileDescriptor
 
 const file_protocol_types_proto_rawDesc = "" +
 	"\n" +
-	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xcb\t\n" +
+	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xf0\t\n" +
 	"\vMessageType\x12\x15\n" +
 	"\x11MESSAGE_TYPE_NONE\x10\x00\x12\t\n" +
 	"\x05HELLO\x10\x01\x12\x10\n" +
@@ -292,7 +299,9 @@ const file_protocol_types_proto_rawDesc = "" +
 	"\x0fEVIDENCE_RESULT\x10\x87(\x12\x15\n" +
 	"\x10ENCLAVE_SETTINGS\x10\x88(\x12\x1c\n" +
 	"\x17ENCLAVE_SETTINGS_RESULT\x10\x89(\x12\x17\n" +
-	"\x12ENCLAVE_MODEL_OPEN\x10\x8a(\x12\x11\n" +
+	"\x12ENCLAVE_MODEL_OPEN\x10\x8a(\x12\r\n" +
+	"\bGIT_HOST\x10\x8b(\x12\x14\n" +
+	"\x0fGIT_HOST_RESULT\x10\x8c(\x12\x11\n" +
 	"\fSTORAGE_COPY\x10\x8d(\x12\x18\n" +
 	"\x13STORAGE_COPY_RESULT\x10\x8e(\x12\x12\n" +
 	"\rTLS_EDGE_OPEN\x10\x81*\x12\r\n" +

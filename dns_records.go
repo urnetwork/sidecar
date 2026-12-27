@@ -152,6 +152,8 @@ type DnsZone struct {
 	Alias string `json:"alias,omitempty"`
 	// A certificate names the live alias, so it answers the label's records (reading 11).
 	AliasCertified bool `json:"alias_certified,omitempty"`
+	// Another network received mail at the alias first, so it is this network's for the web alone (DESIGN-NAMES.md S6).
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// The aliases the network changed or released, in their 90 days of retiring (§12.5), each with when it
 	// tombstones, as GET /sidecar/label names them: absent while there is none.
 	RetiringAliases []NetworkLabelRetiringAlias `json:"retiring_aliases,omitempty"`

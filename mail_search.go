@@ -296,12 +296,6 @@ func (self *MailSearchJoin) LeftOut() int {
 	return self.leftOut
 }
 
-// Whether the hit's message was erased, which an index may still name. From memory alone: nothing is read for a hit.
-func (self *MailSearchJoin) erased(hit *MailFindHit) bool {
-	ref, err := ParseMailMessageRef(hit.Id)
-	return err == nil && self.reader.knownErased(hit.RepoId, ref.Id)
-}
-
 // See SearchJoinSource: the table's answer, from memory alone. A message of another repo than the one the table
 // holds it in is not this one.
 func (self *MailSearchJoin) MailFlags(ctx context.Context, repoId Id, month MailYearMonth, messageId Id) (*SearchMailFlags, bool, error) {

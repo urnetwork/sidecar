@@ -81,11 +81,12 @@ func (self *mailRemoteCall) offline(cause error) error {
 	}
 }
 
-// One call to the receiver, its reply's body too within CallTimeout, or FileTimeout for a file either way and a login's end: its
-// reply, or the caller's error with the client's online state noted.
+// One call to the receiver, its reply's body too within CallTimeout, or FileTimeout for a file either way, a login's end and
+// the copy of what fills: its reply, or the caller's error with the client's online state noted.
 func (self *mailRemoteCall) send(ctx context.Context, call string, request []byte) (*MailRemoteReply, error) {
 	timeout := self.client.remoteSettings().CallTimeout
-	if call == MailRemoteCallOpenFile || call == MailRemoteCallSendFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked {
+	if call == MailRemoteCallOpenFile || call == MailRemoteCallSendFile || call == MailRemoteCallLoginEnd || call == MailRemoteCallUnchecked ||
+		call == MailRemoteCallFillCopy {
 		timeout = self.client.remoteSettings().FileTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

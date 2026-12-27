@@ -59,7 +59,7 @@ func (self *epochWorld) reseedFormat2Store(admin *epochDevice) {
 		t.Fatalf("the mirror's check: %+v, %v", check, err)
 	}
 	self.loseSite()
-	self.admitFormat2(self.host, "  reseed: true\n")
+	self.openReseed(self.host)
 	result, err := self.reseed(admin, &sidecar.EvsReseedArgs{IncidentId: []byte("incident staged")})
 	if err != nil || !result.Whole() {
 		t.Fatalf("the re-seed: %+v, %v", result, err)
@@ -67,14 +67,14 @@ func (self *epochWorld) reseedFormat2Store(admin *epochDevice) {
 }
 
 func TestEvsStagedContentGoesOnThroughEachReseedEndToEnd(t *testing.T) {
-	world := newVersionlessWorld(t)
+	world := newEpochWorld(t)
 	mirrorWorldAdmin(world, "w")
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	paths := writeStagedFiles(t, world, w)
 	for store := 2; store <= 3; store += 1 {
 		world.reseedFormat2Store(w)
 		// a device that holds nothing of the store before reads it all, and mirrors it for the next
-		w = world.format2Device("w")
+		w = world.device("w", nil)
 		for path, want := range paths {
 			if got, _, err := w.read(path); err != nil || !bytes.Equal(got, want) {
 				t.Fatalf("%s from store %d: %q, %v", path, store, got, err)
@@ -104,13 +104,13 @@ func TestEvsStagedContentGoesOnThroughEachReseedEndToEnd(t *testing.T) {
 
 func TestStorageMigrateMovesStagedContentOfAStoreThatTookIt(t *testing.T) {
 	for _, taken := range []bool{false, true} {
-		store := newVersionlessWorld(t)
+		store := newEpochWorld(t)
 		mirrorWorldAdmin(store, "w")
-		w := store.format2Device("w")
+		w := store.device("w", nil)
 		paths := writeStagedFiles(t, store, w)
 		if taken {
 			store.reseedFormat2Store(w)
-			w = store.format2Device("w")
+			w = store.device("w", nil)
 		}
 		// a segment beside the staged ones, which the first store holds in its records alone
 		paths["large"] = versionlessContent("a large file", 40*1024)
@@ -118,7 +118,7 @@ func TestStorageMigrateMovesStagedContentOfAStoreThatTookIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		world := newMigrateWorldOf(t, store, w)
-		world.admitFormat2(world.destination.host, "  reseed: true\n")
+		world.openReseed(world.destination.host)
 		engine := world.engine(nil)
 		world.propose(engine)
 		migration, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)

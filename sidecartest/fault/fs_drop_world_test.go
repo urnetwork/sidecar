@@ -198,7 +198,7 @@ func newFsDropWorldOn(t *testing.T, net *Net) *fsDropWorld {
 			t.Fatal(err)
 		}
 		network := connect.Id(world.networkId).String()
-		gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q], percent: 0, purge: \"on\", drop: \"on\"}\n", network, network)
+		gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: \"on\", drop: \"on\"}\n", network)
 		if err := host.Gates.Set(gates); err != nil {
 			t.Fatal(err)
 		}

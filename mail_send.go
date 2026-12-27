@@ -318,6 +318,9 @@ type mailSendContent struct {
 	// A submission's message as its client wrote it, read at offsets, which the submission holds still until the send
 	// has answered (MailClient.SubmitMessage); nil for a draft.
 	raw BlobSource
+	// The person decides on this very mail, whatever they approved before, and their yes approves its recipients for no
+	// other: a spam report (mail_spam_report.go), whose recipient the message named.
+	asksEach bool
 }
 
 // What a send is held to before anything is kept or deposited: the binding and its parts, the zone's row, the
@@ -590,6 +593,9 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 	if 0 < len(outside) && self.mailWaits() {
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)
+	}
+	if content.asksEach {
+		return self.gatedSend(ctx, plan, content, action, replan)
 	}
 	if marker := ctx.Value(approvalScheduleContextKey{}); marker != nil {
 		scope, ok := marker.(interface {

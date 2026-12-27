@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -56,6 +57,8 @@ type testUrSignIn struct {
 	// the sign-ins answered, and the commands the api was sent
 	signIns  int
 	commands []string
+	// the last command's statement, which a device signed for it
+	statement []byte
 }
 
 func (self *testUrSignIn) serve(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +80,11 @@ func (self *testUrSignIn) serve(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"access_token": self.token, "token_type": "DPoP", "expires_in": 3600, "scope": "all"})
 	default:
 		self.commands = append(self.commands, r.Method+" "+r.URL.Path)
+		body := &struct {
+			Statement []byte `json:"statement"`
+		}{}
+		json.NewDecoder(r.Body).Decode(body)
+		self.statement = body.Statement
 		w.Write([]byte(self.answer))
 	}
 }
@@ -141,6 +149,7 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 	members := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1}}
 	membersPath := startTestControlDaemon(t, members, nil).socketPath
 	membersDid := func() int { return len(members.signs) }
+	membersSigned := func() int { return len(members.acts) }
 
 	inviter := newTestUrInviter()
 	inviter.NetworkId = testUrAdminNetworkId
@@ -205,6 +214,8 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		{[]string{"admin", "members", "invite", email, "--device"}, invitePath, testUrAdminNetworkId, invited, "POST /network/member-invite", inviteDid},
 		{[]string{"admin", "members", "remove", memberId.String(), "--network=alpha", "--device"}, membersPath, testUrAdminNetworkId, `{}`, "POST /network/member-remove", membersDid},
 		{[]string{"admin", "members", "remove", memberId.String()}, membersPath, testUrAdminNetworkId, `{}`, "POST /network/member-remove", membersDid},
+		{[]string{"admin", "members", "suspend", memberId.String()}, membersPath, testUrAdminNetworkId, `{"member_id":"` + memberId.String() + `","suspended":true}`, "POST /network/member-suspend", membersSigned},
+		{[]string{"admin", "members", "restore", memberId.String(), "--network=alpha", "--device"}, membersPath, testUrAdminNetworkId, `{"member_id":"` + memberId.String() + `","suspended":false}`, "POST /network/member-restore", membersSigned},
 		{[]string{"acl", "push", policy, "--network=alpha"}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
 		{[]string{"acl", "push", policy}, aclPath, testUrAdminNetworkId, directory, "GET /network/members", aclDid},
 		{[]string{"admin", "members", "role", roleEmail, "auditor"}, rolesPath, world.networkId, rolesDirectory, "GET /network/members", rolesDid},
@@ -251,6 +262,15 @@ func TestASignInForAnotherNetworkDoesNothing(t *testing.T) {
 		if code != urExitOk || signIns != 1 || !slices.Equal(commands, []string{one.command}) || one.did() != before+1 {
 			t.Errorf("ur %s, signed in to the daemon's network: exit %d after %d sign-ins, the api was sent %q and the daemon did %d: %s",
 				line, code, signIns, commands, one.did()-before, said)
+		}
+		// what the daemon signed goes out with the command, and with no other
+		signed := map[string]string{
+			"POST /network/member-remove":  "removes " + memberId.String(),
+			"POST /network/member-suspend": protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND.String() + " " + memberId.String(),
+			"POST /network/member-restore": protocol.MemberActKind_MEMBER_ACT_KIND_RESTORE.String() + " " + memberId.String(),
+		}[one.command]
+		if string(fake.statement) != signed {
+			t.Errorf("ur %s sent the statement %q, not %q", line, fake.statement, signed)
 		}
 	}
 }

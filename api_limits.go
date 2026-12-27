@@ -58,63 +58,68 @@ func quotaLocalPlanLimit(limits *QuotaLimits, limitKey string) int64 {
 // not the route's. A key the answer lacks reads 0, not included, so a limit this build does not know fails
 // closed. Never the packet path.
 func (self *SidecarApi) Limits(ctx context.Context) (*QuotaLimits, error) {
-	limits, _, err := self.limitsWithGraceReason(ctx)
-	return limits, err
+	answer, err := self.limitsAnswer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &answer.QuotaLimits, nil
 }
 
-// The body whole: QuotaLimits, and beside it the reason for a grace, which api gives only a device whose person may see
-// the network's billing (§20.7), so it is no field of the limits every device and host reads.
+// The body whole: QuotaLimits, and beside it what is no field of the limits every device and host reads.
 type sidecarLimitsAnswer struct {
 	QuotaLimits
+	// the reason for a grace, which api gives only a device whose person may see the network's billing (§20.7):
+	// StorageGraceReasonPaymentFailed in a lapse, else ""
 	GraceReason string `json:"grace_reason"`
+	// api's database was restored from a backup of this time, in unix milliseconds, from which it may miss what was
+	// written. Where the network keeps its own log, a device sends the removals that it signed since then again
+	// (identity_remove_again.go). 0 for never
+	RestoredSinceMs int64 `json:"restored_since_ms"`
 }
 
-// Limits, and the grace's reason where api gave one: StorageGraceReasonPaymentFailed in a lapse, else "". A reason this
-// build does not know, or one beside another kind, reads as none, so no app claims a failed payment on a word it cannot
-// read.
-func (self *SidecarApi) limitsWithGraceReason(ctx context.Context) (*QuotaLimits, string, error) {
-	body := &sidecarLimitsAnswer{}
-	answer := &body.QuotaLimits
+// Limits, with what stands beside them. A reason for a grace this build does not know, or one beside another kind, reads
+// as none, so no app claims a failed payment on a word it cannot read.
+func (self *SidecarApi) limitsAnswer(ctx context.Context) (*sidecarLimitsAnswer, error) {
+	answer := &sidecarLimitsAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     sidecarLimitsRoute,
 		operation: "limits",
 		method:    "GET",
 		url:       self.settings.ApiUrl + "/sidecar/limits",
 		bearer:    true,
-	}, nil, body)
+	}, nil, answer)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	switch answer.Tier {
 	case "free", "pro", "team":
 	default:
-		return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	if answer.Limits == nil {
-		return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	// An end names its kind, including Pro’s change window (§20.7, QD-1933).
 	switch answer.GraceKind {
 	case "", StorageGraceKindLapse, StorageGraceKindChosen, StorageGraceKindChange:
 	default:
-		return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	if answer.GraceEndTime != nil && answer.GraceKind == "" {
-		return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	if answer.StoredByteCount < 0 || answer.DevicesConnected != nil && *answer.DevicesConnected < 0 {
-		return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+		return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 	}
 	for limitKey, limit := range answer.Limits {
 		if !isSidecarApiCode(limitKey) || limit < -1 {
-			return nil, "", fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
+			return nil, fmt.Errorf("sidecar api %s: %w", sidecarLimitsRoute, ErrSidecarApiReply)
 		}
 	}
-	reason := ""
-	if answer.GraceKind == StorageGraceKindLapse && body.GraceReason == StorageGraceReasonPaymentFailed {
-		reason = body.GraceReason
+	if answer.GraceKind != StorageGraceKindLapse || answer.GraceReason != StorageGraceReasonPaymentFailed {
+		answer.GraceReason = ""
 	}
-	return answer, reason, nil
+	return answer, nil
 }
 
 // The QuotaRefusal a refusal's body holds, or nil: a body whose limit_key is no well formed key, or whose

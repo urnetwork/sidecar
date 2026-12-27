@@ -131,10 +131,9 @@ func m10Format2SweepCases() []*m10Format2Case {
 				m10Format2Held("./sidecartest", "TestEvsWriteVersioningOffAndOnEndToEnd"),
 				m10Format2Held("./sidecartest/fault", "TestFi16TakesAPurgeAfterTheAllowance"),
 			},
-			unscheduledNote: "EVSB-M10-01's schedule (sidecartest/fault/fs64_test.go), deferred while EVS2-M10-06's versionless " +
-				"commit path was unbuilt; that path has landed and the schedule has not, so the row's readers paused across the " +
-				"purge, the cached head a failed cache write left, the re-upload refused 409 VERSIONING and the slot-keyed clauses " +
-				"checked at the seal run as the tests below, never as one schedule under FI-1, FI-16 and FI-17 after every step",
+			missingClauses: []string{
+				"the slot-keyed clauses checked at the seal, which run as the tests beside it (EVSB-M10-01)",
+			},
 		},
 		{
 			rowId: "FS-65",
@@ -142,18 +141,15 @@ func m10Format2SweepCases() []*m10Format2Case {
 				m10Format2Held("./evsservice", "TestPushPurgeHandsACertainCommitsListOnce", "TestPurgerUnsureClockDeletesNothing", "TestPurgerObserveCountsItsKeptIds", "TestPurgerDrainsDueItems"),
 				m10Format2Held("./sidecartest/fault", "TestFi16CatchesAPurgeOnAnUnknownOutcome", "TestFi16CatchesAPurgeOfARefusedPushsCandidate"),
 			},
-			unscheduledNote: "EVSB-M10-01's schedule (sidecartest/fault/fs65_test.go), deferred with FS-64's: the row is on " +
-				"§22.8's unknown list, and no run of it loses every write's answer; evs1 killed at the certainty and after half " +
-				"its DELETEs, and a DELETE delayed to the request deadline, run only as the purger's own tests",
+			missingClauses: []string{
+				"a DELETE delayed to the request deadline, which runs as the purger's own tests (EVSB-M10-01)",
+			},
 		},
 		{
 			rowId: "FS-66",
 			heldByTests: []*GateTest{
 				m10Format2Held("./evsservice", "TestEvacuationWritesAStagedSegmentStillNewest", "TestEvacuationDropsAStagedSegmentReplacedEarlier", "TestReadServesAStagedSegmentFromItsPushRecord", "TestReadFindsAStagedSegmentAtSegAfterEvacuation", "TestReadServesNoStagedContentOfACollectedVersion"),
 			},
-			unscheduledNote: "EVSB-M10-02's schedule (sidecartest/fault/fs66_test.go), deferred while EVS2-M10-06's path was " +
-				"unbuilt; evacuation killed between the seg/ PUT and the batch DELETE, a dead push's staged record and a " +
-				"replacing push pending at evacuation run as no schedule",
 		},
 		{
 			rowId:    "FS-66",
@@ -161,8 +157,6 @@ func m10Format2SweepCases() []*m10Format2Case {
 			heldByTests: []*GateTest{
 				m10Format2Held("./evsservice", "TestEvacuationWritesStagedContentAHoldKeeps"),
 			},
-			unscheduledNote: "ABUSE-M10-01's schedule, against api's hold/ writes; with none registered, evacuation's hold keep " +
-				"runs as the test below",
 			openNotes: []string{m10Format2HoldOpen},
 		},
 		{
@@ -171,9 +165,9 @@ func m10Format2SweepCases() []*m10Format2Case {
 				m10Format2Held("./evsservice", "TestFormat2RemovalFoldCarriesAnUnlistedVersionlessFilesIds", "TestFormat2RefDeleteCarriesAnUnlistedVersionlessFilesIds", "TestFormat2PathWrittenBelowTheRemovedDirectoryKeepsItsOwnContent"),
 				m10Format2Held("./sidecartest", "TestEvsWriteRemovalListsVersionlessFilesBelowEndToEnd"),
 			},
-			unscheduledNote: "no task names its schedule: EVSB-M10-01 lists its listed clauses and EVSB-M10-02 its marker " +
-				"clauses, each as tests, and neither a file; the orphan markers under _o/ killed after their PUT and rerun, and " +
-				"a removal racing a write of a listed file, run as no schedule",
+			missingClauses: []string{
+				"the orphan markers under _o/ killed after their PUT and rerun (EVSB-M10-02)",
+			},
 		},
 		{
 			rowId: "FS-68",
@@ -191,8 +185,6 @@ func m10Format2SweepCases() []*m10Format2Case {
 				m10Format2Held("./evsservice", "TestPurgerHoldKeepsWhatExistedAtItsPlacement", "TestPurgerHoldPlacedAfterTheCertaintyStopsLaterDeletes", "TestSweepKeepsWhatAHoldKeeps", "TestEvsSweepHoldEndDeletesWhatTheHoldKept"),
 				m10Format2Held(".", "TestHoldCoverKeepsWhatExistedAtPlacement"),
 			},
-			unscheduledNote: "ABUSE-M10-01's schedule, against api's hold/ writes (EVSB-M10-01 deferred its fs69_test.go); with " +
-				"none registered, the purge's, the sweep's and the hold-end pass's hold rules run as the tests below",
 			openNotes: []string{m10Format2HoldOpen},
 		},
 		{
@@ -732,9 +724,9 @@ func m10Format2GateItems() []*m10Format2Item {
 			external: "production, after the final freeze and before drop: on",
 		},
 		{
-			item: "purge and drops stay in observe by default: deletes on is a production soak's, then the owner's (§19.11; D-TEST-12, D-TEST-18)",
+			item: "purge and drops delete only where sidecar.yml says exactly on (§19.11)",
 			tests: []*GateTest{
-				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2GateTable", "TestFormat2GateFollowsTheHostAndFailsClosed"}},
+				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2ModesTable", "TestFormat2ModesFollowTheHostAndFailClosed"}},
 				{Repo: "server", Package: "./evshost", Names: []string{"TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed"}},
 			},
 		},

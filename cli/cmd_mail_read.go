@@ -55,6 +55,9 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail rule [--json] [--network=<net>]\n" +
 	"  ur mail rule on [--keep=<sender>]... [--network=<net>]\n" +
 	"  ur mail rule off [--network=<net>]\n" +
+	"  ur mail spam [--json] [--network=<net>]\n" +
+	"  ur mail spam model <model> [--network=<net>]\n" +
+	"  ur mail spam report (on | off) [--provider] [--network=<net>]\n" +
 	"  ur mail keep <sender> [--undo] [--network=<net>]"
 
 // The header fields shown above a message, in this order.
@@ -86,6 +89,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "cleanup", run: runUrMailCleanup},
 		{name: "unblock", run: runUrMailUnblock},
 		{name: "rule", run: runUrMailRule},
+		{name: "spam", run: runUrMailSpam},
 		{name: "keep", run: runUrMailKeep},
 	} {
 		if options[command.name] == true {

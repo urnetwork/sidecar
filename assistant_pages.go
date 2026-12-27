@@ -74,7 +74,7 @@ button { font: inherit; min-height: 2.75rem; padding: .5rem 1.25rem; margin: 0 .
 <fieldset>
 <legend>Changes</legend>
 <label><input type="checkbox" name="change" value="yes"{{if .Change}} checked{{end}}>It may also change things there</label>
-<p>What reaches other people, costs money or opens something to the internet still asks you each time.</p>
+<p>What reaches other people still asks you each time. It can't spend your money or open this computer to the internet.</p>
 </fieldset>
 <fieldset>
 <legend>Until</legend>
