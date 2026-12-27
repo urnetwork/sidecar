@@ -6,18 +6,34 @@ import (
 	"context"
 	"net/netip"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const testCalendarOwnZone = "acme.users.example"
 
-// The checks of a member's Sidecar whose network's zone publishes one name, with the transport and the egress that the
-// product gives it. No host installs an overlay, as none does beside an app's own core.
+// The checks of a member's Sidecar whose network has two named devices, and whose zone publishes the name of one, with the
+// transport and the egress that the product gives it. No host installs an overlay, as none does beside an app's own core.
 func testPrivateNameChecks(t *testing.T) (*Sidecar, *CalendarLinkSaves) {
 	t.Helper()
-	networkId := testConfigId("a network with a calendar at home")
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.host.sidecarId.Bytes(), Name: "open"}, {SidecarId: net.peer.sidecarId.Bytes(), Name: "nas"},
+	}})
+	client := &ConfigClient{}
+	client.configLog.Store(net.log)
+	base := net.log.State().Base()
+	held := &configClientLocalHead{version: base.GetConfigVersion(), head: net.view().Head()}
+	copy(held.chain[:], base.GetConfigHeadSha256())
+	client.localHead.Store(held)
+	networkId := net.log.State().NetworkId()
 	running, _, _, _ := newTestDnsLabelsSidecar(t, networkId, &DnsZone{NetworkId: networkId, Root: "users.example", Label: "acme", Alias: "team",
 		Version: 1, RecordSets: []DnsZoneRecordSet{{Name: "open." + testCalendarOwnZone + ".", Type: "A"}}})
 	running.log = NewNoopLogger()
+	running.authorities.authority = &ConfigAuthority{client: client}
+	if names := running.deviceNames(); len(names) != 2 || names[net.peer.sidecarId] != "nas" {
+		t.Fatalf("the network's devices are called %v", names)
+	}
 	running.compute.Store(newSidecarComputeComponents(running, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(oauthComponentName, newOauthComponent, nil),
 		newSidecarComputeRegistration(calendarTransportComponentName, newSidecarCalendarTransport, nil),
@@ -40,7 +56,8 @@ func testPrivateNameArgs(form CalendarLinkForm, address string) *CalendarLinkChe
 }
 
 // A device with no way into the overlay tells an address of the person's own network apart from one that is wrong, by
-// either name of the network, whatever its scheme. A name that the network publishes, and another network's, are none.
+// either name of the network, whatever its scheme. A device whose name the network publishes, a name that is no device's, as
+// one that a program is published at over TLS, and another network's are none.
 func TestCalendarCheckNamesAPrivateNameWithoutAnOverlay(t *testing.T) {
 	_, saves := testPrivateNameChecks(t)
 	for _, test := range []struct {
@@ -54,6 +71,9 @@ func TestCalendarCheckNamesAPrivateNameWithoutAnOverlay(t *testing.T) {
 		{CalendarLinkFormIcs, "https://nas." + testCalendarOwnZone + "/home.ics", true},
 		{CalendarLinkFormIcs, "webcal://nas.team.users.example/home.ics", true},
 		{CalendarLinkFormCaldav, "http://open." + testCalendarOwnZone + "/", false},
+		{CalendarLinkFormCaldav, "http://app." + testCalendarOwnZone + "/", false},
+		{CalendarLinkFormCaldav, "http://dav.nas." + testCalendarOwnZone + "/", false},
+		{CalendarLinkFormIcs, "http://app." + testCalendarOwnZone + "/home.ics", false},
 		{CalendarLinkFormCaldav, "http://nas.other.users.example/", false},
 		{CalendarLinkFormIcs, "http://nas.other.users.example/home.ics", false},
 	} {
