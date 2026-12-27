@@ -142,6 +142,9 @@ func (self *MailClient) Vault() (*MailVault, error) {
 			return nil, err
 		}
 	}
+	if api, ok := binding.Api.(mailMovedAddresses); ok && binding.Network != nil {
+		vault.fillMoved = newMailFillMoved(func() string { return binding.Network().Root }, api.movedNameAddresses, self.clock)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if winner := self.vaults[mailboxId]; winner != nil {
