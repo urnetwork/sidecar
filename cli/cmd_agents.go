@@ -23,8 +23,7 @@
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
 // --since is given. Untrusted text is withheld off a terminal unless --untrusted include is given, and asking for it
 // taints first each run whose harness process is an ancestor of this ur process, as ur search's does. The exit codes
-// are ur search's. --scope takes network or repo, which names its --repo; --scope all, --network's fan-out and --more
-// are refused as not built yet, since the daemon's search_agents takes neither.
+// are ur search's. --scope takes network, repo, which names its --repo, or all.
 
 package cli
 
