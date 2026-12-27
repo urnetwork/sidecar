@@ -76,6 +76,7 @@ func TestTeamProjectsAsEachReadsThem(t *testing.T) {
 // While asking is off no project is listed and none can be shown, and the repo's admin still reads who has access.
 func TestTeamProjectsOffKeepTheAdminsList(t *testing.T) {
 	test := newTestRepoAccess(t)
+	test.sidecar.settings.Directory.AccessRequests = false
 	if _, err := test.sidecar.TeamProjects(t.Context(), nil); !errors.Is(err, ErrDirectoryNone) {
 		t.Fatalf("a list while it is off: %v", err)
 	}

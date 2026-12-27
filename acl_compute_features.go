@@ -90,8 +90,7 @@ const (
 	// give or take Billing admin, and an Owner's to make or remove an Owner.
 	AuthFeatureTeamRoles AuthFeature = 64
 	// A grant of one agent on another person's device (version 10 of access_request, acl_agent_request.go), with its
-	// level and its spending limit in the rule. Named here so that no other feature takes the bit; no build implements it
-	// yet, so none turns it on.
+	// level and its spending limit in the rule.
 	AuthFeatureAgentRequests AuthFeature = 128
 )
 

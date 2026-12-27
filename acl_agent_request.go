@@ -18,6 +18,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// This build implements agent_requests: every reader takes version 10 and the rule's fields after the base that turns it
+// on, the agent's device counts the guest's limit (harness_guest_budget.go), and their work has a fixed list of tools
+// (harness_guest_tools.go). It adds no implicit rule: who may ask is a Team's to say (acl_team_start.hujson).
+func init() {
+	registerAuthFeature(AuthFeatureAgentRequests, nil)
+}
+
 // What a request for one agent asks for beyond the device it is on.
 type aclAgentTerms struct {
 	agentId Id

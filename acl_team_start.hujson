@@ -52,6 +52,13 @@
     { "src": ["autogroup:member", "autogroup:tagged"], "dst": ["sock:smtp/*"], "allow": ["listen"],
       "approver": ["autogroup:admin"], "evidence": ["device", "presence"], "maxExpiry": "none" },
     // -mail_rules
+    // +agent_requests
+    // a member asks a teammate for one session on their device, to see whether it works or to give it tasks up to a
+    // spending limit. The teammate alone answers, for at most 30 days, and takes it back when they like. A Team that
+    // wants nobody asked removes the rule
+    { "src": ["autogroup:member"], "dst": ["autogroup:member"], "allow": ["ssh"],
+      "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
+    // -agent_requests
   ],
   "tests": [
     // a member dials its own devices and routes through them, and dials no other member's device or tagged one
