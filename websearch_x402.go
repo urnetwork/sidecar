@@ -1,13 +1,14 @@
 //go:build !ios_extension && !sidecar_http
 
-// x402 v2 as the device speaks it to Parallel's keyless gateway (DESIGN-COMPUTE §21.3, §21.5's What the device checks
+// x402 v2 as the device speaks it to an engine's keyless gateway (DESIGN-COMPUTE §21.3, §21.5's What the device checks
 // and The device's request, R-SRCH-7, D-SRCH-3, CF-13; SRCH-M13-02):
 //
 //	challenge  a 402's PAYMENT-REQUIRED header, base64 of x402 v2's PaymentRequired, else its JSON body, at most
 //	           ChallengeMaxByteCount; its MPP challenge (WWW-Authenticate) is never read
 //	offer      the accepts entry whose scheme is exact, whose network, asset and EIP-712 name and version are the policy's,
-//	           whose maxTimeoutSeconds reaches OfferMinTimeout, whose payTo is 20 bytes, and whose amount is above 0,
-//	           within the policy's ceiling and, times the compute markup and rounded up to a search's step, within the
+//	           which moves the asset by EIP-3009 where it says how, whose maxTimeoutSeconds reaches OfferMinTimeout, whose
+//	           payTo is 20 bytes, and one of the engine's own where the policy names them, and whose amount is above 0,
+//	           within the policy's ceiling for the engine and, times the compute markup and rounded up to a search's step, within the
 //	           catalog's price per search: the plan's reading of §21.5's "no more than the catalog's price", since the
 //	           catalog prices a search at retail (§21.8). A challenge naming a resource on another host or path is no
 //	           offer for this search. Anything else refuses the search unpaid, bad_offer, before a byte reaches the broker
@@ -44,8 +45,9 @@ const (
 	webSearchPaymentResponseHeader    = "PAYMENT-RESPONSE"
 	webSearchX402ExtraName            = "name"
 	webSearchX402ExtraVersion         = "version"
+	webSearchX402ExtraTransfer        = "assetTransferMethod"
+	webSearchX402TransferEip3009      = "eip3009"
 	webSearchTransactionHashByteCount = 32
-	webSearchSearchPath               = "/api/search"
 )
 
 var (
@@ -160,70 +162,82 @@ func webSearchRetailNanoUsd(amount uint64, settings *WebSearchSettings) (int64, 
 	return retail.Int64(), true
 }
 
-// The offer of challenge this search takes under line and price (see the file header's offer row), or why none: a
-// *WebSearchError bad_offer.
-func webSearchTakeOffer(challenge *X402PaymentRequired, line *WebSearchPolicyLine, price *WebSearchPrice, settings *WebSearchSettings) (*webSearchOffer, error) {
+// The offer of challenge that a search on entry, one of line's engines, takes at price for path (see the file header's
+// offer row), or why none: a *WebSearchError bad_offer, whose reason to pass the engine over is a payee or a price that
+// isn't the policy's, else the offer.
+func webSearchTakeOffer(challenge *X402PaymentRequired, line *WebSearchPolicyLine, entry *WebSearchPolicyEngine, path string, price *WebSearchPrice, settings *WebSearchSettings) (*webSearchOffer, error) {
 	if challenge.Resource != nil && challenge.Resource.Url != "" {
 		resource, err := url.Parse(challenge.Resource.Url)
-		if err != nil || resource.Scheme != "https" || resource.Hostname() != line.Host || resource.Path != webSearchSearchPath ||
+		if err != nil || resource.Scheme != "https" || resource.Hostname() != entry.Host || resource.Path != path ||
 			(resource.Port() != "" && resource.Port() != "443") {
-			return nil, webSearchRefusal(WebSearchCodeBadOffer, nil, "the challenge is for another resource")
+			return nil, webSearchRefusal(WebSearchCodeBadOffer, nil, "the challenge is for another resource").over(WebSearchPassedOffer)
 		}
 	}
+	passed := WebSearchPassedOffer
 	reasons := []string{}
 	for _, raw := range challenge.Accepts {
-		offer, reason := webSearchCheckOffer(raw, line, price, settings)
+		offer, reason, over := webSearchCheckOffer(raw, line, entry, price, settings)
 		if offer != nil {
 			return offer, nil
 		}
 		reasons = append(reasons, reason)
+		if over != WebSearchPassedOffer {
+			// an offer on our own rail that fails at its payee or its price says more than one on another
+			passed = over
+		}
 	}
 	if len(reasons) == 0 {
 		reasons = append(reasons, "no offer")
 	}
-	return nil, webSearchRefusal(WebSearchCodeBadOffer, nil, "%s", strings.Join(reasons, "; "))
+	return nil, webSearchRefusal(WebSearchCodeBadOffer, nil, "%s", strings.Join(reasons, "; ")).over(passed)
 }
 
-// One accepts entry checked, or why it is not taken.
-func webSearchCheckOffer(raw json.RawMessage, line *WebSearchPolicyLine, price *WebSearchPrice, settings *WebSearchSettings) (*webSearchOffer, string) {
+// One accepts entry checked, or why it is not taken, in words and as the reason to pass the engine over.
+func webSearchCheckOffer(raw json.RawMessage, line *WebSearchPolicyLine, entry *WebSearchPolicyEngine, price *WebSearchPrice, settings *WebSearchSettings) (*webSearchOffer, string, string) {
 	requirements := &X402PaymentRequirements{}
 	if err := json.Unmarshal(raw, requirements); err != nil {
-		return nil, "an offer that does not read"
+		return nil, "an offer that does not read", WebSearchPassedOffer
 	}
 	if requirements.Scheme != webSearchX402SchemeExact {
-		return nil, "a scheme other than exact"
+		return nil, "a scheme other than exact", WebSearchPassedOffer
 	}
 	if requirements.Network != line.Network {
-		return nil, "another network"
+		return nil, "another network", WebSearchPassedOffer
 	}
 	asset, err := ParseWebSearchAddress(requirements.Asset)
 	if err != nil || asset != line.Asset {
-		return nil, "another asset"
+		return nil, "another asset", WebSearchPassedOffer
 	}
 	name, _ := requirements.Extra[webSearchX402ExtraName].(string)
 	version, _ := requirements.Extra[webSearchX402ExtraVersion].(string)
 	if name != line.AssetName || version != line.AssetVersion {
-		return nil, "another EIP-712 domain"
+		return nil, "another EIP-712 domain", WebSearchPassedOffer
+	}
+	if transfer, given := requirements.Extra[webSearchX402ExtraTransfer]; given && transfer != webSearchX402TransferEip3009 {
+		return nil, "another way to move the asset", WebSearchPassedOffer
 	}
 	if requirements.MaxTimeoutSeconds < int64(settings.OfferMinTimeout.Seconds()) {
-		return nil, "a timeout short of the window"
+		return nil, "a timeout short of the window", WebSearchPassedOffer
 	}
 	payTo, err := ParseWebSearchAddress(requirements.PayTo)
 	if err != nil {
-		return nil, "a payee that is not an address"
+		return nil, "a payee that is not an address", WebSearchPassedOffer
+	}
+	if !entry.Pays(payTo) {
+		return nil, "a payee the policy does not name", WebSearchPassedPayee
 	}
 	amount, err := strconv.ParseUint(requirements.Amount, 10, 64)
 	if err != nil || amount == 0 || strconv.FormatUint(amount, 10) != requirements.Amount {
-		return nil, "an amount that does not read"
+		return nil, "an amount that does not read", WebSearchPassedOffer
 	}
-	if line.CeilingAmount < amount {
-		return nil, "an amount past the policy's ceiling"
+	if entry.CeilingAmount < amount {
+		return nil, "an amount past the policy's ceiling", WebSearchPassedPrice
 	}
 	retail, ok := webSearchRetailNanoUsd(amount, settings)
 	if !ok || price == nil || price.NanoUsdPerSearch < retail {
-		return nil, "an amount past the catalog's price"
+		return nil, "an amount past the catalog's price", WebSearchPassedPrice
 	}
-	return &webSearchOffer{raw: raw, requirements: requirements, payTo: payTo, amount: amount}, ""
+	return &webSearchOffer{raw: raw, requirements: requirements, payTo: payTo, amount: amount}, "", ""
 }
 
 // The paid retry's header value for offer and the signer's authorization: base64 of the payment payload.
