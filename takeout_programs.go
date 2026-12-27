@@ -111,8 +111,8 @@ func takeoutProgramErased(programId Id, cards []*ProgramListAgent, runs []*Sessi
 			first = run
 		}
 		if 0 < run.ErasedCount || 0 < run.DroppedCount {
-			// no history has a session that lacks something, so how much it lacks changes nothing more
-			lost = append(lost, run.RunId.String())
+			// a history can have what is left of a session that lost a part, so each further loss counts
+			lost = append(lost, fmt.Sprintf("%s:%d:%d", run.RunId, run.ErasedCount, run.DroppedCount))
 		}
 	}
 	if first == nil {

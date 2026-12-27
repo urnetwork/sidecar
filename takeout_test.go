@@ -569,12 +569,13 @@ func TestTakeoutSettles(t *testing.T) {
 }
 
 // A table of many things is in the copy as it is at the end, however busy the network is: a login that is deleted while the
-// last round still copies something else is not in it.
+// last round still copies something else is not in it. Nor is what goes just before the last pass.
 func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
 	for _, archiveByteCount := range []int64{0, 1 << 20} {
 		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"busy": "busy", "letter": "letter", "zz": "zz"})
 			files.things["list"] = &testTakeoutThing{content: "kept\na secret\n", table: true}
+			files.things["roll"] = &testTakeoutThing{content: "kept\nanother secret\n", table: true}
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
 			files.onWrite = func(key string) {
@@ -591,12 +592,26 @@ func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
 					}
 				}
 			}
+			walkCount := 0
+			files.fails = func() error {
+				if files.written["zz"] == takeoutRoundCount {
+					// the sweep that settles, and then the last pass
+					if walkCount += 1; walkCount == 2 {
+						files.things["roll"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
+						delete(files.things, "letter")
+					}
+				}
+				return nil
+			}
 			place := testTakeoutPlace(t, takeout, t.TempDir())
 			place.ArchiveByteCount = archiveByteCount
 			finished := testTakeoutWhole(t, takeout, place)
 			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
-			if copied["Files/list"] != "kept\n" || copied["Files/busy"] != "busy" || copied["Files/letter"] != "letter" || copied["Files/zz"] != "zz" {
-				t.Errorf("the list is %q, and the copy has %v", copied["Files/list"], slices.Sorted(maps.Keys(copied)))
+			if copied["Files/list"] != "kept\n" || copied["Files/roll"] != "kept\n" || copied["Files/busy"] != "busy" || copied["Files/zz"] != "zz" {
+				t.Errorf("the list is %q, the roll %q, and the copy has %v", copied["Files/list"], copied["Files/roll"], slices.Sorted(maps.Keys(copied)))
+			}
+			if _, ok := copied["Files/letter"]; ok || walkCount < 2 {
+				t.Errorf("the letter is in the copy: %t, after %d more walks", ok, walkCount)
 			}
 			if files.written["zz"] != takeoutRoundCount {
 				t.Errorf("zz was copied %d times", files.written["zz"])
