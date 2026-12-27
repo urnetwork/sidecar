@@ -34,6 +34,15 @@ func TestHarnessUrArguments(t *testing.T) {
 	}
 }
 
+// What a person does with the team's sessions is not for an agent, a read of them neither.
+func TestHarnessUrRefusesTheTeamsSessions(t *testing.T) {
+	for _, word := range []string{"team", "ask", "asked", "answer", "answers", "use", "share", "end"} {
+		if err := harnessUrRefusal([]string{"agents", word, "x"}); err == nil || !strings.Contains(err.Error(), "Only the person") {
+			t.Errorf("ur agents %s: %v", word, err)
+		}
+	}
+}
+
 // A live weak run can use its allowed file commands and help. Person-only commands and boundary tools
 // are refused with the right advice. The model receives a ur result even for a native handler.
 func TestHarnessUrCommandThroughRun(t *testing.T) {
