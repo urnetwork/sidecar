@@ -164,6 +164,8 @@ func urStorageCopyStateText(row *sidecar.StorageCopy) string {
 		text = "no room left on it"
 	case sidecar.StorageCopyDamaged:
 		text = "part of it is damaged and is copied again"
+	case sidecar.StorageCopyAhead:
+		text = "holds changes that the storage in use doesn't have, so it stays as it is"
 	case sidecar.StorageCopyLeaving:
 		text = "being deleted"
 	}

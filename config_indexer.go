@@ -822,11 +822,11 @@ const (
 	indexerStoreRefusedState    = "no verified config state"
 	indexerStoreRefusedOthers   = "other devices have storage of their own that the question didn't name"
 	// storage.designate's, which asks the person no question
-	indexerStoreRefusedUnasked = "other devices have storage of their own, and their files can't move here yet. To make this computer the network's " +
+	indexerStoreRefusedUnasked = "other devices have storage of their own, and this program can't bring their files along. To make this computer the network's " +
 		"storage all the same, run ur indexer add --store on it: it names them and asks first"
-	indexerStoreRefusedPaired = "this device is paired with others that have storage of their own, and their files can't move here yet. " +
+	indexerStoreRefusedPaired = "this device is paired with others that have storage of their own, and this program can't bring their files along. " +
 		"End those pairs first (ur pair rm), and each device goes on with its own files"
-	indexerStoreRefusedElsewhere = "what this network's devices have saved can't move into another device's storage yet, so no device can make another one " +
+	indexerStoreRefusedElsewhere = "this program can't bring what the network's devices have saved into another device's storage, so it can't make another one " +
 		"the network's. A computer makes itself that: ur indexer add --store, run there"
 )
 
