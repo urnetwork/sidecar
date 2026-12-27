@@ -138,6 +138,8 @@ type ConnectionStore struct {
 	// the connections opened and not yet cleared, whose credentials the matcher holds
 	openedLock sync.Mutex
 	opened     map[*ConnectionOpened]bool
+	// the runs that hold a value the person saved (human_input_saved.go)
+	savedUses *humanSavedUses
 	// removes the store's registration with its Sidecar's matcher; nil for none
 	unregisterCustody func()
 }
@@ -171,6 +173,7 @@ func newConnectionStore(args *connectionStoreArgs) (*ConnectionStore, error) {
 		log:         log,
 		poke:        poke,
 		opened:      map[*ConnectionOpened]bool{},
+		savedUses:   newHumanSavedUses(),
 	}, nil
 }
 

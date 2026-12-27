@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -98,14 +99,59 @@ func parseHumanSecret(content []byte) (*humanSecretRecord, error) {
 	return record, nil
 }
 
-// Keep saved inputs through ReaderKey rotation and device enrollment.
+// Keep saved inputs through ReaderKey rotation and device enrollment. Tell
+// the runs that hold one of each entry of the log, since it may say that
+// another device erased it, or that this one may use none any more.
 func init() {
+	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
+		if store, err := sidecar.ConnectionStore(); err == nil {
+			store.savedUses.tell()
+		}
+	})
 	registerDeviceSealRecordKind(&DeviceSealRecordKind{
 		FileName: humanSecretFile,
 		Parse: func(content []byte) (DeviceSealRecord, error) {
 			return parseHumanSecret(content)
 		},
 	})
+}
+
+// Who holds saved values open on this device, and what it erased itself.
+// The lock is held across no call.
+type humanSavedUses struct {
+	// each told that an entry may have ended
+	watches *CallbackList[func()]
+
+	stateLock sync.Mutex
+	// The device's own state may hear of these later. No id comes twice.
+	erased map[Id]bool
+}
+
+func newHumanSavedUses() *humanSavedUses {
+	return &humanSavedUses{watches: NewCallbackList[func()](), erased: map[Id]bool{}}
+}
+
+// Has every holder look again at what it holds.
+func (self *humanSavedUses) tell() {
+	for _, changed := range self.watches.Get() {
+		changed()
+	}
+}
+
+// Ends the entry on this device at once, and answers when no holder has it.
+func (self *humanSavedUses) end(entry Id) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.erased[entry] = true
+	}()
+	self.tell()
+}
+
+func (self *humanSavedUses) isErased(entry Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.erased[entry]
 }
 
 // The broker alone receives the adapter that can open a value. The member
@@ -315,30 +361,44 @@ func (self *humanSecretStore) Binding(ctx context.Context, name string) (*HumanS
 // Release a value only to the broker approving its exact destination.
 // Extend permanent masking on the opening device before returning bytes,
 // including when another device saved them. The broker clears its copy.
-func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+func (self *humanSecretStore) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, Id, error) {
 	store := self.store
 	_, member, err := store.member(true)
 	// its last use is written back versionless, and an answer still on its way is waited for, as in Save
 	if err != nil || store.awaitKept(ctx) != nil {
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
 	entries, err := self.entries(ctx, member)
 	entry, _ := humanSecretNamed(entries, name)
 	if err != nil || entry == nil || entry.record.Info.Destination != destination {
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
 	value, _, err := entry.record.Value.Open(ctx, store.sealer, entry.id)
 	if err != nil {
 		clear(value)
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
 	info := &entry.record.Info
 	info.LastUsedAtMs = max(info.SavedAtMs, info.LastUsedAtMs, store.clock.Now().UnixMilli())
 	if _, err := self.list.Redact(value); err != nil || self.write(ctx, entry) != nil {
 		clear(value)
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
-	return value, nil
+	return value, entry.id, nil
+}
+
+// See HumanInputVault: the entry's repo stands in the state that this device
+// holds, and the device still keeps its member's secrets.
+func (self *humanSecretStore) Stands(entry Id) bool {
+	_, member, err := self.store.member(true)
+	return err == nil && !self.store.savedUses.isErased(entry) && self.store.ownRepo(entry, member) == nil
+}
+
+// See HumanInputVault.
+func (self *humanSecretStore) Watch(changed func()) (stop func()) {
+	watches := self.store.savedUses.watches
+	watchId := watches.Add(changed)
+	return func() { watches.Remove(watchId) }
 }
 
 // A management view in stable name order. No ciphertext or repo is
@@ -362,8 +422,9 @@ func (self *humanSecretStore) listSaved(ctx context.Context) ([]HumanSecret, err
 	return result, nil
 }
 
-// Forget only the currently displayed binding. Do not undo a permanent
-// redaction on deletion. History and later echoes still need protection.
+// Forget only the currently displayed binding, in the runs that hold it too.
+// Do not undo a permanent redaction on deletion. History and later echoes
+// still need protection.
 func (self *humanSecretStore) erase(ctx context.Context, shown HumanSecret) error {
 	store := self.store
 	store.saveLock.Lock()
@@ -377,8 +438,10 @@ func (self *humanSecretStore) erase(ctx context.Context, shown HumanSecret) erro
 	if err != nil || i < 0 || ctx.Err() != nil {
 		return ErrHumanInputUnavailable
 	}
-	if entry := entries[i]; store.ownRepo(entry.id, member) != nil || store.repos.deleteRepo(ctx, entry.id) != nil {
+	entry := entries[i]
+	if store.ownRepo(entry.id, member) != nil || store.repos.deleteRepo(ctx, entry.id) != nil {
 		return ErrHumanInputUnavailable
 	}
+	store.savedUses.end(entry.id)
 	return nil
 }

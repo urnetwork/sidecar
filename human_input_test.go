@@ -258,6 +258,11 @@ type testHumanVault struct {
 	name        string
 	value       []byte
 	opens       int
+	// the saved value's, made at its first use where a test saved none
+	entry Id
+	// runs as an open is about to answer, nil for none
+	opened  func()
+	changed func()
 }
 
 // Keeps a private fixture copy for the duration of the test.
@@ -265,16 +270,43 @@ func (self *testHumanVault) Save(ctx context.Context, destination HumanDestinati
 	self.destination = destination
 	self.name = field.Label
 	self.value = bytes.Clone(value)
+	self.entry = NewId()
 	return nil
 }
 
 // An absent name or changed destination denies the call.
-func (self *testHumanVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+func (self *testHumanVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, Id, error) {
 	if destination != self.destination || name != self.name {
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
 	self.opens++
-	return bytes.Clone(self.value), nil
+	if self.entry == (Id{}) {
+		self.entry = NewId()
+	}
+	value, entry := bytes.Clone(self.value), self.entry
+	if self.opened != nil {
+		self.opened()
+	}
+	return value, entry, nil
+}
+
+// Only the value that was saved last, until its erasure.
+func (self *testHumanVault) Stands(entry Id) bool {
+	return entry != (Id{}) && entry == self.entry
+}
+
+// One run at a time watches in these tests.
+func (self *testHumanVault) Watch(changed func()) (stop func()) {
+	self.changed = changed
+	return func() { self.changed = nil }
+}
+
+// Erases the value, and tells the run that holds it.
+func (self *testHumanVault) erase() {
+	self.destination, self.name, self.value, self.entry = HumanDestination{}, "", nil, Id{}
+	if self.changed != nil {
+		self.changed()
+	}
 }
 
 // A saved name asks once per run. No proof or a changed account must
@@ -388,6 +420,8 @@ func TestHumanInputSavedElsewhere(t *testing.T) {
 type testHumanNamesVault struct {
 	saved  map[string]HumanSecret
 	values map[string]string
+	// each name's entry, made at its first use
+	entries map[string]Id
 }
 
 // Refuses a taken name.
@@ -401,11 +435,32 @@ func (self *testHumanNamesVault) Save(ctx context.Context, destination HumanDest
 }
 
 // Compares the whole destination.
-func (self *testHumanNamesVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+func (self *testHumanNamesVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, Id, error) {
 	if saved, ok := self.saved[name]; !ok || saved.Destination != destination {
-		return nil, ErrHumanInputUnavailable
+		return nil, Id{}, ErrHumanInputUnavailable
 	}
-	return []byte(self.values[name]), nil
+	if self.entries == nil {
+		self.entries = map[string]Id{}
+	}
+	if self.entries[name] == (Id{}) {
+		self.entries[name] = NewId()
+	}
+	return []byte(self.values[name]), self.entries[name], nil
+}
+
+// Nothing is erased in these tests.
+func (self *testHumanNamesVault) Stands(entry Id) bool {
+	for _, saved := range self.entries {
+		if saved == entry {
+			return true
+		}
+	}
+	return false
+}
+
+// See Stands.
+func (self *testHumanNamesVault) Watch(changed func()) (stop func()) {
+	return func() {}
 }
 
 // Reads the binding and never the value.
@@ -637,6 +692,76 @@ func TestHumanInputParkedWhileItsNameIsSaved(t *testing.T) {
 		if step.taken && !again.CanSave(fresh) {
 			t.Errorf("%s: the choices changed after the person had them", step.name)
 		}
+	}
+}
+
+// A host whose person erases a saved value while the dialog stands.
+type testErasingHost struct {
+	*testHumanHost
+	during func()
+}
+
+// See HumanInputHost.
+func (self *testErasingHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	if self.during != nil {
+		self.during()
+	}
+	return self.testHumanHost.Prompt(ctx, request)
+}
+
+// An erasure that comes while a call is being filled ends that use too: one
+// before the person confirmed, one just after the value was opened, and one
+// while the same dialog waits for another field.
+func TestHumanInputErasedDuringCall(t *testing.T) {
+	saved, code := HumanInputField{Label: "Demo", Saved: true}, HumanInputField{Kind: "code", Label: "Code"}
+	for _, test := range []struct {
+		name string
+		// the run had the value already
+		confirmed bool
+		opened    bool
+		fields    []HumanInputField
+	}{
+		{name: "before the open", fields: []HumanInputField{saved}},
+		{name: "after the open", opened: true, fields: []HumanInputField{saved}},
+		{name: "beside another field", confirmed: true, fields: []HumanInputField{saved, code}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			vault, host := &testHumanVault{}, &testErasingHost{testHumanHost: &testHumanHost{text: "826401"}}
+			settings := DefaultHumanInputSettings()
+			settings.DeviceId = NewId()
+			settings.Host = host
+			settings.Vault = vault
+			input, err := NewHumanInput(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}}
+			if err := vault.Save(t.Context(), request.Destination, HumanInputField{Kind: "text", Label: saved.Label}, []byte("synthetic violet")); err != nil {
+				t.Fatal(err)
+			}
+			if test.confirmed {
+				values, err := input.resolve(t.Context(), request, []HumanInputField{saved})
+				if err != nil {
+					t.Fatal(err)
+				}
+				values.close()
+			}
+			if test.opened {
+				vault.opened = vault.erase
+			} else {
+				host.during = vault.erase
+			}
+			if values, err := input.resolve(t.Context(), request, test.fields); values != nil || !errors.Is(err, ErrHumanInputUnavailable) {
+				t.Fatalf("a call has the erased value: %v", err)
+			}
+			if len(input.runs[request.RunId].held) != 0 {
+				t.Fatal("the run keeps a copy of the erased value")
+			}
+			input.EndRun(request.RunId)
+			if vault.changed != nil {
+				t.Fatal("a run that ended still watches")
+			}
+		})
 	}
 }
 
