@@ -212,13 +212,13 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertM
 		names.own = &sidecarTlsNameOwnBackend{TlsOwnCertificates: args.Publish.Own, sidecar: args.sidecar, manager: manager}
 	}
 	if args.Publish.RunOwn != nil {
-		names.runOwn(args.Publish.RunOwn)
+		names.runOrders(args.Publish.RunOwn)
 	}
 	return names
 }
 
 // Until the names close, which waits for its end.
-func (self *tlsNames) runOwn(run func(ctx context.Context)) {
+func (self *tlsNames) runOrders(run func(ctx context.Context)) {
 	self.runs.Add(1)
 	go func() {
 		defer self.runs.Done()
