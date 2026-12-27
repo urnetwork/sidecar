@@ -205,9 +205,23 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 	default:
 		return card, nil
 	}
-	card.Restart = canStart && placed && !facts.CatalogOut && facts.Revoked
-	card.AskPerson = (!canStart || !placed || facts.CatalogOut) && !card.RevokeLost
+	// the server counts them too, and has the last word
+	spent := indexer && settings.KeeperNewMachineMaxPerWeek <= enclaveKeeperStarts(file, now.Add(-7*24*time.Hour))
+	card.Restart = canStart && placed && !spent && !facts.CatalogOut && facts.Revoked
+	card.AskPerson = (!canStart || !placed || spent || facts.CatalogOut) && !card.RevokeLost
 	return card, nil
+}
+
+// How many of the enclave's incarnations a keeper started by itself since then, by the key each start ran under.
+func enclaveKeeperStarts(file *EnclaveSettingsFile, since time.Time) int {
+	count := 0
+	for _, state := range file.Incarnations {
+		key, err := EnclaveStartEffectKey(EnclaveStartKeeper, state.Bootstrap)
+		if err == nil && state.EffectKey == enclaveWireKey(key[:]) && since.UnixMilli() < state.StepMs {
+			count += 1
+		}
+	}
+	return count
 }
 
 // Saves that an admitted incarnation runs, where the device that started it stopped after the broker's word and before
