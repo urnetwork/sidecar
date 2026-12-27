@@ -101,6 +101,18 @@ func TestComputePolicyViewReadsTheBlock(t *testing.T) {
 	}
 }
 
+// The engines a network leaves on, nil for every one (decision 1498), beside its modes; the view gives a copy.
+func TestComputePolicyViewSearchEngines(t *testing.T) {
+	if engines := NewComputePolicyView(testComputeBlockParsed(t, testComputeBlockFull), true).Search().Engines; engines != nil {
+		t.Errorf("a block that names none: %v", engines)
+	}
+	view := NewComputePolicyView(testComputeBlockParsed(t, `{"compute": {"search": {"engines": ["parallel"]}}}`), true)
+	view.Search().Engines[0] = "brave"
+	if search := view.Search(); !search.Enabled || !slices.Equal(search.Engines, []string{"parallel"}) || search.Modes != nil {
+		t.Errorf("search %+v", search)
+	}
+}
+
 // Every kind reads the same boolean. Eligibility for channel 4 is a separate, narrower decision.
 func TestComputePolicyApprovalSwitchAndEligibility(t *testing.T) {
 	for _, c := range []struct {
