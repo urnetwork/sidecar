@@ -1162,6 +1162,11 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 			self.client.alarm(self.repoId, refId, SidecarEvsAlarmTamper, args.Path, signerId)
 			return nil, err
 		}
+		if args.Version != 0 && verified.Entry != nil && verified.Entry.GetVersioning() == EvsListenersVersioning(false) {
+			// a list that only format 1 kept may show what its person has hidden since: only the newest is a list
+			// (DESIGN-COMPUTE §26.6), so one asked for by number answers as a replaced versionless one does
+			return nil, fmt.Errorf("%w: a listeners file is read at its newest version alone", ErrEvsCollected)
+		}
 	}
 	switch {
 	case verified.Base != nil:
