@@ -40,7 +40,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 	"golang.org/x/net/idna"
 )
@@ -647,11 +646,6 @@ func (self *mailBrowserPage) rpId(request *MailBrowserRequest) (string, error) {
 		return "", err
 	}
 	return rpId, nil
-}
-
-// Whether rpId is the site of approval keys, or a name under it (fill.Approves).
-func MailPasskeyApproves(rpId string) bool {
-	return fill.Approves(rpId)
 }
 
 // See DaemonMethodMailBrowserLogins: the page's logins, or its passkeys where the request has a challenge or a site id.

@@ -932,6 +932,16 @@ func (self *evsMirrorCache) checkMirrorDrops(
 	return nil
 }
 
+// The version's token path in each epoch: its own statement's as the change named it, else derived.
+func (self *evsCachedVersion) tokenPathIn(ctx context.Context, keys *evsReadKeys, names [][]byte, epoch uint64) func(at uint64) (EvsTokenPath, error) {
+	return func(at uint64) (EvsTokenPath, error) {
+		if at == epoch && len(self.changePath) != 0 {
+			return ParseEvsChangedTokenPath(self.changePath)
+		}
+		return keys.tokenPathIn(ctx, names, at)
+	}
+}
+
 // Checks both coverage of the statement's own token path and the lineage's name across its epochs.
 func evsCacheMirrorCovers(
 	history *protocol.EvsDropHistory, epoch uint64, version uint64, tokenPathIn func(uint64) (EvsTokenPath, error),

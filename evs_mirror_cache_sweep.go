@@ -254,13 +254,3 @@ func (self *evsCachedVersion) coveredBy(ctx context.Context, head *EvsVerifiedHe
 	epoch := max(1, statement.Push.GetPathEpoch())
 	return evsCacheMirrorCovers(history, epoch, self.version, self.tokenPathIn(ctx, keys, names, epoch))
 }
-
-// The version's token path in each epoch: its own statement's as the change named it, else derived.
-func (self *evsCachedVersion) tokenPathIn(ctx context.Context, keys *evsReadKeys, names [][]byte, epoch uint64) func(at uint64) (EvsTokenPath, error) {
-	return func(at uint64) (EvsTokenPath, error) {
-		if at == epoch && len(self.changePath) != 0 {
-			return ParseEvsChangedTokenPath(self.changePath)
-		}
-		return keys.tokenPathIn(ctx, names, at)
-	}
-}
