@@ -30,6 +30,10 @@
 // numbers alone, counted from 1 as the cards number them, the rest answered declined. --events on any other kind, on a
 // deny, naming no event, event 0 or one past the batch's, is refused before the person is asked, as the daemon refuses
 // it too (ErrApprovalSelected).
+//
+// A teammate's request for a session of this person's (owner decision 1490) comes with its facts, and says who asks for
+// which session by name before the render, and right above the question what a yes to tasks gives: ur approve <id> and
+// ur agents answer say the same, since both end here.
 
 package cli
 
@@ -139,6 +143,8 @@ type urRequestItem struct {
 	Retired bool `json:"retired,omitempty"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
+	// A teammate's request for one of this person's sessions; nil for every other.
+	TeamAgent *sidecar.TeamAgentRequestFacts `json:"team_agent,omitempty"`
 	// ur approve's own: the network it was read from, "" where the call named none (approve_networks.go)
 	network string
 }
@@ -213,6 +219,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						replyItem.Template = item.Render.Template
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
+						replyItem.TeamAgent = item.TeamAgent
 					}
 					if item.Calendar != nil {
 						replyItem.EventCount = len(item.Calendar.Events)
@@ -368,6 +375,11 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	printUrApproveNetwork(tty, item.network)
+	if item.TeamAgent != nil {
+		for _, line := range urAgentsTeamAsks(item.TeamAgent) {
+			fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
+		}
+	}
 	for _, line := range strings.Split(item.Text, "\n") {
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
 	}
@@ -390,6 +402,9 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 			}
 			fmt.Fprintf(tty, "The approval writes events %s alone; the rest are answered declined.\n", strings.Join(named, ", "))
 		}
+	}
+	if decision == sidecar.SidecarDecisionApprove && item.TeamAgent != nil && item.TeamAgent.Level == sidecar.TeamAgentLevelPrompt {
+		fmt.Fprintln(tty, urAgentsCantYours)
 	}
 	if item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove {
 		defer tty.Close()
