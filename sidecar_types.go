@@ -125,6 +125,8 @@ type Sidecar struct {
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
 	revocationClaims sidecarRevocationClaims
+	// The folders of a phone that its agents may use (given_folder_types.go).
+	givenFolders givenFolders
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
