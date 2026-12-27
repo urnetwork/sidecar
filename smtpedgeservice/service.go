@@ -188,6 +188,8 @@ func NewSmtpEdgeServiceWithDeps(
 			verifier: verifier,
 			issuer:   self.issuer,
 			metrics:  self.metrics,
+
+			testAddresses: smtpTestSendingAddressesOf(store),
 		}
 	}
 	if store != nil {
