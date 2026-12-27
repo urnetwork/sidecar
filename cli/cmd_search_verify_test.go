@@ -46,7 +46,7 @@ func TestUrSearchVerifyFetchOpensPossibleHits(t *testing.T) {
 		!strings.Contains(out, "2 confirmed, 2 possible") {
 		t.Fatalf("the output %q", out)
 	}
-	if said := stderr.String(); !strings.Contains(said, "opening 3 possible matches") || !strings.Contains(said, "1 not opened: "+sidecar.SearchUnopenedLarge) {
+	if said := stderr.String(); !strings.Contains(said, "opening 3 possible matches") || !strings.Contains(said, "leaves its owner a read receipt") || !strings.Contains(said, "1 not opened: "+sidecar.SearchUnopenedLarge) {
 		t.Fatalf("stderr %q", said)
 	}
 }
