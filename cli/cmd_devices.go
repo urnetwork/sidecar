@@ -2,6 +2,7 @@
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
 //	                                   set up and wait to be let in, each for ur approve device
+//	ur devices list                    every device of the network, a page at a time (cmd_devices_list.go)
 //	ur devices name <name|sidecar_id> (<new_name>|--clear)
 //	                                   names one of the network's devices, or takes its name back, for everyone who reads
 //	                                   the network's config (§7.7); an Owner's or Admin's device alone
@@ -51,11 +52,12 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices list [--search=<text>] [--connected] [--all] [--network=<name>]",
 			"  ur devices name <device> (<new_name>|--clear) [--network=<name>]",
 			"  ur devices refuse <sidecar_id> [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices and those that wait to be let in, name one, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, or with list every device of the network, name one, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -115,6 +117,11 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrDevicesRevoke(ctx, cli, options)
 	case urOptionBool(options, "name"):
 		return runUrDevicesName(ctx, cli, options)
+	case urOptionBool(options, "list"):
+		return runUrDevicesList(ctx, cli, options)
+	}
+	if urOptionBool(options, "list") {
+		return runUrDevicesList(ctx, cli, options)
 	}
 	if urOptionBool(options, "refuse") {
 		return runUrDevicesRefuse(ctx, cli, options)

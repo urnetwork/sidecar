@@ -163,6 +163,11 @@ func webSearchPassedText(reason string) string {
 	return "it didn't answer"
 }
 
+// Why engine, of tier, gets no search while that privacy tier is off, in the words the apps' settings use.
+func WebSearchTierOffText(engine string, tier ModelTier) string {
+	return WebSearchEngineName(engine) + " is off while " + tier.Words() + " is off"
+}
+
 // The line that says which engine answered and which were passed over, for a model and a terminal.
 func WebSearchEngineText(answer *WebSearchAnswer) string {
 	if answer.Engine == "" {
@@ -369,18 +374,20 @@ func webSearchEnded(err error, engine string, passed []*WebSearchPassedOver) err
 	return &ended
 }
 
-// err, a search's that nobody answered, with those of engines that weren't asked because their privacy tier is off.
-func webSearchTierOff(err error, engines []string) error {
+// err, a search's that nobody answered, with those of engines, of line, that weren't asked because their privacy tier is
+// off.
+func webSearchTierOff(err error, line *WebSearchPolicyLine, engines []string) error {
 	var refusal *WebSearchError
 	if !errors.As(err, &refusal) || refusal != err || len(engines) == 0 {
 		return err
 	}
-	off := []*WebSearchPassedOver{}
-	for _, engine := range engines {
-		off = append(off, &WebSearchPassedOver{Engine: engine, Reason: WebSearchPassedTier})
-	}
 	ended := *refusal
-	ended.PassedOver = append(slices.Clone(ended.PassedOver), off...)
-	ended.Message = strings.TrimPrefix(ended.Message+"; ", "; ") + webSearchPassedOverText(off)
+	ended.PassedOver = slices.Clone(ended.PassedOver)
+	for _, entry := range line.Engines {
+		if slices.Contains(engines, entry.Engine) {
+			ended.PassedOver = append(ended.PassedOver, &WebSearchPassedOver{Engine: entry.Engine, Reason: WebSearchPassedTier})
+			ended.Message = strings.TrimPrefix(ended.Message+"; ", "; ") + WebSearchTierOffText(entry.Engine, entry.tier())
+		}
+	}
 	return &ended
 }

@@ -81,10 +81,9 @@ const (
 
 // The refusals' messages. None names an id or a path (I-13).
 const (
-	daemonStorageRefusedExportHosted   = "a hosted network's store is URnetwork's: exporting it is not built"
-	daemonStorageRefusedExportHolder   = "only the device that holds an island's store exports it"
-	daemonStorageRefusedExportElse     = "an export of this network is running into another folder"
-	daemonStorageRefusedImportNotBuilt = "the export checked whole, but bringing it back over the store this device uses is not built yet"
+	daemonStorageRefusedExportHosted = "a hosted network's store is URnetwork's: exporting it is not built"
+	daemonStorageRefusedExportHolder = "only the device that holds an island's store exports it"
+	daemonStorageRefusedExportElse   = "an export of this network is running into another folder"
 )
 
 // storage.migrations's params.
@@ -227,6 +226,12 @@ type DaemonStorageMigration struct {
 	// The device whose records hold it, where that is the store's holder and not this device: its acts go there
 	// (storage_migrate_remote.go).
 	Holder *Id `json:"holder,omitempty"`
+
+	// A move that the person chose, home from our servers or to another device (daemon_storage_home.go): which way it
+	// goes, what is done now, and whether storage.cancel_move takes it back.
+	Direction string `json:"direction,omitempty"`
+	Phase     string `json:"phase,omitempty"`
+	CanCancel bool   `json:"can_cancel,omitempty"`
 
 	// A move to a Team's storage alone (daemon_storage_move.go). Before its files: offer, account or unpaid, "" once they
 	// move.
@@ -660,8 +665,11 @@ func (self *daemonStorageJobs) listMigrations(ctx context.Context, running *Side
 	reply := &DaemonStorageMigrationsReply{Migrations: []*DaemonStorageMigration{}, HolderError: list.HolderError}
 	for _, state := range list.Migrations {
 		wire := newDaemonStorageMigration(state, driverId)
-		if state.HolderId == nil && self.showMove(running, wire) {
-			wire.Devices = running.StorageMoves().Devices(ctx, state.Migration)
+		if state.HolderId == nil {
+			self.showHome(running, state.Migration, wire)
+			if self.showMove(running, wire) {
+				wire.Devices = running.StorageMoves().Devices(ctx, state.Migration)
+			}
 		}
 		reply.Migrations = append(reply.Migrations, wire)
 	}
@@ -707,8 +715,8 @@ func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, pa
 	return daemonStorageMigrateReply(running, state, err)
 }
 
-// storage.pause and storage.resume: moveAct on a move to a Team's storage that this device holds, act on every other
-// migration named.
+// storage.pause and storage.resume: moveAct on a move that StorageMoves drives here (to a Team's storage, home, or to
+// another device), act on every other migration named.
 func (self *daemonStorageJobs) migrationAct(
 	ctx context.Context,
 	running *Sidecar,
@@ -723,6 +731,10 @@ func (self *daemonStorageJobs) migrationAct(
 	}
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
+	}
+	if moves := running.StorageMoves(); moves.HoldsHome(migrationId) {
+		migration, err := moveAct(moves, migrationId, origin)
+		return self.homeReply(running, migration, err)
 	}
 	if moves := running.StorageMoves(); moves.Holds(migrationId) {
 		migration, err := moveAct(moves, migrationId, origin)
@@ -832,8 +844,8 @@ func (self *daemonStorageJobs) exportReply(networkId Id) *DaemonStorageExportRep
 }
 
 // storage.import: the export in dir checked whole, writing nothing; then, on a device that keeps an island of its own or
-// uses the network's store, the store of another log it holds restored beside that one (storage_restore.go), and else
-// the refusal of what is not built.
+// uses the network's store, the store of another log it holds restored beside that one (storage_restore.go). An export of
+// the store in use goes to the page "Bring files back" (storage_bring_back.go), picked there.
 func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar, dir string, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
@@ -865,10 +877,15 @@ func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar
 		check.ExportId = &exportId
 	}
 	if !offer.AnotherLog {
-		return &DaemonStorageImportReply{
-			Import:  check,
-			Refusal: &DaemonStorageRefusal{Code: StorageRefusalRefused, Message: daemonStorageRefusedImportNotBuilt},
-		}, nil
+		// what of it is missing here is chosen on its page, whose check reads the folder itself
+		err := running.ActOnStorageBringBack(ctx, &StorageBringBackAct{Act: StorageBringBackActCheck, Folder: folder}, origin)
+		if err != nil {
+			if refusal := daemonStorageActRefusal(err); refusal != nil {
+				return &DaemonStorageImportReply{Import: check, Refusal: refusal}, nil
+			}
+			return nil, err
+		}
+		return &DaemonStorageImportReply{Import: check}, nil
 	}
 	if err := running.StorageRestoreExport(ctx, offer, origin); err != nil {
 		if refusal := daemonStorageActRefusal(err); refusal != nil {

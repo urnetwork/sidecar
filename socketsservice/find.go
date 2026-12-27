@@ -404,6 +404,9 @@ func (self *SocketsService) dialCheck(caller *socketCaller, view SocketGateView,
 	if socketProgramShareReserved(name) {
 		return nil, socketProgramSharePublish(name.name)
 	}
+	if socketAssistantReserved(name) {
+		return nil, socketAssistantPublish(name.name)
+	}
 	if name.namespace == sidecar.SocketNamespaceSmtp || socketSystemPublish(name) {
 		return nil, true
 	}
@@ -555,6 +558,9 @@ func (self *SocketsService) checkListener(view SocketGateView, networkId connect
 	}
 	if socketProgramShareReserved(name) {
 		return self.checkProgramShare(view, request, listener, now)
+	}
+	if socketAssistantReserved(name) {
+		return self.checkAssistant(view, request, listener, now)
 	}
 	if socketSystemPublish(name) {
 		return socketSystemPublishListenerCheck(view, request, listener, now)

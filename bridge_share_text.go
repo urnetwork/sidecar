@@ -28,9 +28,6 @@ var ErrBridgeShareCode = errors.New("not an invite's code")
 // The code of an invite that this network made itself.
 var ErrBridgeShareOwnInvite = errors.New("the invite is this network's own")
 
-// This network's own devices hold its log, so no server can judge a share of it by the network's own word (§8.11).
-var ErrBridgeShareOwnStorage = errors.New("sharing with another network needs your storage with URnetwork for now")
-
 // The format values of what ur shows of a share: the preview digest's domain, and the hex digits of each group of a
 // ShareKey's fingerprint.
 const (
@@ -172,9 +169,10 @@ const (
 	BridgeShareRefusedTooLarge   = "share_too_large"
 	BridgeShareRefusedPlan       = "share_plan"
 	BridgeShareRefusedStanding   = "share_standing"
-	BridgeShareRefusedOwnStorage = "share_own_storage"
 	BridgeShareRefusedNotAllowed = "share_not_allowed"
 	BridgeShareRefusedOffline    = "share_offline"
+	// the device that holds this network's storage is offline (ErrBridgeShareStorageAway)
+	BridgeShareRefusedStorageAway = "share_storage_offline"
 )
 
 // Why err refused a share act, a BridgeShareRefused* value: nothing was done. "" for one that leaves open what was done,
@@ -193,8 +191,8 @@ func BridgeShareRefusalReason(err error) string {
 		return BridgeShareRefusedChanged
 	case errors.Is(err, ErrBridgeShareOwnInvite):
 		return BridgeShareRefusedOwn
-	case errors.Is(err, ErrBridgeShareOwnStorage):
-		return BridgeShareRefusedOwnStorage
+	case errors.Is(err, ErrBridgeFileRefused) && bridgeShareStorageGone(err):
+		return BridgeShareRefusedStorageAway
 	case errors.Is(err, ErrBridgeShareCode), errors.Is(err, ErrBridgeShareSeal):
 		// a table that the code doesn't open is no invite of the code's
 		return BridgeShareRefusedNoCode
@@ -225,26 +223,16 @@ func BridgeShareRefusalReason(err error) string {
 
 // Api's codes of a refusal, where it gives one, and the route of a look and a claim.
 const (
-	bridgeShareApiCodePlan       = "share_plan"
-	bridgeShareApiCodeStanding   = "share_standing"
-	bridgeShareApiCodeOwnStorage = "share_own_storage"
-	bridgeShareAcceptRoute       = "POST /acl/accept-invite"
+	bridgeShareApiCodePlan     = "share_plan"
+	bridgeShareApiCodeStanding = "share_standing"
+	bridgeShareAcceptRoute     = "POST /acl/accept-invite"
 )
-
-// What api answered to an invite, a look or a claim, as an error that names the network's own storage where that is why.
-func bridgeShareApiError(err error) error {
-	if refused := (*SidecarApiError)(nil); errors.As(err, &refused) && refused.Code == bridgeShareApiCodeOwnStorage {
-		return ErrBridgeShareOwnStorage
-	}
-	return err
-}
 
 // Why this device's person can't share with other networks now (BridgeShareList.Blocked), "" where they can.
 const (
-	BridgeSharesBlockedNotAdmin   = "not_admin"
-	BridgeSharesBlockedDevice     = "device"
-	BridgeSharesBlockedPlan       = "plan"
-	BridgeSharesBlockedOwnStorage = "own_storage"
+	BridgeSharesBlockedNotAdmin = "not_admin"
+	BridgeSharesBlockedDevice   = "device"
+	BridgeSharesBlockedPlan     = "plan"
 )
 
 // The plan's limit that lets a network share with others (§20.4).
@@ -254,9 +242,6 @@ const bridgeShareLimitKey = "acl_network_shares"
 func (self *BridgeFiler) shareBlocked(view *bridgeFileView) string {
 	args := self.args.Share
 	switch {
-	case self.shareStorage() != nil:
-		// whoever asks, on whichever device
-		return BridgeSharesBlockedOwnStorage
 	case args == nil || args.Keys == nil || self.confirmedHeadWriter() == nil:
 		return BridgeSharesBlockedDevice
 	case !view.signerAdmin():
@@ -266,14 +251,4 @@ func (self *BridgeFiler) shareBlocked(view *bridgeFileView) string {
 		return BridgeSharesBlockedPlan
 	}
 	return ""
-}
-
-// ErrBridgeShareOwnStorage while this network's own devices hold its log, as api last said. Api refuses such a network
-// itself, so one this device hasn't heard about yet is refused there.
-func (self *BridgeFiler) shareStorage() error {
-	switch mode, _, _ := self.args.Sidecar.knownStorageModeAndHolder(); mode {
-	case StorageModeIsland, StorageModeNetwork:
-		return fmt.Errorf("%w: %w", ErrBridgeFileRefused, ErrBridgeShareOwnStorage)
-	}
-	return nil
 }

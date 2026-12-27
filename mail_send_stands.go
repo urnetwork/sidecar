@@ -22,12 +22,45 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 )
 
 var (
-	_ SidecarEffectStanding = (*mailSendEffect)(nil)
-	_ SidecarEffectStanding = (*mailRemoteSendEffect)(nil)
+	_ SidecarEffectStanding  = (*mailSendEffect)(nil)
+	_ SidecarEffectStanding  = (*mailRemoteSendEffect)(nil)
+	_ SidecarEffectTakenBack = (*mailSendEffect)(nil)
+	_ SidecarEffectTakenBack = (*mailRemoteSendEffect)(nil)
 )
+
+// See SidecarEffectTakenBack (mail_send_taken_back.go). A draft that nobody planned can't be compared, so it asks.
+func (self *mailSendEffect) TakenBack(ctx context.Context) (bool, time.Time) {
+	if self.content == nil || self.content.draft == nil || personStartsKind(ctx, SidecarActionMail) {
+		return false, time.Time{}
+	}
+	if self.plan == nil {
+		return true, time.Time{}
+	}
+	return self.client.sendTakenBackAt(ctx, self.plan, self.content.draft)
+}
+
+// See SidecarEffectTakenBack. The receiver has the sends and their copies, so it is asked. Where it doesn't answer, nobody
+// can tell, and the mail asks.
+func (self *mailRemoteSendEffect) TakenBack(ctx context.Context) (bool, time.Time) {
+	if len(self.outside) == 0 || personStartsKind(ctx, SidecarActionMail) {
+		return false, time.Time{}
+	}
+	takenBack, at, err := self.call.sendTakenBack(ctx, self.request)
+	if err != nil {
+		return true, time.Time{}
+	}
+	return takenBack, at
+}
+
+// Whether draft, as plan sends it, is a mail that the person took back and that wasn't sent since (sendTakenBackAt).
+func (self *MailClient) sendTakenBack(ctx context.Context, plan *mailSendPlan, draft *MailSendArgs) bool {
+	takenBack, _ := self.sendTakenBackAt(ctx, plan, draft)
+	return takenBack
+}
 
 // See SidecarEffectStanding.
 func (self *mailSendEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {

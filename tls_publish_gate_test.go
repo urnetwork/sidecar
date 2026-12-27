@@ -114,6 +114,8 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what the certificate comes to
+	certificateErr error
 	// what a test makes of the endpoint, nil for itself
 	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
@@ -159,7 +161,7 @@ func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *Sideca
 }
 
 func (self *tlsPublishGateBackend) ensureCertificate(ctx context.Context) error {
-	return nil
+	return self.certificateErr
 }
 
 func (self *tlsPublishGateBackend) daemonPorts() []int {
@@ -217,6 +219,23 @@ func (self *tlsPublishGateBackend) linkKeyGrants(name string, spkiSha256 []byte,
 // A re-file's precondition and cutover at the world's engine, as sidecarTlsPublishBackend reads its filer's.
 func (self *tlsPublishGateBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
 	return tlsRefilePredecessorAt(self.world.engine.State(), self.world.hostId, name, grantId, now)
+}
+
+// What this device still has to file of a grant, filed, and then the log's state in the world's engine, as the follower's
+// read of the log leaves it.
+func (self *tlsPublishGateBackend) catchUp(ctx context.Context) error {
+	if err := self.world.sidecar.postPendingGrants(ctx); err != nil {
+		return err
+	}
+	state, err := self.world.net.log.State().Acl()
+	if err != nil {
+		return err
+	}
+	return self.world.engine.Install(state, nil)
+}
+
+func (self *tlsPublishGateBackend) grantStands(grantId []byte, now time.Time) bool {
+	return self.grants.grantStands(grantId, now)
 }
 
 func (self *tlsPublishGateBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {

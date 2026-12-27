@@ -102,12 +102,24 @@ func TestStorageMigrateSettingsBetweenTwoLogs(t *testing.T) {
 		"nothing more in the source": func(_ *StorageMigrationMergeAccess, seam *storageClashTestConfig, sourceId Id, destinationId Id) {
 			seam.configs[sourceId] = seam.configs[destinationId]
 		},
-		"a policy past the bound": func(_ *StorageMigrationMergeAccess, seam *storageClashTestConfig, sourceId Id, _ Id) {
-			seam.configs[sourceId] = &StorageConfigState{Policy: []byte("{" + strings.Repeat(" ", int(DefaultStorageMergeSettings().ConfigPolicyMaxByteCount)) + "}")}
-		},
 	} {
 		if world := open(change); len(world.run.migration.Repos) != 0 || len(world.run.migration.Clashes) != 0 {
 			t.Errorf("%s: %+v", name, world.run.migration)
+		}
+	}
+	// settings that stay unasked are said to stay
+	for reason, change := range map[string]func(access *StorageMigrationMergeAccess, seam *storageClashTestConfig, sourceId Id, destinationId Id){
+		StorageStaysDiffers: func(_ *StorageMigrationMergeAccess, seam *storageClashTestConfig, sourceId Id, _ Id) {
+			seam.configs[sourceId] = &StorageConfigState{Policy: []byte("{" + strings.Repeat(" ", int(DefaultStorageMergeSettings().ConfigPolicyMaxByteCount)) + "}")}
+		},
+		StorageStaysRules: func(access *StorageMigrationMergeAccess, seam *storageClashTestConfig, _ Id, _ Id) {
+			access.Config, access.ReadSettings = nil, seam
+		},
+	} {
+		world := open(change)
+		if len(world.run.migration.Repos) != 1 || len(world.run.migration.Clashes) != 0 || world.config == nil ||
+			world.config.Step != SidecarMigrationStepSkipped || world.config.Stayed != reason || !storageBringStayed(world.config) {
+			t.Errorf("settings left behind by %s: %+v", reason, world.run.migration)
 		}
 	}
 }

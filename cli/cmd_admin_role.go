@@ -317,7 +317,7 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
 var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights,
-	sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
+	sidecar.TeamAccessChangeRoleFollow, sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -477,6 +477,17 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			if change != nil {
 				lines = append(lines, self.rightsChangeLines(change, addresses, asked)...)
 			}
+		}
+	case sidecar.TeamAccessChangeRoleFollow:
+		role := urTeamRoleText(proposal.Role)
+		if proposal.RoleId != nil {
+			role = proposal.RoleId.String()
+		}
+		if proposal.Follows {
+			lines = append(lines, "lets the role "+role+" follow the group "+proposal.FollowGroup+" at your sign-in provider",
+				"whoever leaves the group there loses the role, with no question. Nobody gets it without one")
+		} else {
+			lines = append(lines, "lets the role "+role+" follow no group at your sign-in provider any more. Whoever has it keeps it")
 		}
 	case sidecar.TeamAccessChangeMemberRemove:
 		lines = append(lines, "removes "+who)

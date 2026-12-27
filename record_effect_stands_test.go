@@ -63,6 +63,14 @@ func (self *testCountedEffect) Run(ctx context.Context, effectKey []byte) ([]byt
 	return self.SidecarEffectStanding.Run(ctx, effectKey)
 }
 
+// What the counted effect says, where it has the question.
+func (self *testCountedEffect) TakenBack(ctx context.Context) (bool, time.Time) {
+	if effect, ok := self.SidecarEffectStanding.(SidecarEffectTakenBack); ok {
+		return effect.TakenBack(ctx)
+	}
+	return false, time.Time{}
+}
+
 // One thing a person's approval sets, as its caller asks for it, and the requests it was asked under so far.
 type testStandingAct struct {
 	name   string

@@ -482,6 +482,9 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	if err != nil {
 		return err
 	}
+	if call.Session.outside != nil {
+		return self.outsideCall(ctx, runs, call)
+	}
 	index, err := self.indexFor(ctx, runs)
 	if err != nil {
 		return err

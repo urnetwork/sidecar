@@ -530,18 +530,18 @@ func TestPendingRemoveRetriesUntilApiAnswers(t *testing.T) {
 }
 
 // §7.10's stale revocation on Community keeps its removal too, re-checked before the removal goes as before its config
-// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one holding a leaf again by then
+// post (D-TEAM-29): a Worker still stale is removed at api at once, the holder away; one that ran again by then
 // has neither its removal nor its revocation posted, and no removal stays.
 func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		world := newTestStaleWorld(t, true)
 		removeApi := newRemoveTestApi(t, world.sidecar, world.deltaApi, true)
 		worker := world.admitWorker()
-		world.view.set(world.groupId, worker, SidecarStaleLeafRemoved, true)
+		world.view.set(worker, true)
 		if back {
 			// the removal's re-check, the view's second answer, finds the Worker resynced (KF5)
 			world.view.changeAt[2] = func() {
-				world.view.set(world.groupId, worker, SidecarStaleLeafLive, true)
+				world.view.set(worker, false)
 			}
 		}
 		act, revocations := world.admissionAct(t)
@@ -554,7 +554,7 @@ func TestRemoveAtApiStaleRevocationIsRechecked(t *testing.T) {
 		removes := removeApi.removesSoFar()
 		if back {
 			if len(removes) != 0 {
-				t.Fatalf("a Worker holding a leaf again was removed at api: %d removals", len(removes))
+				t.Fatalf("a Worker that ran again was removed at api: %d removals", len(removes))
 			}
 		} else {
 			if len(removes) != 1 {

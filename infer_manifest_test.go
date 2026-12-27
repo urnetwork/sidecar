@@ -145,14 +145,14 @@ func TestInferManifestRefuses(t *testing.T) {
 		}},
 		{why: "a short hash", change: func(m *InferManifest) { m.Models[0].Files[0].Sha256 = m.Models[0].Files[0].Sha256[:62] }},
 		{why: "an unknown platform", change: func(m *InferManifest) { m.Engines[1].Platform = "plan9/amd64" }},
-		{why: "macOS on Intel", change: func(m *InferManifest) { m.Engines[1].Platform = "darwin/amd64" }},
-		{why: "Windows on arm64", change: func(m *InferManifest) { m.Engines[1].Platform = "windows/arm64" }},
+		{why: "a system with no engine", change: func(m *InferManifest) { m.Engines[1].Platform = "freebsd/amd64" }},
 		{why: "a file for an unknown platform", change: func(m *InferManifest) {
 			m.Models[0].Files[1].Platforms = []string{"plan9/amd64"}
 		}},
-		{why: "a file for macOS on Intel", change: func(m *InferManifest) {
-			m.Models[0].Files[1].Platforms = []string{"darwin/amd64"}
+		{why: "a file for a system with no engine", change: func(m *InferManifest) {
+			m.Models[0].Files[1].Platforms = []string{"freebsd/amd64"}
 		}},
+		{why: "less than nothing read for a token", change: func(m *InferManifest) { m.Models[0].DecodeByteCount = -1 }},
 		{why: "a platform twice", change: func(m *InferManifest) { m.Engines[2].Platform = "linux/amd64" }},
 		{why: "no engine version", change: func(m *InferManifest) { m.Engines[0].Version = "" }},
 		{why: "a desktop engine with no library", change: func(m *InferManifest) { m.Engines[1].Libraries = nil }},
@@ -314,8 +314,11 @@ func TestInferReleaseManifestOffersItsModels(t *testing.T) {
 		{platform: "linux/arm64", class: InferDeviceClassDesktop, gib: 3.7},
 		{platform: "windows/amd64", class: InferDeviceClassLaptop, gib: 15.4, want: "local-gemma-4-e4b-off", offered: 2},
 		{platform: "darwin/arm64", class: InferDeviceClassLaptop, gib: 16, want: "local-gemma-4-e4b-off", offered: 2},
-		{platform: "darwin/amd64", class: InferDeviceClassLaptop, gib: 32},
-		{platform: "windows/arm64", class: InferDeviceClassLaptop, gib: 32},
+		{platform: "darwin/amd64", class: InferDeviceClassDesktop, gib: 8, want: "local-gemma-4-e2b-off", offered: 1},
+		{platform: "darwin/amd64", class: InferDeviceClassDesktop, gib: 32, want: "local-gemma-4-e4b-off", offered: 2},
+		{platform: "windows/arm64", class: InferDeviceClassDesktop, gib: 15.4, want: "local-gemma-4-e4b-off", offered: 2},
+		{platform: "windows/arm64", class: InferDeviceClassDesktop, gib: 3.6},
+		{platform: "freebsd/amd64", class: InferDeviceClassDesktop, gib: 32},
 	} {
 		device := testInferDevice(c.platform, c.class, 0, false)
 		device.MemoryByteCount = int64(c.gib * inferGibByteCount)

@@ -19,7 +19,8 @@
 //	          record that verifies now, in a run that is not tainted, is W as well (MailApprovedRecipients, owner
 //	          decision 280): it goes at once, queued under a key of its own, and a device with no SpendState bound
 //	          reads no record as approving, the closed direction (mail_approved.go). The send whose approval wrote the
-//	          record still takes the gate when its caller, having lost the answer, sends it again
+//	          record still takes the gate when its caller, having lost the answer, sends it again. One that the person
+//	          took back before waits on the gate all the same (mail_send_taken_back.go)
 //	resolve   a same-network recipient goes through the signed mailcfg (MailConfig.Resolve): unknown, burned and
 //	          paused alike are MailSendUnknown; a known one's repo is judged by MailSendAuthority.MayDeposit
 //	copy      step 2: the message is kept in this device's member's mailbox as an ordinary m/ and i/ entry labeled sent
@@ -78,10 +79,10 @@ var (
 	ErrMailSendFromRefused = errors.New("mail send: this device may not send as that From")
 	// The sent copy could not be kept in this device's mailbox, so nothing was sent.
 	ErrMailSendCopyFailed = errors.New("mail send: the sent copy was not kept, so nothing was sent")
-	// What the call asks of a send is not on this sidecar: a check or a send's result on the page Worker's leg, which
-	// sends no mail (mail_send_result_http.go), a DSN deposit into a mailbox this device may deposit nothing to, or a
-	// daemon backend that answered nothing. An app reads it as MAIL_UNAVAILABLE.
-	ErrMailSendUnavailable = errors.New("mail send: this sidecar cannot do that yet")
+	// What the call asks of a send is not this sidecar's to do: a check or a send's result on the page Worker's leg,
+	// whose own client sends no mail (mail_send_result_http.go), a DSN deposit into a mailbox this device may deposit
+	// nothing to, or a daemon backend that answered nothing. An app reads it as MAIL_UNAVAILABLE.
+	ErrMailSendUnavailable = errors.New("mail send: this sidecar doesn't do that")
 	// No send of this device's member has that send_id. Names no id.
 	ErrMailSendUnknown = errors.New("mail send: no send has that id")
 	// The send does not wait, so it is not taken back: it went, it ended, or a prover host is sending it (CancelSend).
@@ -185,6 +186,9 @@ func (self *MailSendSettings) valid() bool {
 type MailSendArgs struct {
 	// One of this network's addresses this device may send as.
 	From string
+	// From is the live address of one of the member's categories, and the message goes out by BURNER's rules
+	// (mail_burner_reply.go): a person's own message alone, which no agent's tool asks for.
+	Category bool
 	// The recipients, each an RFC 5321 address; at least one among the three.
 	To  []string
 	Cc  []string
@@ -202,7 +206,8 @@ type MailSendArgs struct {
 	// its first id finds this one. A caller with more keeps the first and the last (RFC 5322 section 3.6.4).
 	References []string
 	// The files it goes out with, each attached to the draft DraftId on this device (AttachDraftFile); none for a
-	// message without files. A harness's send, and a paired device's, takes none.
+	// message without files. A harness's send takes none. A paired device's go to its receiver first
+	// (mail_remote_files.go).
 	DraftId Id
 	Files   []*MailDraftFile
 	// What the outward action carries to the gate (I-8) when the send needs one: the run and agent a decision binds,
@@ -360,7 +365,11 @@ func mailSendDepositRepoOf(binding *MailBinding, parts mailClientParts, repoId I
 // bounds, the zone, and a From of this network that policy lets this device send as. Send and SubmitSend both start
 // here, so a send the gate holds was refused for none of these. An error names no address.
 func (self *MailClient) planSend(ctx context.Context, args *MailSendArgs) (*mailSendPlan, error) {
-	return self.planSendDraft(ctx, args, "")
+	label, err := self.categorySendLabel(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return self.planSendDraft(ctx, args, label)
 }
 
 // planSend for a draft from burnerLabel's burner, a reply's (MailClient.Reply), or "" for any other.
@@ -554,9 +563,14 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *M
 		return nil, err
 	}
 	draft := mailSendCopyArgs(args)
-	return self.sendPlanned(ctx, plan, &mailSendContent{draft: draft, verifyCopy: check}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
+	sent, err := self.sendPlanned(ctx, plan, &mailSendContent{draft: draft, verifyCopy: check}, args.Action, func(ctx context.Context) (*mailSendPlan, error) {
+		// a category's address is held live again at the spend, as any From is
 		return self.planSend(ctx, draft)
 	})
+	if err == nil {
+		self.categorySent(ctx, plan, sent)
+	}
+	return sent, err
 }
 
 // A host's submission of a draft (ur daemon's mail.send, an app's Send): Send, which holds what is outward.
@@ -589,7 +603,7 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 	if len(outside) == 0 && !tainted {
 		return self.deliverSend(ctx, plan, content, nil, "")
 	}
-	if 0 < len(outside) && !tainted && self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
+	if 0 < len(outside) && !tainted && self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) && !self.sendTakenBack(ctx, plan, content.draft) {
 		reserved, err := self.sendReserved(plan, content, action)
 		if err != nil {
 			return nil, err

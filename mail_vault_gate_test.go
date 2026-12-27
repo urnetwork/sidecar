@@ -680,6 +680,7 @@ func TestMailVaultReadersAreTheseAlone(t *testing.T) {
 		"mail_merge.go storageMergeMail mailVaultReaderMerge",
 		"mail_store.go readContext withMailVaultReader",
 		"mail_vault.go NewMailVault mailVaultReaderVault",
+		"storage_back_mail.go newStorageBackMailSource mailVaultReaderMerge",
 	}
 	got := []string{}
 	files, err := filepath.Glob("*.go")

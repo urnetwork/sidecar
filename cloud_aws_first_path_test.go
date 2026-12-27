@@ -61,7 +61,7 @@ func TestCloudAwsDaemonCreateThroughTheConsole(t *testing.T) {
 	if err := world.Call(t, sidecar.DaemonMethodCloudPlan, &sidecar.DaemonCloudPlanParams{CloudPlanArgs: planArgs}, false, plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price != nil {
+	if plan.MachineType != "m6a.large" || plan.DataDiskGiB != 10 || plan.Price == nil || plan.Price.TableDate == "" {
 		t.Fatalf("the plan: %+v", plan)
 	}
 
@@ -296,6 +296,7 @@ func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudA
 	settings.Clouds[sidecar.CloudAws].EndpointUrls = aws.EndpointUrls()
 	settings.Aws.TemplateUrl = cloudAwsTestTemplateUrl
 	settings.Aws.AttributeConditioned = attributeConditioned
+	settings.Aws.ErasePollInterval = time.Millisecond
 	keyring, err := sidecar.NewCloudKeyring(&sidecar.CloudKeyringArgs{Secrets: secrets, Now: clock.Now, Settings: settings})
 	if err != nil {
 		t.Fatal(err)

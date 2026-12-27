@@ -113,10 +113,20 @@ type DaemonStorageState struct {
 	HostedBytes     int64  `json:"hosted_bytes,omitempty"`
 	IncludedBytes   int64  `json:"included_bytes,omitempty"`
 	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
-	MoveVersion     int64  `json:"move_version,omitempty"`
-	Apart           string `json:"apart,omitempty"`
-	Restored        string `json:"restored,omitempty"`
-	RestoredMs      int64  `json:"restored_export_ms,omitempty"`
+	CanMoveHome     bool   `json:"can_move_home,omitempty"`
+	// as GET /sidecar/limits says it
+	PlanEnd        *QuotaPlanEnd `json:"plan_end,omitempty"`
+	MoveVersion    int64         `json:"move_version,omitempty"`
+	Apart          string        `json:"apart,omitempty"`
+	Restored       string        `json:"restored,omitempty"`
+	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
+	JoinStage      string        `json:"join_stage,omitempty"`
+	JoinHolder     string        `json:"join_holder,omitempty"`
+	JoinHolderKind string        `json:"join_holder_kind,omitempty"`
+	JoinOpens      bool          `json:"join_opens,omitempty"`
+	JoinStays      bool          `json:"join_stays,omitempty"`
+	CopiesOffered  bool          `json:"copies_offered,omitempty"`
+	Copies         int           `json:"copies,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -186,10 +196,19 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HostedBytes:     state.HostedBytes,
 		IncludedBytes:   state.IncludedBytes,
 		CanMoveToHosted: state.CanMoveToHosted,
+		CanMoveHome:     state.CanMoveHome,
+		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
 		Restored:        state.Restored,
 		RestoredMs:      daemonStorageMs(state.RestoredExport),
+		JoinStage:       string(state.JoinStage),
+		JoinHolder:      state.JoinHolder,
+		JoinHolderKind:  state.JoinHolderKind,
+		JoinOpens:       state.JoinOpens,
+		JoinStays:       state.JoinStays,
+		CopiesOffered:   state.CopiesOffered,
+		Copies:          state.Copies,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

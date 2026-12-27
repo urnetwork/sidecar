@@ -18,16 +18,18 @@ type ProgramTemplateTeachOffer struct {
 	Library string
 	// Whether the repository uses it at all.
 	Used bool
-	// Merged changes that use it, with tests that failed before and passed after.
+	// Merged changes that use it and bring tests. The run proves before it spends anything that those tests failed before
+	// the change and pass after it, and stops where too few do.
 	MinedCount int
-	// One run's estimated cost, and the most that the drafting model's session costs.
+	// One run's estimated cost, and the most that the drafting model's session costs, a second try included.
 	RunNanoUsd   uint64
 	DraftNanoUsd uint64
 }
 
 // The reader's side of it, beside the quote for a drafting model.
 type programTemplateTeachProvider interface {
-	TemplateLibrary(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string, library string) (ProgramTemplateTeachOffer, error)
+	// The library as the offer's repository has it at the offer's base commit, with a skill written by model.
+	TemplateLibrary(ctx context.Context, owner ProgramTemplateOwner, repository, base, task, library, model string) (ProgramTemplateTeachOffer, error)
 }
 
 // Why a library can't be taught (ProgramTemplateTeachPreview.Reason).
@@ -60,14 +62,14 @@ type ProgramTemplateTeachPreview struct {
 }
 
 // The plan's figures for a library, from the reader's offer and the repository's own files.
-func (self *ProgramStanding) previewTeach(snapshot *ProgramTemplateRepository, library string, budget uint64) (*ProgramTemplateTeachPreview, error) {
+func (self *ProgramStanding) previewTeach(snapshot *ProgramTemplateRepository, library, model string, budget uint64) (*ProgramTemplateTeachPreview, error) {
 	if library == "" {
 		return nil, nil
 	}
 	if !templateLibraryFits(library) || snapshot == nil || snapshot.TeachOffer == nil {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	offer, err := snapshot.TeachOffer(library)
+	offer, err := snapshot.TeachOffer(library, model)
 	if err != nil {
 		return nil, err
 	}

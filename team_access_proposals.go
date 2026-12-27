@@ -44,6 +44,8 @@ const (
 	TeamAccessChangeUnsuspend    = "unsuspend"
 	// the rights of one of the network's own roles, and who holds them
 	TeamAccessChangeRoleRights = "role_rights"
+	// that a role follows a group at the company's sign-in provider, or no longer does (config_role_follow.go)
+	TeamAccessChangeRoleFollow = "role_follow"
 	// a person's recovery code, which the first one or another in its place opens their account with
 	TeamAccessChangeRecoveryCode = "recovery_code"
 	// every other type, which Shown is false for
@@ -109,7 +111,10 @@ type TeamAccessProposal struct {
 	// that waits for one: an Owner signs first.
 	OwnerFirst bool `json:"owner_first,omitempty"`
 	// A RoleRights' role, its rights before and after, and everybody whose rights in it change.
-	RoleId       *Id                       `json:"role_id,omitempty"`
+	RoleId *Id `json:"role_id,omitempty"`
+	// A RoleFollow's: the role, by RoleId or as Role, the group it follows by the policy, and whether it does from then on.
+	FollowGroup  string                    `json:"follow_group,omitempty"`
+	Follows      bool                      `json:"follows,omitempty"`
 	RightsBefore []string                  `json:"rights_before,omitempty"`
 	RightsAfter  []string                  `json:"rights_after,omitempty"`
 	People       []*TeamAccessRightsChange `json:"people,omitempty"`
@@ -366,6 +371,23 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 		proposal.RightsBefore = MemberRights(state.roleRights[configIdOrZero(body.GetRoleId())].GetRights()).Names()
 		proposal.RightsAfter = MemberRights(body.GetRights()).Names()
 		proposal.People = teamAccessRightsChanges(state, body)
+	case *bridge.RoleFollow:
+		role, err := state.checkRoleFollowBody(body, state.Pin().GetVersion()+1)
+		if err != nil {
+			// one the log refuses by now
+			proposal.Change = TeamAccessChangeRoleFollow
+			return
+		}
+		proposal.Change, proposal.Shown, proposal.Follows = TeamAccessChangeRoleFollow, true, len(body.GetGroupSha256()) != 0
+		if role.BuiltIn != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+			proposal.Role = teamAccessRoleName(role.BuiltIn)
+		} else {
+			proposal.RoleId = &role.RoleId
+		}
+		if proposal.FollowGroup = self.followedGroup(role); proposal.Follows && !bytes.Equal(body.GetGroupSha256(), ConfigFollowGroupSha256(proposal.FollowGroup)) {
+			// the policy names another group for it, or none, so nobody can say what it would follow
+			proposal.FollowGroup, proposal.Shown = "", false
+		}
 	case *protocol.SidecarAdmit:
 		if configAdmitEnclave(body) {
 			self.describeEnclave(proposal, body)

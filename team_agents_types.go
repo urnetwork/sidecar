@@ -82,9 +82,7 @@ const (
 
 // Why a session can't be shown to the team (TeamAgentPage.NotShown).
 const (
-	// Its harness is another maker's, whose cost no limit can hold.
-	TeamAgentNotShownHarness = "harness"
-	// It isn't open on its device now.
+	// It isn't open on its device now, or its device knows nothing of a session in another maker's harness.
 	TeamAgentNotShownClosed = "closed"
 )
 
@@ -125,9 +123,11 @@ type TeamAgent struct {
 	Name string `json:"name,omitempty"`
 	// The harness it is in, "" where the device didn't say, and the device.
 	HarnessName string `json:"harness_name,omitempty"`
-	DeviceName  string `json:"device_name,omitempty"`
-	MemberId    Id     `json:"member_id"`
-	MemberName  string `json:"member_name,omitempty"`
+	// It is in another maker's harness, and what others ask for is worked on in a copy of it (session_shared.go).
+	Copied     bool   `json:"copied,omitempty"`
+	DeviceName string `json:"device_name,omitempty"`
+	MemberId   Id     `json:"member_id"`
+	MemberName string `json:"member_name,omitempty"`
 	// It is this person's own.
 	Own bool `json:"own,omitempty"`
 	// It takes requests.
@@ -169,9 +169,23 @@ type TeamAgentPage struct {
 	Offered  bool   `json:"offered,omitempty"`
 	Shown    bool   `json:"shown,omitempty"`
 	NotShown string `json:"not_shown,omitempty"`
+	// It is in another maker's harness: a copy of it is what the team sees and gives tasks to (session_shared.go). Then the
+	// folder on this device whose files a copy gets, "" for none, and what the newest copy got, nil before the first.
+	Copied bool               `json:"copied,omitempty"`
+	Folder string             `json:"folder,omitempty"`
+	Copy   *TeamAgentCopyMade `json:"copy,omitempty"`
 	// The rest is for Here alone.
 	Access  []*TeamAgentAccess        `json:"access,omitempty"`
 	Answers []*TeamAgentWaitingAnswer `json:"answers,omitempty"`
+}
+
+// The copy of a session that the team is shown in its place.
+type TeamAgentCopyMade struct {
+	AgentId  Id    `json:"agent_id"`
+	AtMillis int64 `json:"at_millis"`
+	// The files it got, and those left out: too large, too many or with a secret that this device knows.
+	FileCount    int `json:"file_count"`
+	LeftOutCount int `json:"left_out_count,omitempty"`
 }
 
 // One person's access to a session of this person's.

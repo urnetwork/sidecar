@@ -329,6 +329,8 @@
         {"number":5128,"name":"ENCLAVE_SETTINGS"},
         {"number":5129,"name":"ENCLAVE_SETTINGS_RESULT"},
         {"number":5130,"name":"ENCLAVE_MODEL_OPEN"},
+        {"number":5133,"name":"STORAGE_COPY"},
+        {"number":5134,"name":"STORAGE_COPY_RESULT"},
         {"number":5377,"name":"TLS_EDGE_OPEN"},
         {"number":5378,"name":"TLS_HINT"},
         {"number":5379,"name":"TLS_CHARGE_BIND"},

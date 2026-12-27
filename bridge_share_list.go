@@ -60,6 +60,7 @@ const (
 	BridgeShareReasonRenewal          = "renewal"
 	BridgeShareReasonTime             = "time"
 	BridgeShareReasonEndedThere       = "ended_there"
+	BridgeShareReasonEndedHere        = "ended_here"
 	BridgeShareReasonMakerLeft        = "maker_left"
 	BridgeShareReasonAddressesChanged = "addresses_changed"
 	BridgeShareReasonTargetsGone      = "targets_gone"
@@ -105,6 +106,10 @@ type BridgeShareStanding struct {
 	DeviceName string `json:"device_name,omitempty"`
 	// For a share taken, when it pauses unless Device comes online: 0 while that is far enough ahead.
 	DueMs int64 `json:"due_ms,omitempty"`
+	// For a share ended here while the device that holds this network's storage was offline: that device's name, "" where
+	// it isn't known, and whether the person has to end it once more when it is back.
+	StorageDeviceName string `json:"storage_device_name,omitempty"`
+	NeedsPerson       bool   `json:"needs_person,omitempty"`
 }
 
 // The list.
@@ -131,7 +136,7 @@ func (self *BridgeFiler) ListShares(ctx context.Context) (*BridgeShareList, erro
 	}
 	reader := &bridgeShareListReader{
 		filer: self, view: view, networkId: view.state.NetworkId(), now: self.clock.Now(), listed: map[Id]*BridgeShareListed{},
-		list: &BridgeShareList{Blocked: self.shareBlocked(view)},
+		list: &BridgeShareList{Blocked: self.shareBlocked(view)}, ending: self.shareEndings(),
 	}
 	if args := self.args.Share; args != nil {
 		reader.keys = args.Keys
@@ -175,7 +180,20 @@ type bridgeShareListReader struct {
 	keys      *BridgeShareKeyring
 	acl       *AclState
 	listed    map[Id]*BridgeShareListed
-	list      *BridgeShareList
+	// what this device ended while the storage's device was offline
+	ending map[Id]*bridgeShareEndingRecord
+	list   *BridgeShareList
+}
+
+// Says of a share that it was ended here and waits for the log, true where it was.
+func (self *bridgeShareListReader) endedHere(standing *BridgeShareStanding) bool {
+	record := self.ending[standing.ShareId]
+	if record == nil {
+		return false
+	}
+	standing.State, standing.Reason = BridgeShareStateEnded, BridgeShareReasonEndedHere
+	standing.StorageDeviceName, standing.NeedsPerson = self.filer.shareStorageName(), record.NeedsPerson
+	return true
 }
 
 // Whether api was read whole and has no such share: the other side ended it.
@@ -225,6 +243,9 @@ func (self *bridgeShareListReader) pinned(ctx context.Context, shareId Id, pin *
 	}
 	ended := func(reason string) *BridgeShareStanding {
 		standing.State, standing.Reason = BridgeShareStateEnded, reason
+		return standing
+	}
+	if self.endedHere(standing) {
 		return standing
 	}
 	if listed := self.listed[shareId]; listed != nil {
@@ -394,6 +415,9 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 	if listed != nil && listed.SharingNetworkName != "" {
 		standing.NetworkName = listed.SharingNetworkName
 	}
+	if self.endedHere(standing) {
+		return standing
+	}
 	if self.endedThere(shareId) {
 		standing.State, standing.Reason = BridgeShareStateEnded, BridgeShareReasonEndedThere
 		return standing
@@ -409,15 +433,16 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 	// what the other network lets this one reach now: one of the share's hosts at least
 	granted, grantedEndsMs := false, int64(0)
 	if listed != nil {
+		hosts, err := bridgeShareGiven(self.view, listed, standing.NetworkId, self.now)
+		if err != nil && self.filer.log.V(1).Enabled() {
+			self.filer.log.Infof("bridge share %s: %v", shareId, err)
+		}
 		for _, target := range standing.Targets {
-			endsMs, found := listed.GrantedHosts[target.Host]
+			endsMs, found := hosts[target.Host]
 			if !found {
 				continue
 			}
-			if !granted || endsMs == 0 || grantedEndsMs != 0 && grantedEndsMs < endsMs {
-				grantedEndsMs = endsMs
-			}
-			granted = true
+			grantedEndsMs, granted = max(grantedEndsMs, endsMs), true
 		}
 		if listed.Paused != BridgeSharePauseNone {
 			standing.State, standing.Reason = BridgeShareStatePaused, string(listed.Paused)
@@ -437,35 +462,36 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 		return standing
 	}
 	// a signer that runs as long as the share does needs no renewal
-	if notAfterMs <= self.now.Add(bridgeShareDueWithin).UnixMilli() && (grantedEndsMs == 0 || notAfterMs < grantedEndsMs) {
+	if notAfterMs <= self.now.Add(bridgeShareDueWithin).UnixMilli() && notAfterMs < grantedEndsMs {
 		standing.DueMs = notAfterMs
 	}
 	standing.State = BridgeShareStateReady
 	if self.acl == nil {
 		return standing
 	}
-	reaches, ownEndsMs := self.ownGrant(standing.NetworkId)
+	reaches, ownEndsMs := bridgeShareReach(self.acl, self.view.self, standing.NetworkId, self.now)
 	if !reaches {
 		return standing
 	}
 	standing.State, standing.EndsMs = BridgeShareStateOn, grantedEndsMs
-	if ownEndsMs != 0 && (standing.EndsMs == 0 || ownEndsMs < standing.EndsMs) {
+	if ownEndsMs != 0 && ownEndsMs < standing.EndsMs {
 		standing.EndsMs = ownEndsMs
 	}
 	return standing
 }
 
-// Whether this device may reach the sharing network now, and the latest end of the rules that say so, 0 for none.
-func (self *bridgeShareListReader) ownGrant(sharingNetworkId Id) (bool, int64) {
-	if !self.acl.Reach(AclSubject{Kind: AclSubjectSidecar, Id: self.view.self}, AclSubject{Kind: AclSubjectRemote, Id: sharingNetworkId}, self.now).Allowed {
+// Whether a device of this network may reach the sharing network now, and the latest end of the rules that say so, 0 for
+// none.
+func bridgeShareReach(acl *AclState, sidecarId Id, sharingNetworkId Id, now time.Time) (bool, int64) {
+	subject := AclSubject{Kind: AclSubjectSidecar, Id: sidecarId}
+	if !acl.Reach(subject, AclSubject{Kind: AclSubjectRemote, Id: sharingNetworkId}, now).Allowed {
 		return false, 0
 	}
-	subject := AclSubject{Kind: AclSubjectSidecar, Id: self.view.self}
-	resolved := self.acl.resolve(&subject, self.now.UnixMilli())
+	resolved := acl.resolve(&subject, now.UnixMilli())
 	endsMs, found := int64(0), false
-	for i := range self.acl.rules {
-		rule := &self.acl.rules[i]
-		if !rule.activeAt(self.now.UnixMilli()) || !slices.Contains(rule.networkTargets, sharingNetworkId) || !self.acl.inSrc(&resolved, rule) {
+	for i := range acl.rules {
+		rule := &acl.rules[i]
+		if !rule.activeAt(now.UnixMilli()) || !slices.Contains(rule.networkTargets, sharingNetworkId) || !acl.inSrc(&resolved, rule) {
 			continue
 		}
 		if rule.expiresMs == 0 {

@@ -81,16 +81,16 @@ type MailDraft struct {
 	About string `json:"about,omitempty"`
 	// The person asked once to send it, and nothing says that it did not go.
 	MaybeSent bool `json:"maybe_sent,omitempty"`
-	// The files of the message sent on, which do not go along.
-	LeavesFiles bool `json:"leaves_files,omitempty"`
 
 	// The addresses are as the person typed them, so one may be no address yet.
-	From    string   `json:"from,omitempty"`
-	To      []string `json:"to,omitempty"`
-	Cc      []string `json:"cc,omitempty"`
-	Bcc     []string `json:"bcc,omitempty"`
-	Subject string   `json:"subject,omitempty"`
-	Text    string   `json:"text,omitempty"`
+	From string `json:"from,omitempty"`
+	// From is a category's address (MailSendArgs.Category).
+	Category bool     `json:"category,omitempty"`
+	To       []string `json:"to,omitempty"`
+	Cc       []string `json:"cc,omitempty"`
+	Bcc      []string `json:"bcc,omitempty"`
+	Subject  string   `json:"subject,omitempty"`
+	Text     string   `json:"text,omitempty"`
 	// As MailSendArgs has them.
 	InReplyTo  string   `json:"in_reply_to,omitempty"`
 	References []string `json:"references,omitempty"`
@@ -98,7 +98,8 @@ type MailDraft struct {
 	ReplySubject string `json:"reply_subject,omitempty"`
 	// The files it goes out with, each attached on this device (AttachDraftFile).
 	Files []*MailDraftFile `json:"files,omitempty"`
-	// The names of the files that were chosen for it and were not attached yet as it was last kept. None of them goes out,
+	// The names of the files that were chosen for it, or are the sent-on message's, and were not attached yet as it was
+	// last kept. None of them goes out,
 	// and the app says so before it sends the draft.
 	MissingFiles []string `json:"missing_files,omitempty"`
 }

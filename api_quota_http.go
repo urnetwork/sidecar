@@ -73,6 +73,11 @@ type QuotaLimits struct {
 	// Whether the network can move the storage of its own devices to our servers now. False and left out while the move is
 	// closed, and where api does not know the field.
 	StorageMoveOpen bool `json:"storage_move_open,omitempty"`
+	// Whether the network can bring what our servers hold of it, its log among it, back to a device of its own now: its
+	// plan keeps no storage with us any more. False and left out where api does not know the field.
+	StorageHomeOpen bool `json:"storage_home_open,omitempty"`
+	// Set while our servers hold files of a network whose plan ended and nothing pays for them (api_quota_plan_end.go).
+	PlanEnd *QuotaPlanEnd `json:"plan_end,omitempty"`
 	// GET /sidecar/limits alone says it: how many devices of the network count now against Limits' concurrent_clients,
 	// the most it may have connected at once (owner decision 1515). nil and left out where the count didn't read, where
 	// nothing counts, and where the answerer does not know the field: a program then refuses nothing by it.

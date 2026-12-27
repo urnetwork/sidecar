@@ -163,6 +163,10 @@ type SidecarStorageState struct {
 	IncludedBytes int64
 	// The plan includes storage with our servers, and this network's is still on its own devices.
 	CanMoveToHosted bool
+	// Our servers hold the network's storage, and its plan lets the person bring it home (storage_home.go).
+	CanMoveHome bool
+	// What becomes of the files that our servers hold of a plan that ended, nil for none.
+	PlanEnd *QuotaPlanEnd
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
@@ -178,6 +182,19 @@ type SidecarStorageState struct {
 	ImportExport time.Time
 	ImportKept   int
 	ImportUnkept int
+	// Where bringing this device's own storage into its network's stands (storage_join_page.go), "" where it has none of
+	// its own.
+	JoinStage StorageJoinPageStage
+	// What holds the network's storage meanwhile, as StorageJoinPage names it, and whether the page is to open by itself:
+	// the person can answer now, and nobody opened it on this device since that storage was found.
+	JoinHolder     string
+	JoinHolderKind string
+	JoinOpens      bool
+	// something of this device's stayed in its own storage at the join's end
+	JoinStays bool
+	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
+	CopiesOffered bool
+	Copies        int
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and

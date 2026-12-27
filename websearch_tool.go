@@ -404,7 +404,7 @@ func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, as
 		}
 		if err := search.tierRefusal(entry.tier()); err != nil {
 			may.tierOff, refusal = append(may.tierOff, entry.Engine), err
-			why = append(why, WebSearchEngineName(entry.Engine)+" is "+entry.tier().Words()+webSearchTierWhy(err))
+			why = append(why, WebSearchTierOffText(entry.Engine, entry.tier())+webSearchTierWhy(err))
 			continue
 		}
 		may.engines = append(may.engines, entry.Engine)
@@ -418,7 +418,7 @@ func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, as
 			chosen = " Searches go to " + WebSearchEngineName(asked) + " alone."
 		}
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, refusal,
-			"web search is off: whoever answers a search reads it, and the person or their network doesn't allow that (%s).%s Don't try again; work without a search, or tell the person",
+			"web search is off: %s.%s The tiers are in Who can read your work, or ur models tiers. Don't try again; work without a search, or tell the person",
 			strings.Join(why, "; "), chosen)
 	}
 	if asked != "" {
@@ -427,14 +427,14 @@ func webSearchEngines(line *WebSearchPolicyLine, search *ComputeSearchPolicy, as
 	return nil, webSearchRefusal(WebSearchCodeEngineRefused, nil, "the network's compute policy allows none of the engines offered now; an Owner or Admin can change that")
 }
 
-// Whose decision keeps an engine out by its privacy tier, as err says it, ready to follow the tier; empty where it says
+// Whose decision keeps an engine out by its privacy tier, as err says it, ready to follow WebSearchTierOffText; empty where it says
 // none.
 func webSearchTierWhy(err error) string {
 	var refusal *ComputeModelRefusedError
 	if !errors.As(err, &refusal) || refusal.Reason == "" {
 		return ""
 	}
-	return ", and " + refusal.Reason
+	return " (" + refusal.Reason + ")"
 }
 
 // The engines as a person reads who gets a question: Brave or Parallel.

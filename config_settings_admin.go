@@ -49,6 +49,8 @@ type ServiceSettingsChange struct {
 	GoApps *bool
 	// Whether a member's consented device lets in that member's new device alone (owner decision 112).
 	SelfAdmit *bool
+	// Whether two devices of the network reach each other directly (config_direct_links.go).
+	DirectLinks *bool
 	// Authorization features to turn on (DESIGN-COMPUTE §16.6): set in the head's auth_features beside those it holds,
 	// never cleared. 0 changes nothing.
 	AuthFeatures AuthFeature
@@ -57,7 +59,7 @@ type ServiceSettingsChange struct {
 // Whether the change sets anything.
 func (self *ServiceSettingsChange) empty() bool {
 	return self == nil || (self.MailStrict == nil && self.RecordCost == nil && self.RecordRequired == nil && self.GoApps == nil &&
-		self.SelfAdmit == nil && self.AuthFeatures == 0)
+		self.SelfAdmit == nil && self.DirectLinks == nil && self.AuthFeatures == 0)
 }
 
 // settings with the change's fields set: record_cost as its explicit value, on or off, and auth_features' bits added.
@@ -85,6 +87,12 @@ func (self *ServiceSettingsChange) apply(settings *protocol.ServiceSettings) {
 		settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF
 		if *self.SelfAdmit {
 			settings.SelfAdmit = protocol.SelfAdmitMode_SELF_ADMIT_MODE_ON
+		}
+	}
+	if self.DirectLinks != nil {
+		settings.DirectLinks = protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF
+		if *self.DirectLinks {
+			settings.DirectLinks = protocol.DirectLinksMode_DIRECT_LINKS_MODE_ON
 		}
 	}
 }
@@ -142,7 +150,7 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		return nil, ErrSidecarActMode
 	}
 	if change.empty() {
-		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps, self_admit or an authorization feature")
+		return nil, errors.New("a settings change sets mail_strict, record_cost, record_required, go_apps, self_admit, direct_links or an authorization feature")
 	}
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok {
@@ -182,6 +190,8 @@ func (self *Sidecar) SaveServiceSettings(ctx context.Context, change *ServiceSet
 		MailStrict:     filed.GetMailStrict(),
 		RecordCost:     filed.GetRecordCost() != protocol.RecordCostMode_RECORD_COST_MODE_OFF,
 		RecordRequired: filed.GetRecordRequired(),
+		GoApps:         filed.GetGoApps() != protocol.GoAppsMode_GO_APPS_MODE_OFF,
+		DirectLinks:    filed.GetDirectLinks() != protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF,
 	}, nil
 }
 

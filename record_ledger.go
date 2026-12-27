@@ -93,6 +93,8 @@ type ApprovalRequestRow struct {
 	// What a yes to it rests on beside its action, as the effect that asked read it then (SidecarRestingEffect), opaque
 	// here. Nil for an effect that names nothing.
 	Rests []byte `json:"rests,omitempty"`
+	// When it was filed for a person, by this device's clock, 0 where the row doesn't say.
+	Millis int64 `json:"millis,omitempty"`
 }
 
 // See ApprovalLedgerRowBody.
@@ -206,9 +208,11 @@ type ApprovalLedgerState struct {
 	ApprovalId Id
 	// Every row, in the order appended, kinds this build does not know included.
 	Rows []*ApprovalLedgerRow
-	// The first request row's ApprovalRequest, nil for none, and whether the person started its act (ApprovalRequestRow).
-	Request []byte
-	Person  bool
+	// The first request row's ApprovalRequest, nil for none, whether the person started its act, and when it was filed
+	// (ApprovalRequestRow).
+	Request       []byte
+	Person        bool
+	RequestMillis int64
 	// That row's Rests.
 	Rests []byte
 	// Each decision row's Signed, in order.
@@ -258,7 +262,7 @@ func foldApprovalLedger(approvalId Id, encodedRows [][]byte) (*ApprovalLedgerSta
 		case ApprovalLedgerRequest:
 			body := &ApprovalRequestRow{}
 			if err = json.Unmarshal(row.Body, body); err == nil && state.Request == nil {
-				state.Request, state.Person, state.Rests = body.Request, body.Person, body.Rests
+				state.Request, state.Person, state.Rests, state.RequestMillis = body.Request, body.Person, body.Rests, body.Millis
 			}
 		case ApprovalLedgerDecision:
 			body := &ApprovalDecisionRow{}

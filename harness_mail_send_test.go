@@ -133,7 +133,7 @@ func TestHarnessMailSendRelease(t *testing.T) {
 		"seven days", "expired after release", "expired at effect", "pause at effect", "pause limit", "before limit", "due at effect", "before due",
 		"scheduled", "same network outside scope", "changed agent", "stale standing", "mixed", "mixed missing member",
 		"revoked schedule at effect", "revoked recipient at effect", "changed generation at effect", "parked after expiry", "sent before",
-		"mail pass at effect", "changed store at effect"} {
+		"mail pass at effect", "changed store at effect", "taken back"} {
 		testHarnessMailSendRelease(t, name)
 	}
 }
@@ -171,7 +171,7 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 	agent := &harnessAgent{run: run, harness: &Harness{clock: clock, settings: DefaultHarnessSettings()}}
 	recipient := testMailIngestRecipient
 	mixed := name == "mixed" || name == "mixed missing member"
-	approved := name == "approved" || name == "revoked" || name == "revoked recipient at effect" || mixed
+	approved := name == "approved" || name == "taken back" || name == "revoked" || name == "revoked recipient at effect" || mixed
 	outside := approved || name == "new" || name == "second gate" || name == "sent before"
 	if outside {
 		recipient = "synthetic@outside.example"
@@ -205,6 +205,17 @@ func testHarnessMailSendRelease(t *testing.T, name string) {
 			if removed, err := approvals.Remove(ctx, testMailSendFrom, recipient); err != nil || !removed {
 				t.Fatal("remove", err)
 			}
+		}
+	}
+	if name == "taken back" {
+		// this same mail went to the approved recipient before, and the person stopped it
+		sent, err := world.client.Send(ctx, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := newMailSmtpMailbox(world.ingest.store, nil, nil, nil, nil).WriteOutcomes(ctx, sent.EffectKey,
+			[]*SmtpDomainOutcome{{Domain: "outside.example", Outcome: SmtpOutcomeCancelled, UpdateTime: time.Now()}}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	action, err := mailSendAction(draft, plan, world.client.sendSettings())
