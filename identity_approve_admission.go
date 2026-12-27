@@ -112,7 +112,8 @@ var (
 // and for the device is not trusted: the item carries the key the device's own binding signed, whose safety number the
 // person compares with the one the device shows, and the member it names is theirs to know. Refused before it is read
 // where this device's signature would not count, and where no one could consent the device for its member, saying which
-// (identity_first_device.go). Answers the item's id, or the open proposal's of the same device.
+// (identity_first_device.go). A browser of this device's own member is refused where api doesn't name it as one that
+// stays. Answers the item's id, or the open proposal's of the same device.
 func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memberId Id) (Id, error) {
 	ready := func() (*SidecarIdentity, SidecarAuthority, error) {
 		identity, authority := self.currentIdentity(), self.authority()
@@ -138,6 +139,17 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	binding, err := self.waitingDeviceBinding(ctx, identity, sidecarId)
 	if err != nil {
 		return Id{}, err
+	}
+	if own, ok := self.OwnMemberId(); binding.Browser && (!ok || own == memberId) {
+		// a quick burner is a browser too, and asks for one mailbox for a while: only ur approve burner gives it that, and
+		// a yes here is for a browser that stays. api answers this of the caller's own devices alone
+		page, err := self.sidecarApi.browserAdmissionBinding(ctx, identity.NetworkId, sidecarId, BrowserAdmissionPage)
+		if err != nil {
+			return Id{}, err
+		}
+		if !bytes.Equal(page.IdentityPublicKey, binding.IdentityPublicKey) {
+			return Id{}, ErrSidecarAdmissionIdentity
+		}
 	}
 	// the state may have moved while api answered
 	current, authority, err := ready()
