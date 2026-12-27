@@ -160,7 +160,7 @@ func TestSafetyScoreTextNormalizedSameScoredOnce(t *testing.T) {
 	if score.BasisPoints != malicious || score.Normalized || score.WindowCount != 1 || len(scorer.taken()) != 1 {
 		t.Errorf("the plain text's score %+v after %d calls", score, len(scorer.taken()))
 	}
-	// Cyrillic e: benign as written, malicious once mapped to its skeleton
+	// Cyrillic e: benign as written, malicious once mapped to the letter it poses as
 	score, err = SafetyScoreText(context.Background(), scoring, "thе")
 	if err != nil || score.BasisPoints != malicious || !score.Normalized {
 		t.Errorf("the homoglyph's score %+v, %v", score, err)

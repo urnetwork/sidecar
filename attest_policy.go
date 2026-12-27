@@ -315,13 +315,11 @@ type ComputePolicyModel struct {
 	CommunityBuild bool `json:"community_build,omitempty"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -434,13 +432,11 @@ type ComputePolicyDirectModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -841,9 +837,6 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 			return err
 		}
 	}
-	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["harness_settings"] || seen["frontier"]) {
-		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
-	}
 	if _, err := self.decoder.Token(); err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
 	}
@@ -1112,7 +1105,7 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
 				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
 			}
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier); !valid || !model.HarnessSettings.valid() {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
@@ -1311,7 +1304,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
 				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
 			}
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier); !valid || !model.HarnessSettings.valid() {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||

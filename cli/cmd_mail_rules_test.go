@@ -1,4 +1,5 @@
-// ur mail status in a network made before mail's rules: who can change it and how, and nothing where all is well.
+// ur mail status in a network whose own policy gives the person no address: who can change it and how, and nothing where
+// all is well.
 
 package cli
 
@@ -16,11 +17,8 @@ func TestUrMailStatusSaysTheRulesAreMissing(t *testing.T) {
 		says  []string
 		not   string
 	}{
-		{name: "an Owner", rules: &sidecar.MailRulesStatus{Admin: true, MayTurnOn: true, PausingSidecarIds: []sidecar.Id{sidecar.NewId(), sidecar.NewId()}},
-			says: []string{"ur admin settings --feature mail_rules", "stop until they are updated: 2"}},
-		{name: "a Member", rules: &sidecar.MailRulesStatus{}, says: []string{"an Owner or Admin turns them on"}, not: "--feature"},
-		{name: "older servers", rules: &sidecar.MailRulesStatus{ServicesLack: true}, says: []string{"try again later"}, not: "--feature"},
-		{name: "a policy of its own", rules: &sidecar.MailRulesStatus{On: true}, says: []string{"mail:autogroup:self"}, not: "--feature"},
+		{name: "an Owner", rules: &sidecar.MailRulesStatus{Admin: true}, says: []string{"mail:autogroup:self", "ur acl rule add"}},
+		{name: "a Member", rules: &sidecar.MailRulesStatus{}, says: []string{"an Owner or Admin adds a rule for mail:autogroup:self"}, not: "ur acl rule add"},
 		{name: "nothing missing"},
 	} {
 		lines := formatUrMailStatus(urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Rules: c.rules}), "")
@@ -46,11 +44,11 @@ func TestUrMailAddressAddSaysThatTheRulesAreMissing(t *testing.T) {
 	approvalId := sidecar.Id{0x5a, 12}
 	client := newTestUrMailTerminalClient()
 	client.pending = &approvalId
-	client.setStatus(&sidecar.MailClientStatus{Rules: &sidecar.MailRulesStatus{Admin: true, MayTurnOn: true}})
+	client.setStatus(&sidecar.MailClientStatus{Rules: &sidecar.MailRulesStatus{Admin: true}})
 	cli, terminal := startTestUrMailTerminal(t, client, nil, "y", "y")
 	code := cli.main(t.Context(), []string{"ur", "mail", "address", "add", "bo"})
 	stdout, stderr := terminal.output()
-	if code != urExitFailed || stdout != "" || !strings.Contains(stderr, "no address was made") || !strings.Contains(stderr, "ur admin settings --feature mail_rules") ||
+	if code != urExitFailed || stdout != "" || !strings.Contains(stderr, "no address was made") || !strings.Contains(stderr, "mail:autogroup:self") ||
 		strings.Contains(stderr, "mail is on") || terminal.tty.written.Len() != 0 {
 		t.Errorf("exit %d: %q %q, asked %q", code, stdout, stderr, terminal.tty.written.String())
 	}

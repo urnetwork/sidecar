@@ -145,6 +145,17 @@ func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
 		{SidecarId: NewId(), AppMode: SocketStoreAppModeNetwork, Serving: true},
 	}}, error(nil)
 	sidecar.setStorageJoinList(func(ctx context.Context) (*SocketListeners, error) { return listeners, failure })
+	// where the others' files can come along, none of them stands in the way (storage_join_page.go)
+	listeners.Listeners = append(listeners.Listeners, &SocketListenerInfo{SidecarId: live, AppMode: SocketStoreAppModeIsland})
+	if sidecar.StorageMigrations().bringsIslands() {
+		if err := sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}, SidecarActConfirmed, nil); errors.Is(err, ErrIndexerStoreRefused) {
+			t.Errorf("a live store whose files can come along: %v", err)
+		}
+	} else {
+		t.Error("this device brings no island along")
+	}
+	listeners.Listeners = listeners.Listeners[:2]
+	installTestStorageNoMerge(t, sidecar)
 	designate := func(shown ...Id) error {
 		return sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, BesideIds: shown}, SidecarActConfirmed, nil)
 	}

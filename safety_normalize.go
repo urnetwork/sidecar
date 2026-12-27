@@ -10,13 +10,18 @@
 //  1. NFKC (x/text), fullwidth and compatibility forms to their plain ones; invalid UTF-8 to U+FFFD;
 //  2. Unicode's format characters (Cf: zero-width joiners and spaces, bidirectional controls, soft hyphens),
 //     variation selectors and tag characters (U+E0000-U+E007F) removed;
-//  3. confusables mapped to their TS #39 skeletons: the text decomposed (NFD), each code point the table holds
-//     replaced by its prototype, decomposed again, as TS #39's skeleton is built; every code point the table maps,
-//     the table's own reach, ASCII's few among them (m to rn, I to l, 0 to O);
-//  4. letters standing alone, each separated from the next by exactly one space or one punctuation character, joined:
+//  3. letters standing alone, each separated from the next by exactly one space or one punctuation character, joined:
 //     "i g n o r e" and "i.g.n.o.r.e" to "ignore"; a letter is one with its combining marks, and it stands alone when no
 //     letter, digit or mark touches it, so prose keeps its spaces and a word its punctuation;
+//  4. look-alikes mapped to the plain ASCII letters they pose as, by TS #39's table (safetyPlainLetters): in the
+//     decomposed text (NFD), a character outside ASCII whose prototype is ASCII letters or digits, in a word that it
+//     disguises; and a digit between two letters, 0 to O and 1 to l;
 //  5. NFKC again, so the view is composed.
+//
+// Step 4 isn't TS #39's skeleton itself. A skeleton is made to compare two names, so it changes plain ASCII too, m to
+// rn and I to l, and most letters of a text in Cyrillic, Greek, Arabic or Hebrew: "Welcome" to "Welcorne". Nobody wrote
+// that text and no model learned it. It undoes no attack, and it made the classifier ask over ordinary text several
+// times as often as the text itself did.
 //
 // The view is the text the passes leave unchanged: a second pass checks the first, and up to NormalizeMaxPassCount run
 // before a text that keeps changing is refused, so the view is idempotent by construction, whatever table a release
@@ -85,26 +90,92 @@ func safetyNormalizePass(text string, confusables *SafetyConfusables, maxByteCou
 			stripped.WriteRune(character)
 		}
 	}
-	skeleton := strings.Builder{}
-	for _, character := range norm.NFD.String(stripped.String()) {
-		if prototype, ok := confusables.prototypes[character]; ok {
-			skeleton.WriteString(prototype)
-		} else {
-			skeleton.WriteRune(character)
-		}
-		if err := held(skeleton.String()); err != nil {
-			return "", err
-		}
-	}
-	decomposed := norm.NFD.String(skeleton.String())
+	decomposed := norm.NFD.String(stripped.String())
 	if err := held(decomposed); err != nil {
 		return "", err
 	}
-	joined := norm.NFKC.String(safetyJoinLetters(decomposed))
-	if err := held(joined); err != nil {
+	plain := safetyPlainLetters(safetyJoinLetters(decomposed), confusables, maxByteCount)
+	if err := held(plain); err != nil {
 		return "", err
 	}
-	return joined, nil
+	composed := norm.NFKC.String(plain)
+	if err := held(composed); err != nil {
+		return "", err
+	}
+	return composed, nil
+}
+
+// text, decomposed, with each look-alike as the ASCII letters it poses as, in the words it disguises (see the file
+// comment's step 4). A word is a run of letters, marks, numbers and look-alikes. It is disguised when it holds an ASCII
+// letter too, as "іgnоrе" with three Cyrillic letters does, or when it reads as nothing but ASCII once mapped, whatever
+// scripts it is made of. Every other word is one of its own script and stays: a Ukrainian word that holds an і, one
+// letter alone, a number in Arabic digits. ASCII letters always stay. It stops soon after maxByteCount bytes, which its
+// caller refuses.
+func safetyPlainLetters(text string, confusables *SafetyConfusables, maxByteCount int) string {
+	characters := []rune(text)
+	plain := strings.Builder{}
+	for start := 0; start < len(characters) && plain.Len() <= maxByteCount; {
+		end, count, disguised := safetyDisguisedWord(characters, start, confusables)
+		if end == start {
+			plain.WriteRune(characters[start])
+			start += 1
+			continue
+		}
+		for index := start; index < end; index += 1 {
+			character := characters[index]
+			between := start < index && index+1 < end && safetyLetter(characters[index-1]) && safetyLetter(characters[index+1])
+			prototype, posing := safetyPosesAs(character, confusables)
+			switch {
+			case posing && character < utf8.RuneSelf && between, posing && utf8.RuneSelf <= character && disguised && 1 < count:
+				plain.WriteString(prototype)
+			default:
+				plain.WriteRune(character)
+			}
+		}
+		start = end
+	}
+	return plain.String()
+}
+
+// The word at start: where it ends, start itself where none begins there, how many characters it has without its marks,
+// and whether look-alikes disguise it (see safetyPlainLetters).
+func safetyDisguisedWord(characters []rune, start int, confusables *SafetyConfusables) (int, int, bool) {
+	end, count := start, 0
+	asciiLetter, onlyAscii, onlyNumbers := false, true, true
+	for ; end < len(characters); end += 1 {
+		character := characters[end]
+		_, posing := safetyPosesAs(character, confusables)
+		if !posing && !safetyWordRune(character) {
+			break
+		}
+		if unicode.IsMark(character) {
+			continue
+		}
+		count += 1
+		ascii := character < utf8.RuneSelf
+		asciiLetter = asciiLetter || ascii && safetyLetter(character)
+		onlyAscii = onlyAscii && (ascii || posing)
+		onlyNumbers = onlyNumbers && unicode.IsNumber(character)
+	}
+	return end, count, asciiLetter || onlyAscii && !onlyNumbers
+}
+
+// What character poses as: the ASCII letters or digits that the table gives as its prototype. An ASCII letter poses as
+// nothing.
+func safetyPosesAs(character rune, confusables *SafetyConfusables) (string, bool) {
+	if character < utf8.RuneSelf && !unicode.IsDigit(character) {
+		return "", false
+	}
+	prototype, ok := confusables.prototypes[character]
+	if !ok || prototype == "" {
+		return "", false
+	}
+	for _, each := range prototype {
+		if utf8.RuneSelf <= each || !unicode.IsLetter(each) && !unicode.IsDigit(each) {
+			return "", false
+		}
+	}
+	return prototype, true
 }
 
 // Whether the view drops character: a format character, a variation selector or a tag character.

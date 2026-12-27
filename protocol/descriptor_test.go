@@ -879,6 +879,8 @@ func TestConfigReservationsEqualTheDecidedList(t *testing.T) {
 			"implicit_tag_inventory_sha256": 12,
 			// whether the members' Go apps join the network (CO-201)
 			"go_apps": 14,
+			// whether the network's own devices reach each other directly (owner decision 296)
+			"direct_links": 15,
 		},
 		"ServiceDirectorySettings": {"runs": 1, "workers": 2},
 		"VersioningRules":          {"rules": 1},

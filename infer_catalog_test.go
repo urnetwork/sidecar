@@ -952,12 +952,9 @@ func TestInferCatalogHarnessStrengthUsesReleaseManifest(t *testing.T) {
 func TestInferCatalogHarnessStrengthRefusesMalformedManifest(t *testing.T) {
 	settings := DefaultInferSettings()
 	manifest := testInferManifest()
-	legacy := string(testInferManifestJson(t, manifest))
+	released := string(testInferManifestJson(t, manifest))
 	const model = `"model":"gemma-4-e2b",`
 	for _, members := range []string{
-		`"harness_mode":"lean", "measured":false`,
-		`"harness_mode":"guided", "measured_on":""`,
-		`"harness_mode":"weak"`,
 		`"harness":""`,
 		`"harness":"LEAN"`,
 		`"harness":"auto"`,
@@ -965,28 +962,18 @@ func TestInferCatalogHarnessStrengthRefusesMalformedManifest(t *testing.T) {
 		`"harness":3`,
 		`"harness":"strong", "measured": true,"harness":"weak", "measured": true`,
 		`"HARNESS":"weak"`,
-		`"harne\u017fs_mode":"weak"`,
+		`"harne\u017fs":"weak"`,
 		`"harness":"strong", "measured": true,"HARNESS":"weak"`,
 		`"HARNESS":"weak","harness":"strong", "measured": true`,
 	} {
-		data := strings.Replace(legacy, model, model+members+`,`, 1)
+		data := strings.Replace(released, model, model+members+`,`, 1)
 		if _, err := ParseInferManifest([]byte(data), settings); !errors.Is(err, ErrInferManifestInvalid) {
 			t.Errorf("release manifest with %s: %v", members, err)
 		}
 	}
-	previous := strings.Replace(legacy, model, model+`"harness_mode":"lean",`, 1)
-	parsed, err := ParseInferManifest([]byte(previous), settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog := testInferLocalCatalog(t, parsed, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false))
-	entry := catalog.Entries()[0]
-	if entry.HarnessStrength != HarnessStrengthWeak || !entry.Measured || entry.MeasuredOn != "" {
-		t.Fatalf("legacy local measurement: %+v", entry)
-	}
-	legacyCase := strings.Replace(legacy, model, `"MODEL":"gemma-4-e2b",`, 1)
-	if _, err := ParseInferManifest([]byte(legacyCase), settings); err != nil {
-		t.Errorf("the legacy spelling of an unrelated field stopped reading: %v", err)
+	otherCase := strings.Replace(released, model, `"MODEL":"gemma-4-e2b",`, 1)
+	if _, err := ParseInferManifest([]byte(otherCase), settings); err != nil {
+		t.Errorf("another case of an unrelated field stopped reading: %v", err)
 	}
 	manifest.Models[0].HarnessStrength = HarnessStrength("unknown")
 	if _, err := NewInferLocalCatalog(manifest, testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false), settings); !errors.Is(err, ErrInferManifestInvalid) {

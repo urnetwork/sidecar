@@ -238,7 +238,7 @@ func (self *Sidecar) openStorageBackAsHost(ctx context.Context, record *storageB
 	if err != nil {
 		return err
 	}
-	if source.evs, err = newStorageMigrationEvsClient(&EvsClientArgs{
+	if source.evs, err = NewEvsClient(&EvsClientArgs{
 		NetworkId: identity.NetworkId, EvsUrl: endpoint.Url, Transport: endpoint.Transport, PeerAuthenticated: endpoint.PeerAuthenticated,
 		ServiceToken: endpoint.Token, ForgetServiceToken: endpoint.ForgetToken, Sign: client.args.Sign, Identity: client.args.Identity,
 		Gkm: client.args.Gkm, Config: client.args.Config, Store: evsStore, Settings: self.settings.Evs, Clock: self.clock, Log: self.log,

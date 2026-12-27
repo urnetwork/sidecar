@@ -64,7 +64,7 @@ func (self *urComputePerson) checkout(ctx context.Context, cli *urCli, review *s
 		return nil, errors.New("the plan or its price changed since it was shown. Nothing was bought: run it again to see it as it is now")
 	}
 	var refused *sidecar.SidecarApiError
-	if err != nil && sent && self.sale.args.Tier != 0 && (!errors.As(err, &refused) || refused.Code == "") {
+	if err != nil && sent && self.sale.args.Tier != 0 && !self.sale.args.AtRenewal && (!errors.As(err, &refused) || refused.Code == "") {
 		return nil, urComputePlanAnswerLost(err)
 	}
 	if err != nil {

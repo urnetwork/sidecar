@@ -129,10 +129,12 @@ const (
 	// HarnessSaveFactInboxKeys' own: which one, and where its keys stand.
 	HarnessSaveWordInboxGroup        = "inbox_group"
 	HarnessSaveWordInboxAdmin        = "inbox_admin"
+	HarnessSaveWordInboxMoved        = "inbox_moved"
 	HarnessSaveWordTeamRecord        = "team_record"
 	HarnessSaveWordKeysNobody        = "keys_nobody"
 	HarnessSaveWordKeysWaiting       = "keys_waiting"
 	HarnessSaveWordKeysMoved         = "keys_moved"
+	HarnessSaveWordKeysMovedWaiting  = "keys_moved_waiting"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordRoleFollows       = "role_follows"
@@ -492,8 +494,9 @@ func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
 	values := []*ApprovalNoteValue{}
 	switch loss.Kind() {
 	case "moved":
+		values = append(values, word(HarnessSaveWordInboxMoved, "a project"))
 		if loss.Name != "" {
-			values = approvalFactText(HarnessSaveFactInboxKeys, loss.Name)
+			values = append(values, approvalFactText(HarnessSaveFactInboxKeys, loss.Name)...)
 		}
 	case InboxKindRecord:
 		values = append(values, word(HarnessSaveWordTeamRecord, "the Team's record"))
@@ -504,6 +507,8 @@ func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
 	}
 	values = append(values, &ApprovalNoteValue{Id: HarnessSaveFactInboxKeys, Kind: ApprovalValueCode, Text: loss.RepoId.String()})
 	switch {
+	case loss.Moved && loss.Keys == InboxKeysWaiting:
+		values = append(values, word(HarnessSaveWordKeysMovedWaiting, "this device hasn't read what was moved into it yet, and nobody else can sign for that"))
 	case loss.Moved:
 		values = append(values, word(HarnessSaveWordKeysMoved, "what was moved into it can no longer be read on a device that starts or joins later"))
 	case loss.Keys == InboxKeysNobody:
@@ -1100,6 +1105,14 @@ func goAppPublishFacts(name string, names map[Id]string, permissions []*GoAppPer
 		facts.until(permission.ExpiresMillis)
 	}
 	return facts.made()
+}
+
+// Which Go app starts on which device, and the addresses it keeps from the file before.
+func goAppRunOnFacts(name string, names map[Id]string, deviceId Id, kept []*GoAppPermission) []*ApprovalLine {
+	facts := &harnessSaveFacts{}
+	facts.name(HarnessSaveFactGoApp, name)
+	facts.devices(ApprovalLineDevice, names, deviceId)
+	return append(facts.made(), goAppPublishFacts(name, names, kept)...)
 }
 
 // What a Go app may spend in a day.

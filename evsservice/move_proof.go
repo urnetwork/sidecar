@@ -89,7 +89,7 @@ func (self *EvsEngine) serveMoveProof(request *EvsRequest) {
 	}
 	next := &protocol.EvsMoveProof{MigrationId: migrationId.Bytes(), Through: body.GetThrough(), Whole: body.GetThrough() == ""}
 	read, err = transitionRepo(request.Ctx, request.Cluster, self.repos, request.RepoId, self.settings.RepoTransitionRetryCount,
-		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), decideMoveProof(migrationId, body.GetAfter(), next))
+		self.p0Class(request.Cluster, sidecar.WriteP0KindLifecycle), decideMoveProof(migrationId, read.Object.GetStateMs(), body.GetAfter(), next))
 	if !self.answerTransition(request, err) {
 		return
 	}
@@ -128,12 +128,16 @@ func evsMoveProofOf(object *protocol.EvsRepoObject, migrationId sidecar.Id) (*pr
 	return &protocol.EvsMoveProof{MigrationId: migrationId.Bytes()}, nil
 }
 
-// Moves the proof on from after to next; nothing where another try did already.
-func decideMoveProof(migrationId sidecar.Id, after string, next *protocol.EvsMoveProof) repoDecide {
+// Moves the proof on from after to next; nothing where another try did already. The rows were read in the cut of stateMs:
+// where the repo was opened and cut again since, under the same migration too, they prove nothing of what it holds now.
+func decideMoveProof(migrationId sidecar.Id, stateMs int64, after string, next *protocol.EvsMoveProof) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		proof, err := evsMoveProofOf(read.Object, migrationId)
 		if err != nil {
 			return nil, err
+		}
+		if read.Object.GetStateMs() != stateMs {
+			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "a proof of an earlier cut")
 		}
 		if proof.GetWhole() || proof.GetThrough() != after {
 			return nil, nil

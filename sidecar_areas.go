@@ -16,7 +16,7 @@
 //	                in a team (DESIGN-UI A1 and A3, where Team offers to create a team), so only the lifecycle closes it
 //	bridge          the listeners component (listeners_component.go), which the Bridge screens BR1 to BR4 read
 //	connected_apps  as team: the server's, with the app's sign-in (A5)
-//	storage         not_built: no app surface reads storage in this build (AN-16's Storage() is storage-sdk's)
+//	storage         no component: the storage pages read the store in use, whichever it is, so only the lifecycle closes it
 //
 // A component no file of this build registers leaves its area not_built; one that did not construct leaves it off.
 // A Sidecar that is locked, unenrolled or revoked holds every built area off with the state as its reason, since each
@@ -62,8 +62,6 @@ const (
 	SidecarAreaReasonNotAttached = "not_attached"
 	// Support's state has not read yet, as before the network's verified policy is first read.
 	SidecarAreaReasonStatePending = "state_pending"
-	// No app surface reads the area in this build.
-	SidecarAreaReasonNoAccessor = "no_accessor"
 )
 
 // The design gate the support release switch holds closed (DESIGN-COMPUTE §28.21).
@@ -101,7 +99,7 @@ func (self *Sidecar) Areas() *SidecarAreasView {
 			newSidecarAreaView(SidecarAreaTeam, SidecarAreaOpen, ""),
 			self.computeArea(SidecarAreaBridge, listenersComponentName),
 			newSidecarAreaView(SidecarAreaConnectedApps, SidecarAreaOpen, ""),
-			newSidecarAreaView(SidecarAreaStorage, SidecarAreaNotBuilt, SidecarAreaReasonNoAccessor),
+			newSidecarAreaView(SidecarAreaStorage, SidecarAreaOpen, ""),
 		},
 	}
 	closedReason := ""

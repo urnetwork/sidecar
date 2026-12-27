@@ -30,6 +30,7 @@ var closedInTheCore = map[string]string{
 	"evsservice QuotaGateSettings.OverLimitEveryCheck": "a device that holds its network's storage sets it",
 	"goappengine Settings.Interpret":                   "a system that can't compile sets it",
 
+	". PageOverlaySettings.EveryPort": "ur.io's page sets it for a site of a person's own computer",
 	// somebody chooses it, or a file opens it on release day
 	". SidecarDirectorySettings.AnnounceUnasked":              "whoever ran an agent chooses what their team sees",
 	". SupportNetworkSettings.Paused":                         "false is on: the brake for our own support network",
@@ -44,8 +45,6 @@ var closedInTheCore = map[string]string{
 	// it waits for somebody outside
 	". ComputePolicyEnclaveAuditPassed":                         "the outside audit; until then each enclave's text says that it is pending",
 	". ComputePolicyExternalAuditPassed":                        "the outside audit; until then each text says that it is pending",
-	". ComputePolicyBuildSettings.CloudEndorsementSignable":     "a launch endorsement of Google's own that this reader has read",
-	". CloudGcpSettings.SecureBoot":                             "the release's image, once it starts under Secure Boot",
 	"cli urInstallSettings.grokTui":                             "a passing run with a pinned release of Grok's own terminal program; Grok itself is on",
 	"computeservice ComputeBrokerSettings.BeaconEnabled":        "a passing look at a seller that answers through beacons; a nonce for each device serves until then",
 	"computeservice ComputeChutesProviderSettings.UsdcFallback": "nobody: Chutes is paid through its deposit, and the two ways exclude each other",
@@ -54,13 +53,6 @@ var closedInTheCore = map[string]string{
 	// another change turns it on or takes it out before the release
 	". AclPrefixSettings.Enabled":                  "rights folder by folder",
 	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
-	". ProgramSettings.EvalDrafts":                 "drafts of a program's changes, and teaching a library",
-	". SidecarProtocolSettings.EnablePeerP2p":      "direct connections between a person's own devices",
-	"device BridgeSettings.LinkAllowDirect":        "direct connections between a person's own devices",
-	". SidecarStorageSettings.Format2":             "the one storage format, which leaves no switch",
-	". SidecarStorageSettings.Format2Drop":         "the one storage format, which leaves no switch",
-	". SidecarStorageSettings.Format2Purge":        "the one storage format, which leaves no switch",
-	". StorageGatesSettings.Format2":               "the one storage format, which leaves no switch",
 	"gkmservice GkmServiceSettings.DraftMls":       "nothing: the code goes, since key deliveries are the one standard",
 }
 

@@ -170,6 +170,12 @@ type urGoRunning struct {
 	isSent bool
 	// the newest line that is printed, or was there before
 	lastSeq uint64
+	// whose log is printed, nil for this device's, and which lines of it: those with a text, and at most so many at first
+	logDeviceId  *sidecar.Id
+	logSearch    string
+	logLineCount int
+	// that device can't be reached, and its log is of this time
+	logAsOfMillis int64
 	// the questions that were shown, and that it is slow here
 	shownQuestions map[string]bool
 	shownSlow      bool
@@ -269,7 +275,7 @@ func (self *urGoRunning) start(ctx context.Context) error {
 		params.Digest = review.Digest
 		if !review.Seen {
 			var runs bool
-			if params.PermissionKeys, runs, err = self.askReview(review); err != nil {
+			if params.PermissionKeys, runs, err = self.askReview(review, "Run it? [y/N] "); err != nil {
 				return err
 			}
 			if !runs {
@@ -306,7 +312,7 @@ func urGoAreasSentence(areas []string) string {
 }
 
 // The review in the terminal: what the file can ask for, what changed, and which earlier permissions stay.
-func (self *urGoRunning) askReview(review *sidecar.GoAppReview) ([]string, bool, error) {
+func (self *urGoRunning) askReview(review *sidecar.GoAppReview, question string) ([]string, bool, error) {
 	tty, err := self.cli.openTty()
 	if err != nil {
 		return nil, false, fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -343,7 +349,7 @@ func (self *urGoRunning) askReview(review *sidecar.GoAppReview) ([]string, bool,
 			}
 		}
 	}
-	fmt.Fprintf(tty, "Run it? [y/N] ")
+	fmt.Fprint(tty, question)
 	line, err := tty.readLine()
 	if err != nil {
 		return nil, false, err
@@ -405,16 +411,20 @@ func (self *urGoRunning) printLines(ctx context.Context) error {
 	newer, before := []*sidecar.GoAppLogLine{}, uint64(0)
 	for {
 		reply, err := urGoCall(ctx, self.daemon, sidecar.DaemonMethodGoAppsLog,
-			&sidecar.DaemonGoAppsLogParams{Network: self.network, Key: self.key, BeforeSeq: before, Limit: 500}, false)
+			&sidecar.DaemonGoAppsLogParams{Network: self.network, Key: self.key, DeviceId: self.logDeviceId, Search: self.logSearch, BeforeSeq: before, Limit: 500}, false)
 		if err != nil {
 			return err
 		}
+		self.logAsOfMillis = reply.AsOfMillis
 		lines := slices.DeleteFunc(slices.Clone(reply.Lines), func(line *sidecar.GoAppLogLine) bool { return line.Seq <= self.lastSeq })
 		newer = append(lines, newer...)
-		if len(lines) == 0 || len(lines) < len(reply.Lines) || !reply.More {
+		if len(lines) == 0 || len(lines) < len(reply.Lines) || !reply.More || 0 < self.logLineCount && self.logLineCount <= len(newer) {
 			break
 		}
 		before = lines[0].Seq
+	}
+	if 0 < self.logLineCount && self.logLineCount < len(newer) {
+		newer = newer[len(newer)-self.logLineCount:]
 	}
 	for _, line := range newer {
 		text := line.Text

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A library's first skill as a run of the eval suite (DESIGN-COMPUTE §54.6, INTEGRATION SKO-8), over a repository whose
 // history proves its tasks, with rooms in memory and agents a table scripts. The mining, the split, the statistics, the

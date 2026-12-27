@@ -112,38 +112,9 @@ const (
 	HarnessStrengthWeak   HarnessStrength = "weak"
 )
 
-// The two old spellings are confined to old signed rows and journal entries.
-type legacyHarnessStrength string
-
-// Refuse an empty or unknown value even when the legacy field is present only once.
-func (self *legacyHarnessStrength) UnmarshalJSON(data []byte) error {
-	var text string
-	if err := json.Unmarshal(data, &text); err != nil {
-		return err
-	}
-	if text != "guided" && text != "lean" {
-		return errors.New("unknown legacy harness strength")
-	}
-	*self = legacyHarnessStrength(text)
-	return nil
-}
-
-// A legacy row always named a measurement. New rows can omit the default, but cannot claim a different
-// strength without a measurement. A local release has no frontier mark.
-func inferHarnessStrength(strength HarnessStrength, measured bool, measuredOn string, frontier bool, legacy legacyHarnessStrength) (HarnessStrength, bool, bool) {
-	if legacy != "" {
-		if strength != "" || measured || measuredOn != "" || frontier {
-			return "", false, false
-		}
-		switch legacy {
-		case "lean":
-			return HarnessStrengthWeak, true, true
-		case "guided":
-			return HarnessStrengthStrong, true, true
-		default:
-			return "", false, false
-		}
-	}
+// A row can omit the default, but can't claim a different strength without a measurement. A local release has no frontier
+// mark.
+func inferHarnessStrength(strength HarnessStrength, measured bool, measuredOn string, frontier bool) (HarnessStrength, bool, bool) {
 	if measured {
 		if measuredOn != "" {
 			if _, err := time.Parse(time.DateOnly, measuredOn); err != nil {
@@ -401,7 +372,7 @@ type InferCatalogEntry struct {
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
@@ -882,7 +853,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 				decodeRates = append(decodeRates, rate)
 			}
 		}
-		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false, model.LegacyHarness)
+		strength, measured, _ := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, false)
 		// newInferCatalog copies each entry, so the catalog shares none of the manifest's slices
 		entries = append(entries, &InferCatalogEntry{
 			Family:          model.Family,

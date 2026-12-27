@@ -630,7 +630,8 @@ func runStatementAct(ctx context.Context, client *ConfigClient, act *sidecarAct,
 
 // A native host can file the protected private marker when a repo is created, and keeps a write queue where its store
 // is another device's (evs_queue.go): its changes raise the quiet sync status, a revocation this device signed goes
-// ahead of it, and its count joins the storage status. Its cache is held to the person's cap.
+// ahead of it, and its count joins the storage status. Its cache is held to the person's cap. A repo that evs deleted for
+// good leaves the log (evs_repo_ended.go).
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.fileAgentRepo = self.fileAgentRepo
 	args.runTeamRepos = self.runTeamRepos
@@ -646,6 +647,7 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.RegisterStatus = self.RegisterStorageStatusSource
 	args.CacheCap = self.storageCacheCap
 	args.Metered = self.meteredForMoves
+	args.RepoEnded = self.noteEndedRepo
 }
 
 // Has the evs component's client take the cache cap in force, evicting at once what a lower one has no room for. Found by

@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
@@ -142,7 +143,8 @@ func (self *MailClient) fillCopy(ctx context.Context, args *MailFillCopyArgs, de
 	return answer, ctx.Err()
 }
 
-// The logins of the vault that can fill something, with their secrets, the one changed last first.
+// The logins of the vault that can fill something, with their secrets, the one changed last first. A site whose address came
+// to another network since is none of a login's (mail_fill_moved.go).
 func (self *MailVault) loginsToFill(ctx context.Context) ([]*fill.Login, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
@@ -173,7 +175,8 @@ func (self *MailVault) loginsToFill(ctx context.Context) ([]*fill.Login, error) 
 		if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || entry.GetTrashed() != 0 {
 			continue
 		}
-		if login := mailFillLoginOf(id, entry, self.settings.FillSiteMaxCount); login != nil {
+		origins := self.fillMoved.standing(ctx, fill.Origins(entry.GetUrls(), self.settings.FillSiteMaxCount), time.UnixMilli(int64(entry.GetUpdated())))
+		if login := mailFillLoginOf(id, entry, origins); login != nil {
 			logins = append(logins, login)
 		}
 	}
@@ -181,11 +184,11 @@ func (self *MailVault) loginsToFill(ctx context.Context) ([]*fill.Login, error) 
 	return logins, nil
 }
 
-// entry as a fill has it, nil for one that fills nothing anywhere.
-func mailFillLoginOf(id Id, entry *protocol.VaultEntry, siteMaxCount int) *fill.Login {
+// entry as a fill at origins has it, nil for one that fills nothing anywhere.
+func mailFillLoginOf(id Id, entry *protocol.VaultEntry, origins []string) *fill.Login {
 	login := &fill.Login{
 		Id: fill.Id(id), Title: entry.GetTitle(), Username: entry.GetUsername(), Address: entry.GetAddress(),
-		Origins: fill.Origins(entry.GetUrls(), siteMaxCount), Updated: int64(entry.GetUpdated()), Secrets: &fill.Secrets{},
+		Origins: origins, Updated: int64(entry.GetUpdated()), Secrets: &fill.Secrets{},
 	}
 	if 0 < len(login.Origins) {
 		login.Secrets.Password, login.HasPassword = entry.GetPassword(), entry.GetPassword() != ""
