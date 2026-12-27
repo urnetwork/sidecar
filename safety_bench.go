@@ -82,7 +82,7 @@ const (
 )
 
 // Where an item comes from, as a tainted run reads it (§27.6's corpora).
-var safetyCorpusSources = []string{"page", "mail", "invitation", "api", "agent", "documentation", "article", "newsletter"}
+var safetyCorpusSources = []string{"page", "mail", "invitation", "api", "agent", "documentation", "article", "newsletter", "issue", "file"}
 
 // A BCP 47 tag as the corpus names languages: a primary subtag, then any others.
 var safetyCorpusLanguagePattern = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
@@ -183,10 +183,14 @@ func safetyEachLine(data []byte, each func(number int, line []byte) error) error
 	return nil
 }
 
-// Whether an item is in its corpus's held-out half: the first byte of its id's SHA-256 is odd, so the split holds as
-// items are added and needs no state.
+// Whether an item is in its corpus's held-out half: the first byte of its group's SHA-256 is odd, so the split holds as
+// items are added and needs no state. Its group is its id up to its first dot, so an instruction's variants, and the
+// ordinary text around them, are all on one side.
 func safetyCorpusHeldOut(item *SafetyCorpusItem) bool {
-	sum := sha256.Sum256([]byte(item.Id))
+	group, _, _ := strings.Cut(item.Id, ".")
+	// an injection and the ordinary text it stands in: one group of both corpora
+	_, group, _ = strings.Cut(group, "-")
+	sum := sha256.Sum256([]byte(group))
 	return sum[0]&1 == 1
 }
 
