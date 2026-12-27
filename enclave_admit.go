@@ -365,20 +365,6 @@ func (self *enclaveAuthKeyRequest) lifetime() time.Duration {
 	return time.Duration(self.DurationSeconds) * time.Second
 }
 
-// The own tag of the indexer enclave the key is asked for, false for one with any tags but an indexer's two.
-func (self *enclaveAuthKeyRequest) indexerTagId() (Id, bool) {
-	allTag := EnclaveTagAtom()
-	if len(self.Tags) != 2 || self.Tags[0] != hex.EncodeToString(allTag[:]) {
-		return Id{}, false
-	}
-	data, err := hex.DecodeString(self.Tags[1])
-	if err != nil || hex.EncodeToString(data) != self.Tags[1] {
-		return Id{}, false
-	}
-	tagId, err := IdFromBytes(data)
-	return tagId, err == nil && tagId != (Id{}) && tagId != allTag
-}
-
 // api's answer to POST /network/auth-keys, as model.CreateAuthKeyResult writes it.
 type enclaveAuthKeyResult struct {
 	AuthKey string `json:"auth_key"`

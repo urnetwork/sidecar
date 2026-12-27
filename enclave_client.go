@@ -207,10 +207,6 @@ type EnclaveClientSettings struct {
 	// (enclave_broker_source.go). The factory must not call the launcher.
 	// Nil, the default, offers no provider.
 	Provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) `json:"-"`
-	// What has the signed-in Owner or Admin make the key of the network's indexer enclave, which
-	// EnclaveBrokerProvision's source needs for one: an EnclaveKeyRelay to the process they signed in to. It is asked
-	// for POST /network/auth-keys with that enclave's two tags alone. Nil, the default, launches agents' enclaves alone.
-	IndexerKeys EnclaveAdminCommandRunner `json:"-"`
 	// The largest evidence answer read, in bytes: 4 MiB, room for the evidence, its event log and certificate table at
 	// the formats' 1 MiB each, and the keys. GPU shapes (M15) raise it.
 	EvidenceAnswerMaxByteCount int
