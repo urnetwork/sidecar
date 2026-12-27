@@ -1488,7 +1488,7 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
 	if namespace == SocketNamespaceTls && socketComponentHostReserved(socketTlsHost(name)) != (programShare != nil) {
-		// a programs- host is the share server's alone and an mcp- host the assistants' server's, and the share server's listen takes no other name
+		// a programs- host is the share server's alone and an assistant- host the assistants' server's, and the share server's listen takes no other name
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
 	if programShare != nil && (namespace != SocketNamespaceTls || !socketComponentHostName(name)) {
