@@ -145,6 +145,7 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	}
 	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, DroppedDrafts: self.dropped, Words: result.Words(), Rules: slices.Clone(self.reports)}
 	if self.teach != nil {
+		view.Words = result.teachWords(self.teach.state)
 		var err error
 		view.Teach, err = self.teach.view(plan, result.Verdict)
 		if err != nil {

@@ -50,7 +50,7 @@ var (
 	// The review is spent, expired or was never made here: review the program again.
 	ErrProgramExportReviewExpired = errors.New("export_review_expired: the export review expired or was already used")
 	// A legacy source has no verified history reader.
-	ErrProgramExportHistoryUnbuilt = errors.New("not_built: exporting a program's history is not built yet; export the manifest alone")
+	ErrProgramExportHistoryUnavailable = errors.New("history_unavailable: the history of the program's runs can't be read here; leave it out, or use another of your devices")
 	// The destination is not an absolute path where no file stands.
 	ErrProgramExportDestination = errors.New("export_destination: the export needs an absolute path where no file stands")
 )
@@ -282,7 +282,7 @@ func (self *ProgramExport) Review(ctx context.Context, args *ProgramExportArgs, 
 		return nil, fmt.Errorf("%w: no program to export", ErrProgramInvalid)
 	}
 	if args.History && self.history == nil {
-		return nil, ErrProgramExportHistoryUnbuilt
+		return nil, ErrProgramExportHistoryUnavailable
 	}
 	if listenersSidecarTagged(self.host) {
 		return nil, ErrProgramTaggedSidecar

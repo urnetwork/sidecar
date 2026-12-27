@@ -240,6 +240,9 @@ func (self *storageComponent) Active() bool {
 // Asks api for the limits on the generation's api, then each refresh interval, opening or closing the store as the
 // mode moves.
 func (self *storageComponent) Attach(env *SidecarEnv) error {
+	if err := self.sidecar.attachStorageCopies(env); err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	self.api = env.SidecarApi
 	service := self.service
@@ -290,6 +293,9 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	// store's holder would read itself as an island, and close and reopen the store under its clients
 	self.sidecar.installStorageJoinHolder()
 	migrations := self.sidecar.StorageMigrations()
+	self.sidecar.installStorageBring()
+	self.sidecar.installStorageBack()
+	self.sidecar.installStorageCopies()
 	self.openGrace()
 	self.reconcile()
 	// The local service announces its status when ready. A hosted device has no such source,
@@ -307,6 +313,8 @@ func (self *storageComponent) Identified() {
 
 // At Lock: ends a restore and a takeout, closes the grace's source, then drains, fsyncs and closes the held store.
 func (self *storageComponent) Locked() {
+	self.sidecar.lockStorageBack()
+	self.sidecar.lockStorageCopies()
 	self.stateLock.Lock()
 	self.networkId = nil
 	self.stateLock.Unlock()
@@ -328,6 +336,8 @@ func (self *storageComponent) Locked() {
 
 // At the Sidecar's close: as at Lock, and island pairing's hand-off retries end.
 func (self *storageComponent) Close() {
+	self.sidecar.closeStorageBack()
+	self.sidecar.lockStorageCopies()
 	self.stateLock.Lock()
 	self.closed = true
 	self.networkId = nil

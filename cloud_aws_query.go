@@ -143,6 +143,8 @@ func cloudAwsQuery(ctx context.Context, client *http.Client, settings *cloudAwsC
 		version = cloudAwsEc2Version
 	case cloudAwsServiceCloudFormation:
 		version = cloudAwsCloudFormationVersion
+	case cloudAwsServiceIam:
+		version = cloudAwsIamVersion
 	default:
 		return nil, errCloudAwsSettings
 	}

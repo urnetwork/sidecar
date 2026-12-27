@@ -28,7 +28,12 @@ type urMailFindReply struct {
 	Kept bool `json:"kept,omitempty"`
 }
 
-func urMailFindMethods(screen func(ctx context.Context, call *sidecar.DaemonCall, network string) (urMailInboxClient, error)) []*sidecar.DaemonMethod {
+// A search shows what outsiders wrote: a harness's shell gets none of it (screen), and any run that the caller belongs to
+// is tainted first all the same, since a hit does not say who sent it.
+func urMailFindMethods(
+	screen func(ctx context.Context, call *sidecar.DaemonCall, network string) (urMailInboxClient, error),
+	taint func(ctx context.Context, call *sidecar.DaemonCall, network string) error,
+) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{{
 		Name: urMethodMailFind,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -43,6 +48,11 @@ func urMailFindMethods(screen func(ctx context.Context, call *sidecar.DaemonCall
 			result, err := inbox.Find(ctx, &params.MailFindArgs)
 			if err != nil {
 				return nil, err
+			}
+			if len(result.Hits) != 0 {
+				if err := taint(ctx, call, params.Network); err != nil {
+					return nil, err
+				}
 			}
 			return &urMailFindReply{Hits: append([]*sidecar.MailFindHit{}, result.Hits...), Limited: result.Limited, LeftOut: result.LeftOut, Kept: result.Kept}, nil
 		},

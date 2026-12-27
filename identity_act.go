@@ -7,6 +7,8 @@
 //	presence  if the log says any statement is covered (SidecarAuthority.PresenceRequired, never the caller), one check
 //	          over the act's countersigned bytes, PresenceActBytes(signer, m, RFC 9162's root over each statement's
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
+//	for api   a statement that api alone takes joins the act last (addMemberAct), so one check confirms it with the log's
+//	          own; the caller sends it before it files the rest
 //	unlock    where the log asks for none and the act lets in a device, what the caller on a computer asks the person
 //	          (identity_device_unlock.go)
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
@@ -198,6 +200,9 @@ type sidecarActStatement struct {
 	stale *sidecarStaleRevocation
 	// whether a device stopped at a fork signs it (signedAtFork)
 	atFork bool
+	// api takes it in a request of its own, and the log never: it is signed with the act, and neither kept nor posted
+	// (identity_member_act.go)
+	forApi bool
 }
 
 // One act. Construct with Sidecar.newAct.
@@ -232,6 +237,8 @@ type sidecarAct struct {
 	ready func() error
 	// how long its statements last, 0 for StatementTimeout
 	lifetime time.Duration
+	// what the person said may be lost for good with it, which the sheet that asks for a browser's key names again
+	losses   []*InboxKeys
 	evidence *bridge.WebAuthnEvidence
 	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
@@ -761,9 +768,12 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		evidence, err := func() (*bridge.WebAuthnEvidence, error) {
 			signs := make([]PresenceActSign, 0, len(self.statements))
 			for _, statement := range self.statements {
+				if statement.forApi && 1 < len(self.statements) {
+					continue
+				}
 				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
 			}
-			defer self.sidecar.presenceSigns.note(self.countersigned, func() []*ApprovalLine { return self.sidecar.signedActFacts(self.statements) }, signs...)()
+			defer self.sidecar.presenceSigns.note(self.countersigned, self.facts, signs...)()
 			return presenceCheckWithin(ctx, check)(bytes.Clone(self.countersigned))
 		}()
 		if err != nil {
@@ -805,6 +815,10 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		signedBytes, err := proto.Marshal(signed)
 		if err != nil {
 			return nil, err
+		}
+		if statement.forApi {
+			self.signed = append(self.signed, signedBytes)
+			continue
 		}
 		signedStatements = append(signedStatements, &sidecarPendingStatement{
 			signed:     signedBytes,

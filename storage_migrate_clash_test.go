@@ -45,6 +45,9 @@ type storageClashTestStore struct {
 	calls   []string
 	// the ident of each cut a protected move made
 	cuts map[string]Id
+	// the refusal of a repo's list, and of its activation, for a store that refuses them
+	unlisted   map[string]protocol.EvsRefusalCode
+	unfinished map[string]protocol.EvsRefusalCode
 }
 
 func newStorageClashTestStore(evs http.Handler) *storageClashTestStore {
@@ -88,8 +91,20 @@ func (self *storageClashTestStore) ServeHTTP(writer http.ResponseWriter, request
 	repo, route, _ := strings.Cut(rest, "/")
 	self.stateLock.Lock()
 	size, missing := self.sizes[repo], self.missing[repo]
+	refusal := self.unlisted[repo]
+	if route == "activate" {
+		if refusal = self.unfinished[repo]; refusal == 0 {
+			delete(self.unlisted, repo)
+		}
+	}
 	self.stateLock.Unlock()
 	switch {
+	case refusal != 0 && (request.Method == http.MethodGet && route == "objects" || request.Method == http.MethodPost && route == "activate"):
+		status := http.StatusConflict
+		if refusal == protocol.EvsRefusalCode_EVS_REFUSAL_INVALID {
+			status = http.StatusForbidden
+		}
+		evsTestRefuse(writer, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: refusal}})
 	case request.Method == http.MethodGet && route == "objects":
 		reply := &protocol.EvsObjectsReply{}
 		if size != 0 {

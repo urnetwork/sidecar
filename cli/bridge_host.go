@@ -182,7 +182,7 @@ func (self *urBridgeHost) buildLink(ctx context.Context, target connect.Id, shar
 	if newGenerator == nil {
 		newGenerator = urBridgeApiGenerator
 	}
-	provideMode, multiClientSettings, err := urBridgeLinkSettings(self.settings, shareAliases)
+	provideMode, multiClientSettings, err := urBridgeLinkSettings(device.BridgeLinkBuildSettings(ctx, self.settings), shareAliases)
 	if err != nil {
 		return nil, err
 	}

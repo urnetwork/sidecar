@@ -7,6 +7,10 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return nil
 }
 
+func (self *sidecarAct) facts() []*ApprovalLine {
+	return nil
+}
+
 // No page runs on them either.
 func (self *Sidecar) asksInBrowser() bool {
 	return false

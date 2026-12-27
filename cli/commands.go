@@ -297,6 +297,8 @@ type urLoginFunction func(ctx context.Context, cli *urCli, invite *urLoginInvite
 type urCli struct {
 	// The measured CLI has no desktop daemon fallback.
 	container bool
+	// a desktop app's program as a browser's native host: it starts no daemon (native_host_keep.go)
+	attachOnly bool
 	// Only an explicit --instance restricts the local doctor report to one instance.
 	instanceSelected  bool
 	statusNeedsDoctor bool
@@ -763,7 +765,7 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 	if err == nil {
 		return client, nil
 	}
-	if self.container {
+	if self.container || self.attachOnly {
 		return nil, &urNoDaemonError{err: err}
 	}
 	if refusal := refused(err); refusal != nil {

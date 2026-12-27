@@ -379,7 +379,9 @@ func bridgeRouteLinkTarget(link *bridge.BridgeRuleLink, shareDigests map[BridgeL
 	copy(target.TargetNetworkId[:], link.GetTargetNetworkId())
 	if target.shareLink() {
 		target.ShareAliasesDigest = shareDigests[target]
+		return target
 	}
+	target.Direct = link.GetDirect()
 	return target
 }
 

@@ -230,6 +230,13 @@ func (self *CloudProgram) act(ctx context.Context, ask *cloudProgramAsk, tell *s
 		err = adapter.Resize(ctx, ask.Stack, ask.MachineType, ask.DataDiskGiB)
 	case cloudProgramDelete:
 		err = adapter.Delete(ctx, ask.Stack)
+	case cloudProgramErasePaid:
+		err = cloudProgramCan(adapter, func(can CloudStackEraser) error { return can.ErasePaid(ctx, ask.Stack) })
+	case cloudProgramEraseRest:
+		err = cloudProgramCan(adapter, func(can CloudStackEraser) (err error) {
+			answer.Parts, err = can.EraseRest(ctx, ask.Stack, ask.Devices)
+			return err
+		})
 	case cloudProgramAddIdentity:
 		err = adapter.AddIdentity(ctx, ask.Stack, ask.Identity)
 	case cloudProgramRemoveIdentity:
