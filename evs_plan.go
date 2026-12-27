@@ -1267,9 +1267,8 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 		resolved.Versioning = versioning
 		write = &resolved
 	}
-	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS &&
-		write.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
-		return nil, fmt.Errorf("%w: the listeners repo keeps only the newest file version", ErrEvsWriteInvalid)
+	if plan.repoKind == protocol.RepoKind_REPO_KIND_LISTENERS && !evsListenersVersioned(write.Versioning) {
+		return nil, fmt.Errorf("%w: a listeners file of versioning %d", ErrEvsWriteInvalid, write.Versioning)
 	}
 	if evsPlanIsFormat2(write, verified) {
 		// a versionless version, or one over versionless content (EVS2-M10-15)
