@@ -428,7 +428,7 @@ func TestTlsNamesOwnAddressIsLookedAtByItself(t *testing.T) {
 func TestTlsNamesRunTheOrdersOfOwnAddresses(t *testing.T) {
 	world := newTlsNamesTestWorld(t)
 	started, ended := make(chan struct{}), false
-	world.names.runOwn(func(ctx context.Context) {
+	world.names.runOrders(func(ctx context.Context) {
 		close(started)
 		<-ctx.Done()
 		ended = true
