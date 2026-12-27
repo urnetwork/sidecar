@@ -335,40 +335,64 @@ func MemberActSigner(statement []byte) (Id, error) {
 	return signerId, nil
 }
 
+// Checks what statement says and that identityPublicKey signed it: expected.Subject and nothing else, in expected.NetworkId
+// and in time. Whether the signer stands, whose it is and what they may is not asked: VerifyMemberAct asks the log, and an
+// api that holds no log of the network asks its own rows. Answers the signer and the statement's id, which the caller takes
+// once.
+func CheckMemberActStatement(statement []byte, identityPublicKey []byte, expected *MemberActExpectation) (Id, [sha256.Size]byte, error) {
+	signerId, signed, err := checkMemberAct(statement, identityPublicKey, expected)
+	if err != nil {
+		return Id{}, [sha256.Size]byte{}, err
+	}
+	return signerId, memberActId(signed), nil
+}
+
+func memberActId(signed *bridge.Signed) [sha256.Size]byte {
+	return bridge.SignedBytesSha256(MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, signed.GetBody())
+}
+
+// See CheckMemberActStatement.
+func checkMemberAct(statement []byte, identityPublicKey []byte, expected *MemberActExpectation) (Id, *bridge.Signed, error) {
+	signerId, err := MemberActSigner(statement)
+	if err != nil {
+		return Id{}, nil, err
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(statement, signed); err != nil {
+		return Id{}, nil, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
+	}
+	if err := bridge.VerifySigned(signed, MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, bridge.SignedKeyAlgDouble, identityPublicKey); err != nil {
+		return Id{}, nil, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
+	}
+	act := &protocol.MemberAct{}
+	if err := proto.Unmarshal(signed.GetBody(), act); err != nil {
+		return Id{}, nil, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
+	}
+	if len(act.GetNonce()) != memberActNonceByteCount || !bytes.Equal(act.GetSidecarId(), signerId.Bytes()) {
+		return Id{}, nil, fmt.Errorf("%w: the nonce or the signer", ErrMemberActMalformed)
+	}
+	if err := expected.Subject.check(); err != nil {
+		return Id{}, nil, err
+	}
+	if !bytes.Equal(act.GetNetworkId(), expected.NetworkId.Bytes()) || !expected.Subject.is(act) {
+		return Id{}, nil, ErrMemberActMismatch
+	}
+	if notAfter := time.UnixMilli(act.GetNotAfterMs()); !expected.Now.Before(notAfter) || expected.Now.Add(MemberActMaxLifetime).Before(notAfter) {
+		return Id{}, nil, ErrMemberActTime
+	}
+	return signerId, signed, nil
+}
+
 // Checks statement at this state, the log's newest: signed by a device of expected.SignerMemberId that stands here, under
 // identityPublicKey, which must be the key that the log has for it; confirmed by a presence key of that device where it has
 // one, and always for a browser; about expected.Subject and nothing else; in time; and by somebody whom the log lets do it.
 // Answers the statement's id, which the caller takes once.
 func (self *ConfigState) VerifyMemberAct(statement []byte, identityPublicKey []byte, expected *MemberActExpectation) ([sha256.Size]byte, error) {
 	none := [sha256.Size]byte{}
-	signerId, err := MemberActSigner(statement)
+	signerId, signed, err := checkMemberAct(statement, identityPublicKey, expected)
 	if err != nil {
 		return none, err
 	}
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(statement, signed); err != nil {
-		return none, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
-	}
-	if err := bridge.VerifySigned(signed, MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, bridge.SignedKeyAlgDouble, identityPublicKey); err != nil {
-		return none, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
-	}
-	act := &protocol.MemberAct{}
-	if err := proto.Unmarshal(signed.GetBody(), act); err != nil {
-		return none, fmt.Errorf("%w: %w", ErrMemberActMalformed, err)
-	}
-	if len(act.GetNonce()) != memberActNonceByteCount || !bytes.Equal(act.GetSidecarId(), signerId.Bytes()) {
-		return none, fmt.Errorf("%w: the nonce or the signer", ErrMemberActMalformed)
-	}
-	if err := expected.Subject.check(); err != nil {
-		return none, err
-	}
-	if !bytes.Equal(act.GetNetworkId(), expected.NetworkId.Bytes()) || !expected.Subject.is(act) {
-		return none, ErrMemberActMismatch
-	}
-	if notAfter := time.UnixMilli(act.GetNotAfterMs()); !expected.Now.Before(notAfter) || expected.Now.Add(MemberActMaxLifetime).Before(notAfter) {
-		return none, ErrMemberActTime
-	}
-
 	timeMs := max(self.timeMs, expected.Now.UnixMilli())
 	row, stands := self.signingSidecar(signerId, timeMs)
 	memberId, untagged := configRowMember(row)
@@ -391,5 +415,5 @@ func (self *ConfigState) VerifyMemberAct(statement []byte, identityPublicKey []b
 	if err := self.memberActRefusal(signerId, memberId, expected.Subject, timeMs); err != nil {
 		return none, fmt.Errorf("%w: %w", ErrMemberActRight, err)
 	}
-	return bridge.SignedBytesSha256(MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, signed.GetBody()), nil
+	return memberActId(signed), nil
 }
