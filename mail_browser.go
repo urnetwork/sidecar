@@ -641,7 +641,20 @@ func (self *mailBrowserPage) rpId(request *MailBrowserRequest) (string, error) {
 	if err := mailPasskeyCheckOrigin(self.origin, rpId, DefaultMailPasskeySettings()); err != nil {
 		return "", err
 	}
+	if MailPasskeyApproves(rpId) {
+		return "", refuseMailBrowser(MailBrowserRefusedOther, "")
+	}
 	return rpId, nil
+}
+
+// ur.io's own passkeys, which are approval keys: they prove that a person approved, apart from the computer that asked. One in
+// Burner would be in that computer's hands, so a computer neither makes nor uses one here. The browser's own passkeys may.
+const mailPasskeyApprovalRpId = "ur.io"
+
+// Whether rpId is the site of approval keys, or a name under it.
+func MailPasskeyApproves(rpId string) bool {
+	rpId = strings.TrimSuffix(dnsAsciiLower(rpId), ".")
+	return rpId == mailPasskeyApprovalRpId || strings.HasSuffix(rpId, "."+mailPasskeyApprovalRpId)
 }
 
 // See DaemonMethodMailBrowserLogins: the page's logins, or its passkeys where the request has a challenge or a site id.
