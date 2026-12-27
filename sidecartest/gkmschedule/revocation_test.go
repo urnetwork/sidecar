@@ -5,29 +5,32 @@ package gkmschedule
 // access, as a malicious server allows. Each case runs with evs's gate off, which here is no gate at all: what holds
 // is the writers' own rule and the members' checks (§8.12, D-TEST-6).
 //
-//   - writers seal nothing to a generation X holds: the first EnsureWritable after the drop commits the Remove a leaf
-//     X needs and claims a REMOVE generation, and answers only that;
-//   - after members write at g+1, every GenWrap and ReaderWrap of g+1 fails under all X's keys, its MLS state and its
-//     ReaderKeys, however much of the store it fetches;
-//   - members refuse a commit that omits a Remove the projection needs, and one that adds a non-reader, each made on
-//     the real subset by a hostile leaf past every client check and taken by gkm, which cannot see proposals: the
-//     refusal names the committer and poisons the generation the commit carried;
-//   - X's tokens, once rev/ voids them, reach no route of gkm (401), and X's external commit, its leaf lost, is
-//     refused (403) as X's revocation stands in gkm's state, before and after rev/;
+//   - writers seal nothing to a generation X holds: the first EnsureWritable after the drop claims a REMOVE
+//     generation, and answers only that;
+//   - after members write at g+1, every ReaderWrap of g+1 fails under all X's keys, however much of the store it
+//     fetches;
+//   - members refuse a rotation that still counts a device the projection dropped, and one that counts a device that
+//     reads nothing, each claimed by a hostile writer past every client check and taken by gkm, which judges no holder
+//     set: the refusal names the signer and poisons the generation, no member seals to it, and gkm takes neither
+//     rotation's wrap to the device it should not reach;
+//   - X's tokens, once rev/ voids them, reach no route of gkm (401), and X's claim of a generation is refused (403) as
+//     X's revocation stands in gkm's state;
 //   - a covered agent's Suspend and a DelegationRevoke are delegation.go's schedules (FS-18), each a REMOVE
 //     generation that the agent's keys and the Delegation's seed open nothing of.
 
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// One way X loses access, and whether X holds a leaf.
+// One way X loses access, and whether X is a member device.
 type revocationSuiteKeysCase struct {
 	name   string
 	member bool
@@ -45,8 +48,8 @@ var revocationSuiteKeysCases = []revocationSuiteKeysCase{
 	}},
 }
 
-// For each cause: the writer's EnsureWritable answers a REMOVE generation X does not hold, a leaf X's Remove
-// committed first, and X reaches nothing of it from all gkm stores.
+// For each cause: the writer's EnsureWritable answers a REMOVE generation X does not hold, and X reaches nothing
+// of it from all gkm stores.
 func TestRevocationSuiteKeysXOpensNothingOfTheNextGeneration(t *testing.T) {
 	for _, c := range revocationSuiteKeysCases {
 		world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
@@ -63,7 +66,6 @@ func TestRevocationSuiteKeysXOpensNothingOfTheNextGeneration(t *testing.T) {
 		world.Advance()
 		world.Publish()
 		world.Create(a)
-		world.AddPending(a)
 		if held, err := x.Client.CurrentRepoKey(world.Ctx, world.RepoId); err != nil || held.Generation() != 1 {
 			t.Fatalf("%s: X does not hold generation 1: %v", c.name, err)
 		}
@@ -77,9 +79,6 @@ func TestRevocationSuiteKeysXOpensNothingOfTheNextGeneration(t *testing.T) {
 		}
 		if key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
 			t.Errorf("%s: the writer seals to generation %d, cause %d", c.name, key.Generation(), key.Cause())
-		}
-		if c.member && world.Roster(a) != "ab" {
-			t.Errorf("%s: the tree after the writer's EnsureWritable: %s", c.name, world.Roster(a))
 		}
 		if world.WrapRecipients(2)[x.SidecarId()] {
 			t.Errorf("%s: a ReaderWrap of generation 2 to X", c.name)
@@ -96,19 +95,10 @@ func TestRevocationSuiteKeysXOpensNothingOfTheNextGeneration(t *testing.T) {
 	}
 }
 
-// The refusal a member raised against committer, false for none.
-func revocationSuiteKeysRefused(device *FsKeysDevice, committer *FsKeysDevice) bool {
-	for _, alarm := range device.Alarms {
-		if alarm.Kind == sidecar.GkmAlarmRefused && alarm.SidecarId == committer.SidecarId() {
-			return true
-		}
-	}
-	return false
-}
-
-// A hostile leaf's commit that omits the Remove of a revoked leaf, and one that adds a device that reads nothing,
-// each taken by gkm: a member that processes it refuses, alarms naming the committer and adopts nothing.
-func TestRevocationSuiteKeysMembersRefuseACommitThatOmitsARemoveOrAddsANonReader(t *testing.T) {
+// A hostile writer's rotation whose holders still count a revoked device, and one whose holders count a device that
+// reads nothing, each taken by gkm but for its wrap to that device: a member that judges it refuses it, alarms naming the
+// signer, and seals past it to a REMOVE generation of its own.
+func TestRevocationSuiteKeysMembersRefuseARotationThatKeepsADroppedReaderOrAddsANonReader(t *testing.T) {
 	for _, adds := range []bool{false, true} {
 		world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 		a := world.AddMember("a", false)
@@ -117,48 +107,54 @@ func TestRevocationSuiteKeysMembersRefuseACommitThatOmitsARemoveOrAddsANonReader
 		outsider := world.AddMember("y", false)
 		world.Grant(true, a, hostile, x)
 		world.Admin(a)
-		world.Advance()
+		// a config repo, so the outsider, which reads nothing of the repo, holds a ReaderKey a wrap can be sealed to
+		world.ConfigWriters(a)
+		before := world.Advance()
 		world.Publish()
 		world.Create(a)
-		world.AddPending(a)
-		epoch := world.NewestEpoch()
-		var keyPackages [][]byte
+		world.convergesOn(hostile, 1)
+		pin, holders, target, cause := before.Pin(), world.HoldersAt(before.Pin()), x, sidecar.GkmCauseRemove
 		if adds {
-			// y reads nothing, and the hostile leaf adds it by a KeyPackage it holds
-			keyPackage, err := outsider.Mls.CreateKeyPackage(false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			keyPackages = [][]byte{keyPackage.Encoded}
+			// y reads nothing, and the hostile writer counts it and wraps to it
+			target, cause = outsider, sidecar.GkmCauseRequest
+			holders = append(slices.Clone(holders), sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: outsider.SidecarId().Bytes()})
+			slices.SortFunc(holders, func(a sidecar.GkmHolder, b sidecar.GkmHolder) int { return slices.Compare(a.Identity(), b.Identity()) })
 		} else {
-			// x is revoked, and the hostile leaf commits a path that leaves x's leaf standing
+			// x is revoked, and the hostile writer goes on counting it and wraps to it
 			world.Revoke(x)
-			world.Advance()
+			pin = world.Advance().Pin()
 		}
-		if status := world.InjectCommit(hostile, 1, keyPackages); status != 200 {
-			t.Fatalf("gkm refused the hostile commit (adds %v): %d", adds, status)
+		status, wraps := world.InjectRotationTo(hostile, pin, holders, cause, a, target)
+		if status != http.StatusOK || wraps[0] != http.StatusCreated {
+			t.Fatalf("gkm refused the hostile rotation (adds %v): %d, its wrap to a holder %d", adds, status, wraps[0])
 		}
-		if err := a.Client.SyncRepo(world.Ctx, world.RepoId); err == nil && !revocationSuiteKeysRefused(a, hostile) {
-			t.Fatalf("the member adopted the hostile commit (adds %v)", adds)
+		if wraps[1] == http.StatusCreated || wraps[1] == http.StatusOK {
+			t.Errorf("gkm took the hostile rotation's wrap to %s (adds %v): %d", target.Label, adds, wraps[1])
 		}
-		if !revocationSuiteKeysRefused(a, hostile) {
-			t.Errorf("the member raised no refusal naming the committer (adds %v): %+v", adds, a.Alarms)
+		// the sync takes the generation as refused, whatever it answers
+		a.Client.SyncRepo(world.Ctx, world.RepoId)
+		if !a.refusedDelivery(hostile, 2) {
+			t.Errorf("the member raised no refusal naming the signer (adds %v): %+v", adds, a.Alarms)
 		}
-		group, err := a.Mls.LoadGroup(world.GroupId)
+		key, err := a.Client.EnsureWritable(world.Ctx, world.RepoId)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("the member's write past the hostile rotation (adds %v): %v", adds, err)
 		}
-		if group.Epoch() != epoch {
-			t.Errorf("the member moved to epoch %d past the hostile commit (adds %v)", group.Epoch(), adds)
+		if key.Generation() != 3 || key.Cause() != sidecar.GkmCauseRemove {
+			t.Errorf("the member seals to generation %d, cause %d (adds %v)", key.Generation(), key.Cause(), adds)
+		}
+		recipients := world.WrapRecipients(3)
+		if !recipients[hostile.SidecarId()] || recipients[target.SidecarId()] {
+			t.Errorf("generation 3's wraps (adds %v): to h %v, to %s %v", adds, recipients[hostile.SidecarId()], target.Label, recipients[target.SidecarId()])
 		}
 	}
 }
 
 // X revoked keeps its tokens and its local state. While gkm's state trails the revocation, X's writes still pass the
-// standing check, as the twin's KeyPackage upload shows, until api's rev/ voids X's tokens: gkm reads rev/ before
-// every write and answers 401 for X's next upload. Once gkm's state holds the revocation, X's reads and its external
-// commit, its MLS state lost, are refused (403), and its commit stands nowhere.
-func TestRevocationSuiteKeysARevokedDevicesTokensAndExternalCommitAreRefused(t *testing.T) {
+// standing check, as the twin's ReaderKey upload shows, until api's rev/ voids X's tokens: gkm reads rev/ before every
+// write and answers 401 for X's next upload. Once gkm's state holds the revocation, X's reads and its claim of the next
+// generation are refused (403), and its claim stands nowhere.
+func TestRevocationSuiteKeysARevokedDevicesTokensAndClaimsAreRefused(t *testing.T) {
 	world := NewFsKeysWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.AddMember("a", false)
 	x := world.AddMember("x", false)
@@ -167,36 +163,37 @@ func TestRevocationSuiteKeysARevokedDevicesTokensAndExternalCommitAreRefused(t *
 	world.Advance()
 	world.Publish()
 	world.Create(a)
-	world.AddPending(a)
-	keyPackage := func() [][]byte {
-		created, err := x.Mls.CreateKeyPackage(false)
+	world.convergesOn(x, 1)
+	readerKey := func() *bridge.Signed {
+		// gkm takes a device's next ReaderKey a day after its last
+		world.Clock.Advance(25 * time.Hour)
+		now := world.Clock.Now()
+		signed, _, err := sidecar.NewGkmReaderKey(x.SidecarId(), now, now.Add(6*24*time.Hour), x.signer.Sign)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return [][]byte{created.Encoded}
+		return signed
 	}
 	world.Revoke(x)
 	world.GkmBehind = 1
-	world.Advance()
-	if err := x.Api.UploadKeyPackages(world.Ctx, keyPackage()); err != nil {
+	revoked := world.Advance()
+	if err := x.Api.UploadReaderKey(world.Ctx, readerKey()); err != nil {
 		t.Fatalf("the twin: X's write while gkm's state trails its revocation and no rev/ voids it: %v", err)
 	}
 	world.VoidTokens(x)
-	if err := x.Api.UploadKeyPackages(world.Ctx, keyPackage()); !errors.Is(err, sidecar.ErrGkmTokenRefused) {
+	if err := x.Api.UploadReaderKey(world.Ctx, readerKey()); !errors.Is(err, sidecar.ErrGkmTokenRefused) {
 		t.Errorf("a write under a token rev/ voids, not the 401 of a refused token: %v", err)
 	}
-	// gkm's state reaches the revocation: X's read and its external commit are refused
+	// gkm's state reaches the revocation, X's tokens standing again: its read and its claim are refused by the state alone
 	world.GkmBehind = 0
-	if _, err := x.Api.Epochs(world.Ctx, world.RepoId, world.GroupId, 0); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+	delete(world.voided, x.SidecarId())
+	if _, err := x.Api.Generations(world.Ctx, world.RepoId, world.GroupId, 0); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
 		t.Errorf("a revoked device's read: %v", err)
 	}
-	x.LoseMlsState()
-	x.Take(world.Log.Tip())
-	epoch := world.NewestEpoch()
-	if status := world.InjectGenerationZeroJoin(x); status != http.StatusForbidden && status != http.StatusUnauthorized {
-		t.Errorf("a revoked device's external commit: %d", status)
+	if status := world.InjectRotation(x, revoked.Pin(), sidecar.GkmCauseRemove); status != http.StatusForbidden && status != http.StatusUnauthorized {
+		t.Errorf("a revoked device's claim: %d", status)
 	}
-	if world.NewestEpoch() != epoch {
-		t.Fatalf("the revoked device's external commit stands")
+	if count := world.GenerationCount(); count != 1 {
+		t.Fatalf("the revoked device's claim stands: %d generations", count)
 	}
 }

@@ -28,12 +28,7 @@ type gkmReformWorld struct {
 
 // POST /gkm/repos/<id>/forms: a re-form of the world's repo into groupId at generation.
 func (self *gkmGroupWorld) postReform(groupId sidecar.Id, previousGroupId sidecar.Id, generation uint64) *httptest.ResponseRecorder {
-	request := &protocol.GkmGroupReformRequest{
-		Form:            self.form(self.admin, groupId, &previousGroupId, generation),
-		GenWrap:         bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-		SealedGroupInfo: []byte("sealed group info of the re-formed epoch 0"),
-		CipherSuite:     gkmCipherSuiteXWing,
-	}
+	request := &protocol.GkmGroupReformRequest{Form: self.form(self.admin, groupId, &previousGroupId, generation)}
 	path := "/gkm/repos/" + sidecar.EvsKeyId(self.repoId) + "/forms"
 	return self.fixture.serve(http.MethodPost, path, self.adminToken, self.fixture.marshal(request))
 }
@@ -82,22 +77,19 @@ func newGkmReformWorld(t *testing.T, pinVersion uint64) *gkmReformWorld {
 	return reformWorld
 }
 
-// A v0 restore keeps installed signed history across a service change and an interrupted reseed.
-func TestKeyDeliveryReseedRetainsInstalledLadder(t *testing.T) {
+// A re-form of a group carries its signed history byte for byte, across a restart in the middle of its ladder.
+func TestGkmReformCarriesItsLadderAcrossARestart(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	world.createAndActivate()
 	fixture := world.fixture
-	_, rotate2 := world.nextGeneration(world.admin, world.key1, func(args *sidecar.GkmGenerationArgs) {
-		args.LeafWrapKek = bytes.Repeat([]byte{3}, 32)
-	})
+	_, rotate2 := world.nextGeneration(world.admin, world.key1, nil)
 	fixture.put("meta-2", GkmGenerationKey(world.groupId, 2), fixture.marshal(rotate2))
 	old := world.groupId
-	fixture.settings = DefaultGkmServiceSettings()
 	fixture.start()
 	if answer := world.postClaim(world.adminToken, 2, rotate2); answer.Code != http.StatusCreated {
 		t.Fatalf("retry of the installed signed generation: %d", answer.Code)
 	}
-	world.groupId = testId("restored-keydelivery")
+	world.groupId = testId("group-restored")
 	request := &protocol.GkmGroupReformRequest{Form: world.form(world.admin, world.groupId, &old, 2)}
 	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
 	for range 2 {
@@ -118,9 +110,6 @@ func TestKeyDeliveryReseedRetainsInstalledLadder(t *testing.T) {
 		if len(original) == 0 || !bytes.Equal(original, restored) {
 			t.Fatalf("the signed generation %d changed on restore", generation)
 		}
-	}
-	if world.storedEpoch(0) != nil {
-		t.Fatal("the restored group acquired an epoch")
 	}
 }
 
@@ -164,7 +153,7 @@ func TestGkmLadderCarriesAReformedGroupsGenerations(t *testing.T) {
 // The ladder route's refusals, each beside the call that passes: a reader's token, an empty call and one past 64, a
 // statement of another repo, a statement out of order, a generation whose parent the group does not hold yet, a
 // parent commitment that is not gen/<k-1>'s, a statement past the form's generation, other bytes at a generation
-// the group holds, a group no re-form made, and a group that already took its first commit.
+// the group holds, a group no re-form made, and a group that already took its first claim past the ladder.
 func TestGkmLadderRefusesWhatItsChecksDoNotPass(t *testing.T) {
 	world := newGkmReformWorld(t, 10)
 	fixture := world.fixture
@@ -228,50 +217,64 @@ func TestGkmLadderRefusesWhatItsChecksDoNotPass(t *testing.T) {
 	}
 	world.groupId = reformedGroupId
 
-	// after the group's first commit the ladder is closed
+	// after the group's first claim past its form's generation the ladder is closed
 	if recorder := world.postLadder(world.adminToken, world.rotate2); recorder.Code != http.StatusOK {
 		t.Fatalf("gen/2: %d", recorder.Code)
 	}
-	world.startMlsGroup()
-	world.commitAndAdopt(2, true)
+	_, claim3 := world.nextGenerationIn(world.groupId, world.key2)
+	if recorder := world.postClaim(world.adminToken, 3, claim3); recorder.Code != http.StatusCreated {
+		t.Fatalf("the group's first claim: %d", recorder.Code)
+	}
 	if recorder := world.postLadder(world.adminToken, world.rotate2); recorder.Code != http.StatusForbidden {
-		t.Errorf("a ladder after epoch 1: %d", recorder.Code)
+		t.Errorf("a ladder after the group's first claim: %d", recorder.Code)
 	}
 }
 
-// TestAReformsFirstCommitFloorsAtTheFormsGeneration (DESIGN-DETAILS 6.6): epoch 1 of a re-formed group is refused
-// before the ladder reaches the form's generation, refused below gen/<form.generation>'s auth, and taken at it.
-func TestAReformsFirstCommitFloorsAtTheFormsGeneration(t *testing.T) {
+// DESIGN-DETAILS 6.6: a re-formed group's first claim, of the generation after its form's, is refused before the
+// ladder reaches the form's generation, refused below gen/<form.generation>'s auth, and taken at it.
+func TestAReformsFirstClaimFloorsAtTheFormsGeneration(t *testing.T) {
 	world := newGkmReformWorld(t, 12)
-	world.startMlsGroup()
-	commit := func(pinVersion uint64) int {
-		staged := world.stageSelfUpdate(2, fakeGkmPin(pinVersion))
-		defer staged.Discard()
-		return world.postEpoch(world.adminToken, 1, gkmTestEpochRequest(staged.Message(), 2, true)).Code
+	fixture := world.fixture
+	claim := func(pinVersion uint64) int {
+		_, rotate, err := world.key2.NextGenerationIn(world.groupId, &sidecar.GkmGenerationArgs{
+			Cause:         sidecar.GkmCauseRequest,
+			Auth:          fakeGkmPin(pinVersion),
+			Time:          fixture.clock.Now(),
+			HoldersSha256: gkmTestHoldersSha256(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := sidecar.SignGenRotate(rotate, world.admin.sign)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.postClaim(world.adminToken, 3, signed).Code
 	}
-	if code := commit(12); code != http.StatusForbidden {
-		t.Errorf("a commit before the ladder: %d", code)
+	if code := claim(12); code != http.StatusForbidden {
+		t.Errorf("a claim before the ladder: %d", code)
 	}
 	if recorder := world.postLadder(world.adminToken, world.rotate1); recorder.Code != http.StatusOK {
 		t.Fatalf("gen/1: %d", recorder.Code)
 	}
-	if code := commit(12); code != http.StatusForbidden {
-		t.Errorf("a commit before the ladder reached the form's generation: %d", code)
+	if code := claim(12); code != http.StatusForbidden {
+		t.Errorf("a claim before the ladder reached the form's generation: %d", code)
 	}
 	if recorder := world.postLadder(world.adminToken, world.rotate2); recorder.Code != http.StatusOK {
 		t.Fatalf("gen/2: %d", recorder.Code)
 	}
-	if code := commit(11); code != http.StatusForbidden {
-		t.Errorf("a commit below gen/2's pin: %d", code)
+	if code := claim(11); code != http.StatusForbidden {
+		t.Errorf("a claim below gen/2's pin: %d", code)
 	}
-	if world.storedEpoch(1) != nil {
-		t.Fatalf("a refused commit stands at epoch 1")
+	if fixture.object("meta-2", GkmGenerationKey(world.groupId, 3)) != nil {
+		t.Fatalf("a refused claim stands at gen/3")
 	}
-	if code := commit(12); code != http.StatusOK {
-		t.Errorf("a commit at gen/2's pin: %d", code)
+	if code := claim(12); code != http.StatusCreated {
+		t.Errorf("a claim at gen/2's pin: %d", code)
 	}
-	if stored := world.storedEpoch(1); stored == nil || stored.GetHeader().GetGeneration() != 2 || stored.GetHeader().GetAuth().GetVersion() != 12 {
-		t.Errorf("epoch 1 of the re-formed group: %v", stored)
+	facts, err := parseGkmGenerationFacts(fixture.object("meta-2", GkmGenerationKey(world.groupId, 3)))
+	if err != nil || facts.generation != 3 || facts.auth.GetVersion() != 12 {
+		t.Errorf("gen/3 of the re-formed group: %v", err)
 	}
 }
 
@@ -295,8 +298,8 @@ func TestGkmReformedGroupTakesNoWrapBeforeItsLadder(t *testing.T) {
 }
 
 // §10.8's re-seed (owner decision 82; FS-6's gkm leg at the route): a repo re-seeded as deleted takes its GroupForm,
-// with its epoch 0, and its ladder while §19.10's re-seed mode is on, and nothing else: no commit, claim or wrap;
-// with the mode off it takes none of them.
+// and its ladder while §19.10's re-seed mode is on, and nothing else: no claim or wrap; with the mode off it takes none
+// of them; restored, its group takes the claim that follows its ladder.
 func TestGkmDeletedRepoTakesOnlyAReseedsFormAndLadder(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
@@ -318,16 +321,10 @@ func TestGkmDeletedRepoTakesOnlyAReseedsFormAndLadder(t *testing.T) {
 	if recorder := world.postLadder(world.adminToken, world.rotate1, rotate2); recorder.Code != http.StatusOK {
 		t.Fatalf("a re-seed's ladder: %d", recorder.Code)
 	}
-	if fixture.object("meta-2", GkmEpochKey(reseededGroupId, 0)) == nil || fixture.object("meta-2", GkmGenerationKey(reseededGroupId, 2)) == nil {
-		t.Errorf("the re-seeded group lacks its epoch 0 or its ladder")
+	if fixture.object("meta-2", GkmGroupOwnerKey(reseededGroupId)) == nil || fixture.object("meta-2", GkmGenerationKey(reseededGroupId, 2)) == nil {
+		t.Errorf("the re-seeded group lacks its owner marker or its ladder")
 	}
 	// every other route refuses the deleted repo
-	world.startMlsGroup()
-	staged := world.stageSelfUpdate(2, fakeGkmPin(10))
-	defer staged.Discard()
-	if recorder := world.postEpoch(world.adminToken, 1, gkmTestEpochRequest(staged.Message(), 2, true)); recorder.Code != http.StatusForbidden {
-		t.Errorf("a commit to a deleted repo's group: %d", recorder.Code)
-	}
 	key3, claim3 := world.nextGenerationIn(world.groupId, key2)
 	if recorder := world.postClaim(world.adminToken, 3, claim3); recorder.Code != http.StatusForbidden {
 		t.Errorf("a claim in a deleted repo's group: %d", recorder.Code)
@@ -337,10 +334,10 @@ func TestGkmDeletedRepoTakesOnlyAReseedsFormAndLadder(t *testing.T) {
 	if code := world.postWrap(world.adminToken, 3, gkmTestC8(key3), delivery); code != http.StatusForbidden {
 		t.Errorf("a wrap in a deleted repo's group: %d", code)
 	}
-	// restored, the group takes its first commit at the ladder's floor
+	// restored, the group takes its first claim on the ladder's last generation
 	fixture.setRepoState(world.repoId, "meta-2", protocol.EvsRepoState_EVS_REPO_ACTIVE)
-	if recorder := world.postEpoch(world.adminToken, 1, gkmTestEpochRequest(staged.Message(), 2, true)); recorder.Code != http.StatusOK {
-		t.Errorf("a commit once the repo is restored: %d", recorder.Code)
+	if recorder := world.postClaim(world.adminToken, 3, claim3); recorder.Code != http.StatusCreated {
+		t.Errorf("a claim once the repo is restored: %d", recorder.Code)
 	}
 }
 
@@ -423,26 +420,17 @@ func TestGkmReformClosesTheGroupItReformsBeforeItsForm(t *testing.T) {
 }
 
 // QD-1186's fence, with a re-form's closing marker standing before its form is filed, so the repo's newest form still
-// names the group and the guard and the claim's forms check pass: a commit is refused before its PUT; a claim is
-// refused 409 with the marker, naming the new group, writing nothing; a generation a claim that started before the
-// marker wrote past the closing form's is served by neither GET gen nor the drop key, and no claim of or on it is
-// answered 412 or 201; a staged delivery is refused too; and once a void closing empties the marker, the group serves
-// that generation as its own and takes claims again.
-func TestGkmClosedGroupTakesNoClaimWrapOrCommitAndServesNothingPastItsForm(t *testing.T) {
-	world := newGkmCommitWorld(t)
+// names the group and the guard and the claim's forms check pass: a claim is refused 409 with the marker, naming the
+// new group, writing nothing; a generation a claim that started before the marker wrote past the closing form's is
+// served by neither GET gen nor the drop key, and no claim of or on it is answered 412 or 201; a staged delivery is
+// refused too; and once a void closing empties the marker, the group serves that generation as its own and takes claims
+// again.
+func TestGkmClosedGroupTakesNoClaimOrWrapAndServesNothingPastItsForm(t *testing.T) {
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	oldGroupId := world.groupId
 	marker := world.reformBytes(testId("group-new"), oldGroupId, 1)
 	fixture.put("meta-2", GkmGroupClosedKey(oldGroupId), marker)
-
-	staged := world.stageSelfUpdate(1, fakeGkmPin(10))
-	if recorder := world.postEpoch(world.adminToken, 1, gkmTestEpochRequest(staged.Message(), 1, false)); recorder.Code != http.StatusConflict || !bytes.Equal(recorder.Body.Bytes(), marker) {
-		t.Errorf("a commit to the closed group: %d", recorder.Code)
-	}
-	staged.Discard()
-	if world.storedEpoch(1) != nil {
-		t.Errorf("a commit refused by the fence wrote epoch/1")
-	}
 
 	key2, claim2 := world.nextGeneration(world.admin, world.key1, nil)
 	recorder := world.postClaim(world.adminToken, 2, claim2)
@@ -560,7 +548,7 @@ func TestGkmReformTheGroupMovedPastIsRefusedAndOpensItAgain(t *testing.T) {
 // so does one with no verdict yet whose form the group has moved past, which the second re-form voids, as that
 // closing's own request would, before it takes the marker.
 func TestGkmSecondReformAnswersAClosingUnderWayAndTakesOneThatCameToNothing(t *testing.T) {
-	world := newGkmCommitWorld(t)
+	world := newGkmActiveWorld(t)
 	fixture := world.fixture
 	oldGroupId := world.groupId
 	firstForm := world.reformBytes(testId("group-first"), oldGroupId, 1)
@@ -580,7 +568,7 @@ func TestGkmSecondReformAnswersAClosingUnderWayAndTakesOneThatCameToNothing(t *t
 
 	// a claim the fence refused left generation 2 in the group; a re-form under way at generation 1 then cannot be
 	// sealed, so a re-form at generation 2 voids it and stands
-	staleWorld := newGkmCommitWorld(t)
+	staleWorld := newGkmActiveWorld(t)
 	staleFixture := staleWorld.fixture
 	staleForm := staleWorld.reformBytes(testId("group-first"), staleWorld.groupId, 1)
 	staleFixture.put("meta-2", GkmGroupClosedKey(staleWorld.groupId), staleForm)
@@ -598,7 +586,7 @@ func TestGkmSecondReformAnswersAClosingUnderWayAndTakesOneThatCameToNothing(t *t
 	}
 
 	// a closing that came to nothing gives way at once
-	voidWorld := newGkmCommitWorld(t)
+	voidWorld := newGkmActiveWorld(t)
 	voidForm := voidWorld.reformBytes(testId("group-first"), voidWorld.groupId, 1)
 	voidWorld.fixture.put("meta-2", GkmGroupClosedKey(voidWorld.groupId), voidForm)
 	voidWorld.fixture.put("meta-2", GkmGroupClosingKey(voidWorld.groupId, sha256Of(voidForm)), []byte{})
@@ -626,7 +614,7 @@ func TestGkmReformTryFollowsItsSealedClosingPastAClaimTheFenceRefused(t *testing
 		t.Errorf("GET gen of the re-formed group serves %v", served)
 	}
 
-	sealedWorld := newGkmCommitWorld(t)
+	sealedWorld := newGkmActiveWorld(t)
 	sealedFixture := sealedWorld.fixture
 	sealedGroupId := testId("group-sealed")
 	sealedForm := sealedWorld.reformBytes(sealedGroupId, sealedWorld.groupId, 1)

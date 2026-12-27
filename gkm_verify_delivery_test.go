@@ -82,7 +82,7 @@ func (self *gkmWorld) expectDelivery(label string, view sidecar.GkmAuthView, del
 // an uncovered agent and a live Delegation alike; one by another signer, to a non-holder, to an agent its Delegation
 // covers, of another generation or off its path is refused.
 func TestCheckDeliveryBodyAndStagedRows(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	tag := sidecar.NewId()
 	delegationId := sha256.Sum256([]byte("a delegation"))
 	delegationKey, err := sidecar.LoadGkmDelegationKey(make([]byte, 32))
@@ -151,7 +151,7 @@ func TestCheckDeliveryBodyAndStagedRows(t *testing.T) {
 // signer's later revocation; one below the claim's pin, before its time, to a non-holder at its own state, or by a
 // read_only or revoked signer is refused; a pin above the tip and a time past this clock wait.
 func TestCheckDeliveryLateJudgedAndHistoryRows(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	second := world.state()
 	gen2 := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
 	late := func(view sidecar.GkmAuthView, signer *gkmWorldDevice, recipient *gkmWorldDevice, pin *bridge.AuthPin, at time.Time) *sidecar.GkmDelivery {
@@ -198,7 +198,7 @@ func TestCheckDeliveryLateJudgedAndHistoryRows(t *testing.T) {
 // The use row and S3's forged ReaderKey: the recipient opens its own delivery to a key it holds and gets RK_g only
 // when the delivery passes; a ReaderKey signed by another key for an admitted sidecar, or lapsed, seals nothing.
 func TestGkmUseDeliveryAndForgedReaderKey(t *testing.T) {
-	world := newGkmCommitWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newGkmRepoWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	second := world.state()
 	gen2 := world.generation(second, world.a, world.gen1, sidecar.GkmCauseRequest, nil)
 	readerKey, privateKey := world.readerKey(world.c)

@@ -64,7 +64,7 @@ func TestHarnessReviewAppOwnRequest(t *testing.T) {
 	for name, binding := range map[string]string{"no binding": "", "the phone's binding": card.ReviewBinding, "its own binding": open.ReviewBinding} {
 		refused(name, binding, ErrApprovalTakesUnlock)
 	}
-	asked, err := remote.UnlockAsk(t.Context(), id)
+	asked, err := remote.UnlockAsk(t.Context(), id, nil)
 	if err != nil || asked.Review != open.Review || asked.Code != open.Code {
 		t.Fatalf("the unlock asks for another card: %+v, %v", asked, err)
 	}
@@ -91,12 +91,12 @@ func testUnlockWithoutItsCard(t *testing.T, end func(world *testUnlockWorld)) {
 	t.Helper()
 	world := newTestUnlockWorld(t)
 	id := testDeliveryCard(t, world.testApproverWorld, world.hostId)
-	asked, err := world.remote.UnlockAsk(t.Context(), id)
+	asked, err := world.remote.UnlockAsk(t.Context(), id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	end(world)
-	if again, err := world.remote.UnlockAsk(t.Context(), id); !errors.Is(err, ErrApprovalUnshown) {
+	if again, err := world.remote.UnlockAsk(t.Context(), id, nil); !errors.Is(err, ErrApprovalUnshown) {
 		t.Errorf("a prompt for a card that is gone: %+v, %v", again, err)
 	}
 	if err := world.remote.ApproveUnlocked(t.Context(), asked, nil); err == nil || world.decisionCount() != 0 {

@@ -91,6 +91,10 @@ func (self *ApprovalApprover) readWhere(ctx context.Context, item *SidecarReques
 	if item.Uncounted = !slices.Contains(evidence, item.Channel); item.Uncounted {
 		item.Decisions = slices.DeleteFunc(item.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 	}
+	if approvalFilesNamed(request) != nil {
+		// a message's files are on the device that asks alone, so no other one approves it
+		return
+	}
 	member, ok := state.(approvalDevices)
 	if !ok {
 		return

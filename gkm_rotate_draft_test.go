@@ -3,8 +3,8 @@
 // A rotation's draft resumed only while gkm's claim check could still take it (QD-1147; §10.5's Rotate, §10.6's claim
 // checks, which refuse a time_ms more than 10 minutes off gkm's clock): a claim gkm refused and tried again past
 // RotateDraftMaxAge draws afresh and lands with the later try's time, while one tried again within it resumes the
-// draft's bytes; and a re-form claims no draft of the old group in the new one, even one whose delivery count and
-// leaf wrap epoch match there. The re-form's finishing try drawing at its own time is gkm_reform_resume_test.go's.
+// draft's bytes; and a re-form claims no draft of the old group in the new one, even one whose deliveries
+// go to the same readers there. The re-form's finishing try drawing at its own time is gkm_reform_resume_test.go's.
 
 package sidecar_test
 
@@ -108,11 +108,10 @@ func TestGkmRotateDrawsARemoveOverAParentPoisonedSinceItsDraft(t *testing.T) {
 	}
 }
 
-// A re-form claims no rotation draft of the old group in the new one: the group's only leaf is its creator a, at epoch
-// 0, and a's rotation to generation 2 dies at its claim, its answer's read failing too, leaving a draft that names the
-// old group with a leaf wrap at epoch 0 and no other delivery. After a site loss a re-forms the group, whose epoch 0
-// again seats a alone, so that draft's delivery count and leaf wrap epoch match the new group's; the re-form's rotation
-// draws afresh all the same, and generation 2 names the new group.
+// A re-form claims no rotation draft of the old group in the new one: a's rotation to generation 2 dies at its claim,
+// its answer's read failing too, leaving a draft that names the old group. After a site loss, every reader's ReaderKey
+// back at gkm, a re-forms the group, whose rotation has the same readers and as many deliveries as that draft; it draws
+// afresh all the same, and generation 2 names the new group.
 func TestAReformClaimsNoDraftOfTheOldGroupInTheNewOne(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
@@ -132,6 +131,9 @@ func TestAReformClaimsNoDraftOfTheOldGroupInTheNewOne(t *testing.T) {
 	}
 
 	world.store.loseSite()
+	for _, device := range world.devices {
+		world.flows[device].publishReaderKey()
+	}
 	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId})
 	if err != nil || newGroupId == oldGroupId {
 		t.Fatalf("the re-form: %s, %v", newGroupId, err)

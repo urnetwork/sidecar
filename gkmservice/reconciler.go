@@ -2,17 +2,13 @@
 // KEYS-M2-17 wires it into taskworker): gkm's server-side duties that no request drives.
 //
 //   - pending hints: when a network's verified state shrinks or grows a repo's key holders, pending goes on the
-//     per-client gkm topic to the repo's writers, the entry's signer first, as the revoking device commits the Remove
-//     first (§10.6's pending changes, KF4); in the directory group only to that signer and the config writers (§10.9).
-//     While a repo's write gate is closed the hint repeats every PendingHintInterval (60 s). An expiry closes a gate
-//     with no log entry, so the reconciler keeps each network's next holder expiry and wakes for it. It repeats
-//     too, every DroppedLeafHintInterval, while the state shows a holder dropped since the newest epoch's auth pin
-//     and time, whatever the gate says (DESIGN-DETAILS 6.2.3's H1): a wrapped writer's rotation reopens the gate
-//     while the dropped holder's leaf may still stand, and a leaf that may commit no Remove waits on a writer leaf
-//     to commit it. gkm cannot see whether the dropped holder was a leaf, so the hint goes either way, and it
-//     stops at the first epoch whose pin passes the drop. A repo a sidecar with no leaf created, a tagged or
-//     ephemeral one, has no group until a member device forms it (QD-638): while such a repo stands keying with no
-//     form, pending goes to the network's config writers every PendingHintInterval, naming no group, since none
+//     per-client gkm topic to the repo's writers, the entry's signer first, as the revoking device rotates first
+//     (§10.6's pending changes, KF4); in the directory group only to that signer and the config writers (§10.9).
+//     While a repo's write gate is closed, since its newest generation does not cover a holder's drop, the hint
+//     repeats every PendingHintInterval (60 s). An expiry closes a gate with no log entry, so the reconciler keeps
+//     each network's next holder expiry and wakes for it. A repo a tagged or ephemeral sidecar created has no group
+//     until a member device forms it (QD-638): while such a repo stands keying with no form, pending goes to the
+//     network's config writers every PendingHintInterval, naming no group, since none
 //     exists, and the first member device that may form it runs KF1's steps 2 to 4 (sidecar's FormAgentRepos); for
 //     an agents' enclave's agent repo it goes to its sponsor's devices, its admins, while that incarnation's
 //     admission stands (DESIGN-COMPUTE §16.6). A repo is watched for this from the state that first holds it until it
@@ -22,8 +18,8 @@
 //     the state's changes ({acl_<networkId>}v, through GkmReconcilerState.Watch) and those expiry times, never by a
 //     scan of every repo each minute; what a change costs is its own network's repos, and a gate's check reads its
 //     repo's newest form and generation.
-//   - sweeps (retention.go): epoch retention by acks, staged-wrap GC and §2.8's TTLs, a page of groups, sidecars and
-//     members a run, from a cursor the task framework keeps between runs. A preservation hold pauses them.
+//   - sweeps (retention.go): gkm-7's deliveries, staged GC and §2.8's TTLs, a page of groups, sidecars and members a
+//     run, from a cursor the task framework keeps between runs. A preservation hold pauses them.
 //   - ShredGroup (shred.go): §11.12's shred of a repo's gkm objects, which no hold pauses.
 //   - a forwarding Delegation's reader key object, dkey/<network_id>/<delegation_id> (delegation_keys.go; QD-763),
 //     goes DelegationKeyRetention (24 h) after its Delegation ended or was superseded, which the state's rows show at
@@ -168,32 +164,20 @@ type GkmReconcilerSettings struct {
 	// resolution.
 	Service *GkmServiceSettings
 
-	// §10.6's retention (Q-KEYS-11): an epoch goes once it is this old and every ack written within this has passed
-	// it, never the newest, and only while the ack family has existed this long, so a lost family delays deletions
-	// and never causes one: 30 days.
-	EpochRetention time.Duration
 	// Staged objects whose c8 is not gen/<g>'s, recovery wraps included, go once this old: 24 h.
 	StagedGcAge time.Duration
 	// A recipient's delivery of g to an older key goes this long after one to a newer key exists: 30 days.
 	OlderKeyDeliveryAge time.Duration
-	// gkm-4: KeyPackages until claimed or this old, claims this long: 90 days.
-	KeyPackageLifetime time.Duration
-	// gkm-5: a Welcome and its pointers at most this long, a pointer earlier once its recipient acked past its
-	// epoch: 90 days.
-	WelcomeLifetime time.Duration
 	// gkm-4: a ReaderKey goes this long after its not_after, and a removed sidecar's at its not_after: 400 days. No key is
 	// sealed to a lapsed one, but its age is how long its device has not run, by which a member's closed browsers leave the
 	// list (§7.10's stale row; sidecar's gkm_worker_use.go). It is past every stale_leaf_days a year and a month long.
 	ReaderKeyRetention time.Duration
 	// pending repeats this often while a gate is closed (§10.6's pending changes: 60 s).
 	PendingHintInterval time.Duration
-	// pending repeats this often while a holder dropped since the newest epoch's pin and time, the gate open or
-	// not (DESIGN-DETAILS 6.2.3's H1): 60 s, one wake a minute per affected group.
-	DroppedLeafHintInterval time.Duration
 	// How far ahead a network's next holder expiry is looked for; one past it is found at the wake that horizon
 	// sets.
 	ExpiryHorizon time.Duration
-	// Units, each a group, a sidecar's family or a member's recovery wraps, one sweep run takes.
+	// Units, each a group, a sidecar's ReaderKey or a member's recovery wraps, one sweep run takes.
 	SweepUnitCount int
 	// How long a finished sweep pass waits before the next one starts.
 	SweepInterval time.Duration
@@ -206,7 +190,7 @@ type GkmReconcilerSettings struct {
 	ClosedGateCount int
 	// How long one hint send may take.
 	HintTimeout time.Duration
-	// The most keys one group's, sidecar's or member's family may hold before a sweep of it alarms.
+	// The most keys one group's, member's or network's prefix may hold before a sweep of it alarms.
 	UnitKeyMaxCount int
 	// The unfunded P2 backlog, in priced bytes, a sweep page declares on each metadata cluster while it runs, so the
 	// governor shares the unfunded allowance with this process (§11.13's accounts row): an estimate, since a page
@@ -256,16 +240,11 @@ type GkmReconcilerSettings struct {
 func DefaultGkmReconcilerSettings() *GkmReconcilerSettings {
 	return &GkmReconcilerSettings{
 		Service:             DefaultGkmServiceSettings(),
-		EpochRetention:      30 * 24 * time.Hour,
 		StagedGcAge:         24 * time.Hour,
 		OlderKeyDeliveryAge: 30 * 24 * time.Hour,
-		KeyPackageLifetime:  90 * 24 * time.Hour,
-		WelcomeLifetime:     90 * 24 * time.Hour,
 		ReaderKeyRetention:  400 * 24 * time.Hour,
 		PendingHintInterval: 60 * time.Second,
 		ExpiryHorizon:       24 * time.Hour,
-
-		DroppedLeafHintInterval: 60 * time.Second,
 
 		SweepUnitCount:  256,
 		SweepInterval:   1 * time.Hour,
@@ -304,14 +283,10 @@ func (self *GkmReconcilerSettings) Validate() error {
 		name  string
 		value int64
 	}{
-		{name: "EpochRetention", value: int64(self.EpochRetention)},
 		{name: "StagedGcAge", value: int64(self.StagedGcAge)},
 		{name: "OlderKeyDeliveryAge", value: int64(self.OlderKeyDeliveryAge)},
-		{name: "KeyPackageLifetime", value: int64(self.KeyPackageLifetime)},
-		{name: "WelcomeLifetime", value: int64(self.WelcomeLifetime)},
 		{name: "ReaderKeyRetention", value: int64(self.ReaderKeyRetention)},
 		{name: "PendingHintInterval", value: int64(self.PendingHintInterval)},
-		{name: "DroppedLeafHintInterval", value: int64(self.DroppedLeafHintInterval)},
 		{name: "ExpiryHorizon", value: int64(self.ExpiryHorizon)},
 		{name: "SweepUnitCount", value: int64(self.SweepUnitCount)},
 		{name: "SweepInterval", value: int64(self.SweepInterval)},
@@ -394,10 +369,8 @@ type gkmClosedGate struct {
 	networkId sidecar.Id
 	// when its last pending hint went
 	hintedAt time.Time
-	// how often its hint repeats: the gate's interval while it is closed, the dropped leaf's while only that holds
-	interval time.Duration
-	// a repo with no form yet, watched for a sidecar with no leaf having created it (QD-638), whose hint goes to the
-	// config writers and names no group
+	// a repo with no form yet, watched for a tagged or ephemeral sidecar having created it (QD-638), whose hint goes to
+	// the config writers and names no group
 	formless bool
 	// a repo whose gate the store did not read, which no hint has gone about since
 	unread bool
@@ -647,8 +620,7 @@ func (self *GkmReconciler) run() {
 			self.stopWatch()
 		}
 	}()
-	gateHintInterval := min(self.settings.PendingHintInterval, self.settings.DroppedLeafHintInterval)
-	nextGateHint := self.clock.Now().Add(gateHintInterval)
+	nextGateHint := self.clock.Now().Add(self.settings.PendingHintInterval)
 	// select takes any of its ready cases at random: a wake or a due time taken as the reconciler ended reads as the end
 	for self.ctx.Err() == nil {
 		changes := map[sidecar.Id]*GkmStateChange{}
@@ -681,7 +653,7 @@ func (self *GkmReconciler) run() {
 		self.sweepDueDelegationKeys(now)
 		if !now.Before(nextGateHint) {
 			self.rehintClosedGates()
-			nextGateHint = now.Add(gateHintInterval)
+			nextGateHint = now.Add(self.settings.PendingHintInterval)
 		}
 		self.passCount.Update(func(count int) int { return count + 1 })
 		if self.ctx.Err() != nil {
@@ -802,11 +774,10 @@ func (self *GkmReconciler) reconcileNetwork(change *GkmStateChange, wake bool) {
 			case known:
 				owed, owedSignerIds := self.gateOwed(repoId)
 				signerIds := gkmSignersOnce(owedSignerIds, change.signerIds())
-				dropped := self.holderDroppedSinceNewestEpoch(state.View, repoId, groupId, now)
-				if holdersChanged || owed || closed || dropped {
+				if holdersChanged || owed || closed {
 					self.hintPending(state, repoId, groupId, signerIds, configWriterIds)
 				}
-				self.trackGate(networkId, repoId, closed, dropped, now)
+				self.trackGate(networkId, repoId, closed, now)
 			default:
 				self.reconcileFormless(state, networkId, repoId, configWriterIds, now)
 			}
@@ -1243,8 +1214,8 @@ func (self *GkmReconciler) sweepNetworkDelegationKeys(networkId sidecar.Id, stat
 	}
 }
 
-// The formless row of the file header for one repo gkm holds no form of: while it stands keying and a sidecar with
-// no leaf created it, pending to the config writers, or for an agents' enclave's agent repo to its sponsor's devices that
+// The formless row of the file header for one repo gkm holds no form of: while it stands keying and a tagged or
+// ephemeral sidecar created it, pending to the config writers, or for an agents' enclave's agent repo to its sponsor's devices that
 // administer it, naming no group, and the repo watched for its interval; while it is not placed yet, watched with no
 // hint; once it has a form, is active or is gone, or a member device created it, or an agents' enclave whose admission
 // ended, forgotten. A read that fails keeps it watched, so nothing is decided on a guess.
@@ -1268,8 +1239,8 @@ func (self *GkmReconciler) reconcileFormless(state *GkmNetworkState, networkId s
 }
 
 // Whether a repo with no form is still to be watched, and whether its hint is due now: placed, keying, still with no
-// form, and created by a sidecar with no leaf at view, a tagged or ephemeral one, by place/'s creator, which evs
-// writes from the creating token (QD-638).
+// form, and created by a sidecar tagged or ephemeral at view, by place/'s creator, which evs writes from the creating
+// token (QD-638).
 func (self *GkmReconciler) formlessAgentRepo(view sidecar.GkmAuthView, repoId sidecar.Id) (watch bool, hint bool) {
 	ctx := self.ctx
 	if repo := view.Repo(repoId); repo == nil || repo.GetDeletion() != nil {
@@ -1324,7 +1295,7 @@ func (self *GkmReconciler) trackFormless(networkId sidecar.Id, repoId sidecar.Id
 	if _, ok := self.closedGates[repoId]; !ok && self.settings.ClosedGateCount <= len(self.closedGates) {
 		return
 	}
-	self.closedGates[repoId] = &gkmClosedGate{networkId: networkId, hintedAt: hintedAt, interval: self.settings.PendingHintInterval, formless: true}
+	self.closedGates[repoId] = &gkmClosedGate{networkId: networkId, hintedAt: hintedAt, formless: true}
 }
 
 // Whether a repo's gate is tracked as closed.
@@ -1356,7 +1327,7 @@ func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, 
 			return
 		}
 		// no hint went, so it is due at the next interval's pass
-		gate = &gkmClosedGate{networkId: networkId, interval: self.settings.PendingHintInterval, unread: true}
+		gate = &gkmClosedGate{networkId: networkId, unread: true}
 		self.closedGates[repoId] = gate
 	}
 	if owed {
@@ -1364,23 +1335,19 @@ func (self *GkmReconciler) trackUnread(networkId sidecar.Id, repoId sidecar.Id, 
 	}
 }
 
-// Tracks a repo whose writers are owed a repeated hint, its last sent at hintedAt, or forgets it: its gate closed,
-// or a holder dropped since its newest epoch's pin and time (H1).
-func (self *GkmReconciler) trackGate(networkId sidecar.Id, repoId sidecar.Id, closed bool, dropped bool, hintedAt time.Time) {
+// Tracks a repo whose writers are owed a repeated hint while its gate is closed, the last sent at hintedAt, or forgets
+// it.
+func (self *GkmReconciler) trackGate(networkId sidecar.Id, repoId sidecar.Id, closed bool, hintedAt time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if !closed && !dropped {
+	if !closed {
 		delete(self.closedGates, repoId)
 		return
 	}
 	if _, ok := self.closedGates[repoId]; !ok && self.settings.ClosedGateCount <= len(self.closedGates) {
 		return
 	}
-	interval := self.settings.PendingHintInterval
-	if !closed || dropped && self.settings.DroppedLeafHintInterval < interval {
-		interval = self.settings.DroppedLeafHintInterval
-	}
-	self.closedGates[repoId] = &gkmClosedGate{networkId: networkId, hintedAt: hintedAt, interval: interval}
+	self.closedGates[repoId] = &gkmClosedGate{networkId: networkId, hintedAt: hintedAt}
 }
 
 // Re-checks each tracked gate at its network's last state, hinting pending again while it stays closed.
@@ -1401,7 +1368,7 @@ func (self *GkmReconciler) rehintClosedGates() {
 				delete(self.closedGates, repoId)
 				continue
 			}
-			if now.Sub(gate.hintedAt) < gate.interval {
+			if now.Sub(gate.hintedAt) < self.settings.PendingHintInterval {
 				// hinted within its interval, as a change's pass just did
 				continue
 			}
@@ -1419,42 +1386,12 @@ func (self *GkmReconciler) rehintClosedGates() {
 			self.reconcileFormless(gate.state, gate.networkId, gate.repoId, gkmConfigWriters(gate.state), now)
 			continue
 		}
-		dropped := self.holderDroppedSinceNewestEpoch(gate.state.View, gate.repoId, groupId, now)
 		owed, signerIds := self.gateOwed(gate.repoId)
-		if closed || dropped || owed {
+		if closed || owed {
 			self.hintPending(gate.state, gate.repoId, groupId, signerIds, gkmConfigWriters(gate.state))
 		}
-		self.trackGate(gate.networkId, gate.repoId, closed, dropped, now)
+		self.trackGate(gate.networkId, gate.repoId, closed, now)
 	}
-}
-
-// H1's condition (DESIGN-DETAILS 6.2.3): whether view shows a key holder of the repo dropped since the newest
-// epoch's auth pin and time, by a shrink past that pin or an expiry after that time, the test that classes a commit
-// as a Remove (sidecar.GkmRemoveDue). false when the group has no epoch gkm can read a pin from, a re-form's epoch
-// 0 among them, or a read failed: nothing is hinted on a guess.
-func (self *GkmReconciler) holderDroppedSinceNewestEpoch(view sidecar.GkmAuthView, repoId sidecar.Id, groupId sidecar.Id, now time.Time) bool {
-	if !self.settings.Service.DraftMls {
-		return false
-	}
-	ctx := self.ctx
-	cluster, _, err := self.places.Cluster(ctx, repoId)
-	if err != nil {
-		return false
-	}
-	infos, err := listGkmKeys(ctx, cluster, GkmEpochPrefix(groupId), self.settings.Service.ListPageCount, self.settings.UnitKeyMaxCount)
-	if err != nil || len(infos) == 0 {
-		return false
-	}
-	objectBytes, _, err := readGkmObject(ctx, cluster, infos[len(infos)-1].Key, self.settings.Service.ObjectMaxByteCount)
-	if err != nil {
-		return false
-	}
-	object, err := parseGkmEpochObject(objectBytes)
-	if err != nil || object.GetHeader().GetAuth() == nil {
-		return false
-	}
-	dropped, err := sidecar.GkmRemoveDue(view, repoId, object.GetHeader().GetAuth(), time.UnixMilli(object.GetTimeMs()), now)
-	return err == nil && dropped
 }
 
 // Whether a repo's write gate is closed at now in view: its newest group's newest generation does not cover a shrink
@@ -1522,7 +1459,7 @@ func (self *GkmReconciler) sendHint(sidecarIds []sidecar.Id, kind protocol.GkmHi
 	if push == nil || len(sidecarIds) == 0 {
 		return
 	}
-	body, err := gkmHintBody(groupId, 0, kind, nil)
+	body, err := gkmHintBody(groupId, kind, nil)
 	if err != nil {
 		return
 	}
@@ -1554,57 +1491,30 @@ func gkmNewestFormGroup(ctx context.Context, cluster sidecar.BlobCluster, repoId
 	return form.GroupId, true, nil
 }
 
-// RepoAckKeys returns the Redis acknowledgment hash for each group whose
-// stored GroupForm and owner name repoId on this cluster, including groups preceding a re-form.
-// This read-only inventory cannot establish exclusive ownership across metadata clusters.
-func RepoAckKeys(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) ([]string, error) {
-	forms, err := readGkmRepoGroups(ctx, cluster, repoId, DefaultGkmServiceSettings(), gkmAckInventory)
-	if err != nil {
-		return nil, err
-	}
-	keys := make([]string, 0, len(forms))
-	for _, form := range forms {
-		keys = append(keys, GkmAckRedisKey(form.groupId))
-	}
-	return keys, nil
-}
-
 // Only the identifiers survive a form read. An absent marker on a final shred can be the interrupted
-// deletion of a form after its marker. It never authorizes a group, recovery or Redis deletion.
+// deletion of a form after its marker. It never authorizes a group's or a recovery wrap's deletion.
 type gkmRepoGroup struct {
 	seq     uint64
 	groupId sidecar.Id
 	owned   bool
 }
 
-type gkmInventoryKind int
-
-const (
-	gkmAckInventory gkmInventoryKind = iota
-	gkmShredInventory
-	gkmFinalShredInventory
-)
-
-// Checks the complete inventory before a caller acts. Read owners from storage without the service's
-// process cache and keep at most FormMaxCount small references, even for a history of legacy forms.
-func readGkmRepoGroups(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings, kind gkmInventoryKind) ([]gkmRepoGroup, error) {
+// The groups a repo's GroupForms name, those before a re-form among them, for a shred. Checks the complete inventory
+// before a caller acts: owners are read from storage without the service's process cache, and at most FormMaxCount
+// small references are kept, however large each form is. final is the shred's last pass, which may find a form whose
+// owner marker an interrupted final pass deleted already.
+func readGkmRepoGroups(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, settings *GkmServiceSettings, final bool) ([]gkmRepoGroup, error) {
 	numbers, err := gkmFormNumbers(ctx, cluster, repoId, settings)
 	if err != nil || len(numbers) == 0 {
 		return nil, err
 	}
 	repo, err := readGkmRepo(ctx, cluster, repoId, settings.RepoObjectMaxByteCount)
-	var networkId sidecar.Id
-	switch {
-	case err == nil:
-		networkId, err = sidecar.IdFromBytes(repo.GetNetworkId())
-		if err != nil || networkId == (sidecar.Id{}) {
-			return nil, fmt.Errorf("%w: invalid repository network", errGkmStoreFault)
-		}
-	case kind == gkmAckInventory && errors.Is(err, errGkmRepoNotFound):
-		// A read-only placement snapshot can have forms and markers without repo/.
-		// The first marker then sets the network all the others must name.
-	default:
+	if err != nil {
 		return nil, err
+	}
+	networkId, err := sidecar.IdFromBytes(repo.GetNetworkId())
+	if err != nil || networkId == (sidecar.Id{}) {
+		return nil, fmt.Errorf("%w: invalid repository network", errGkmStoreFault)
 	}
 	groups := make([]gkmRepoGroup, 0, len(numbers))
 	for _, seq := range numbers {
@@ -1617,15 +1527,14 @@ func readGkmRepoGroups(ctx context.Context, cluster sidecar.BlobCluster, repoId 
 			return nil, err
 		}
 		if owner == nil {
-			if kind != gkmFinalShredInventory {
+			if !final {
 				return nil, fmt.Errorf("%w: missing group owner", errGkmStoreFault)
 			}
 		} else {
 			id, err := sidecar.IdFromBytes(owner.networkId)
-			if owner.repoId != repoId || err != nil || id == (sidecar.Id{}) || networkId != (sidecar.Id{}) && id != networkId {
+			if owner.repoId != repoId || err != nil || id != networkId {
 				return nil, fmt.Errorf("%w: the group owner does not match the repository and network", errGkmStoreFault)
 			}
-			networkId = id
 		}
 		groups = append(groups, gkmRepoGroup{seq: seq, groupId: form.GroupId, owned: owner != nil})
 	}

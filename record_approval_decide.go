@@ -532,14 +532,10 @@ func approvalRequestNames(request *StoredApprovalRequest, memberId Id) bool {
 	})
 }
 
-// What request shows on this device where an approval may sign it, a calendar write's cards with it: an approval signs
+// What request shows on this device where decision may sign it, a calendar write's cards with it: an approval signs
 // only what this device opened and showed whole, a calendar write whose link it read as the action names it, and a
-// listen whose name it read as the socket grant_dst names. An error that says which of them fails.
-func (self *ApprovalApprover) approvable(ctx context.Context, request *StoredApprovalRequest) (*ApprovalRender, *CalendarActionCards, error) {
-	return self.approvableWith(ctx, request, &SidecarRequestDecision{Decision: SidecarDecisionApprove})
-}
-
-// approvable for decision, an approval, which names the files of a message to support that the person was shown whole.
+// listen whose name it read as the socket grant_dst names. decision is an approval, which names the files of a message to
+// support that the person was shown whole. An error that says which of them fails.
 func (self *ApprovalApprover) approvableWith(ctx context.Context, request *StoredApprovalRequest, decision *SidecarRequestDecision) (*ApprovalRender, *CalendarActionCards, error) {
 	render, calendar, err := self.render(ctx, request)
 	if err != nil {
@@ -637,7 +633,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
 		}
 		if item.Channel == ApprovalChannelUnlock || self.asksKey(item.Channel) && render.RequesterSidecarId == identity.SidecarId {
-			if asked, err := self.unlockAsk(ctx, waiting, identity, own); err == nil && counts[item.ApprovalId] == 1 {
+			if asked, err := self.unlockAsk(ctx, waiting, identity, own, approvalFilesNamed(waiting.Request)); err == nil && counts[item.ApprovalId] == 1 {
 				item.Review, item.Code = asked.Review, asked.Code
 			} else {
 				item.Channel, item.Decisions = protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED, []string{SidecarDecisionDeny}

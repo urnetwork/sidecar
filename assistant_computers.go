@@ -47,6 +47,8 @@ type AssistantServerStatus struct {
 	Waiting int `json:"waiting,omitempty"`
 	// What this computer kept doesn't read, so it serves nobody: turning it on starts anew.
 	Unread bool `json:"unread,omitempty"`
+	// Of a cloud computer: the request to turn it on waits for the person's yes.
+	Asked bool `json:"asked,omitempty"`
 }
 
 // One computer that the person turned on.
@@ -90,6 +92,8 @@ type Assistants struct {
 	sidecar *Sidecar
 	sealer  *DeviceSealer
 	here    atomic.Pointer[assistantsHere]
+	// the switch, where this is a person's cloud computer
+	cloud atomic.Pointer[assistantsCloudHere]
 }
 
 func init() {
@@ -128,6 +132,9 @@ func (self *Assistants) Refusal() AssistantServeRefusal {
 			facts.Network = facts.Phone || facts.Page
 		}
 		facts.MemberDevice = consented
+	}
+	if facts.Enclave {
+		self.cloudFacts(facts, me.SidecarId)
 	}
 	return facts.Refusal()
 }
@@ -270,7 +277,7 @@ func (self *Assistants) stands(sidecarId Id) bool {
 		return false
 	}
 	consented, err := self.sealer.host.consented(sidecarId, *me.MemberId)
-	return err == nil && consented
+	return err == nil && consented || self.cloudOf(sidecarId, *me.MemberId)
 }
 
 // The assistants that may use a computer of the person's now. On this computer its own rows are the last word; of every

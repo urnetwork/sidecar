@@ -52,9 +52,9 @@ func (self *testLabelClock) set(at time.Time) {
 }
 
 // A table on clock in a fresh store, with the default settings.
-func testRetiringLabelTable(t *testing.T, clock Clock) (*NetworkLabelTable, *mlsTestStore) {
+func testRetiringLabelTable(t *testing.T, clock Clock) (*NetworkLabelTable, *testPlainStore) {
 	t.Helper()
-	store := newMlsTestStore()
+	store := newTestPlainStore()
 	table, err := OpenNetworkLabelTableWithSettings(store, nil, clock)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func testRetiringLabelTable(t *testing.T, clock Clock) (*NetworkLabelTable, *mls
 }
 
 // The table in store again, on clock.
-func reopenTestRetiringLabelTable(t *testing.T, store *mlsTestStore, clock Clock) *NetworkLabelTable {
+func reopenTestRetiringLabelTable(t *testing.T, store *testPlainStore, clock Clock) *NetworkLabelTable {
 	t.Helper()
 	table, err := OpenNetworkLabelTableWithSettings(store, nil, clock)
 	if err != nil {
@@ -83,7 +83,7 @@ func onlyNetworkLabelRow(t *testing.T, table *NetworkLabelTable) NetworkLabelRow
 }
 
 // What the table's file holds.
-func testNetworkLabelTableFileBytes(t *testing.T, store *mlsTestStore) []byte {
+func testNetworkLabelTableFileBytes(t *testing.T, store *testPlainStore) []byte {
 	t.Helper()
 	reader, err := store.Open(networkLabelTableName)
 	if err != nil {
@@ -301,7 +301,7 @@ func TestNetworkLabelTableBoundsAnAliasWithNoTime(t *testing.T) {
 	}
 
 	// an older release's file: format 1, its retiring aliases names with no time
-	older := newMlsTestStore()
+	older := newTestPlainStore()
 	writer, err := older.Create(networkLabelTableName)
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +351,7 @@ func TestNetworkLabelTableBoundsAnAliasWithNoTime(t *testing.T) {
 func TestNetworkLabelTableWithNoWindowKeepsOnlyApisEnds(t *testing.T) {
 	clock := newTestLabelClock()
 	networkId := NewId()
-	table, err := OpenNetworkLabelTableWithSettings(newMlsTestStore(), &NetworkLabelTableSettings{RetiringWindow: 0}, clock)
+	table, err := OpenNetworkLabelTableWithSettings(newTestPlainStore(), &NetworkLabelTableSettings{RetiringWindow: 0}, clock)
 	if err != nil {
 		t.Fatal(err)
 	}

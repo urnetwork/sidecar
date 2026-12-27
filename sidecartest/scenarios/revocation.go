@@ -6,7 +6,7 @@
 //   - keys/x-opens-nothing-claimed-after (KEYS): X, a member device or for a grant's expiry and an ephemeral reap an
 //     uncovered agent, reads generation g; X loses access by the way; the writer's next write key is generation g+1,
 //     wrapped to no device of X's, and with every wrap the store holds delivered to X (a malicious server's), no key
-//     X held opens g+1, nor do its ReaderKeys or its MLS state, while one it held opens g, so the check is no
+//     X held opens g+1, nor do its ReaderKeys, while one it held opens g, so the check is no
 //     vacuous pass. Without the hooks the held-key clause reads open.
 //   - evs/new-content-opens-under-no-key-x-held (EVS, the gate off): on the evs world, X reads, a read loss drops it,
 //     and with evs's gate off a writer's next change rests on a generation no key X held opens, so what refuses X is
@@ -18,12 +18,12 @@
 //
 // Not composed yet, and registered as checks that read open in every device way, so each run's report names them
 // rather than counting the way covered by what did run: the gates' 412 GATE_CLOSED and deposits until a covering
-// generation is claimed, receivers' 451 (FS-3's on the evs world, gate on); members refusing a commit that adds a
-// non-reader or omits a Remove (KEYS-M2-28's revocation_test.go, a _test file nothing can register, KEYS's to
-// register); tokens failing in their windows at api, sockets, edges, evs, gkm and connect (SOCK's, TLS's, TEAM's and
+// generation is claimed, receivers' 451 (FS-3's on the evs world, gate on); members refusing a claim that counts a
+// non-reader or a device that lost its access (KEYS-M2-28's revocation_test.go, a _test file nothing can register,
+// KEYS's to register); tokens failing in their windows at api, sockets, edges, evs, gkm and connect (SOCK's, TLS's, TEAM's and
 // CORE's, the areas registering them); path tokens, first-write checkpoints, five ephemeral agents through a reap
 // with a covered agent's reap starting no generation, a Delegation's reader key, a reader-only holder with evs's
-// help and a withheld Remove.
+// help and a withheld revocation.
 
 package scenarios
 
@@ -48,14 +48,14 @@ var (
 	// see the file header: each reads open, naming who composes it
 	RevocationGateRefusals = sidecartest.RegisterRevocationCheck(revocationNotComposed("evs/gate-refusals-until-a-covering-generation", "EVS",
 		"heads and deposits not covering X answer 412 GATE_CLOSED and receivers 451 until a covering generation is claimed: FS-3's refusal on the evs world, gate on, not composed into the suite yet"))
-	RevocationBadCommits = sidecartest.RegisterRevocationCheck(revocationNotComposed("keys/members-refuse-a-bad-commit", "KEYS",
-		"members refuse a commit that adds a non-reader or omits a Remove: KEYS-M2-28's schedule is a _test function, which KEYS registers as a check"))
+	RevocationBadClaims = sidecartest.RegisterRevocationCheck(revocationNotComposed("keys/members-refuse-a-bad-claim", "KEYS",
+		"members refuse a claim that counts a non-reader or a device that lost its access: KEYS-M2-28's schedule is a _test function, which KEYS registers as a check"))
 	RevocationTokenWindows = sidecartest.RegisterRevocationCheck(revocationNotComposed("tokens/fail-in-their-windows", "TEAM",
 		"X's tokens fail at once at api, sockets and edges, within 15 min at evs and gkm and 90 s at connect: SOCK's, TLS's, TEAM's and CORE's checks, which those areas register"))
 	RevocationPathsAndCheckpoints = sidecartest.RegisterRevocationCheck(revocationNotComposed("evs/path-tokens-and-first-write-checkpoints", "EVS",
 		"path tokens rotate and each file's first write after the new generation is a full checkpoint: not composed into the suite yet"))
-	RevocationAgentsAndDelegations = sidecartest.RegisterRevocationCheck(revocationNotComposed("keys/agents-delegations-and-withheld-removes", "KEYS",
-		"five ephemeral agents through a reap, a covered agent's reap starting no generation, a Delegation's reader key, a reader-only holder with evs's help and a withheld Remove: not composed into the suite yet"))
+	RevocationAgentsAndDelegations = sidecartest.RegisterRevocationCheck(revocationNotComposed("keys/agents-delegations-and-withheld-revocations", "KEYS",
+		"five ephemeral agents through a reap, a covered agent's reap starting no generation, a Delegation's reader key, a reader-only holder with evs's help and a withheld revocation: not composed into the suite yet"))
 )
 
 // A check of the device form that judges nothing and says why, so a report never counts its clause as passed.
@@ -198,7 +198,6 @@ func revocationKeysRun(run *sidecartest.RevocationRun, sealsToOld bool) (string,
 		}),
 		failer.step("writer", func(ctx context.Context) error {
 			world.Create(writer)
-			world.AddPending(writer)
 			var err error
 			before, err = writer.Client.CurrentRepoKey(ctx, world.RepoId)
 			return err
@@ -252,10 +251,8 @@ func revocationKeysRun(run *sidecartest.RevocationRun, sealsToOld bool) (string,
 			if world.OpensWrapOf(x, after.Generation(), x.CopyReaderKeys()) {
 				errs = append(errs, fmt.Errorf("X's ReaderKeys open generation %d's wraps", after.Generation()))
 			}
-			if !agent {
-				if reach := world.RemovedReach(x); after.Generation() <= reach {
-					errs = append(errs, fmt.Errorf("X's MLS state reaches generation %d of %d", reach, after.Generation()))
-				}
+			if reach := world.RemovedReach(x); after.Generation() <= reach {
+				errs = append(errs, fmt.Errorf("X's ReaderKeys reach generation %d of %d", reach, after.Generation()))
 			}
 			ladder := []*sidecar.GkmGeneration{}
 			for generation := uint64(1); generation <= uint64(world.GenerationCount()); generation += 1 {

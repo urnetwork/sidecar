@@ -213,12 +213,6 @@ func ScreenHost(host string, facts *ScreenFacts) ScreenVerdict {
 	return dnsScreenList.screenBrands(host, facts)
 }
 
-// Whether name is one DNS label as a gate stores it: lowercase LDH, with no two dashes as its third and
-// fourth characters, so no xn-- and no IDNA homograph.
-func isScreenLabel(name string) bool {
-	return isDnsLowerLdhLabel(name) && !(4 <= len(name) && name[2:4] == "--")
-}
-
 // Whether one of the network's verified domains is one of brand's domains.
 func (self *ScreenFacts) verifiesBrand(brand *screenBrand) bool {
 	for _, verifiedDomain := range self.VerifiedDomains {

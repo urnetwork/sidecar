@@ -55,3 +55,25 @@ func TestRecordEraseRunListsWhatItCuts(t *testing.T) {
 		t.Fatalf("the erasure's params: %+v", target.erasures)
 	}
 }
+
+// --session and --helpers go to the plan alone, and an erasure with steps left says that it goes on by itself.
+func TestRecordEraseASession(t *testing.T) {
+	target := &testUrRecordEraseRunTarget{blobs: []sidecar.Id{sidecar.NewId()}, sameAs: sidecar.NewId(), call: sidecar.NewId(), run: sidecar.NewId(), helper: sidecar.NewId()}
+	target.pendingCount = 1
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "record", "erase", "--run=" + sidecar.NewId().String(), "--session", "--helpers"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if len(target.plans) != 1 || !target.plans[0].Session || !target.plans[0].Helpers || target.plans[0].Scope != string(sidecar.RecordEraseRunAll) {
+		t.Fatalf("the plan's params: %+v", target.plans)
+	}
+	if len(target.erasures) != 1 || target.erasures[0].Run != nil || target.erasures[0].Session || target.erasures[0].Helpers {
+		t.Fatalf("the erasure's params: %+v", target.erasures)
+	}
+	if !strings.Contains(stdout.String(), "1 of them still have work left") {
+		t.Errorf("not told that it goes on: %s", stdout.String())
+	}
+}

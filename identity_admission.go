@@ -53,7 +53,7 @@ var (
 
 // Whether this sidecar is admitted (§5.6): the installed authority's state names it in a SidecarAdmit, not revoked,
 // and, for an agent, before its not_after. False with no authority, no identity, or a state that does not name it.
-// Everything §5.6 lists asks this one place: no peer (§6's Hello check), MLS group or wrap (§10's upkeep, KEYS-M2-18),
+// Everything §5.6 lists asks this one place: no peer (§6's Hello check), wrap (§10's upkeep, KEYS-M2-18),
 // or grant (§8) before it is true.
 func (self *Sidecar) Admitted() bool {
 	return self.admittedBy(self.authority())

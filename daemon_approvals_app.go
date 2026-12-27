@@ -97,6 +97,10 @@ type DaemonApprovalsAppItem struct {
 	AnswerUnsent bool `json:"answer_unsent,omitempty"`
 	// A calendar write's cards, one per event with its switch, every string escaped (§23.9); nil for every other kind.
 	Calendar *CalendarActionCards `json:"calendar,omitempty"`
+	// A message to support's files, each by its name, type, size and hash, and why another device or a file that changed
+	// takes no approval; nil for a request that names none. The app reads each through approvals.file, which no agent's
+	// process may, and names it to approvals.unlock once it was shown.
+	Files *SupportFileCards `json:"files,omitempty"`
 	// A teammate's request for one of this person's sessions; nil for every other.
 	TeamAgent *TeamAgentRequestFacts `json:"team_agent,omitempty"`
 }
@@ -206,6 +210,7 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 						Instead:       item.Instead,
 						Retired:       item.Retired,
 						AnswerUnsent:  item.AnswerUnsent,
+						Files:         item.Files,
 					}
 					if !item.RaisedAt.IsZero() {
 						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()

@@ -22,7 +22,7 @@ import (
 )
 
 // A claim that passed its checks while the repo's newest form named its group, held at its create, is created after
-// a re-form has landed whole, marker, form and epoch 0: it is refused 409 with the re-form's GroupForm, naming the new
+// a re-form has landed whole, marker and form: it is refused 409 with the re-form's GroupForm, naming the new
 // group, and what it wrote reaches no reader; the new group's ladder and its own generation 2 stand.
 func TestGkmClaimCheckedBeforeAReformLandsIsRefusedAfterItsMarker(t *testing.T) {
 	world := newGkmGroupWorld(t)
@@ -130,12 +130,7 @@ func TestGkmClaimCreatedBeforeAReformsMarkerAndReadAfterIsRefusedAndTheClosingCo
 	oldGroupId := world.groupId
 	staleGroupId := testId("group-stale")
 	_, claim2 := world.nextGeneration(world.admin, world.key1, nil)
-	reformBody := fixture.marshal(&protocol.GkmGroupReformRequest{
-		Form:            world.form(world.admin, staleGroupId, &oldGroupId, 1),
-		GenWrap:         bytes.Repeat([]byte{5}, gkmSealedKeyByteCount),
-		SealedGroupInfo: []byte("sealed group info of the re-formed epoch 0"),
-		CipherSuite:     gkmCipherSuiteXWing,
-	})
+	reformBody := fixture.marshal(&protocol.GkmGroupReformRequest{Form: world.form(world.admin, staleGroupId, &oldGroupId, 1)})
 	formsPath := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/forms"
 	markerStands := make(chan struct{})
 	releaseClaim := sync.OnceFunc(func() { close(markerStands) })
@@ -279,7 +274,7 @@ func TestGkmTwoTriesOfOneReformFollowTheVoidVerdict(t *testing.T) {
 	}
 }
 
-// In KeyDelivery mode after a rebind, a claim that won, sent again for its lost answer, reaches the recovery check's
+// After a rebind, a claim that won, sent again for its lost answer, reaches the recovery check's
 // reading of what won, its generation lacking a RecoveryWrap to the member's current binding; a re-form's marker lands
 // after the claim's first read of it, held there: that reading answers 409 with the marker, not its old 201.
 func TestGkmKeyDeliveryClaimSentAgainIsRefusedByAMarkerLandingAfterItsFirstRead(t *testing.T) {

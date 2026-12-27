@@ -21,8 +21,8 @@
 // already serves byte for byte (I-1).
 //
 // QD-1547 (storage-plan-gkm-migrate-route's answer, option 1) fixes the route, one object a call, create-once while
-// the repo is arriving, and leaves the per-sidecar KeyPackages, ReaderKeys and welcomes to each device's upkeep, which
-// re-publishes them, so no call takes them. It does not fix the body's shape: the object's raw bytes with its key in
+// the repo is arriving, and leaves the per-sidecar ReaderKeys to each device's upkeep, which re-publishes them, so no
+// call takes them. It does not fix the body's shape: the object's raw bytes with its key in
 // the query, which needs no protocol message, is this track's, kept as built at landing.
 
 package gkmservice
@@ -77,8 +77,8 @@ func parseGkmMigrateKey(repoId sidecar.Id, key string) (*gkmMigrateKey, bool) {
 			return nil, false
 		}
 		groupPart = parts[1]
-	case strings.HasPrefix(key, gkmFormKeyPrefix), strings.HasPrefix(key, gkmKeyPackageKeyPrefix),
-		strings.HasPrefix(key, gkmReaderKeyKeyPrefix), strings.HasPrefix(key, gkmDelegationKeyKeyPrefix):
+	case strings.HasPrefix(key, gkmFormKeyPrefix), strings.HasPrefix(key, gkmReaderKeyKeyPrefix),
+		strings.HasPrefix(key, gkmDelegationKeyKeyPrefix):
 		// another repo's forms, and per-sidecar or network objects no repo's migration carries
 		return nil, false
 	case strings.HasPrefix(key, gkmKeyPrefix):

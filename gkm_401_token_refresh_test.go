@@ -20,7 +20,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What the scripted api answers an exchange in place of a token: a status and a body.
@@ -222,9 +222,9 @@ func (self *gkmTokenRenewWorld) read() error {
 	return err
 }
 
-// A write: a commit of epoch 3 with a body.
+// A write: the claim of generation 3 with a body.
 func (self *gkmTokenRenewWorld) write() error {
-	return self.api.CommitEpoch(context.Background(), self.repoId, self.groupId, 3, &protocol.GkmEpochRequest{Commit: []byte("synthetic commit")})
+	return self.api.ClaimGeneration(context.Background(), self.repoId, self.groupId, 3, &bridge.Signed{Body: []byte("synthetic GenRotate")})
 }
 
 // Whether a wait was armed on the clock, which no renewal takes.

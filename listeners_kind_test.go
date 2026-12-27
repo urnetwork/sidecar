@@ -251,7 +251,7 @@ func TestListenersKindRuleNamingItRefusedAtValidation(t *testing.T) {
 func TestListenersKindPredicates(t *testing.T) {
 	kind := protocol.RepoKind_REPO_KIND_LISTENERS
 	// evs's own predicate is the default leg's, which acl_compute_repo_kinds_test.go holds to the same answer
-	if !aclRepoKindKnown(kind) || mlsCheckUrGroup(&MlsUrGroup{Kind: kind}) != nil {
+	if !aclRepoKindKnown(kind) {
 		t.Error("the listeners kind is unknown to a reader")
 	}
 	if aclRepoKindOwnerBound(kind) || !AclRepoKindOwnerFits(kind, false) || AclRepoKindOwnerFits(kind, true) {

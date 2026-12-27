@@ -1,9 +1,8 @@
 //go:build !sidecar_http
 
-// §10.5's Rotate on the fake gkm (KEYS-M2-20, DESIGN-DETAILS 6.6): each delivery kind exactly when §10.5 says, a
-// leaf_wrap only on a clean tree, a wrapped writer's rotation with no leaf online, a kill before and after each step
-// resumed from the keychain's draft, a 412 with a covering, a non-covering and a poisoned winner, and a depositor
-// kind's drop key.
+// §10.5's Rotate on the fake gkm (KEYS-M2-20, DESIGN-DETAILS 6.6): each delivery kind exactly when §10.5 says, an
+// agent's rotation with no member device online, a kill before and after each step resumed from the keychain's draft, a
+// 412 with a covering, a non-covering and a poisoned winner, and a depositor kind's drop key.
 
 package sidecar_test
 
@@ -11,21 +10,20 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether gen/<g> passes a member's rotation checks at view, with the leaf_wrap's tree as reader holds it.
-func (self *gkmFlowWorld) memberAccepts(view sidecar.GkmAuthView, generation uint64, reader *gkmWorldDevice) sidecar.GkmVerdict {
+// Whether gen/<g> passes a member's rotation checks at view.
+func (self *gkmFlowWorld) memberAccepts(view sidecar.GkmAuthView, generation uint64) sidecar.GkmVerdict {
 	self.t.Helper()
 	args := &sidecar.GkmRotationCheckArgs{
 		RepoId:          self.repoId,
@@ -35,9 +33,6 @@ func (self *gkmFlowWorld) memberAccepts(view sidecar.GkmAuthView, generation uin
 	}
 	if 1 < generation {
 		args.Parent = self.storedGeneration(view, generation-1)
-	}
-	if reader != nil && reader.group != nil {
-		args.LeafWrapRoster = reader.group.Roster()
 	}
 	verdict, err := sidecar.CheckRotation(view, args)
 	if err != nil {
@@ -62,9 +57,9 @@ func (self *gkmFakeStore) callSpan(route string) (first int, last int) {
 	return first, last
 }
 
-// Each delivery kind appears exactly when §10.5 says: on a clean tree one leaf_wrap and no ReaderWrap to a leaf, a
-// ReaderWrap to each uncovered agent whose ReaderKey passes, a DelegationWrap to each live Delegation and none to
-// the agent it covers, and a RecoveryWrap to each member with a recovery identity; every one staged before the
+// Each delivery kind appears exactly when §10.5 says: a ReaderWrap to each other member device that reads and each
+// uncovered agent whose ReaderKey passes, a DelegationWrap to each live Delegation and none to the agent it covers, and
+// a RecoveryWrap to each member with a recovery identity; every one staged before the
 // claim, and a rotation that cannot read a recovery key refused before anything is written.
 func TestGkmRotateStagesEachDeliveryKindThenClaims(t *testing.T) {
 	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
@@ -118,13 +113,16 @@ func TestGkmRotateStagesEachDeliveryKindThenClaims(t *testing.T) {
 	}
 	generation := world.storedGeneration(second, 2)
 	rotate := generation.Rotate
-	if sidecar.GkmCause(rotate.GetCause()) != sidecar.GkmCauseRequest || rotate.GetLeafWrap() == nil || rotate.GetLeafWrap().GetEpoch() != 1 ||
-		rotate.GetWrapCount() != 3 || 0 < len(rotate.GetDropPublicKey()) || !bytes.Equal(rotate.GetCommitment(), key.Commitment()) {
-		t.Errorf("gen/2 as claimed: cause %d, leaf_wrap %v, wrap_count %d", rotate.GetCause(), rotate.GetLeafWrap(), rotate.GetWrapCount())
+	if sidecar.GkmCause(rotate.GetCause()) != sidecar.GkmCauseRequest || rotate.GetWrapCount() != 7 ||
+		0 < len(rotate.GetDropPublicKey()) || !bytes.Equal(rotate.GetCommitment(), key.Commitment()) {
+		t.Errorf("gen/2 as claimed: cause %d, wrap_count %d", rotate.GetCause(), rotate.GetWrapCount())
 	}
 	recipients := world.deliveryRecipients(2)
-	want := map[string]sidecar.GkmDeliveryKind{"s:agent": sidecar.GkmDeliveryStaged, "d:delegation": sidecar.GkmDeliveryStaged}
-	if len(recipients) != len(want) || recipients["s:agent"] != sidecar.GkmDeliveryStaged || recipients["d:delegation"] != sidecar.GkmDeliveryStaged {
+	want := map[string]sidecar.GkmDeliveryKind{
+		"s:b": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged, "s:p": sidecar.GkmDeliveryStaged, "s:x": sidecar.GkmDeliveryStaged,
+		"s:agent": sidecar.GkmDeliveryStaged, "d:delegation": sidecar.GkmDeliveryStaged,
+	}
+	if !maps.Equal(recipients, want) {
 		t.Errorf("deliveries of generation 2: %v", recipients)
 	}
 	if paths := world.store.recoveryWrapPaths(world.groupId, 2); len(paths) != 1 {
@@ -140,114 +138,47 @@ func TestGkmRotateStagesEachDeliveryKindThenClaims(t *testing.T) {
 	if held, poisoned, found, err := a.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || held == nil || poisoned || a.client.TestHasRotateDraft(world.repoId) {
 		t.Errorf("the rotator's keychain after the claim: %v %v %v", found, poisoned, err)
 	}
-	if _, _, pinned, err := a.client.TestPins(world.repoId); err != nil || pinned != 2 {
+	if _, pinned, err := a.client.TestPins(world.repoId); err != nil || pinned != 2 {
 		t.Errorf("the rotator's generation pin: %d %v", pinned, err)
 	}
-	// every member accepts it, and a leaf opens the leaf_wrap
-	if verdict := world.memberAccepts(second, 2, world.b); !verdict.Passed() {
+	// every member accepts it, and one that reads opens its ReaderWrap
+	if verdict := world.memberAccepts(second, 2); !verdict.Passed() {
 		t.Errorf("a member's check of the claim: %+v", verdict)
 	}
-	kek, err := sidecar.MlsKek(world.b.group, world.repoId)
-	if err != nil {
+	b := world.flows[world.b]
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatal(err)
 	}
-	if opened, err := sidecar.OpenGkmLeafWrap(generation, kek); err != nil || !bytes.Equal(opened.Commitment(), key.Commitment()) {
-		t.Errorf("a leaf opens the leaf_wrap: %v", err)
+	if opened, _, _, err := b.client.TestHeldGeneration(world.repoId, 2); err != nil || opened == nil || !bytes.Equal(opened.Commitment(), key.Commitment()) {
+		t.Errorf("a member's own delivery: %v", err)
 	}
 }
 
-// R5 (TestALeafWrapNeedsACleanTree): a leaf whose tree holds a dropped leaf rotates with cause REMOVE by ReaderWraps
-// to every remaining leaf and no leaf_wrap; once the Remove is adopted, the next rotation is one leaf_wrap; the
-// removed leaf opens neither.
-func TestALeafWrapNeedsACleanTree(t *testing.T) {
-	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	world.holdAll()
-	a, b := world.flows[world.a], world.flows[world.b]
-	world.revoke(world.x)
-	second := world.stateFor()
-	// what the dropped leaf can still derive: its last epoch's KEK
-	staleKek, err := sidecar.MlsKek(world.x.group, world.repoId)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	key, err := a.client.RotateRepo(world.ctx, world.repoId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gen2 := world.storedGeneration(second, 2)
-	if key.Generation() != 2 || sidecar.GkmCause(gen2.Rotate.GetCause()) != sidecar.GkmCauseRemove || gen2.Rotate.GetLeafWrap() != nil {
-		t.Fatalf("gen/2 over a dirty tree: cause %d, leaf_wrap %v", gen2.Rotate.GetCause(), gen2.Rotate.GetLeafWrap())
-	}
-	recipients := world.deliveryRecipients(2)
-	if len(recipients) != 3 || recipients["s:b"] != sidecar.GkmDeliveryStaged || recipients["s:c"] != sidecar.GkmDeliveryStaged || recipients["s:p"] != sidecar.GkmDeliveryStaged {
-		t.Errorf("deliveries of generation 2: %v", recipients)
-	}
-	if verdict := world.memberAccepts(second, 2, world.b); !verdict.Passed() {
-		t.Errorf("a member's check of the wrapped rotation: %+v", verdict)
-	}
-
-	// a writer leaf's Remove lands, and every remaining leaf adopts it
-	world.adopt(world.a, world.stage(world.a, 2, second.Pin(), nil, []*gkmWorldDevice{world.x}))
-	header := gkmWorldHeader(t, 2, second.Pin())
-	for _, device := range []*gkmWorldDevice{world.a, world.b, world.c, world.p} {
-		if err := world.flows[device].client.TestHoldEpoch(world.repoId, device.group, header); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// b takes generation 2 by its ReaderWrap, then rotates on the clean tree
-	if adopted, err := b.client.RotateRepo(world.ctx, world.repoId); err != nil || adopted.Generation() != 2 || !bytes.Equal(adopted.Commitment(), key.Commitment()) {
-		t.Fatalf("b takes generation 2 by its wrap: %v %v", adopted, err)
-	}
-	if world.store.newestGeneration(world.groupId) != 2 {
-		t.Fatalf("b claimed a generation while taking the winner")
-	}
-	next, err := b.client.RotateRepo(world.ctx, world.repoId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gen3 := world.storedGeneration(second, 3)
-	if next.Generation() != 3 || gen3.Rotate.GetLeafWrap() == nil || gen3.Rotate.GetLeafWrap().GetEpoch() != 2 || gen3.Rotate.GetWrapCount() != 0 || len(world.deliveryRecipients(3)) != 0 {
-		t.Errorf("gen/3 over the clean tree: leaf_wrap %v, wrap_count %d, deliveries %v", gen3.Rotate.GetLeafWrap(), gen3.Rotate.GetWrapCount(), world.deliveryRecipients(3))
-	}
-	if verdict := world.memberAccepts(second, 3, world.c); !verdict.Passed() {
-		t.Errorf("a member's check of the leaf-wrapped rotation: %+v", verdict)
-	}
-	// the removed leaf: no wrap of generation 2, and epoch 1's KEK does not open generation 3's leaf_wrap
-	if _, toRemoved := recipients["s:x"]; toRemoved {
-		t.Errorf("a delivery of generation 2 to the removed leaf")
-	}
-	if _, err := sidecar.OpenGkmLeafWrap(gen3, staleKek); err == nil {
-		t.Errorf("the removed leaf opened generation 3's leaf_wrap")
-	}
-}
-
-// A wrapped writer rotates with no leaf online (owner decision 114): an agent that writes the repo, holding no leaf,
-// rotates for a revocation by ReaderWraps to every remaining member device, with no leaf_wrap, and members accept it.
-func TestAWrappedWriterRotatesWithNoLeafOnline(t *testing.T) {
+// An agent that writes the repo rotates with no member device online (owner decision 114): for a revocation by
+// ReaderWraps to every remaining member device, and members accept it.
+func TestAnAgentThatWritesRotatesWithNoMemberDeviceOnline(t *testing.T) {
 	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	agent := world.admit("agent", sidecar.NewId())
 	world.grant(true, agent)
 	world.stateFor()
 	world.holdAll()
-	wrapped := world.hold(agent, world.gen1)
 	world.revoke(world.x)
 	third := world.stateFor()
 
-	key, err := wrapped.client.RotateRepo(world.ctx, world.repoId)
+	key, err := world.flows[agent].client.RotateRepo(world.ctx, world.repoId)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gen2 := world.storedGeneration(third, 2)
-	if key.Generation() != 2 || sidecar.GkmCause(gen2.Rotate.GetCause()) != sidecar.GkmCauseRemove || gen2.Rotate.GetLeafWrap() != nil || gen2.SignerId != agent.id {
-		t.Fatalf("the wrapped writer's gen/2: cause %d, leaf_wrap %v", gen2.Rotate.GetCause(), gen2.Rotate.GetLeafWrap())
+	if key.Generation() != 2 || sidecar.GkmCause(gen2.Rotate.GetCause()) != sidecar.GkmCauseRemove || gen2.SignerId != agent.id {
+		t.Fatalf("the agent's gen/2: cause %d", gen2.Rotate.GetCause())
 	}
 	recipients := world.deliveryRecipients(2)
 	if len(recipients) != 4 || recipients["s:a"] == 0 || recipients["s:b"] == 0 || recipients["s:c"] == 0 || recipients["s:p"] == 0 {
 		t.Errorf("deliveries of generation 2: %v", recipients)
 	}
-	if verdict := world.memberAccepts(third, 2, world.a); !verdict.Passed() {
-		t.Errorf("a member's check of the wrapped writer's rotation: %+v", verdict)
+	if verdict := world.memberAccepts(third, 2); !verdict.Passed() {
+		t.Errorf("a member's check of the agent's rotation: %+v", verdict)
 	}
 }
 
@@ -278,19 +209,12 @@ func TestARotatorAtAStaleTipRefusesToClaim(t *testing.T) {
 	world.holdAll()
 	a, b := world.flows[world.a], world.flows[world.b]
 	second := world.stateFor(world.b)
-	if _, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil {
+	key2, err := a.client.RotateRepo(world.ctx, world.repoId)
+	if err != nil {
 		t.Fatal(err)
 	}
 	// b holds generation 2, claimed at a pin its own log has not reached
 	gen2 := world.storedGeneration(second, 2)
-	kek, err := sidecar.MlsKek(world.b.group, world.repoId)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key2, err := sidecar.OpenGkmLeafWrap(gen2, kek)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := b.client.TestHoldGeneration(world.repoId, world.groupId, gen2, key2); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +310,7 @@ func TestGkmRotateResumesFromItsDraftAfterAKill(t *testing.T) {
 		if held, _, found, err := a.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || held == nil {
 			t.Errorf("%s: the rotator's keychain after the resumed rotation: %v %v", c.name, found, err)
 		}
-		if verdict := world.memberAccepts(second, 2, world.b); !verdict.Passed() {
+		if verdict := world.memberAccepts(second, 2); !verdict.Passed() {
 			t.Errorf("%s: a member's check of the resumed claim: %+v", c.name, verdict)
 		}
 	}
@@ -457,7 +381,6 @@ func TestGkmRotateTakesTheWinnerWhenItsStagingMeetsTheClaim(t *testing.T) {
 	world := newGkmFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.holdAll()
 	a, b := world.flows[world.a], world.flows[world.b]
-	// a revoked leaf: the rotations' keys go by ReaderWraps, which the staging uploads
 	world.revoke(world.x)
 	world.stateFor()
 	var winnerKey *sidecar.EvsRepoKey
@@ -540,13 +463,13 @@ func TestGkmRotateStartsOverPastAWinnerThatDoesNotCover(t *testing.T) {
 	if len(b.alarms) != 0 {
 		t.Errorf("a valid winner alarmed: %v", b.alarms)
 	}
-	// generation 3 excludes the revoked leaf: ReaderWraps to the remaining leaves, none to x
+	// generation 3 excludes the revoked device: ReaderWraps to the devices that remain, none to x
 	recipients := world.deliveryRecipients(3)
-	if _, toRevoked := recipients["s:x"]; toRevoked || len(recipients) != 3 || gen3.Rotate.GetLeafWrap() != nil {
+	if _, toRevoked := recipients["s:x"]; toRevoked || len(recipients) != 3 {
 		t.Errorf("deliveries of generation 3: %v", recipients)
 	}
 	for _, generation := range []uint64{2, 3} {
-		if verdict := world.memberAccepts(second, generation, world.c); !verdict.Passed() {
+		if verdict := world.memberAccepts(second, generation); !verdict.Passed() {
 			t.Errorf("a member's check of gen/%d: %+v", generation, verdict)
 		}
 	}
@@ -569,12 +492,7 @@ func TestGkmRotatePoisonsAWinnerThatFailsItsChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		delivery := world.deliveryTo(second, world.c, bad, sidecar.GkmWrapTypeReader, world.b.id.Bytes(), checked.Body.GetXwingPublicKey(), sidecar.GkmDeliveryStaged, nil, time.Time{})
-		path, err := sidecar.GkmDeliveryPath(world.groupId, delivery)
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded, _ := proto.MarshalOptions{Deterministic: true}.Marshal(delivery.Signed)
-		world.store.pathWraps[path] = encoded
+		world.putDelivery(delivery)
 	})
 	key, err := b.client.RotateRepo(world.ctx, world.repoId)
 	if err != nil {
@@ -618,7 +536,7 @@ func TestGkmRotateCarriesADropKeyOnlyForAKindThatTakesDeposits(t *testing.T) {
 		} else if 0 < len(rotate.GetDropPublicKey()) || rotate.GetDropNotAfterMs() != 0 {
 			t.Errorf("%s: a drop key on a kind that takes no deposits", kind)
 		}
-		if verdict := world.memberAccepts(world.first, 2, world.b); !verdict.Passed() {
+		if verdict := world.memberAccepts(world.first, 2); !verdict.Passed() {
 			t.Errorf("%s: a member's check: %+v", kind, verdict)
 		}
 	}

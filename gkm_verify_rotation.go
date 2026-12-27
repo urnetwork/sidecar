@@ -8,8 +8,7 @@
 //	chain     generation g names its repo, and parent_commitment is gen/<g-1>'s C; generation 1 has no parent
 //	floors    auth and time at or past the parent's (R2), so holders only shrink along the chain
 //	holders   holders_sha256 equals this device's recomputation of KeyHolders at (auth, time); every STAGED delivery
-//	          this device read passes the delivery checks; a leaf_wrap's epoch, where this device knows its tree,
-//	          holds key holders alone (R5)
+//	          this device read passes the delivery checks
 //	cause     REMOVE where the state requires it (a shrink, an expiry or a compromise retirement since the parent,
 //	          or a poisoned parent); gen/1 is REQUEST and a REMOVE there is refused
 //	time      time_ms at most this clock plus 60 s, else it waits (ErrGkmTimeAhead) and is judged again, and never
@@ -55,9 +54,6 @@ type GkmRotationCheckArgs struct {
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
-	// The leaves of the leaf_wrap's epoch, when this device adopted that epoch and so knows its tree; nil
-	// otherwise, and for a GenRotate with no leaf_wrap.
-	LeafWrapRoster []MlsMember
 	// GkmSettings.DropKeyLifetime.
 	DropKeyLifetime time.Duration
 	// This device's clock.
@@ -189,15 +185,6 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		latest := rotate.GetTimeMs() + (args.DropKeyLifetime + GkmClockSkew).Milliseconds()
 		if len(rotate.GetDropPublicKey()) == 0 || rotate.GetDropNotAfterMs() <= rotate.GetTimeMs() || latest < rotate.GetDropNotAfterMs() {
 			return poison(GkmRefusalTime, "a drop key's life out of bounds")
-		}
-	}
-
-	// R5: a leaf_wrap's epoch holds key holders alone
-	if rotate.GetLeafWrap() != nil {
-		for _, member := range args.LeafWrapRoster {
-			if !holders.Contains(GkmHolderLeaf, member.SidecarId.Bytes()) {
-				return poison(GkmRefusalHolders, "a leaf_wrap under an epoch whose tree holds a non-holder")
-			}
 		}
 	}
 

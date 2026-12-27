@@ -299,7 +299,7 @@ func (self *statementClockTestWaits) AfterFuncAt(at time.Time, function func()) 
 	return func() bool { return true }
 }
 
-// A network's key client, its MLS engine and its reader key's upkeep date what they sign by the sequencer's clock, so a
+// A network's key client and its reader key's upkeep date what they sign by the sequencer's clock, so a
 // key delivery of a device whose clock runs fast is not ahead of the recipient's, and wait on the device's own.
 func TestStatementClockDatesKeyStatements(t *testing.T) {
 	device, _, _ := newActTestSidecar(t)
@@ -314,7 +314,7 @@ func TestStatementClockDatesKeyStatements(t *testing.T) {
 			response := &http.Response{Header: http.Header{"Date": {received.Add(skew).UTC().Format(http.TimeFormat)}}}
 			device.sidecarApi.keepApiClock(response, received, received)
 		}
-		group, err := device.GkmGroupClientArgs(nil, nil)
+		group, err := device.GkmGroupClientArgs(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,11 +327,7 @@ func TestStatementClockDatesKeyStatements(t *testing.T) {
 				t.Errorf("sequencer %s ahead: the %s's clock is read %t, want it to follow api's first answer", skew, name, read)
 			}
 		}
-		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, clock := range map[string]Clock{"key client": group.Clock, "upkeep": upkeep.Clock, "engine": engine.Clock} {
+		for name, clock := range map[string]Clock{"key client": group.Clock, "upkeep": upkeep.Clock} {
 			if got := clock.Now(); !got.Equal(received.Add(skew)) {
 				t.Errorf("sequencer %s ahead: the %s's clock reads %s, want %s", skew, name, got, received.Add(skew))
 			}

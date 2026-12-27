@@ -54,8 +54,9 @@ var (
 	ErrEvsNoStatementPoster = errors.New("evs: no statement poster")
 	// The client has no verified config state to judge statements at, so nothing reads as verified.
 	ErrEvsNoConfig = errors.New("evs: no verified config state")
-	// A repo this sidecar, which holds no leaf, created waits keying for a member device to form its group and wrap
-	// generation 1 to it (QD-638): the repo is made and stays keying, and CreateRepo with ResumeRepoId waits again.
+	// A repo this sidecar, which is no member device, created waits keying for a member device to form its group and
+	// wrap generation 1 to it (QD-638): the repo is made and stays keying, and CreateRepo with ResumeRepoId waits
+	// again.
 	ErrEvsRepoKeying = errors.New("evs: the repo waits keying for a member device to form its group")
 	// A create marked private found no PrivateCreate to ask whether the network's directory stands, so nothing would
 	// keep the choice: nothing is filed (QD-748).
@@ -138,9 +139,6 @@ type EvsClientArgs struct {
 	// Files this device's RepoAdmin{add} of a merged repo that lost its last repo admin, with nobody asked. Nil is
 	// FileStatement.
 	fileMovedAdmin EvsFileStatementFunction
-	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
-	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
-	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
 	// Sidecar.SignProvenance: an agent's subkey signs a push made for it (evs_provenance.go). Nil names the agent
 	// alone, agent_asserted.
 	SignProvenance EvsSignProvenanceFunction
@@ -524,14 +522,14 @@ type EvsSignProvenanceFunction func(agentId Id, purpose string, message []byte) 
 
 // What CreateRepo makes.
 type EvsCreateRepoArgs struct {
-	// Fixed at creation and bound into §10's ur_group (§11.12).
+	// Fixed at creation and bound into the repo's GroupForm (§11.12).
 	Kind protocol.RepoKind
 	// An owner-bound kind's owner member (vault, mailbox, secret, and the agent_repos feature's agents and agent,
 	// DESIGN-COMPUTE §20.4), or the member whose Team scope a mailcfg is the own of, which only that member's consented
 	// device creates: one that writes no config heads (QD-1093), or a config writer once the network's mailcfg stands
 	// (QD-1108); nil for the network's mailcfg and any other kind.
 	// RepoCreate carries no owner: the access log's fold binds the creator's member, so this names the caller's own
-	// member, and its group's ur_group.
+	// member, and its group's.
 	OwnerMemberId *Id
 	// A create already filed and cut short: its repo id, to resume at the route without filing a second
 	// RepoCreate. Nil draws a new random id and files.
@@ -645,7 +643,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 		return nil, err
 	}
 	repo := self.Repo(repoId)
-	if self.holdsNoLeaf() {
+	if self.formsNoGroup() {
 		// QD-638: a member device forms the group of a repo this sidecar creates, and wraps generation 1 to it;
 		// activation waits for that wrap, as KF1's waits for its deliveries
 		wait, waitCount := self.settings.GroupFormWait, self.settings.GroupFormWaitCount
@@ -813,19 +811,10 @@ func (self *EvsClient) selfRow() *bridge.SidecarRow {
 	return state.SidecarRow(identity.SidecarId)
 }
 
-// Whether this sidecar holds no leaf at its verified state, a tagged or an ephemeral one, so a member device forms
-// the groups of the repos it creates (QD-638). In KeyDelivery mode a tagged one forms its own, and an agents' enclave,
-// which signs no GroupForm, still waits for a device. False with no state, whose CreateGroup refuses for such a
-// sidecar.
-func (self *EvsClient) holdsNoLeaf() bool {
-	row := self.selfRow()
-	if configRowEnclave(row) {
-		return true
-	}
-	if client, ok := self.args.Gkm.(interface{ KeyDeliveryOnly() bool }); ok && client.KeyDeliveryOnly() {
-		return false
-	}
-	return row != nil && (0 < len(row.GetTagIds()) || row.GetEphemeral())
+// Whether this sidecar signs no GroupForm, as an agents' enclave, so a member device forms the groups of the repos it
+// creates (QD-638). False with no state, whose CreateGroup refuses for such a sidecar.
+func (self *EvsClient) formsNoGroup() bool {
+	return configRowEnclave(self.selfRow())
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:

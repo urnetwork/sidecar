@@ -123,18 +123,16 @@ func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, time
 	if !ok {
 		return false
 	}
-	for _, request := range self.rows.GetRequests() {
-		if !bytes.Equal(request.GetRuleId(), rule.row.GetSourceRuleId()) {
-			continue
-		}
-		ask := &AclGrantAsk{Subject: subjectId, Dst: rule.row.GetTargets()}
-		if rule.allows(protocol.AclAction_ACL_ACTION_SSH) {
-			ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
-		}
-		approvers := self.grantApprovers(request, ask, aclTime(timeMs))
-		return self.Approves(approvers, signer.memberId)
+	request := aclRequestRuleOf(self.rows, rule.row.GetSourceRuleId())
+	if request == nil {
+		return false
 	}
-	return false
+	ask := &AclGrantAsk{Subject: subjectId, Dst: rule.row.GetTargets()}
+	if rule.allows(protocol.AclAction_ACL_ACTION_SSH) {
+		ask.Allow = []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}
+	}
+	approvers := self.grantApprovers(request, ask, aclTime(timeMs))
+	return self.Approves(approvers, signer.memberId)
 }
 
 // GrantRevoke{grant_id}: the subject, an approver, or an admin, for a grant an active rule carries; an admin alone for

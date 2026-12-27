@@ -11,7 +11,6 @@ package sidecar_test
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -19,8 +18,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A general repo whose admins, a and b, may each re-form its group, every other device holding KeyPackages for the
-// re-former's Adds.
+// A general repo whose admins, a and b, may each re-form its group.
 func newGkmFenceWorld(t *testing.T) *gkmFlowWorld {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	world.members[0].Role = bridge.MemberRole_MEMBER_ROLE_MEMBER
@@ -29,16 +27,13 @@ func newGkmFenceWorld(t *testing.T) *gkmFlowWorld {
 		{SidecarId: world.b.id.Bytes(), Signer: world.a.id.Bytes(), At: 1},
 	}
 	world.stateFor()
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, false)
-	}
 	return world
 }
 
 // b's rotation has drafted and staged in the group when, just before its claim acts, a re-forms the repo whole, and
 // gkm's fence answers b's claim of the old group 409. b answers ErrGkmWait and pins nothing of its claim; its next
-// sync follows the form to the new group, whose Welcome it joins; and its next rotation lands in the new group, past
-// every generation there, its old group's draft dropped (QD-1147).
+// sync follows the form to the new group and takes its newest generation; and its next rotation lands in the new group,
+// past every generation there, its old group's draft dropped (QD-1147).
 func TestARotatorRefusedByTheFenceFollowsTheForm(t *testing.T) {
 	world := newGkmFenceWorld(t)
 	a, b := world.flows[world.a], world.flows[world.b]
@@ -58,18 +53,15 @@ func TestARotatorRefusedByTheFenceFollowsTheForm(t *testing.T) {
 	if generation := world.store.newestGeneration(oldGroupId); generation != 1 {
 		t.Fatalf("the old group holds generation %d", generation)
 	}
-	if groupId, _, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != oldGroupId || generation != 1 {
+	if groupId, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != oldGroupId || generation != 1 {
 		t.Fatalf("b's pins after its refused claim: generation %d, %v", generation, err)
 	}
 
 	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("b's sync after the re-form: %v", err)
 	}
-	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || !slices.Contains(joined, world.repoId) {
-		t.Fatalf("b joins the re-formed group: %v %v", joined, err)
-	}
 	newest := world.store.newestGeneration(newGroupId)
-	if groupId, _, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != newest {
+	if groupId, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != newest {
 		t.Fatalf("b follows the form: pinned generation %d of %d, %v", generation, newest, err)
 	}
 	key, err := b.client.RotateRepo(world.ctx, world.repoId)
@@ -107,10 +99,7 @@ func TestAReformAnsweredWithAnotherClosingWaits(t *testing.T) {
 	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
 		t.Fatalf("b's sync after the re-forms: %v", err)
 	}
-	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || !slices.Contains(joined, world.repoId) {
-		t.Fatalf("b joins a's group: %v %v", joined, err)
-	}
-	if groupId, _, _, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId {
+	if groupId, _, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId {
 		t.Errorf("b adopts a's group: %v", err)
 	}
 	if len(b.alarms) != 0 {

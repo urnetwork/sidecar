@@ -59,7 +59,6 @@ The scenarios below remain the integration test agenda. Do not use live provider
 | Device buys compute credits | Exercise `POST /compute/credits/x402` with the device's network, a listed credit product and a matching one-use broker top-up. Vary the network, quantity, payment and approval. Repeat a settled request. | In `server/controller`, run `TestX402ComputeDeviceRequiresOneMatchingBudgetCount`, `TestX402ComputePurchaseRefusalsReachNoFacilitator` and `TestX402ComputeCreditsCreditOnceOnTheLedger`. Check one posting and no access to general device payment routes. QD-1940. |
 | Old renewal clients | Exercise the CLI against an earlier peer. Compare the read-only `Api.ComputePaygo` surface with the two supported native adapters. Keep setup on the signed-in web page. | `sidecar/cli/cmd_compute_test.go` covers refusal before dispatch. Check the SDK's released ABI separately from its generated declarations. QD-1982, QD-2186 and QD-2190. |
 | Reviewer enters the beta | Compare a dry-run draw with a digest-confirmed manual admission. Try an off program, stale preview, pause, full cohort, existing place and concurrent join. | In `server/model`, check `TestEarlyAccessManualReviewInOpenModes` and `TestEarlyAccessManualAdmissionRespectsQueue`. In `server/api`, run `TestEarlyAccessManualAdmissionRacingRequest`. Verify separate counts, unchanged queue order and a read-only dry-run draw. QD-1942 and QD-1994. |
-| Beta readout | Use a fixture with an explicit final readout for the closed beta. Exercise withdrawal while waiting on a lock and restart at the 60-day boundary. | Check `TestEarlyAccessRetentionSchedule` in `server/controller` and the readout tests in `server/model/early_access_retention_test.go`. Retain newer joins, account records, pause state and aggregates. QD-2212. |
 | Delivery review | Check each reservation against the worker's current limits, including replacement after a malformed reply. Change the login or signed family between choice and dispatch. | Start with `server/sidecare2e/user_irev_budget_test.go` and the device ledger and plan tests. Check that no stale choice dispatches and no private login binding appears in output. QD-2210, QD-2213 and QD-2214. |
 | Import and monthly limit | Use an enrolled fixture to install, copy, update and remove a signed entry. Change the reviewed amount or month, race a second request, then replay an approval. | Check `TestProgramImportProviderEnrollment`, `TestProgramImportOwnerReceiptRefusals`, `TestProgramImportOwnerSignedRaise` and `TestProgramImportOwnerConcurrentRaise`. A pending approval retains the old limit. The app never receives the billing identity. QD-2215 and QD-2216. |
 | Attached catalog | Compare `ur models --harness` in text and JSON with an explicit task and with `--all`. Check the tier setting separately. | In the CLI run `TestUrModelsAttachedPickerOptIn` and `TestUrModelsAttachedFlagAndTier`. A session listing without a task or all rows preserves the catalog. |
@@ -3944,8 +3943,7 @@ A person adds their second device, checks the same number on both screens, and b
 
 - Before approval the laptop reads no config, accepts no inbound stream and is in no group. After one signature it
   reads the config and every repo its member holds.
-- A server-forged admission, KeyPackage or ReaderKey is refused, and so is a ReaderKey past its end or valid for over
-  7 days.
+- A server-forged admission or ReaderKey is refused, and so is a ReaderKey past its end or valid for over 7 days.
 - The login token is in no MCP result, environment or log.
 
 **Also:** The numbers differ: refusing leaves the laptop with nothing. A second machine uses the same login: it waits
@@ -4485,30 +4483,37 @@ FakeStores.
 
 *P1 · M8 · stack (hosted to store) · from L7, D816*
 
-Use the shared clock to compare ST14 with the store status and the next warning. Run each case independently.
+Use the shared clock to compare the day that the app, `ur storage status` and each mail name. Run each case
+independently. The days count from when neither a plan nor credit pays (owner decision 1504).
 
-1. With an uncharged hosted copy and a hosted log, Sam cancels Pro and falls to Community. Only a recorded customer
-   cancellation gets 30 days from the downgrade, with warnings 7 days and 1 day ahead. Mail waits with senders.
-2. Repeat with a failed card and with an unknown reason. Both get 90 days from the downgrade, with warnings 30, 7
-   and 1 days ahead. Name a failed payment only when known. Mail keeps arriving up to the old limit. Restore hosting
-   on day 60 and read the mail that arrived during the lapse.
-3. On local Pro, the first pass finding uncharged hosted bytes and a hosted log starts a separate 90-day change
-   period with the same warning leads as a lapse. Renew local Pro and check the start is unchanged. Move everything
-   or take a hosted plan to end it. A later fall to Community has its own clock.
-4. Repeat after a compute plan or a funded Team window. Copies kept on credits stay charged and reserved even after
-   a fall. No uncharged grace applies. Move them to a local store and verify the log continues from its authenticated tip.
+1. Sam cancels Pro and falls to Community. His files with us have 30 days, since the store says that he ended the plan
+   himself. He is told at once, and again 14, 7 and 1 days ahead.
+2. Repeat with a failed card and with a reason that no store gives within a day. Both get 90 days, told at once and
+   again 30, 14, 7 and 1 days ahead. Name a failed payment only when known. Take a hosted plan on day 60: the days
+   end, and nothing is missing.
+3. In each of them our servers take no new file and no mail for the network, while everything there still opens. A
+   letter waits with its sender, and arrives once after a new plan.
+4. Keep Pro for longer than 90 days with files and the log with us. No day is set and nobody is told one.
+5. Repeat after a compute plan or a funded Team window while credit is left. The copies stay charged and reserved, and
+   no day is set.
+6. Nothing moves by itself. Bring the storage home from the app’s page or with `ur storage home`, after the plan’s end
+   and on Pro. The log goes on there from its authenticated tip.
 
 **Holds**
 
-- Lead with Move after a cancellation or Pro plan change and with Update payment for a lapse. Move mail first.
-  Recheck before deleting an eligible uncharged copy. Preserve the full first warning lead after a late warning.
-  A site loss keeps the clock running while devices restore the copies.
-- A suspended compute account has its own read-only path and 14, 7 and 1 day warning leads. Show the warning
-  only with the current authorized notice. Offer the local move even if sales are closed. A top-up or a different
-  suspension cancels the deletion. Recheck the same suspension after at least 30 days and all warning leads.
-  Remove hosted content only. Retain configuration, keys, signed log and head, and tier. Count the remaining bytes.
+- On the day the content goes and nothing else does: configuration, keys, signed log and head, and the plan’s record
+  stay, and the bytes that are left are counted. Before that the plan, the credit and the store’s reason are read again.
+- The day moves later only. A mail always leaves the whole time it names, so one that goes out late moves the day. A
+  second plan’s end has days of its own.
+- Whoever can’t be told keeps the files: no deletion without its mails.
+- What is left with us after a move home, the stopped log, has a window and a warning of its own.
+- A site loss keeps the day where it was while devices restore the copies.
+- A suspended compute account whose plan still runs is read-only. No day is set for it, and nothing goes. The days
+  begin once its plan has ended too.
+- A network whose log we held before networks kept their own, and that never paid, has no day and no limit.
 
-**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and the ST14 warning rules in QD-1998.
+**Also:** Exercise the funding checks in DESIGN §§19.4 and 20.7 and DESIGN-COMPUTE §48.11’s “After a plan’s end”. Erase
+a file before the move home.
 
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
 outside: FakeStores.
@@ -4777,13 +4782,13 @@ A repo's owner gives a teammate access, they read the history and work in it, an
 
 **Holds**
 
-- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet joins through the
-  next online writer.
+- Only Cleo's admitted devices get keys, each checked against the signed admission, and the tablet reads as soon
+  as any of the repo's devices is online.
 - After removal no new write is readable by any of Cleo's devices or agents. Writers hold until a new generation
   stands, and the first write to each file is a full checkpoint.
 - Cleo keeps what was already decrypted, and the app says so.
 
-**Also:** The server withholds a Welcome, replays an old KeyPackage or splits the group: refused or alarmed. Cleo's
+**Also:** The server withholds a delivery, replays an old ReaderKey or shows two generations: refused or alarmed. Cleo's
 agents sponsored by the team stay, reassigned.
 
 *Uses* sdk: `GetEvs`, `GetApprovals`, `GetDirectory`; CLI: `ur evs rekey`, `ur devices revoke`; MCP: `team_members`,
@@ -20590,15 +20595,15 @@ Q-TIER-18, Q-TIER-25 to Q-TIER-27).
 *P0 · M12a · stack (a test clock) · from CO-125, CO-126*
 
 A compute plan's and a Team's hosted storage is charged hourly on what they store, at 0.05 credits a GB-month;
-Community and Pro keep theirs on their devices; and a balance that runs out makes storage read-only, never deleted
-without notice.
+Community and Pro keep theirs on their devices; and a balance that runs out makes storage read-only. While a plan
+runs nothing is deleted.
 
 **Who:** dana on Compute Mini with 120 GB stored hosted; sam on Pro; acme on Team with 300 GB hosted; a test clock.
 
 1. An hour passes, then a day; Dana adds 50 GB.
 2. Sam's Pro network makes a repo and writes to it.
 3. Dana's balance runs out to suspension; on day 20 she tops up.
-4. acme's balance runs out to suspension and stays out for 31 days.
+4. acme's balance runs out to suspension and stays out for 31 days. Then its Team ends.
 
 **Holds**
 
@@ -20608,12 +20613,13 @@ without notice.
   plan sheet reads "local islands, and 10 GB with us".
 - Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
   keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
-- At suspension Dana's storage is read-only: reads, exports and the migration wizard work, a push that adds bytes is
-  refused, an erasure isn't; her top-up makes it writable, and nothing was deleted.
-- acme's owners and billing admins are warned 14, 7 and 1 days before deletion, by mail and on devices, and nothing is
-  deleted before day 30; on day 30 acme's hosted storage is deleted, and its migration wizard was offered throughout.
+- At suspension Dana's storage is read-only: reads and exports work, a push that adds bytes is refused, an erasure
+  isn't; her top-up makes it writable. No day was named, and nothing was deleted.
+- While its Team runs, nobody at acme is named a day and nothing is deleted. Once the Team has ended too, its Owners and
+  Billing admins get a mail at once and again 30, 14, 7 and 1 days ahead, a member doesn't, and every device shows the
+  day. Everything reads until then, 90 days after the Team's end; on the day the files are deleted.
 
-**Also:** A network moves its hosted storage to local islands with the wizard, and the charges stop.
+**Also:** A network brings its hosted storage home once its plan has ended, and the charges stop.
 
 *Uses* sdk: `Compute` (Spend, Charges); CLI: `ur compute spend`; services: compute, api, evs, taskworker; outside: a
 test clock.
@@ -20700,7 +20706,7 @@ clock.
 
 1. Dana's laptop pushes a 200 MiB repo, its connection drops once and the push is retried; her phone then fetches the
    repo.
-2. Dana moves a repo from her hosted store to a local island with the migration wizard.
+2. Dana's plan ends, and she brings her storage home to her laptop.
 3. Sam's phone syncs from his store indexer over `evs/store`.
 4. A member of acme downloads a file from acme's hosted store.
 
@@ -20710,7 +20716,7 @@ clock.
   and bodies, by §20.6's usage batches; the retried push counts both times it crossed.
 - The bodies counted are the sealed objects as they crossed, never a plaintext size, and evs learns no size it doesn't
   store.
-- The migration's copy counts once, as evs transfer, and the next hour's `storage` charge falls by the bytes moved.
+- The move's copy counts once, as evs transfer, and the next hour's `storage` charge falls by the bytes moved.
 - Sam's sync counts as network transfer between his devices, §20.6's first row, never as evs transfer.
 - acme's download debits acme's shared transfer balance.
 
@@ -20823,21 +20829,24 @@ Q-TIER-35); DESIGN owner decisions 183, 184.
 
 *P0 · M12a · stack (a test clock) · from CO-138, CO-125*
 
-A network that deletes data and stops paying keeps its retention paid from the reserve, through Q-TIER-22's 30 days,
-at no cost to URnetwork.
+A network that deletes data and stops paying keeps its retention paid from the reserve for the 30 days it was set aside
+for. Its files stay for the 90 days after its plan's end all the same, at URnetwork's cost (owner decision 1504).
 
 **Who:** acme on Compute Mini, 200 GB held, its reserve 9.86 credits; a test clock.
 
 1. acme deletes a 50 GB repo, then spends its balance to nothing and buys nothing more.
-2. The network reaches §9.9's suspension; 30 days pass.
+2. The network reaches §9.9's suspension, and its plan ends with a payment that failed; 90 days pass.
 
 **Holds**
 
 - The deleted repo's bytes stay held 7 days and are charged from the reserve until its keys are shredded and its
   objects go.
-- At suspension the store goes read-only, the wizard offered, warnings at 14, 7 and 1 days, and every hour's `storage`
-  charge until deletion draws the reserve, never a negative balance.
-- At deletion the reserve has paid every hour since suspension; what is left returns to the balance.
+- At suspension the store goes read-only, and every hour's `storage` charge draws the reserve, never a negative balance,
+  until its 30 days are used up. No hour after them is charged, and none is owed later.
+- The files stay for 90 days from when neither the plan nor credit paid. acme is told the day at once and again 30, 14,
+  7 and 1 days ahead, and on the day they are deleted.
+- An hour that no run reached isn't charged afterwards, so what the reserve still holds at the deletion returns to the
+  balance once acme pays again.
 - Nothing URnetwork absorbed is recorded for storage.
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs; outside: a test clock.
@@ -20884,7 +20893,7 @@ clock.
 
 1. Dana uploads 30 GB, raising the reserve by 1.48 credits, within her balance; before the hour's recompute her
    agents' model calls bring `available` to 0.40; the recompute runs.
-2. She uploads again, reads a file, downloads a repo, deletes a path and runs the migration wizard.
+2. She uploads again, reads a file, downloads a repo and deletes a path.
 3. She turns pay as you go on; the next hour runs.
 
 **Holds**
@@ -20892,8 +20901,11 @@ clock.
 - Step 1's upload showed its estimate once and went through; at the recompute the reserve kept what it had and the
   network joined evs's over-limit list for `storage`.
 - Step 2's upload is refused by `ur` before it starts, and by evs with `insufficient_quota` when sent another way,
-  opening the upsell sheet; the read, the download, the delete and the wizard work, and nothing is deleted.
+  opening the upsell sheet; the read, the download and the delete work, and nothing else is deleted.
 - With pay as you go on, a $5 block funds the reserve, and the network leaves the list at that hour.
+
+**Also:** Her plan ends with the reserve unfunded. She brings the storage home all the same, and the network leaves the
+list.
 
 *Uses* sdk: `Compute` (Balance, Upsell); CLI: `ur compute`; services: compute, api, evs; outside: FakeStores, a test
 clock.

@@ -9254,8 +9254,8 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Statement: the owner's own answer, 2026-12-27.
 
 1526. **Whose word erases what a browser still has of a deleted account or Team?**
-    - Answer: The person's, by a press in the key origin's own sheet, as in owner decision 1479, which this widens: ur.io's page alone erases nothing. The sheet says that the network is deleted and that what is here may be the last copy, with the work that is saved nowhere else, and names the network by what this browser wrote down of it. In the browser that the network was deleted from it comes by itself, once the server has confirmed the deletion; whoever leaves it keeps the data, and the page goes on offering it. The apps stay as they are (owner decision 1170). Taken by the lead; built, in no released app.
-    - Statement: the owner's own answer, 2026-12-27.
+    - Answer: The person's, by a press in the key origin's own sheet, as in owner decision 1479, which this widens: ur.io's page alone erases nothing. The sheet says that the network is deleted and that what is here may be the last copy, with the work that is saved nowhere else, and names the network by what this browser wrote down of it. In the browser that the network was deleted from it comes by itself, once the server has confirmed the deletion; whoever leaves it keeps the data, and the page goes on offering it. The apps stay as they are (owner decision 1170). Built, in no released app.
+    - Taken by the lead, 2026-12-27.
 
 1530. **Does the limit of 100 signed-in devices stay?**
     - Answer: “remove the older limit and just keep the concurrent device limit”: it goes on every plan, and what counts is the devices connected at once. Embed networks keep the limit that is set for them.
@@ -9309,6 +9309,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: The tests before the release have to prove that nothing readable is ever deleted, also with crashes, races, moves, old devices and restores. The delay before the bytes go stays. One switch stops deletion within a minute, without a release, and an alarm says when more is deleted than was replaced. Under owner decision 1585.
     - Taken by the lead, 2026-12-27.
 
+1588. **What may the first launch hold back?**
+    - Answer: “I want to turn on the real final features on the first launch acorss the board”: no gate, share of accounts, observing mode, older form or interim rule goes into the first launch unseen by the owner. So the waiting list and the beta are gone, and Burner and Bot are there from the first sign-in.
+    - Statement: the owner's own answer, 2026-12-27.
+
 1590. **Does a sign-in alone still end, suspend or restore a member's access, or remove other people's devices?**
     - Answer: No. Our server takes these acts only with a statement signed by a device of the Owner or Admin, on ur.io by the passkey, the same act that the log gets. A limited sign-in is refused. The company's provider and a person who leaves by themselves have their own ways. Under owner decision 1316.
     - Taken by the lead, 2026-12-27.
@@ -9347,4 +9351,48 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 
 1601. **What if two devices open a first payment page at the same time?**
     - Answer: A network has one open page for a first plan, a compute plan's or a Team's: the second device gets the same page, or ends the earlier one first. Where somebody pays twice all the same, the second payment doesn't renew and goes to support's list.
+    - Taken by the lead, 2026-12-27.
+
+1603. **What does a refund of a Team's card payment end?**
+    - Answer: “Yes, end it at once (Recommended)”: a full refund or a bank's chargeback ends what that payment paid for at once, as with Apple and Google. A partial refund changes nothing. Stored files are kept as after any end of a plan.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1610. **How does our server judge a member's removal where the Team's log is at home?**
+    - Answer: A device gives our server the public half of its presence key with the log's statement by which a device that the server already counts let it in, and the server judges the signed acts by it. Only a person without such a device for 7 days waits 7 days. Completes owner decision 1590.
+    - Taken by the lead, 2026-12-27.
+
+1611. **What does a key that lets devices in without a question ask for?**
+    - Answer: The computer's or phone's own unlock, before the key is made.
+    - Taken by the lead, 2026-12-27.
+
+1612. **Do full mirrors run before a re-seed can carry a drop?**
+    - Answer: No, by owner decision 1593. The follower of drops goes in, and the four missing parts are built before any full mirror runs.
+    - Taken by the lead, 2026-12-27.
+
+1613. **May a person's cloud computer serve their private tools to assistants outside URnetwork?**
+    - Answer: Yes, as their own computer may (owner decision 1597): on every plan, after the person approved its address, with the sentence who else can run commands there.
+    - Taken by the lead, 2026-12-27.
+
+1614. **Where can a person erase from their record?**
+    - Answer: In every app, beside `ur record erase`: a page that counts what goes, names what stays and asks once.
+    - Taken by the lead, 2026-12-27.
+
+1616. **May `ur tun ip auto` claim an address that web pages may see?**
+    - Answer: “Yes, after asking (Recommended)”: `ur` asks first, “Web pages that you open on this computer may see this address. Claim one?”, and claims nothing without that yes.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1617. **How does ur.io show a person's PDF?**
+    - Answer: “Yes, show PDFs (Recommended)”: the browser's own viewer shows it from bytes that the page holds. The app pages may frame `blob:`; scripts stay ur.io's own.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1619. **What does a network of several people do when its storage moves home?**
+    - Answer: The device that takes the storage gets no new right. The person reads before the yes whose folders stay, and each person's own device moves them.
+    - Taken by the lead, 2026-12-27.
+
+1621. **Where stands the rule that a key which lets devices in asks for an unlock?**
+    - Answer: In the core's own rule (completes owner decision 1611), so that the server and every device judge alike, not the apps alone. A device without an approval key is treated as for every other act of that rule.
+    - Taken by the lead, 2026-12-27.
+
+1624. **Does Burner keep approval keys of ur.io on a phone?**
+    - Answer: No, on no device: it neither makes, lists nor uses one. They stay with the device's own unlock.
     - Taken by the lead, 2026-12-27.

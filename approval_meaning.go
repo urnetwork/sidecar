@@ -173,6 +173,9 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitAway:         "A cloud computer needs this repository now. Your SSH key stays on your devices, and none of them answered. Keep the app open after you approve.",
 	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
 	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
+	ApprovalNoteDoesAssistantsOpen:  "Claude, ChatGPT and other assistants can then ask to use your network through this cloud computer. You approve each one by itself.",
+	ApprovalNoteDoesAssistantsWho:   "If this computer runs on Cathedral, URnetwork's account key and Cathedral's staff can run commands on it, so they could read what an assistant reads there.",
+	ApprovalNoteDoesAssistantCode:   "Approve only if your browser shows this code now. Somebody else who has the address can ask too.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -358,10 +361,16 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		}
 		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
 			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun, GitHostAskAway: ApprovalNoteDoesGitAway}[use.Reason], true)
+	case SidecarActionPublish:
+		// a cloud computer's address for assistants (acl_assistant_publish.go)
+		opens := AssistantLabelReserved(action.GetHost())
+		add(ApprovalNoteDoesAssistantsOpen, opens)
+		add(ApprovalNoteDoesAssistantsWho, opens)
 	case SidecarActionAssistantUse:
 		use, err := parseAssistantUse(action.GetDeviceAction())
 		add(ApprovalNoteDoesAssistantRead, true)
 		add(ApprovalNoteDoesAssistantChange, err == nil && use.Change)
+		add(ApprovalNoteDoesAssistantCode, true)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {

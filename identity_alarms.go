@@ -35,7 +35,7 @@
 // admission. A window that opened and closed meanwhile is told by how it ended alone.
 //
 // head_alarm, member_added, member_removed, key_changed and refused come from the components that see them (§6.4's
-// HeadStopState, gkm's upkeep, the MLS groups), which relay them through Sidecar.Alarm. Evidence and events carry
+// HeadStopState, gkm's upkeep and key client), which relay them through Sidecar.Alarm. Evidence and events carry
 // opaque ids only (I-13).
 //
 // On every leg: root Id, no connect type. The watcher runs on the follower's goroutine and holds no lock while it
@@ -951,7 +951,7 @@ func (self *sidecarAlarmRecord) closeItems(kind string, proposalId string) {
 	}
 }
 
-// The event kinds a component relays through Alarm: what §6.4's HeadStopState, gkm's upkeep and the MLS groups see.
+// The event kinds a component relays through Alarm: what §6.4's HeadStopState, gkm's upkeep and key client see.
 var sidecarRelayedEventKinds = map[SidecarEventKind]bool{
 	SidecarEventHeadAlarm:     true,
 	SidecarEventMemberAdded:   true,

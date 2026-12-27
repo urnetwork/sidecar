@@ -56,7 +56,7 @@ var repoMatrix = map[string][]repoEvidence{
 		{rule: "the root importing a package of this module other than protocol and protocol/bridge"},
 	},
 	"R-REPO-4": {
-		{path: "mls_group.go"}, {path: "mls_treekem.go"}, {path: "smtpproof/go.mod"},
+		{path: "gkm_keys.go"}, {path: "gkm_delivery.go"}, {path: "smtpproof/go.mod"},
 		{test: "TestX9ReadyForMain"},
 	},
 	"R-REPO-5": {

@@ -41,8 +41,6 @@ type testLostKeyMaker struct {
 	formed bool
 }
 
-func (self *testLostKeyMaker) KeyDeliveryOnly() bool { return true }
-
 func (self *testLostKeyMaker) CreateGroup(ctx context.Context, args *sidecar.GkmCreateGroupArgs) (*sidecar.EvsRepoKey, error) {
 	if self.formed {
 		if _, err := self.GkmClient.CreateGroup(ctx, args); err != nil {

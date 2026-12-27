@@ -47,7 +47,6 @@ var testWireLockMessages = []protoreflect.FullName{
 	"urnetwork.sidecar.HeadCheck",
 	"urnetwork.sidecar.HeadCheckResult",
 	"urnetwork.sidecar.UnverifiedPin",
-	"urnetwork.sidecar.GroupHead",
 	"urnetwork.sidecar.GenHead",
 	"urnetwork.sidecar.RefHead",
 	"urnetwork.sidecar.HeadCheckProofRequest",

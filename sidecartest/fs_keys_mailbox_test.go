@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !js && !ios_extension
 
 // FS-23's mailbox case end to end on T2 (KEYS-M7-01; D-KEYS-17, D-MAIL-5, §15.5's reply row, §15.7's deposit row;
-// owner decision 357): gkmschedule's mailbox world keyed on the real subset, and its receiver's SMTP session as
+// owner decision 357): gkmschedule's mailbox world, and its receiver's SMTP session as
 // MailSessionServer serves a direct MX's, depositing through MailDepositor and EvsRepo.Deposit into evsservice's
 // engine on the world's fake host, its receiver's own group client deciding which drop key a deposit seals to. The
 // receiver answers 250 only once a deposit sealed to a covered drop key is durable, and 451 4.3.0, never 250, while

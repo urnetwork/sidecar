@@ -48,11 +48,6 @@ func (self *migrateKeysServiceState) Reads(principal *sidecar.Principal, repoId 
 	return gkmservice.GkmAuthAllowed
 }
 
-// No device waits for a key.
-func (self *migrateKeysServiceState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	return nil, gkmservice.GkmAuthAllowed
-}
-
 // Allowed, with no other reader.
 func (self *migrateKeysServiceState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {
 	return nil, gkmservice.GkmAuthAllowed
@@ -109,7 +104,7 @@ func newMigrateKeysService(t *testing.T, carry *storageMigrateKeysCarry) sidecar
 	host.Gates.OpenService(sidecar.ServiceGateGkm, networkId)
 	engine, err := gkmservice.NewGkmEngine(ctx, host.ServiceHost(), gkmservice.DefaultGkmServiceSettings(), &gkmservice.GkmEngineDeps{
 		AuthState: &migrateKeysServiceState{mover: &gkmservice.GkmSidecarFacts{
-			IdentityPublicKey: carry.mover.signer.PublicKey(), MemberDevice: true, MemberId: &memberId,
+			IdentityPublicKey: carry.mover.signer.PublicKey(), MemberId: &memberId,
 		}},
 	})
 	if err != nil {

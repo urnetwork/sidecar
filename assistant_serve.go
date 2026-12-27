@@ -21,6 +21,21 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 	if err != nil {
 		return nil, err
 	}
+	return self.serveAssistants(ctx, assistants, tools, nil)
+}
+
+// ServeAssistants in a person's cloud computer, whose switch their other devices turn (assistant_cloud.go).
+func (self *Sidecar) ServeCloudAssistants(ctx context.Context, tools AssistantTools) (func(), error) {
+	assistants, err := self.Assistants()
+	if err != nil {
+		return nil, err
+	}
+	changed := func() { self.emitEvent(SidecarEvent{Kind: SidecarEventAssistants}) }
+	return self.serveAssistants(ctx, assistants, tools, newAssistantCloud(changed, self.settings.ClockOrReal(), self.log))
+}
+
+// cloud is nil on a person's own computer.
+func (self *Sidecar) serveAssistants(ctx context.Context, assistants *Assistants, tools AssistantTools, cloud *assistantCloud) (func(), error) {
 	networkId, identity := self.enrolledNetworkId(), self.currentIdentity()
 	if networkId == nil || identity == nil {
 		return nil, ErrSidecarNoIdentity
@@ -38,6 +53,13 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 		serverNames, err := tlsPublishServerNames(host, names)
 		return host, serverNames, err
 	}
+	refusal, announce := assistants.Refusal, assistants.announce
+	if cloud != nil {
+		cloud.backend = &sidecarAssistantCloudBackend{sidecar: self, assistants: assistants, sidecarId: identity.SidecarId, host: names}
+		refusal = cloud.refusal
+		// it has no key to the person's own repo: their devices read the log, and ask it
+		announce = func(ctx context.Context, on bool, address string) error { return nil }
+	}
 	server := newAssistantServer(ctx, &assistantServerArgs{
 		NetworkId: *networkId,
 		SidecarId: identity.SidecarId,
@@ -46,7 +68,7 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 		},
 		Random:  cryptorand.Reader,
 		Tools:   tools,
-		Refusal: assistants.Refusal,
+		Refusal: refusal,
 		Host:    names,
 		Publish: func(ctx context.Context, host string, handler http.Handler, held func(now time.Time) bool) (io.Closer, error) {
 			return self.serveAssistantPublish(ctx, host, handler, held)
@@ -55,7 +77,7 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 		Approvals: func() (HarnessApprovals, error) { return newHarnessGateApprovals(self) },
 		Holds:     self.standingFinishHolds,
 		Tell:      self.tellStandingFinishEnded,
-		Announce:  assistants.announce,
+		Announce:  announce,
 		Changed:   func() { self.emitEvent(SidecarEvent{Kind: SidecarEventAssistants}) },
 		Settings:  DefaultAssistantServerSettings(),
 		Clock:     self.settings.ClockOrReal(),
@@ -75,5 +97,23 @@ func (self *Sidecar) ServeAssistants(ctx context.Context, tools AssistantTools) 
 	here := assistantsHere(server)
 	assistants.here.Store(&here)
 	server.start()
-	return remove, nil
+	if cloud == nil {
+		return remove, nil
+	}
+	cloud.server = here
+	followCtx, cancel := context.WithCancel(server.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cloud.run(followCtx)
+	}()
+	remote := assistantsCloudHere(cloud)
+	assistants.cloud.Store(&remote)
+	return func() {
+		assistants.cloud.Store(nil)
+		cancel()
+		<-done
+		cloud.close()
+		remove()
+	}, nil
 }

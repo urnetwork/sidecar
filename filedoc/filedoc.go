@@ -19,6 +19,7 @@ package filedoc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"path"
 	"runtime"
 	"strings"
@@ -113,11 +114,35 @@ func RefusedId(err error) string {
 }
 
 // A file that can't be opened for changes, with the reason, a ReadOnly value.
-type OpenError struct{ Id string }
+type OpenError struct {
+	Id string
+	// what a parser stumbled over, "" where it said itself what is wrong
+	fault string
+}
 
-func (self *OpenError) Error() string { return "the file can't be changed here: " + self.Id }
+func (self *OpenError) Error() string {
+	if self.fault != "" {
+		return "the file can't be changed here: " + self.Id + " (" + self.fault + ")"
+	}
+	return "the file can't be changed here: " + self.Id
+}
 
 func openError(id string) error { return &OpenError{Id: id} }
+
+// Told of each panic that mend and mended end. The package's tests go on with it, so that they find a parser's mistake.
+var onPanic = func(fault any) {}
+
+// Deferred where bytes that a stranger made are read: a parser's panic ends there as a damaged file, and not the app.
+func mend(err *error) {
+	if fault := recover(); fault != nil {
+		*err = mended(fault)
+	}
+}
+
+func mended(fault any) error {
+	onPanic(fault)
+	return &OpenError{Id: ReadOnlyDamaged, fault: fmt.Sprint(fault)}
+}
 
 // Why err kept a file from being opened, ReadOnlyDamaged for an error that doesn't say.
 func ReadOnlyId(err error) string {
@@ -245,7 +270,8 @@ type File interface {
 }
 
 // Opens a binary file for changes. name says no more than its ending. The error is an *OpenError where the file is why.
-func Open(name string, content []byte, limits *Limits) (File, error) {
+func Open(name string, content []byte, limits *Limits) (file File, err error) {
+	defer mend(&err)
 	switch KindOf(name, content) {
 	case KindWorkbook:
 		return OpenWorkbook(content, limits)

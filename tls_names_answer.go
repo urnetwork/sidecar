@@ -14,7 +14,7 @@
 //
 // None of them is an agent's or a program's to call. Over a link a person's device may also call the three methods for
 // who may open a name that is already there (tls_names_sign_in.go). It sets no routes and no invites: those are the
-// config repo's.
+// config repo's. A person's cloud computer also takes the methods for its assistants (assistant_cloud_facts.go).
 
 package sidecar
 
@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Params that do not decode. The text names nothing they held.
@@ -147,7 +148,7 @@ func (self *Sidecar) harnessNamesHandler() HarnessNamesHandler {
 // rule there is (tlsNames.asking), and the end of the charges records what api has done already.
 func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*HarnessNamesReply, error) {
 	method := (*tlsNamesMethod)(nil)
-	for _, named := range append(tlsNamesMethods(), tlsNamesSignInMethods()...) {
+	for _, named := range slices.Concat(tlsNamesMethods(), tlsNamesSignInMethods(), assistantCloudMethods()) {
 		if named.name == call.Method {
 			method = named
 		}

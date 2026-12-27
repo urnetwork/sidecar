@@ -44,7 +44,6 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -592,7 +591,7 @@ func (self *urNetworkClients) groupClient() (*sidecar.GkmGroupClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	groupArgs, err := self.running.GkmGroupClientArgs(api, nil)
+	groupArgs, err := self.running.GkmGroupClientArgs(api)
 	if err != nil {
 		return nil, err
 	}
@@ -657,8 +656,8 @@ func (self *urNetworkClients) sidecarRow() *bridge.SidecarRow {
 	return state.SidecarRow(identity.SidecarId)
 }
 
-// The repos this sidecar reads at the newest state the key client was given, where a Welcome's group is looked for:
-// the config repo and each repo of the state's rows whose readers name it.
+// The repos this sidecar reads at the newest state the key client was given: the config
+// repo and each repo of the state's rows whose readers name it.
 func (self *urNetworkClients) readerRepoIds() []sidecar.Id {
 	view, joiningRepoId, confirmed := self.gkm.joiningState()
 	if !confirmed && joiningRepoId != (sidecar.Id{}) {
@@ -701,15 +700,6 @@ func (self *urNetworkClients) verifiedConfig() sidecar.GkmAuthView {
 		return nil
 	}
 	return state
-}
-
-// This device's epoch pin for a group it is a leaf of, which a push's sealed metadata carries for HeadCheck.
-func (self *urNetworkClients) groupHead(groupId sidecar.Id) (*protocol.GroupHead, bool) {
-	group := self.builtGroup()
-	if group == nil {
-		return nil, false
-	}
-	return group.GroupHead(groupId)
 }
 
 // Files the statements of the network's repos as the apps do, for whoever asks: a call files as it was made, so an
@@ -763,7 +753,6 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	args.GroupHead = self.groupHead
 	client, err = sidecar.NewEvsClient(args)
 	if err != nil {
 		return nil, err
@@ -1013,9 +1002,9 @@ func (self *urNetworkClientsComponent) Close() {
 
 // The key client urDaemonGkmClient answers for a network: the network's GkmGroupClient, built at the first call that
 // needs it once a verified state names this sidecar (urNetworkClients.groupClient), ErrGkmUnavailable before. It keeps
-// the newest state it was given, the follower's once it stands, which the MLS engine's admission, the upkeep's role and
-// the repos the group client joins are read from; and, while the device joins its network (QD-817), the follower's
-// newest rows-only state, which stands in for the first three until a verified state is given and reaches the group
+// the newest state it was given, the follower's once it stands, which the repos the group
+// client joins are read from; and, while the device joins its network (QD-817), the follower's
+// newest rows-only state, which stands in for it until a verified state is given and reaches the group
 // client for the config group's join alone.
 type urNetworkGkm struct {
 	clients *urNetworkClients
@@ -1039,9 +1028,6 @@ var (
 		HeldElsewhere(ctx context.Context, repoId sidecar.Id, without sidecar.Id) (bool, error)
 	} = (*urNetworkGkm)(nil)
 )
-
-// This host forms and follows groups through their signed generation and KeyDelivery wraps.
-func (self *urNetworkGkm) KeyDeliveryOnly() bool { return true }
 
 // The newest verified state given, nil before one.
 func (self *urNetworkGkm) newestState() sidecar.GkmAuthView {
