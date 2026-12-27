@@ -5995,7 +5995,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
 <state>  macOS ~/Library/Application Support/ur/<i>; Linux $XDG_STATE_HOME/ur/<i>;
          Windows %LOCALAPPDATA%\URnetwork\ur\<i>
   sidecar.json      non-secret: urls, network/client/sidecar ids, each network's member id (whose
-                    sidecar it is, readable while the keychain is locked or lost), instance id,
+                    sidecar it is, readable while the keychain is locked or lost) and the name the
+                    server gave it with its newest token (so that whoever is asked whether to erase it
+                    sees which one it is), instance id,
                     machine-id hash; a start over's receipt, with the member who confirmed it;
                     erasing_networks, each network whose erasing hasn't finished (5.6)
   workspaces.json   the devices the person signed out of or erased here, and the installations before a
