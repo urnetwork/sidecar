@@ -259,7 +259,7 @@ func TestSearchSettleSourcesDisagree(t *testing.T) {
 	}
 	sealed, _ := world.world.Seal(searchsigner.DrawAddress("payee"), searchsigner.DrawNonce("two"), 10_000)
 	response, err := world.world.Signer().Sign(world.ctx, &protocol.SearchSignRequest{
-		Ticket: searchsigner.DrawTicket("two"), Amount: 10_000, MinuteS: world.clock.Now().Truncate(time.Minute).Unix(), SealedPayee: sealed,
+		Ticket: searchsigner.DrawTicket("two"), Amount: 10_000, MinuteS: world.clock.Now().Truncate(time.Minute).Unix(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel,
 	})
 	if err != nil || response.GetRefusal() != protocol.SearchSignRefusal_SEARCH_SIGN_REFUSAL_STOPPED {
 		t.Fatalf("a paused signer answered %v %v", response, err)
@@ -388,5 +388,34 @@ func TestSearchSettleAcrossMidnight(t *testing.T) {
 	day, err := world.world.Signer().Day(world.ctx, &protocol.SearchSignerDayRequest{DayS: earlier.GetDayS()})
 	if err != nil || day.GetSettledValue() != 10_000 {
 		t.Fatalf("Day answered %v %v", day, err)
+	}
+}
+
+// A search paid at the address the policy names for its engine is settled whoever sent it, also once a later policy
+// names another address, while one an engine made an address for stays the facilitator's to settle.
+func TestSearchSettleNamedPayeeAnySender(t *testing.T) {
+	world := newTestSettleWorld(t, time.Date(2026, 11, 29, 12, 0, 10, 0, time.UTC))
+	brave := world.world.Line().Engine(sidecar.WebSearchEngineBrave)
+	sealed, key := world.world.SealOn(brave.Engine, brave.Payees[0], searchsigner.DrawNonce("brave"), 5_000)
+	response, err := world.world.Signer().Sign(world.ctx, &protocol.SearchSignRequest{
+		Ticket: searchsigner.DrawTicket("brave"), Amount: 5_000, MinuteS: world.clock.Now().Truncate(time.Minute).Unix(), SealedPayee: sealed, Engine: brave.Engine,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorization, err := sidecar.WebSearchOpenAuthorization(key, response.GetSealedAuthorization())
+	if err != nil {
+		t.Fatalf("%s: %v", response.GetRefusal(), err)
+	}
+	line := *world.world.Line()
+	line.Engines = []*sidecar.WebSearchPolicyEngine{{Engine: brave.Engine, Host: brave.Host, CeilingAmount: brave.CeilingAmount, Payees: []sidecar.WebSearchAddress{searchsigner.DrawAddress("the next address")}}}
+	world.world.SetLine(&line)
+	world.clock.Advance(5 * time.Second)
+	world.submit(world.stranger.Address(), authorization)
+	if result := world.finalizeAndSettle(); result.SettledCount != 1 || result.OutOfBandCount != 0 || result.Stopped {
+		t.Fatalf("the pass: %+v", result)
+	}
+	if world.world.Metrics().Value("urnetwork_compute_signer_final_total", "settled", "brave") != 1 {
+		t.Fatal("the settlement isn't counted as Brave's")
 	}
 }

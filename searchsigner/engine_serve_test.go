@@ -452,7 +452,7 @@ func TestSearchSignerEngineServesTheApiOverMtls(t *testing.T) {
 	client := served.client(t, []tls.Certificate{served.pki.brokerClient})
 	nonce := testSearchSignerNonce("over mtls")
 	sealed, key := world.seal(testSearchSignerAddress("payee"), nonce, 10_000)
-	body, err := proto.Marshal(&protocol.SearchSignRequest{Ticket: testSearchSignerTicket("over mtls"), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed})
+	body, err := proto.Marshal(&protocol.SearchSignRequest{Ticket: testSearchSignerTicket("over mtls"), Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +691,7 @@ func TestSearchSignerLogsNoNetwork(t *testing.T) {
 	headers := map[string]string{"Authorization": "Bearer " + tokenCanary, "X-Ur-Network-Id": networkCanary}
 	client := served.client(t, []tls.Certificate{pki.brokerClient})
 	sealed, _ := world.seal(payTo, nonce, 10_000)
-	body, err := proto.Marshal(&protocol.SearchSignRequest{Ticket: ticket, Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed})
+	body, err := proto.Marshal(&protocol.SearchSignRequest{Ticket: ticket, Amount: 10_000, MinuteS: world.minuteS(), SealedPayee: sealed, Engine: sidecar.WebSearchEngineParallel})
 	if err != nil {
 		t.Fatal(err)
 	}
