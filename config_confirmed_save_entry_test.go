@@ -205,3 +205,76 @@ func TestAConfirmedSaveEndsWhereEveryPlanIsOvertaken(t *testing.T) {
 		world.requireNothingSaved(name)
 	}
 }
+
+// What an Owner or an Admin changes by one act, with no digest: each saves over the entry too, once. A rule a card adds
+// stands on the head its plan showed, and the others edit one part of the newest head's document.
+func TestAPersonsChangeIsSavedOverAnEntryThatLandsMeanwhile(t *testing.T) {
+	document := func(world *testEntryDuringSave, edited []byte, err error) {
+		t.Helper()
+		if err == nil {
+			world.ref.tip.Head, err = world.ref.tip.Head.WithFile(ConfigHeadPolicyPath, edited)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const disclosureId, endpoint, provider = "inference:local", "tls/443/blog", "engy"
+	for name, prepare := range map[string]func(world *testEntryDuringSave) (save func(ctx context.Context) error){
+		"a listener's rule": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			base := &ListenersRuleBase{Version: world.ref.tip.Version, Chain: world.ref.tip.Chain}
+			return func(ctx context.Context) error {
+				return (&listenersSidecarRules{sidecar: world.core}).Save(ctx, []byte(`{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["dial"]}]}`), base)
+			}
+		},
+		"an endpoint's sign-in routes": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := world.core.SaveTlsBlock(ctx, func(source []byte) ([]byte, error) {
+					return SetTlsEndpointRoutes(source, endpoint, []AclTlsRoute{{Prefix: "/", Mode: AclTlsRouteModeRequired}})
+				}, SidecarActConfirmed)
+				return err
+			}
+		},
+		"the network's acknowledgment": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			_, shown := world.open(disclosureId, "en")
+			return func(ctx context.Context) error {
+				_, err := world.core.AckNetworkDisclosure(ctx, &ComputeNetworkDisclosureAckArgs{
+					Id: shown.Id, Version: shown.Version, Revision: shown.Revision, Locale: shown.Locale, Origin: SidecarActConfirmed,
+				})
+				return err
+			}
+		},
+		"an acknowledgment taken back": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			_, shown := world.open(disclosureId, "en")
+			world.ref.tip.Head = world.headWithAcknowledgment(shown, true, true)
+			return func(ctx context.Context) error {
+				_, err := world.core.RemoveNetworkDisclosure(ctx, &ComputeNetworkDisclosureRemoveArgs{Id: shown.Id, Origin: SidecarActConfirmed})
+				return err
+			}
+		},
+		"a stopped provider kept": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			edited, err := editDirectStopped(world.ref.tip.Head.File(ConfigHeadPolicyPath), provider, true)
+			document(world, edited, err)
+			return func(ctx context.Context) error {
+				return world.core.setDirectStopped(ctx, ComputeProviderDecision{Provider: provider, Answer: "keep"})
+			}
+		},
+		"the indexer's reports": func(world *testEntryDuringSave) func(ctx context.Context) error {
+			return func(ctx context.Context) error {
+				return (&networkSupportIndexerSource{sidecar: world.core}).SetSupportIndexerGrant(ctx, &SupportAutoGrant{GrantedSeconds: 10, ExpiresSeconds: 20})
+			}
+		},
+	} {
+		world := newTestEntryDuringSave(t)
+		save := prepare(world)
+		version, before := world.ref.tip.Version, world.net.n
+		world.landWhilePlanned(world.someoneJoins)
+		if err := save(t.Context()); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		world.requireSavedOnce(name, version)
+		if world.net.n != before+3 {
+			t.Errorf("%s: the log went from %d to %d", name, before, world.net.n)
+		}
+	}
+}

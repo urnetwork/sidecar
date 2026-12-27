@@ -777,11 +777,13 @@ func (self *Sidecar) AckNetworkDisclosure(ctx context.Context, args *ComputeNetw
 	if err := computeNetworkDisclosureActRefusal(args.Origin, args.HarnessAncestor); err != nil {
 		return nil, err
 	}
-	actor, err := self.computeNetworkDisclosureActor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return actor.ack(ctx, args)
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		actor, err := self.computeNetworkDisclosureActor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return actor.ack(ctx, args)
+	})
 }
 
 // Takes the network's acknowledgment of a disclosure out of the compute block, any Owner's or Admin's act on such a
@@ -793,11 +795,13 @@ func (self *Sidecar) RemoveNetworkDisclosure(ctx context.Context, args *ComputeN
 	if err := computeNetworkDisclosureActRefusal(args.Origin, args.HarnessAncestor); err != nil {
 		return nil, err
 	}
-	actor, err := self.computeNetworkDisclosureActor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return actor.remove(ctx, args)
+	return self.saveOverNewEntries(ctx, func() (*bridge.AuthPin, error) {
+		actor, err := self.computeNetworkDisclosureActor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return actor.remove(ctx, args)
+	})
 }
 
 // The actor of this device's act: an Owner's or Admin's approval-capable device, checked at the verified state before
