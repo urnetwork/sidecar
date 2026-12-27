@@ -355,6 +355,42 @@ func TestPendingRemoveRefusedIsDropped(t *testing.T) {
 	}
 }
 
+// A sign-out of this device's own that is refused takes its removal at api along, for the log still admits the device. One
+// that the log holds as removed already has its removal go.
+func TestARefusedSignOutTakesItsRemovalAlong(t *testing.T) {
+	for _, one := range []struct {
+		revoked bool
+		removes int
+	}{{revoked: false, removes: 0}, {revoked: true, removes: 1}} {
+		world, removeApi := newRemoveTestWorld(t, true)
+		ctx := context.Background()
+		revoke := &bridge.SidecarRevoke{SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED}
+		if err := removeTestRunAct(t, world, bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke); !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("the holder away: %v", err)
+		}
+		if left, err := world.sidecar.pendingRemoves(); err != nil || len(left) != 1 || len(removeApi.removesSoFar()) != 0 {
+			t.Fatalf("%d removals wait for the sign-out: %v", len(left), err)
+		}
+		if one.revoked {
+			world.authority.edit(func() { world.authority.sidecars[world.selfId].Row.RevokedAt = 9 })
+		}
+		pendings, err := world.sidecar.pendingSignOuts(world.selfId)
+		if err != nil || len(pendings) != 1 {
+			t.Fatalf("%d sign-outs pending: %v", len(pendings), err)
+		}
+		pendings[0].notAfterMs = 1
+		if _, err := world.sidecar.postPendingStatement(ctx, pendings[0]); !errors.Is(err, ErrSidecarActRefused) {
+			t.Fatalf("past its not_after: %v", err)
+		}
+		if _, err := world.sidecar.postKeptRemoves(ctx, world.sidecar.pendingRemoves); err != nil {
+			t.Fatal(err)
+		}
+		if removes := removeApi.removesSoFar(); len(removes) != one.removes {
+			t.Errorf("held as removed %v: %d removals went", one.revoked, len(removes))
+		}
+	}
+}
+
 // Our servers' refusal to sign the device's app out is told with the removal, and one that leaves nothing signed in isn't.
 func TestRemoveAtApiTellsThatTheAppIsStillSignedIn(t *testing.T) {
 	for answer, still := range map[string]bool{"ok": false, "auth_key": true, "refused": true, "no_subject": false, "lost": false} {
