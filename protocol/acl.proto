@@ -515,9 +515,9 @@ message RepoVersioning {
                                           // sealed to its own generation, others' to the config's
 }
 
-// v1, Q-EVS-3 (a) (QD-212; DESIGN-DETAILS 16.2.2): a repo admin or a config writer, only in a general repo that is not
-// deleted. From M2 every verifier checks its id-level rule, reading sealed_rules' length alone, and folds {signer, at}
-// into AclRepo.prefix_rules; readers enforce the rules from M6 (D-PHASE-9).
+// v1, Q-EVS-3 (a) (QD-212; owner decision 1593; DESIGN-DETAILS 16.2.2): a repo admin or a config writer, only in a
+// general repo that is not deleted. Every verifier checks its id-level rule, reading sealed_rules' length alone, and folds
+// {signer, at} into AclRepo.prefix_rules; readers enforce the rules.
 message RepoPrefixRules {
   StatementHeader header = 1;
   bytes repo_id = 2;
@@ -525,10 +525,13 @@ message RepoPrefixRules {
                                           // 48 B and a positive multiple of 256 B
 }
 
-// The plaintext of RepoPrefixRules.sealed_rules, which no server ever holds. A set with no rule names nobody, so
-// nobody may write; the one rule {autogroup:sidecar, no path} restricts nobody.
+// The plaintext of RepoPrefixRules.sealed_rules, which no server ever holds. A signer whom rules or roles name writes
+// under their paths alone. One whom nothing names writes everywhere where others_write is set, and nowhere where it isn't:
+// a set with no rule, no role and others_write unset lets nobody write.
 message PrefixRuleSet {
   repeated PrefixRule rules = 1;          // ascending by (subject, path), no rule twice
+  bool others_write = 2;                  // whoever nothing in the set names writes every path
+  repeated PrefixRole roles = 3;          // ascending by role, none twice
 }
 
 message PrefixRule {
@@ -536,6 +539,19 @@ message PrefixRule {
                                           // sidecar, member, tagged or ephemeral
   repeated bytes path = 2;                // the prefix in whole components, §11.6's raw names; none: every path
   PrefixAction action = 3;
+}
+
+// A role's folders. A reader judges by member_ids alone, each as a PrefixRule {member_id, path} for each of paths, since
+// it holds no state at a push's pin that could say who was in the role. role says whose people they are, which is what
+// a repo admin's device files the set again by when they change.
+message PrefixRole {
+  bytes role = 1;                         // 16 B: a group's atom, or the autogroup atom of owner, admin or auditor
+  repeated bytes member_ids = 2;          // 16 B each, ascending, none twice: the role's people as the filer's state had them
+  repeated PrefixRolePath paths = 3;      // ascending, none twice, at least one
+}
+
+message PrefixRolePath {
+  repeated bytes path = 1;                // as PrefixRule.path
 }
 
 enum PrefixAction {
