@@ -10,9 +10,10 @@
 //	          move, whose source stands and is read again, goes without versionless content only where the source's
 //	          own record says that it came back without it, and stops at any other
 //	cited     a version that names a segment an earlier version brought, which evs answers 409 SEGMENT_GONE when seg/
-//	          no longer holds it: the call goes again with the DROPs that list the version, and where none does, with
-//	          the segment sent from the mirror first. That happens where the DROP's own job ran again at evs before a
-//	          version of another ref that still names its segment came. One the mirror lacks too stops the ref there
+//	          no longer holds it: the call goes again with the segment sent from the mirror first, and where the mirror
+//	          lacks it or its DROP is done there, with the DROPs that list the version. That happens where the DROP's own
+//	          job ran again at evs before a version of another ref that still names its segment came. One the mirror
+//	          lacks and no DROP lists stops the ref there
 //	end       once a ref has gone as far as the mirror holds it, evs says what of it stands without its content with
 //	          nothing in its history to explain it: with the Signed EvsReseed's answer, or with an end of its own that
 //	          signs nothing (EvsReseedEnd). Each is a version lost, never one dropped, and a re-seed with one is not
@@ -115,9 +116,9 @@ func (self *EvsMirrorStore) cameWithout(statement *EvsStatement, segmentId []byt
 	}), nil
 }
 
-// Mends a version evs refused for a segment it cites and seg/ no longer holds: see the file header's cited row. took
-// gains the DROPs that list a version naming one; the segments no DROP takes go from the mirror. Whether anything
-// changed, so that the call is worth sending again.
+// Mends a version evs refused for a segment it cites and seg/ no longer holds: see the file header's cited row. The
+// segments the mirror holds go from it, but for a version that a DROP done there lists; took gains the DROPs that list a
+// version naming one of the others. Whether anything changed, so that the call is worth sending again.
 func (self *evsReseedRun) mendCited(ctx context.Context, ref *EvsReseedRef, version uint64, held *evsReseedHeld, walk evsChangeWalk, took map[uint64]bool) (bool, error) {
 	drops := self.refDrops(ref)
 	if err := drops.read(ctx); err != nil {
@@ -128,7 +129,8 @@ func (self *evsReseedRun) mendCited(ctx context.Context, ref *EvsReseedRef, vers
 		introduced[string(object.Id)] = true
 	}
 	epoch := max(1, held.statement.Push.GetPathEpoch())
-	cited, proven := map[string]bool{}, map[uint64]bool{}
+	// the versions of the DROPs that list what names each segment, 0 for a version that none lists
+	cited, proven := map[string]map[uint64]bool{}, map[uint64]bool{}
 	err := walk(func(change *EvsCheckedChange) error {
 		if !change.WritesEntry() || change.Elided {
 			return nil
@@ -138,14 +140,23 @@ func (self *evsReseedRun) mendCited(ctx context.Context, ref *EvsReseedRef, vers
 			return err
 		}
 		drop := drops.executed(version, epoch, change.TokenPath, entry.GetVersion())
+		done := self.doneThere(drops, version, epoch, change.TokenPath, entry.GetVersion())
 		for _, locator := range entry.GetChain() {
-			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT || introduced[string(locator.GetId())] {
+			segmentId := string(locator.GetId())
+			if protocol.EvsLocatorKind(locator.GetKind()) != protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT || introduced[segmentId] {
 				continue
 			}
+			if done != nil {
+				proven[done.version] = true
+				continue
+			}
+			if cited[segmentId] == nil {
+				cited[segmentId] = map[uint64]bool{}
+			}
 			if drop != nil {
-				proven[drop.version] = true
+				cited[segmentId][drop.version] = true
 			} else {
-				cited[string(locator.GetId())] = true
+				cited[segmentId][0] = true
 			}
 		}
 		return nil
@@ -153,21 +164,27 @@ func (self *evsReseedRun) mendCited(ctx context.Context, ref *EvsReseedRef, vers
 	if err != nil {
 		return false, err
 	}
-	for segmentId := range cited {
+	sent := false
+	for segmentId, listedBy := range cited {
 		byteCount, err := self.heldByteCount(EvsMirrorSegmentKey([]byte(segmentId)))
+		if errors.Is(err, ErrEvsReseedMirrorPartial) && !listedBy[0] {
+			maps.Copy(proven, listedBy)
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
 		if err := self.sendSegment(ctx, &EvsNewObject{Id: []byte(segmentId), PaddedSize: byteCount}, held.pushId); err != nil {
 			return false, err
 		}
+		sent = true
 	}
 	added := false
 	for dropVersion := range proven {
 		added = added || !took[dropVersion]
 	}
 	maps.Copy(took, proven)
-	return added || 0 < len(cited), nil
+	return added || sent, nil
 }
 
 // The byte count of what the mirror holds under key, ErrEvsReseedMirrorPartial when it holds nothing there.

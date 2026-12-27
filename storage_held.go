@@ -130,6 +130,9 @@ type StorageHeldArgs struct {
 	AppHost bool
 	// It is the network store.
 	Network bool
+	// It was this device's full copy, and the devices still bring what the copy lacked: the taking over's id, zero for none.
+	// Its re-seed gate is on before any job runs (storage_take_over.go).
+	TakeOverId Id
 	// Opened to read its log alone: it serves nobody, runs no job and asks its host nothing but the limits.
 	ReadOnly bool
 	// See StorageServiceArgs.SupportLog. nil for none.

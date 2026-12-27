@@ -164,9 +164,6 @@ type storageCopies struct {
 	asking       bool
 	askedAt      time.Time
 	askedOtherAt time.Time
-	// the gate held open at the store that took the lost holder's place
-	gateOf  *StorageService
-	endGate func()
 	// a test's own questions and disk, nil in production
 	ask func(ctx context.Context, sidecarId Id, ask *storageCopyAsk) (*storageCopyAnswer, error)
 }
@@ -204,14 +201,10 @@ func (self *Sidecar) lockStorageCopies() {
 	copies := self.storageCopies()
 	copies.stateLock.Lock()
 	copies.closed = true
-	stop, endGate := copies.stop, copies.endGate
-	copies.endGate, copies.gateOf = nil, nil
+	stop := copies.stop
 	copies.stateLock.Unlock()
 	if stop != nil {
 		stop()
-	}
-	if endGate != nil {
-		endGate()
 	}
 }
 

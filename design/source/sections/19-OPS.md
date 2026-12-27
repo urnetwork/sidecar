@@ -1093,7 +1093,8 @@ repos      devices        first the ERASE pushes (§11.12) each device signed in
                           §11.14's site loss row says (owner decision 177)
 drops      taskworker     runs each re-seeded repo's drops (v1) again from their signed state (not_before_ms,
                           cancels; §11.13), so listed content a stale mirror re-seeded is stored again only until
-                          the re-run job deletes it
+                          the re-run job deletes it. One that had a window waits until reseed is off, since the
+                          cancel its owner made may still come back with a later version (§11.13's start row)
 close      ops            turn reseed off at least 30 days after both hardware qualification and the held api
                           replay have ended. Admins learn which projected repos nothing
                           re-seeded, and which came back only below a surviving reader's pin, under an

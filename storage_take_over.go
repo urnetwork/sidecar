@@ -16,7 +16,8 @@
 //	others   each device that finds the holder silent and the same log at the device it names goes over too, where that log
 //	         holds all that the device has read (storage_take_part.go). One that read more goes over to nothing by itself: a
 //	         log without what it read would be an older one, and that is what a log is there to show
-//	brought  every device sends what it holds past the copy (storage_take_part.go)
+//	brought  every device sends what it holds past the copy (storage_take_part.go). The store's re-seed gate is on for it from
+//	         before its first job runs, at every open: the copy's table of drops may lack a cancel that is still to come
 //	removed  the lost device is removed from the network by the person's device, so that it can't serve its own store again.
 //	         On api the removal stands at once, whether or not anybody reaches the lost device
 //
@@ -793,32 +794,60 @@ func (self *Sidecar) storageTakenOver(take *storageTake) *StorageService {
 	return service
 }
 
+// The taking over that gave the store at directory its place while the devices may still bring what the copy lacked, zero for
+// none: the store opens with its re-seed gate on for it, before its jobs run. One of them would delete what a DROP in the
+// copy lists, whose cancel is still to come. An error where storage.copies doesn't say.
+func (self *Sidecar) storageTakeOverAt(record *StorageStateRecord, directory []byte) (Id, error) {
+	if !slices.ContainsFunc(record.StoresOwn, func(own storageStateOwnStore) bool { return own.Copied && bytes.Equal(own.Directory, directory) }) {
+		return Id{}, nil
+	}
+	copies, err := self.storageCopiesRecord()
+	if err != nil {
+		return Id{}, err
+	}
+	take := copies.Take
+	if take == nil || !bytes.Equal(take.Directory, directory) || take.Stage != storageTakeSwitch && take.Stage != storageTakeOpen || self.storageTakeTimedOut(take) {
+		return Id{}, nil
+	}
+	return take.Ask.TakeOverId, nil
+}
+
+// Whether the devices had BringTime for what the copy lacked.
+func (self *Sidecar) storageTakeTimedOut(take *storageTake) bool {
+	return take.Stage == storageTakeOpen && self.storageCopies().settings.BringTime <= self.clock.Now().Sub(time.UnixMilli(take.OpenedMs))
+}
+
+// The store at the copy's directory while it is open here, whoever uses it; nil for none.
+func (self *Sidecar) storageTakenDirectory(take *storageTake) *StorageService {
+	component := self.storageComponent()
+	if component == nil {
+		return nil
+	}
+	component.stateLock.Lock()
+	defer component.stateLock.Unlock()
+	if !bytes.Equal(component.directoryGenesis, take.Directory) {
+		return nil
+	}
+	service, _ := component.service.(*StorageService)
+	return service
+}
+
 // While the devices bring what the copy lacks, the store takes it (§11.13's re-seed row). It ends once each has, or after
 // BringTime, or once the storage went on to another device.
 func (self *Sidecar) keepStorageTakeOpen(take *storageTake) error {
-	copies := self.storageCopies()
-	service := self.storageTakenOver(take)
 	state, err := self.verifiedConfigState()
 	inUse, network := self.storageCopiesOf()
 	gone := network && (*inUse.HolderId != self.currentIdentity().SidecarId || !bytes.Equal(inUse.GenesisSha256, take.Ask.GenesisSha256))
-	over := copies.settings.BringTime <= self.clock.Now().Sub(time.UnixMilli(take.OpenedMs))
-	if err == nil && service != nil && len(self.storageTakeAwaited(state, take)) == 0 {
+	over := self.storageTakeTimedOut(take)
+	if err == nil && self.storageTakenOver(take) != nil && len(self.storageTakeAwaited(state, take)) == 0 {
 		over = true
 	}
-	copies.stateLock.Lock()
-	endGate := copies.endGate
-	if gone || over || copies.gateOf != service {
-		copies.endGate, copies.gateOf = nil, nil
-	} else {
-		endGate = nil
-	}
-	begins := !gone && !over && service != nil && copies.gateOf == nil && !copies.closed
-	if begins {
-		copies.gateOf, copies.endGate = service, service.gates.BeginInbound(take.Ask.TakeOverId)
-	}
-	copies.stateLock.Unlock()
-	if endGate != nil {
-		endGate()
+	if service := self.storageTakenDirectory(take); service != nil {
+		if gone || over {
+			service.setTakeOver(Id{})
+		} else {
+			service.setTakeOver(take.Ask.TakeOverId)
+		}
 	}
 	if (gone || over) && storageTakeDoneTime <= self.clock.Now().Sub(time.UnixMilli(take.OpenedMs)) {
 		// the page said for a day that it is done, and the person's device read by then what no device brought
