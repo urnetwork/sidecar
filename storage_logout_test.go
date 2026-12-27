@@ -578,6 +578,46 @@ func TestASignOutCantTakeAnOpenStoreThatIsntListed(t *testing.T) {
 	}
 }
 
+// A browser keeps the files of an export or a takeout beside the stores while its page takes them. They are nobody's
+// storage: a sign-out isn't told of a move for them, and removes them with the stores.
+func TestASignOutTakesTheFilesThatWaitForAPage(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	directory := t.TempDir()
+	disk, err := NewStorageOsFs(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, newTestStorageSidecar(t, instance, NewId()), true)
+	component.fs = disk
+	network := testNetworkId.String()
+	for _, name := range []string{network + StorageExportRoomSuffix, network + StorageTakeoutRoomSuffix + NewId().String()} {
+		if err := os.MkdirAll(filepath.Join(directory, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageNone || held.Moving {
+			t.Errorf("%s: %+v, %v", name, held, err)
+		}
+	}
+	// a store of no device here still counts, and a move's second one, and a name that nobody knows
+	for _, name := range []string{storePlaceName(testNetworkId, NewId()), StorageStoreDirectoryName(testNetworkId, make([]byte, 32)), network + "-later"} {
+		if err := os.MkdirAll(filepath.Join(directory, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := component.logoutStorage(t.Context(), testNetworkId); err != nil || held.State != SidecarLogoutStorageUnknown || !held.Moving {
+			t.Errorf("%s: %+v, %v", name, held, err)
+		}
+		if err := os.Remove(filepath.Join(directory, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := component.storesElsewhere()(testNetworkId, nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+		t.Errorf("left %v, %v", entries, err)
+	}
+}
+
 // Stores on a file system of the host's own, as a browser's: a start of the instance can't reach them, and the first
 // Sidecar there removes the ones that were going. It touches none that is kept, none of a network this device is still
 // in or waits to join again, and none that nothing was said of.
