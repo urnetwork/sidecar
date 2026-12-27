@@ -8,11 +8,6 @@ import "strings"
 // (SidecarIngestSettings.IngestStateByteCount).
 const SharedSessionStateByteCount = 1024 * 1024
 
-// Whether the caller is in the agents' container, whose paths aren't this device's.
-func (self *DaemonHello) FromContainer() bool {
-	return self.fromContainer
-}
-
 // The harness that the team reads of a shared session whose own has no name that the directory takes.
 const SharedSessionHarnessOther = "other"
 
