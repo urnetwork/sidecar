@@ -185,7 +185,7 @@ func (self *gitHostDeviceServer) handle(ctx context.Context, request *Subprotoco
 		return nil, denied
 	}
 	ask := &protocol.GitHostRequest{}
-	if err := proto.Unmarshal(request.Body, ask); err != nil || len(ask.ProtoReflect().GetUnknown()) != 0 {
+	if err := proto.Unmarshal(request.Body, ask); err != nil || len(ask.ProtoReflect().GetUnknown()) != 0 || !gitHostOneAsk(ask) {
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_INVALID_ARGUMENT, Message: "the ask does not read"}
 	}
 	result, err := self.answer(ctx, &gitHostDeviceAsk{GitHostRequest: ask, enclaveId: enclaveId, memberId: memberId, states: states})
@@ -200,6 +200,17 @@ func (self *gitHostDeviceServer) handle(ctx context.Context, request *Subprotoco
 		result = &protocol.GitHostResult{Refusal: code}
 	}
 	return proto.Marshal(result)
+}
+
+// Whether a request asks for one thing alone, so that none is counted or checked as another.
+func gitHostOneAsk(request *protocol.GitHostRequest) bool {
+	count := 0
+	for _, set := range []bool{request.GetRead() != nil, request.GetSign() != nil, request.GetAllow() != nil} {
+		if set {
+			count++
+		}
+	}
+	return count == 1
 }
 
 // One ask with who asked.
