@@ -1324,7 +1324,7 @@ Absent   no sidecar_id recorded in sidecar.json: create U; R_n is created only a
 
 **Q-CORE-1.** [X10] What client identity does a sidecar run under? **Decided by owner 2026-11-03 (owner decision 4):** its own Required client (D-CORE-4, 5.8), never the device's own client (5.11). *Residual:* none.
 
-**Q-CORE-2.** Cross-cutting. How do standalone and cloud-VM sidecars count? **Decided by owner 2026-11-03 (owner decision 4):** one declaring no egress is exempt from `concurrent_clients` and the 100-client cap and counts against `sidecar_clients` (§20.8, Q-QUOTA-4). *Residual:* none.
+**Q-CORE-2.** Cross-cutting. How do standalone and cloud-VM sidecars count? **Decided by owner 2026-11-03 (owner decision 4):** one declaring no egress is exempt from `concurrent_clients` and the 100-client cap and counts against `sidecar_clients` (§20.8, Q-QUOTA-4). **Changed by owner decision 1515 (2026-12-26):** each is a device and counts in `concurrent_clients`; only the 100-client cap still leaves it out. *Residual:* none.
 
 **Q-CORE-3.** Does the daemon run as the user or a service account? **Decided by owner 2026-11-03 (implied by owner decision 59):** the user, everywhere, since agents are inside the device trust boundary (owner decision 47). *Residual:* none.
 
