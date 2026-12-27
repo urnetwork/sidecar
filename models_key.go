@@ -12,6 +12,8 @@
 //	mcp_mail      true, the default, or false: whether MCP sessions read mail and calendars, which the daemon refuses
 //	              every MCP session's mail_list, mail_read, calendar_list and ur://mail while it is false (QD-1658,
 //	              S-REACH-4; mcp/tools_mail_switch.go)
+//	search_engine the one engine the person's web searches may ask, brave or parallel; absent, or auto, is the signed
+//	              list's order (decision 1498). An engine this build doesn't know reads, and no search asks another
 //	harness       codex's tier model; claude's tiers opus, sonnet and haiku: each a canonical name (§8.8)
 //	egress        default and per-provider choices for remote calls (§30.8)
 //	agents        <label>.default: an agent's default model, its label an agent label (SidecarAgentLabelSettings)
@@ -54,6 +56,7 @@ const (
 	harnessModelsFieldAnySeller  = "any_seller"
 	harnessModelsFieldSignInMail = "sign_in_mail"
 	harnessModelsFieldMcpMail    = "mcp_mail"
+	harnessModelsFieldSearch     = "search_engine"
 	harnessModelsFieldHarness    = "harness"
 	harnessModelsFieldAgents     = "agents"
 	harnessModelsFieldEgress     = "egress"
@@ -119,6 +122,8 @@ type HarnessModelsKey struct {
 	SignInMail HarnessSignInMail
 	// Whether MCP sessions may read mail and calendars (QD-1658); nil reads as true, the default.
 	McpMail *bool
+	// The one engine web searches may ask, one of WebSearchEngines; empty for the signed list's order.
+	SearchEngine string
 	// Each harness's tiers, harness to tier to canonical name; nil for none.
 	Harness map[string]map[string]string
 	// Each agent's entry, by its label; nil for none.
@@ -280,6 +285,15 @@ func ParseHarnessModelsKey(raw json.RawMessage, strict bool, settings *ModelsKey
 				return nil, nil, err
 			}
 			key.McpMail = &on
+		case harnessModelsFieldSearch:
+			if err := harnessModelsDecode(value(member), &key.SearchEngine, "search_engine"); err != nil {
+				return nil, nil, err
+			}
+			if key.SearchEngine == WebSearchEngineAuto {
+				key.SearchEngine = ""
+			} else if !inferValidProvider(key.SearchEngine) || strict && !slices.Contains(WebSearchEngines, key.SearchEngine) {
+				return nil, nil, fmt.Errorf("%w: search_engine is auto, %s", ErrModelsKeyInvalid, strings.Join(WebSearchEngines, " or "))
+			}
 		case harnessModelsFieldHarness:
 			if key.Harness, err = limits.harness(value(member), &warnings); err != nil {
 				return nil, nil, err
@@ -633,6 +647,9 @@ func harnessModelsKeyJson(key *HarnessModelsKey) json.RawMessage {
 	if key.McpMail != nil {
 		add(harnessModelsFieldMcpMail, harnessModelsJson(*key.McpMail))
 	}
+	if key.SearchEngine != "" {
+		add(harnessModelsFieldSearch, harnessModelsJson(key.SearchEngine))
+	}
 	if len(key.Egress) != 0 {
 		add(harnessModelsFieldEgress, harnessModelsJson(key.Egress))
 	}
@@ -725,6 +742,13 @@ func harnessModelsKeyEdits(was *HarnessModelsKey, now *HarnessModelsKey) []*Memb
 			set(nil, harnessModelsFieldMcpMail)
 		} else {
 			set(harnessModelsJson(*now.McpMail), harnessModelsFieldMcpMail)
+		}
+	}
+	if was.SearchEngine != now.SearchEngine {
+		if now.SearchEngine == "" {
+			set(nil, harnessModelsFieldSearch)
+		} else {
+			set(harnessModelsJson(now.SearchEngine), harnessModelsFieldSearch)
 		}
 	}
 	if !maps.Equal(was.Egress, now.Egress) {

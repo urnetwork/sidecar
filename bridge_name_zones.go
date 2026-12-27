@@ -121,6 +121,25 @@ func (self *Sidecar) bridgeNameZones(zone *DnsZone) *BridgeNameZones {
 	return names
 }
 
+// Whether host, in lowercase, is one of the network's devices by its private name (bridgeCompiler.names), which the
+// overlay alone answers: a name of devices right under one of the zones that they don't publish. A name that a program is
+// published at over TLS has no record of its own in the zone, so what is no device's is not private here. Nil holds no zone.
+func (self *BridgeNameZones) privateDevice(host string, devices map[Id]string) bool {
+	if self == nil {
+		return false
+	}
+	for _, zone := range self.Zones {
+		if label, ok := strings.CutSuffix(host, "."+zone); ok && !slices.Contains(self.PublishedNames, label) {
+			for _, name := range devices {
+				if name == label {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // The labels right under a zone that an owner of zone's records takes, each once in byte order. An underscore owner and
 // a wildcard are no client's name.
 func bridgePublishedNames(zone *DnsZone, zones []string) []string {

@@ -690,6 +690,15 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 **What the approval of a new device shows (owner decision 1190; not in the code yet, 2026-12-24).** It shows the name the device gave and the member's address, both marked as what the request says. Neither proves who is asking, so the safety number (below) stays what the person compares. For `ur` to approve a phone, our server gets a small route that only reads and lists the caller's own devices that wait to be let in (owner decision 1232; built, in no released app, 2026-12-26).
 
+**Letting in a device takes the computer's own unlock (owner decision 1489; built, in no released app, 2026-12-26).** A device that is let in may answer for the person from then on, and any program on a computer can send the person's yes. So on a computer the yes also takes its password, Touch ID or Windows Hello, in the prompt that §16.6 describes, which names the network and how the device's number begins.
+- *For what.* Every yes that admits a device or confirms one for its person: an admission and its cosign, an invited person's first device, a new device that an alarm asks about, a browser (5.8's `approvals.browser_confirm`), and a pairing's match (§7.9). A no, a removal and a dismissal ask nothing.
+- *When.* Once the act is built and before anything is signed. Then the request is judged again, since the prompt may stand for minutes. Where the log asks for a presence key, that key alone is enough, and nobody is asked twice. A phone and the page ask for their key or passkey as before.
+- *A computer that can't ask* goes on with the yes alone, or somebody with one such computer could never add a second device: nobody is at a screen, nothing shows a prompt, or the account has no password. A prompt that failed, or that another program kept off the screen, is no such computer.
+- *Once it asked, it always asks.* A computer that ever showed its person a prompt, for whatever it was, lets in no device without one. Where the prompt is gone, the refusal says why and how to get it back. Until then another device of the person's or a presence key lets the device in.
+- *Where that is kept, and how safe it is.* In the keychain of each network that is open then (`unlock_asked`), beside the keys which this device signs with. Whoever deletes it there deletes those too, and the device lets in nobody. It is as safe as the keys and no safer. A program of the person's that can read `ur`'s key store signs without `ur`. One that kept a copy of the files from before the first prompt can put that copy back. And before the first prompt, a program that ends whatever shows it makes the computer one that can't ask.
+- *A server that is entered with an SSH key.* On an account whose password is locked, the prompt comes up in the terminal and no answer fits. The person gives the account a password once (`sudo passwd <name>`), or lets the device in on another one. Where `ur` runs as root, or the system has no polkit, there is no prompt, and the yes stands alone.
+- *A sign-in key made pre-approved* lets its devices in with no question, so making one is to take the unlock. No program makes one yet (2026-12-26): `ur`, the apps and the server refuse it.
+
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
 | `ur login [--invite <link>]` | §7.8's `ur-cli` (PKCE; the device grant in v1) mints a single-use, user-owned auth key (≤5 min) for the daemon, then drops the OAuth token, and offers to register a platform presence key (§16.6). `--invite`, which joins a Team, is not built yet (2026-12-23) and is refused | top-level (§20.8); a child after pairing (5.8, M8) |
@@ -738,7 +747,8 @@ pairing  the pairing number of two Community islands' devices (owner decision 81
          pairing stream's Hello verified them, so either side computes it alone, shown as the safety
          number is, ur pair add and §18.5's Pairings() alike; the person compares the two screens, the
          only trust step, and each device signs its island's admission of the other, for reach alone,
-         only on a match its own person confirms (5.8's storage.pair)
+         only on a match its own person confirms (5.8's storage.pair), on a computer with its own
+         unlock (owner decision 1489, above)
 signers  one admin: a device of a member outside the AdminSet
          alone, the member's consented device (§8.5): its own untagged devices, admitting them
            unless the network turns self_admit off and revoking them always (§7.10); its recovery

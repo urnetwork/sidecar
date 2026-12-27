@@ -17,5 +17,5 @@ import "context"
 func (self *Daemon) personCalls(ctx context.Context, call *DaemonCall) bool {
 	hello := call.Hello
 	return hello != nil && hello.Mode == DaemonModeControl && hello.Agent == "" && call.Agent == nil && !hello.fromContainer &&
-		!call.linked && 0 < hello.PeerPid && !SidecarProgramCalls(ctx) && !self.HarnessAncestor(ctx, int(hello.PeerPid))
+		0 < hello.PeerPid && !SidecarProgramCalls(ctx) && !self.HarnessAncestor(ctx, int(hello.PeerPid))
 }

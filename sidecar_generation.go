@@ -234,7 +234,13 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	}
 	secrets := args.secrets
 	persist := func(byJwt string) error {
-		return persistSidecarByJwt(secrets, byJwt)
+		if err := persistSidecarByJwt(secrets, byJwt); err != nil {
+			return err
+		}
+		if record, ok := self.networkRecordOf(args.identity.NetworkId); ok {
+			self.noteNetworkName(record, byJwt)
+		}
+		return nil
 	}
 	// an sdk host's token source refreshes once it holds this generation's signer, and only then does the core's
 	// refresher stand down (CORE-M8-01)

@@ -11,7 +11,8 @@
 //	          can't open a room: a device whose policy pins nothing offers nothing
 //
 // The one such seller is Cathedral as offered: its rooms show no evidence of their own, so a room carries no label, and
-// a person reads its disclosure before anything is charged. An enclave in the person's own cloud never comes through
+// a person reads its disclosure before anything is charged. A room that receives the network's mail is the same kind of
+// room at the same price (enclave_provision_broker_indexer.go). An enclave in the person's own cloud never comes through
 // here (cloud_wizard.go).
 //
 // The offer and the pins decide what is created and started. An enclave that exists stays readable, and can be stopped
@@ -199,12 +200,6 @@ func (self *enclaveRoomHost) Quote(ctx context.Context, review EnclaveLaunchRevi
 	return quote, nil
 }
 
-// A network's mail indexer needs an auth key that carries the enclave's tags, which only an admin's command mints. No
-// device signs that command on its own yet, so no indexer is offered here.
-func (self *enclaveRoomHost) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
-	return EnclaveIndexerQuote{}, ErrEnclaveIndexerUnavailable
-}
-
 // The newest incarnation the broker holds for enclaveId, 0 where it holds none.
 func (self *enclaveRoomHost) latestIncarnation(ctx context.Context, enclaveId Id) (uint64, error) {
 	view, err := self.client.Get(ctx, enclaveId)
@@ -223,7 +218,7 @@ func (self *enclaveRoomHost) Decide(ctx context.Context, canonical []byte) (*bri
 }
 
 // The one command an agents' room needs is its own single-use key, which this device mints with its own proof
-// (cloud_device_invite.go). Every other admin command is refused.
+// (cloud_device_invite.go). An indexer's comes from MintIndexerKey. Every other admin command is refused.
 func (self *enclaveRoomHost) RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error) {
 	if command == nil || command.Method != enclaveAuthKeyMethod || command.Path != enclaveAuthKeyPath {
 		return nil, ErrSidecarGateDenied

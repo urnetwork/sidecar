@@ -73,7 +73,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"id.groups", "id.ls", "import.changes", "import.control", "import.detect", "import.featured", "import.get",
 		"import.list", "import.warning", "indexer.designations", "indexer.list", "keychain.recovery_anchor", "keychain.start_over.admission",
 		"keys.list", "listeners.list", "listeners.plan_rule", "listeners.status", "listeners.view",
-		"listeners.watch", "logout.storage", "mail.check_send", "mail.coverage",
+		"listeners.watch", "logout.storage", "mail.check_send", "mail.coverage", "mail.indexer_notice",
 		"mail.on_approval.wait", "mail.other_receivers", "mail.outside_sender", "mail.people", "mail.place",
 		"mail.records", "mail.send_result", "mail.status", "mail.store.allowed",
 		"mail.store.receiver", "mail.unread", "member.review.auto_approvals", "member.review.current",

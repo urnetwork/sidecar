@@ -192,7 +192,7 @@ func TestEvsExportWorkingSetStaysUnder4MiB(t *testing.T) {
 	runtime.KeepAlive(world)
 	runtime.KeepAlive(replies)
 	digest := sha256.New()
-	if size, err := (&evsGitObjectWriter{dir: dir}).CopyBlob(ctx, middleOid, digest); err != nil || size != fileByteCount || !bytes.Equal(digest.Sum(nil), middleSha256[:]) {
+	if size, err := (&evsGitObjectWriter{files: &evsGitDirectoryFiles{dir: dir}, dir: dir}).CopyBlob(ctx, middleOid, digest); err != nil || size != fileByteCount || !bytes.Equal(digest.Sum(nil), middleSha256[:]) {
 		t.Fatalf("the history diff's blob: %d bytes, %v", size, err)
 	}
 	t.Logf("the export's heap grew %d bytes past where it began", growth)
