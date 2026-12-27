@@ -8304,7 +8304,8 @@ F0  gate     ClockCheck.Sure(); SettlePassed() on the repo's metadata cluster an
 F1  window   per drop, at the start CAS: not_before_ms + DropStartDelay has passed; a cluster read of its ref's
              head, and the statements from u_d to it, show no cancel of it; no lock stands. Owner decision 183
              A DROP with a window that a re-seed brought also waits until reseed is off, and DropStartDelay from
-             seen_ms: its cancel lies in a later version, which may still come (11.13)
+             seen_ms: its cancel lies in a later version, which may still come (11.13). In a person's own store
+             every pending drop with seen_ms < not_before_ms does, since the store may have been a full copy
 F2  exact    resolve: every lineage link found in a committed map or tail, and every list equal to BodyCover.
              The candidates are what the listed versions' chains name (G11): C
 F3  seen     fence_ms := the largest seen_ms of the covered drops, each at least s_d

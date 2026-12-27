@@ -490,6 +490,38 @@ func TestDropJobWaitsForTheRestOfAHistory(t *testing.T) {
 	}
 }
 
+// In a person's own store, which may be a copy with the lost holder's table, a drop with a window waits for the end of
+// re-seeding though its entry says nothing of a cancel, and one with none does not. In the hosted store neither does.
+func TestDropJobOfAnOwnStoreWaitsForTheRestOfAHistory(t *testing.T) {
+	for _, ownStore := range []bool{false, true} {
+		fixture := newDropJobFixture(t)
+		world := fixture.world
+		fixture.job.deps.OwnStore = ownStore
+		if err := world.host.Gates.Set("sidecar:\n  reseed: true\n"); err != nil {
+			t.Fatal(err)
+		}
+		fixture.appendDrop("with-window", world.clock.Now().Add(7*24*time.Hour))
+		fixture.appendDrop("at-once", world.clock.Now())
+		world.clock.Advance(8 * 24 * time.Hour)
+		fixture.ripen()
+		result := fixture.run()
+		want := DropStateDone
+		if ownStore {
+			want = DropStatePending
+		}
+		if !result.Ended || fixture.entry("at-once").State != DropStateDone || fixture.entry("with-window").State != want {
+			t.Fatalf("own store %t: %+v, %+v", ownStore, result, fixture.entry("with-window"))
+		}
+		if err := world.host.Gates.Set("sidecar:\n  reseed: false\n"); err != nil {
+			t.Fatal(err)
+		}
+		fixture.ripen()
+		if fixture.run(); fixture.entry("with-window").State != DropStateDone {
+			t.Fatalf("own store %t, re-seeding off: %+v", ownStore, fixture.entry("with-window"))
+		}
+	}
+}
+
 // F4: a round goes on only once the horizon has passed fence_ms + DropCiteBound; until then the job waits in phase
 // horizon, its lease released, woken at retry_ms.
 func TestDropJobWaitsForTheHorizon(t *testing.T) {

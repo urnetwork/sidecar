@@ -16180,7 +16180,9 @@ start     pending -> executing at the start CAS once not_before_ms + 25 min has 
           {locked}; pending -> cancelled when a cancel commits; neither deletes anything. A DROP with a window that a
           re-seed brought back starts only once re-seeding is off, and no sooner than 25 min after it came: its cancel
           lies in a later version of its ref, comes after it, and can cancel only a pending drop. One that ran at once
-          (not_before_ms = time_ms) took no cancel, and waits for nothing
+          (not_before_ms = time_ms) took no cancel, and waits for nothing. In a person's own store every pending drop
+          with a window waits so (seen_ms before not_before_ms): the store may have been a full copy, whose table is
+          the lost holder's and says nothing of a cancel after the copy. Its re-seed gate stands before its first job runs
 resolve   check each lineage's older entries against the map part or tail map_parts names, and each list against the
           ref's statements: the count and SHA-256 of every version with an entry_sha256 of the lineage's token paths,
           each in its epoch, below through_version, a removal never listed, itself the DROP's write or the standing
@@ -17555,7 +17557,8 @@ refusal   takes away what the taking over wrote into the copy's log, newest entr
 after     the copy's directory becomes that device's store. Each other device that finds the holder silent and the same
           log there, holding all that it read, goes over by itself. For up to 30 days every device sends what it has
           past the copy. After all did, or after a day, an Owner's device signs what is still short as all there is,
-          for the repositories it administers
+          for the repositories it administers. Until every device did, or the 30 days are over, no deletion of old
+          versions that had its window runs there, also after a restart: its cancel may be in what is still to come
 lost      the lost device is removed from the network, so that it can't serve its old store. Where that needs a key the
           page keeps "Remove <device>" until it is done. Nothing here deletes any of the network's content
 ```

@@ -739,11 +739,15 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 			return err
 		}
 	}
+	takeOverId, err := self.sidecar.storageTakeOverAt(record, directoryGenesis)
+	if err != nil {
+		return err
+	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
 	service, err := keeper.OpenHeld(context.Background(), &StorageHeldArgs{
 		NetworkId: networkId, PlaceId: placeId, GenesisSha256: directoryGenesis, Settings: &settings, AppHost: self.appHost,
-		Network: network, SupportLog: self.openSupportLog(), Host: storageHeldHost{sidecar: self.sidecar},
+		Network: network, TakeOverId: takeOverId, SupportLog: self.openSupportLog(), Host: storageHeldHost{sidecar: self.sidecar},
 	})
 	if err != nil {
 		return err

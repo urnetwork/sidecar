@@ -47,7 +47,7 @@ func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, cancelMayCome, err := dropBodyOfRecord(fixture.ctx, fixture.engine.records, fixture.engine.locator, fixture.cluster, record); err != nil || !cancelMayCome {
+	if _, cancelMayCome, err := dropBodyOfRecord(fixture.ctx, fixture.engine.records, fixture.engine.locator, fixture.cluster, record, false); err != nil || !cancelMayCome {
 		t.Fatalf("the re-seeded DROP's record: %t, %v", cancelMayCome, err)
 	}
 	listed := drops.citingPlan("z", 2)

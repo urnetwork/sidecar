@@ -48,6 +48,8 @@ type DropBody struct {
 	Lists *sidecar.EvsDropLists
 	// See DropTableEntry.CancelMayCome.
 	CancelMayCome bool
+	// It is a drop, and had a window that a cancel could come in.
+	Windowed bool
 }
 
 // Whether it is a drop, action 1, rather than a cancel.
@@ -267,6 +269,7 @@ func readDropBody(repoId sidecar.Id, refId sidecar.Id, version uint64, entry *si
 		RefId: refId, Version: version, PushId: entry.PushId, Place: entry.Place,
 		Statement: statement.Bytes, Body: bodyBytes, Lists: lists,
 		CancelMayCome: dropCancelMayCome(reseeded, statement.Push, lists.History()),
+		Windowed:      dropCancelMayCome(true, statement.Push, lists.History()),
 	}, nil
 }
 

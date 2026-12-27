@@ -15,6 +15,7 @@ import (
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A move's mirror of the world's store, not copied yet.
@@ -168,7 +169,7 @@ func (self *dropIndexClientWorld) dropJob() (*DropJob, *fakeDropHorizon) {
 	}
 	job, err := NewDropJob(host, &DropJobDeps{
 		Resolver: resolver, Marker: marker, Verifier: &fakeDropVerifier{events: events}, Deleter: deleter, Locks: &fakeDropLocks{answer: EvsAuthAllowed},
-		Horizon: horizon, Format2: format2, Settings: settings, EvsSettings: self.engine.settings, Instance: testId("moved drop job"),
+		Horizon: horizon, Format2: format2, OwnStore: self.ownStore, Settings: settings, EvsSettings: self.engine.settings, Instance: testId("moved drop job"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,10 +228,70 @@ func (self *dropIndexClientWorld) checkDropWaits(job *DropJob, horizon *fakeDrop
 			t.Fatalf("the job of a DROP whose cancel may still come: %+v", result)
 		}
 	}
-	if entry := self.dropEntry(job, dropId); entry.State != DropStatePending || !entry.CancelMayCome {
+	// a copied table's entry says nothing of a cancel
+	if entry := self.dropEntry(job, dropId); entry.State != DropStatePending || entry.CancelMayCome == self.ownStore {
 		t.Fatalf("the waiting drop: %+v", entry)
 	}
 	self.checkHolds(written)
+}
+
+// With the drop's cancel back and re-seeding over, the job runs nothing, and every version of a.txt reads.
+func (self *dropIndexClientWorld) checkDropCancelled(job *DropJob, horizon *fakeDropHorizon, dropId sidecar.Id, written map[string]bool, contents []string) {
+	t := self.t
+	t.Helper()
+	self.endReseeding()
+	self.clock.Advance(job.Settings().StartDelay)
+	if result := self.runDropJobOnce(job, horizon); result.Ended || !result.Next.IsZero() {
+		t.Errorf("a job over a cancelled drop: %+v", result)
+	}
+	if entry := self.dropEntry(job, dropId); entry.State != DropStateCancelled {
+		t.Errorf("the drop whose cancel came back: %+v", entry)
+	}
+	self.checkHolds(written)
+	reader := self.secondDevice(t).Repo(self.repoId)
+	for i, content := range contents {
+		out := &bytes.Buffer{}
+		if _, err := reader.ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: uint64(i + 1)}, out); err != nil || out.String() != content {
+			t.Errorf("version %d after the cancel came back: %d bytes, %v", i+1, out.Len(), err)
+		}
+	}
+}
+
+// A device's full copy of the site in the lost holder's place (storage_take_over.go), which holds every object as it was,
+// the table of drops too, and takes what the devices still bring.
+func (self *dropIndexClientWorld) copiedSite() *dropIndexClientWorld {
+	t := self.t
+	t.Helper()
+	next := self.nextSite(t)
+	next.ownStore = true
+	for _, clusterOf := range []func(host *sidecartest.FakeHost) (sidecar.BlobCluster, error){
+		func(host *sidecartest.FakeHost) (sidecar.BlobCluster, error) { return host.Blobs.Cluster("meta-1") },
+		func(host *sidecartest.FakeHost) (sidecar.BlobCluster, error) { return host.Blobs.SegmentCluster() },
+	} {
+		from, err := clusterOf(self.host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := clusterOf(next.host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects := map[string][]byte{}
+		self.objectsOf(from, objects)
+		for key, content := range objects {
+			info, err := from.Head(self.ctx, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := to.Delete(self.ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := to.PutIfNoneMatch(self.ctx, key, content, &sidecar.BlobPutOptions{Metadata: info.Metadata}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return next
 }
 
 // The site holds every one of the segments.
@@ -281,22 +342,30 @@ func TestReseededDropWaitsForItsCancel(t *testing.T) {
 	job, horizon := next.dropJob()
 	next.checkDropWaits(job, horizon, dropped.DropId, written)
 	next.reseedFrom(second)
-	next.endReseeding()
-	next.clock.Advance(job.Settings().StartDelay)
-	if result := next.runDropJobOnce(job, horizon); result.Ended || !result.Next.IsZero() {
-		t.Errorf("a job over a cancelled drop: %+v", result)
+	next.checkDropCancelled(job, horizon, dropped.DropId, written, contents)
+}
+
+// A device's full copy takes the lost holder's place with a DROP pending in it whose cancel came after the copy, off for
+// longer than the window. The drop waits while the devices bring what the copy lacked, also in a store that was closed and
+// opened again, until the cancel is there.
+func TestCopiedDropWaitsForItsCancel(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	contents, preview := world.segmentsAndPreview()
+	written := world.segments()
+	dropped := world.dropWithWindow(preview)
+	next := world.copiedSite()
+	if _, err := world.repo.CancelDrop(world.ctx, &sidecar.EvsCancelDropArgs{DropId: dropped.DropId}); err != nil {
+		t.Fatal(err)
 	}
-	if entry := next.dropEntry(job, dropped.DropId); entry.State != DropStateCancelled {
-		t.Errorf("the drop whose cancel came back: %+v", entry)
-	}
-	next.checkHolds(written)
-	reader := next.secondDevice(t).Repo(next.repoId)
-	for i, content := range contents {
-		out := &bytes.Buffer{}
-		if _, err := reader.ReadHead(next.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: uint64(i + 1)}, out); err != nil || out.String() != content {
-			t.Errorf("version %d after the cancel came back: %d bytes, %v", i+1, out.Len(), err)
-		}
-	}
+	mirror := world.mirrored()
+	world.clock.Advance(8 * 24 * time.Hour)
+
+	job, horizon := next.dropJob()
+	next.checkDropWaits(job, horizon, dropped.DropId, written)
+	job, horizon = next.dropJob()
+	next.checkDropWaits(job, horizon, dropped.DropId, written)
+	next.reseedFrom(mirror)
+	next.checkDropCancelled(job, horizon, dropped.DropId, written, contents)
 }
 
 // The same DROP with no cancel in what came back runs once re-seeding is off, and takes what it lists.

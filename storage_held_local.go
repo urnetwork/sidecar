@@ -97,6 +97,10 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.HostedLog = args.Host.HostedLog
 		serviceArgs.HostedRepos = args.Host.HostedRepos
 		serviceArgs.AloneEnded = args.Host.AloneEnded
+		serviceArgs.ResumeMigrations = func(ctx context.Context, service *StorageService) error {
+			service.setTakeOver(args.TakeOverId)
+			return nil
+		}
 	}
 	service, err := OpenStorageService(serviceArgs)
 	if err != nil {

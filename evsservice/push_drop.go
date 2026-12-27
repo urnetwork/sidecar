@@ -317,7 +317,8 @@ func (self *EvsEngine) appendCommittedDrop(committed *EvsCommitted) {
 	}, committed.SeenAt)
 }
 
-// The repair appends of the bit-5 entries an attempt met on heads read from the cluster, each once a process.
+// The repair appends of the bit-5 entries an attempt met on heads read from the cluster, each once a process. A drop with a
+// window that is met only while re-seeding is on may have its cancel among what still comes.
 func (self *EvsEngine) appendMetDrops(networkId sidecar.Id, clusterId string, repoId sidecar.Id, met []*metDrop) {
 	type metKey struct {
 		refId   sidecar.Id
@@ -338,7 +339,7 @@ func (self *EvsEngine) appendMetDrops(networkId sidecar.Id, clusterId string, re
 			Version:       drop.body.Version,
 			Place:         drop.body.Place,
 			Body:          drop.body.Lists.History(),
-			CancelMayCome: drop.body.CancelMayCome,
+			CancelMayCome: drop.body.CancelMayCome || drop.body.Windowed && self.host.GatesOrClosed().Reseed(),
 		}, drop.seenAt)
 	}
 }

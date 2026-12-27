@@ -764,6 +764,39 @@ func TestStorageServiceCloseLetsAPushInFlightFinish(t *testing.T) {
 	}
 }
 
+// A job that an engine queues as it opens runs only once the migration hook said what still comes into the store.
+func TestStorageServiceRunsItsFirstJobsAfterTheMigrationHook(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	engines := &storageServiceTestEngines{}
+	args := world.args(engines)
+	reseeding := make(chan bool, 1)
+	args.Engines = func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+		host.Tasks.Register("storage_service_test.first", func(ctx context.Context, args []byte) error {
+			reseeding <- host.Gates.Reseed()
+			return nil
+		})
+		if err := host.Tasks.Schedule(t.Context(), &sidecar.TaskRequest{Name: "storage_service_test.first", OnceKey: "first"}); err != nil {
+			return nil, nil, err
+		}
+		return engines.build(host)
+	}
+	args.ResumeMigrations = func(ctx context.Context, service *sidecar.StorageService) error {
+		if running := service.Host().Tasks.(*sidecar.StorageTasks).Running(); len(running) != 0 {
+			t.Errorf("jobs ran before the migration hook: %v", running)
+		}
+		service.BeginInbound(sidecar.NewId())
+		return nil
+	}
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	if !<-reseeding {
+		t.Error("the first job ran before the store knew of what comes into it")
+	}
+}
+
 // An engines hook that fails leaves the store unopened, its lock free; an app host's jobs wait for the app to open;
 // the migration hook runs before the store serves.
 func TestStorageServiceOpenHooks(t *testing.T) {

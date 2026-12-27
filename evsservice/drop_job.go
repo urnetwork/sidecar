@@ -8,7 +8,9 @@
 //	pending            -> executing/resolve    the start CAS (F1), once not_before_ms + DropStartDelay has passed, and
 //	                                           for a DROP that a re-seed brought with an open window (CancelMayCome)
 //	                                           once re-seeding is off too and DropStartDelay after it came: its cancel
-//	                                           comes with a later version of its ref, and an executing drop takes none
+//	                                           comes with a later version of its ref, and an executing drop takes none.
+//	                                           In a person's own store so does each drop that had a window as it was
+//	                                           appended: the store may be a copy, whose table is the lost holder's
 //	executing/resolve  -> refused {mismatch}   a link or a list off the ref's history (resolve, EVSB-M10-04); pages
 //	executing/resolve  -> executing/horizon    cand and list files written, snap-0 and fence_ms in the job record (F3)
 //	executing/horizon  -> executing/mark       the round's H read and past fence_ms + DropCiteBound (F4)
@@ -368,6 +370,9 @@ type DropJobDeps struct {
 	Horizon DropHorizonSource
 	// Reports whether a segment cluster is too busy to take more deletes. Nil uses the hosted cluster's drive figures.
 	SegmentClusterBusy func(ctx context.Context, clusterId string) bool
+	// The store is a person's own (local_jobs.go), which re-seeds after it was copied whole, its table of drops too
+	// (storage_take_over.go). The hosted store re-seeds into an empty one.
+	OwnStore bool
 	// §19.11's drop mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The holds a resumed held job reads. nil reads hold/ through a HoldCache of the job's own.
@@ -742,8 +747,11 @@ func (self *DropJob) startOf(entry *DropTableEntry) time.Time {
 }
 
 // Whether a drop past its start waits for the rest of its ref's history, which may hold its cancel: while re-seeding is on.
+// Of a copied table's entry nothing says that its cancel came after the copy, so in a person's own store each drop waits
+// that was appended with its window open.
 func (self *DropJob) awaitsHistory(entry *DropTableEntry, now time.Time) bool {
-	return entry.CancelMayCome && !entry.State.Ended() && !now.Before(self.startOf(entry)) && self.host.GatesOrClosed().Reseed()
+	cancelMayCome := entry.CancelMayCome || self.deps.OwnStore && entry.SeenMs < entry.NotBeforeMs
+	return cancelMayCome && !entry.State.Ended() && !now.Before(self.startOf(entry)) && self.host.GatesOrClosed().Reseed()
 }
 
 // Whether a drop may start: pending past its start, or observed once drop is on, with no history to wait for.
@@ -1978,21 +1986,21 @@ func (self *DropJob) dropBodyAt(ctx context.Context, cluster sidecar.BlobCluster
 	if err != nil {
 		return nil, err
 	}
-	history, _, err := dropBodyOfRecord(ctx, self.records, self.locator, cluster, record)
+	history, _, err := dropBodyOfRecord(ctx, self.records, self.locator, cluster, record, false)
 	return history, err
 }
 
 // The DROP body of a committed push's record, a one-part push's from its payload and a seal's from its parts, read
-// through records and locator, and whether a cancel of it may still come (dropCancelMayCome); ErrDropJobState for a record
-// that holds none.
-func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *RecordLocator, cluster sidecar.BlobCluster, record *sidecar.EvsBatchRecord) (*protocol.EvsDropHistory, bool, error) {
+// through records and locator, and whether a cancel of it may still come (dropCancelMayCome), with re-seeding on or off;
+// ErrDropJobState for a record that holds none.
+func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *RecordLocator, cluster sidecar.BlobCluster, record *sidecar.EvsBatchRecord, reseeding bool) (*protocol.EvsDropHistory, bool, error) {
 	repoId, refId := record.RepoId, record.RefId
 	statement, err := EvsBatchRecordStatement(record)
 	if err != nil {
 		return nil, false, err
 	}
 	var checked *sidecar.EvsCheckedPayload
-	reseeded := record.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
+	reseeded := reseeding || record.Type == protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 	switch record.Type {
 	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payload, err := sidecar.ParseEvsPushRecordBody(record.Body)
@@ -2058,7 +2066,9 @@ func (self *evacuateRun) appendDrop(minute uint32, place *protocol.EvsPlace, rec
 	if statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) == 0 {
 		return "", nil
 	}
-	history, cancelMayCome, err := dropBodyOfRecord(self.ctx, NewRecordCache(self.evacuator.evsSettings), self.evacuator.locator, self.cluster, record)
+	// met only now, with the switch on, its cancel may be one of those that come
+	reseeding := self.evacuator.host.GatesOrClosed().Reseed()
+	history, cancelMayCome, err := dropBodyOfRecord(self.ctx, NewRecordCache(self.evacuator.evsSettings), self.evacuator.locator, self.cluster, record, reseeding)
 	if err != nil {
 		return "drop body", err
 	}

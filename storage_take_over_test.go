@@ -310,6 +310,81 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 	}
 }
 
+// A store that was a full copy opens with its re-seed gate on while the devices may still bring what the copy lacked, so none of
+// its jobs runs without it, after each close too. Any other store opens with it off, and so does this one after BringTime.
+func TestAStoreThatWasACopyOpensWithItsGateOn(t *testing.T) {
+	take := newStorageTakeTestCopy(t, true)
+	sidecar, ask := take.device.sidecar, take.ask()
+	if err := sidecar.takeStorageOver(t.Context(), take.world.net.owner.sidecarId, ask); err != nil {
+		t.Fatal(err)
+	}
+	if err := sidecar.extendStorageCopy(t.Context(), take.record().Take); err != nil {
+		t.Fatal(err)
+	}
+	takeOverAt := func(directory []byte) Id {
+		t.Helper()
+		stored, err := sidecar.storageStateRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		takeOverId, err := sidecar.storageTakeOverAt(stored, directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return takeOverId
+	}
+	directory := bytes.Clone(take.record().Take.Directory)
+	if takeOverAt(directory) != (Id{}) {
+		t.Error("a copy that is no store yet has a gate")
+	}
+	if err := sidecar.placeStorageCopy(t.Context(), take.record().Take); err != nil {
+		t.Fatal(err)
+	}
+	other := sha256.Sum256([]byte("another store's directory"))
+	if takeOverAt(directory) != ask.TakeOverId || takeOverAt(other[:]) != (Id{}) || takeOverAt(nil) != (Id{}) {
+		t.Fatalf("the gate is for %s, %s and %s", takeOverAt(directory), takeOverAt(other[:]), takeOverAt(nil))
+	}
+	for range 2 {
+		held, err := sidecar.storageComponent().keeper().OpenHeld(t.Context(), &StorageHeldArgs{
+			NetworkId: take.world.net.networkId, GenesisSha256: directory, Settings: sidecar.storageSettings(), Network: true,
+			TakeOverId: takeOverAt(directory), Host: storageHeldHost{sidecar: sidecar},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := held.(*StorageService)
+		if !service.gates.Reseed() || !slices.Equal(service.gates.InboundMigrations(), []Id{ask.TakeOverId}) {
+			t.Errorf("the store opened with its gate on for %v", service.gates.InboundMigrations())
+		}
+		// the keeper holds the same one on, and ends it once
+		service.setTakeOver(ask.TakeOverId)
+		service.setTakeOver(Id{})
+		service.setTakeOver(Id{})
+		if service.gates.Reseed() {
+			t.Error("the gate is on after its end")
+		}
+		if err := service.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened := func(before time.Duration) {
+		t.Helper()
+		if err := sidecar.changeStorageTake(take.record().Take, func(record *storageCopiesRecord) {
+			record.Take.Stage, record.Take.OpenedMs = storageTakeOpen, sidecar.clock.Now().Add(-before).UnixMilli()
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened(0)
+	if takeOverAt(directory) != ask.TakeOverId {
+		t.Error("no gate while the devices bring their part")
+	}
+	opened(sidecar.storageCopies().settings.BringTime)
+	if takeOverAt(directory) != (Id{}) {
+		t.Error("a gate after the time to bring it")
+	}
+}
+
 // A copy whose log is short of what the signer read refuses, says why, and stays what it was; with what the signer read beside the yes it
 // takes the storage over.
 func TestACopyShortOfTheSignersLogRefuses(t *testing.T) {
