@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ type testUnlockApprover struct {
 	selected   [][]uint32
 }
 
-func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error) {
+func (self *testUnlockApprover) UnlockAsk(ctx context.Context, approvalId Id, filesShown []string) (*ApprovalUnlockAsk, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.reads += 1
@@ -263,7 +264,7 @@ func TestApprovalsUnlockTakesOneYesForOneRequest(t *testing.T) {
 		}
 		world.untouched("one yes", approvals+1)
 	}
-	if world.approver.approved[0] != world.approver.asked || world.approver.selected[0] != nil {
+	if !reflect.DeepEqual(world.approver.approved[0], world.approver.asked) || world.approver.selected[0] != nil {
 		t.Errorf("approved %+v with %v", world.approver.approved[0], world.approver.selected[0])
 	}
 	log := world.log.text()

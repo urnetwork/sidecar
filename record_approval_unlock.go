@@ -10,6 +10,9 @@
 //	code    six characters that the app and the prompt both show, so that a person sees whether they belong together.
 //	        They come from a secret drawn for the request once it is stored here, so nobody who writes a request can
 //	        choose or foresee its code. Kept in memory while the request waits
+//	files   a message to support that names files is asked with the hash of each that the person was shown whole
+//	        (ApprovalApprover.File), as every approval of one is (approval_compute_support_files.go): with one missing no
+//	        prompt appears. The review holds the files by those hashes and not by their lines, which one list may show
 //	sign    after the unlock the request is read once more, and unless all of it stands as it was asked, nothing is
 //	        signed. The decision names the stored bytes by their hashes, so it approves no other request
 //
@@ -96,6 +99,9 @@ type ApprovalUnlockAsk struct {
 	// The person started it themselves at this computer (owner decision 1472): Act says how long it lasts, and Lasts stands
 	// without Key where the unlock alone approves it.
 	Started bool
+	// The files of a message to support that the person was shown whole, as SidecarRequestDecision.FilesShown has them; nil
+	// for a request that names none.
+	FilesShown []string
 
 	waiting *RecordPendingApproval
 }
@@ -163,7 +169,7 @@ func (self *ApprovalApprover) unlockTakes(waiting *RecordPendingApproval, identi
 // Why no unlock approves waiting, this computer's own request, and the channels that the rule which governs it takes in
 // the unlock's place, by their names: another device of the person's, or a presence key.
 func (self *ApprovalApprover) unlockRefused(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (PersonUnlockReason, []string) {
-	_, err := self.unlockAsk(ctx, waiting, identity, own)
+	_, err := self.unlockAsk(ctx, waiting, identity, own, approvalFilesNamed(waiting.Request))
 	reason, ok := approvalsUnlockReason(err)
 	switch {
 	case err == nil:
@@ -186,6 +192,10 @@ func (self *ApprovalApprover) unlockRefused(ctx context.Context, waiting *Record
 	}
 	instead := []string{}
 	for _, channel := range []protocol.ApprovalChannel{protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE} {
+		if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE && approvalFilesNamed(waiting.Request) != nil {
+			// a message's files are on this device alone, so no other one approves it
+			continue
+		}
 		if slices.Contains(rule.Evidence(), channel) {
 			instead = append(instead, approvalChannelName(channel))
 		}
@@ -194,8 +204,9 @@ func (self *ApprovalApprover) unlockRefused(ctx context.Context, waiting *Record
 }
 
 // The one waiting request of approvalId as an unlock would approve it: see the file header. ErrSidecarApprovalUnknown
-// where none waits, and the reason where an unlock can't approve it or this device can't show it whole.
-func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*ApprovalUnlockAsk, error) {
+// where none waits, and the reason where an unlock can't approve it or this device can't show it whole. filesShown is as
+// SidecarRequestDecision.FilesShown has it: ErrApprovalFilesUnshown where the request names a file it doesn't.
+func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id, filesShown []string) (*ApprovalUnlockAsk, error) {
 	_, identity, own, err := self.standing()
 	if err != nil {
 		return nil, err
@@ -207,11 +218,11 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 	if waiting.Retired {
 		return nil, ErrApprovalRetired
 	}
-	return self.unlockAsk(ctx, waiting, identity, own)
+	return self.unlockAsk(ctx, waiting, identity, own, filesShown)
 }
 
-// waiting as an unlock would approve it, or why it can't.
-func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (*ApprovalUnlockAsk, error) {
+// waiting as an unlock would approve it once the person was shown filesShown, or why it can't.
+func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar, filesShown []string) (*ApprovalUnlockAsk, error) {
 	started := self.started(waiting.Request, identity.SidecarId)
 	key, lasts := false, started && approvalStartLasts(waiting.Request.Action.Action)
 	if err := self.unlockTakes(waiting, identity, own); err != nil {
@@ -222,7 +233,10 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 			_, lasts = StandingApprovalKindOf(waiting.Request.Action.Action)
 		}
 	}
-	render, calendar, err := self.approvable(ctx, waiting.Request)
+	card := self.clone()
+	// one review for every surface, whether or not its card shows the files' lines too
+	card.fileText = false
+	render, calendar, err := card.approvableWith(ctx, waiting.Request, &SidecarRequestDecision{Decision: SidecarDecisionApprove, FilesShown: filesShown})
 	if err != nil {
 		return nil, err
 	}
@@ -264,13 +278,14 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		Key:        key,
 		Lasts:      lasts,
 		Started:    started,
+		FilesShown: slices.Clone(filesShown),
 		waiting:    waiting,
 	}, nil
 }
 
 // asked as this device holds it now, or why it is not what was asked any more.
 func (self *ApprovalApprover) unlockStill(ctx context.Context, asked *ApprovalUnlockAsk) (*ApprovalUnlockAsk, error) {
-	now, err := self.UnlockAsk(ctx, asked.ApprovalId)
+	now, err := self.UnlockAsk(ctx, asked.ApprovalId, asked.FilesShown)
 	switch {
 	case errors.Is(err, ErrApprovalUnshown) || errors.Is(err, ErrApprovalCalendarLinkChanged) || errors.Is(err, ErrApprovalListenName):
 		// it showed whole when it was asked
@@ -464,7 +479,11 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 		}
 		return "change data at " + name(call.GetService()) + ", account " + name(call.GetAccount())
 	case SidecarActionSupportSend:
-		return "send a message to URnetwork's support"
+		act := "send a message to URnetwork's support"
+		if files := len(action.GetSupport().GetFiles()); 0 < files {
+			act += " with " + approvalUnlockCount(files, "file")
+		}
+		return act
 	case SidecarActionMailUnsubscribe:
 		return "unsubscribe from a mail list at " + name(action.GetHost())
 	case SidecarActionDeliveryReview:

@@ -16,6 +16,8 @@
 //	          (ErrApprovalFilesUnshown), so none approves a file its person did not see. File reads one: a text file's
 //	          lines, each escaped as the message's are, or an image's bytes, which only a surface that draws images may
 //	          name as shown
+//	unlock    the computer's own unlock approves such a message as every other of its own: the list offers it once this
+//	          device holds each file, and the approval names each as shown before a prompt appears (UnlockAsk)
 //	text      WithFileText adds each text file within the render's bound to the card itself as a section, line by line,
 //	          for a surface that shows the card's text whole, which may then name it
 //
@@ -256,6 +258,20 @@ func (self *ApprovalApprover) File(ctx context.Context, approvalId Id, index int
 		shown.Image = data
 	}
 	return shown, nil
+}
+
+// The hash of each file that request's message names, in hex and in the message's order: what an approval of it names once
+// each was shown. Nil for a request that names none.
+func approvalFilesNamed(request *StoredApprovalRequest) []string {
+	action := request.Action.Action
+	if SidecarActionKind(action.GetKind()) != SidecarActionSupportSend {
+		return nil
+	}
+	var named []string
+	for _, file := range action.GetSupport().GetFiles() {
+		named = append(named, hex.EncodeToString(file.GetSha256()))
+	}
+	return named
 }
 
 // Whether decision may answer a request whose card holds cards, nil for one that names no file: a denial names no file
