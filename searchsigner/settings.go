@@ -134,6 +134,10 @@ type SearchSignerSettings struct {
 	FloatReach        time.Duration
 	FloatPageReach    time.Duration
 	CheckDayTimeOfDay time.Duration
+	// A payer balance under FloatLowAmount, in the asset's units, 25,000,000 ($25, 5,000 of Brave's searches), alarms at
+	// every pass (search_float_low), whether or not any search ran and whether or not there is a funder: so a float
+	// filled by hand is filled again in time. Zero never alarms.
+	FloatLowAmount uint64
 	// The current daily rate those reaches are measured in (float.go): the value of the authorizations whose minutes
 	// fell in the last FloatRateWindow, 24 hours, that settled or still may, scaled to a day. Must be positive.
 	FloatRateWindow time.Duration
@@ -241,6 +245,7 @@ func DefaultSearchSignerSettings() *SearchSignerSettings {
 		FloatReach:        48 * time.Hour,
 		FloatPageReach:    24 * time.Hour,
 		CheckDayTimeOfDay: 4 * time.Hour,
+		FloatLowAmount:    25_000_000,
 		FloatRateWindow:   24 * time.Hour,
 		FloatSettleLag:    1 * time.Hour,
 		FloatCatchUpCount: 12,
