@@ -106,7 +106,7 @@ func tlsLinkUrlAt(address string, value []byte) string {
 // The one link of a publication, as its front holds it: the secret itself is not there.
 type tlsFrontLink struct {
 	secretSha256 [sha256.Size]byte
-	// the grant it was made under and the name it opens
+	// the grant it was made under and the name it opens, also by the own addresses that lead to it
 	grantId []byte
 	host    string
 	until   time.Time
@@ -141,7 +141,7 @@ func (self *tlsAudienceCheck) linkUntil(value string, conn *TlsFrontConn, grant 
 		return time.Time{}, ErrTlsLinkToken
 	}
 	// as a token is held to its grant
-	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK || link.host != conn.ServerName() ||
+	if grant == nil || grant.Audience != protocol.AclAudience_ACL_AUDIENCE_LINK || link.host != conn.ServerName() && self.front.customEntry(conn.ServerName()) == nil ||
 		!now.Before(link.until) || !grant.holds(link.grantId) {
 		return time.Time{}, ErrTlsLinkToken
 	}

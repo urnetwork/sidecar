@@ -48,6 +48,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/storageengines"
+	"github.com/urnetwork/sidecar/tlsacme"
 	"github.com/urnetwork/sidecar/tuning"
 )
 
@@ -1357,7 +1358,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: tlsacme.Settings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)

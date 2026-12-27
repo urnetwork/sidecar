@@ -1017,6 +1017,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"tls.edge_login.sign":                     methodSecret | methodPersonOnly | methodConfirm,
 	"tls.name_choices":                        methodPersonOnly,
 	"tls.name_forget":                         methodPersonOnly,
+	"tls.name_check":                          methodPersonOnly,
 	"tls.name_link":                           methodPersonOnly,
 	"tls.name_publish":                        methodPersonOnly,
 	"tls.name_stop":                           methodPersonOnly,
