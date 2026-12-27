@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The editor's sessions for files that aren't text, over a kind of file that is easy to read: "PK:" and lines, whose
 // steps are ["line", ...] to add. A step "stop" can't be made, and "both" changes what the other side changed too.
