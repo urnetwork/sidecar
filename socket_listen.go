@@ -1444,7 +1444,7 @@ func (self *SocketComponent) listenProgramSharePublish(ctx context.Context, host
 	if share == nil || share.held == nil {
 		return nil, fmt.Errorf("%w: a share host's listen needs the share server's word", errSocketRegistrationInvalid)
 	}
-	if !socketProgramShareName("tls/443/" + host) {
+	if !socketComponentHostName("tls/443/" + host) {
 		// the host as a share record names it, canonical, never one the name's parse would rewrite
 		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
 	}
@@ -1487,11 +1487,11 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		// the system publish is a mail receiver's own component's, which no other caller reaches
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
-	if namespace == SocketNamespaceTls && socketProgramShareHostReserved(socketTlsHost(name)) != (programShare != nil) {
-		// a programs- host is the share server's alone, and the share server's listen takes no other name
+	if namespace == SocketNamespaceTls && socketComponentHostReserved(socketTlsHost(name)) != (programShare != nil) {
+		// a programs- host is the share server's alone and an mcp- host the assistants' server's, and the share server's listen takes no other name
 		return nil, &SocketCodeError{Err: ErrSocketDenied}
 	}
-	if programShare != nil && (namespace != SocketNamespaceTls || !socketProgramShareName(name)) {
+	if programShare != nil && (namespace != SocketNamespaceTls || !socketComponentHostName(name)) {
 		return nil, fmt.Errorf("%w: a share host is tls/443/programs-<h>[.<scope>]", errSocketRegistrationInvalid)
 	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {

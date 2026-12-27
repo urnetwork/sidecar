@@ -159,7 +159,6 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitRun:          "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
 	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
 	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
-	ApprovalNoteDoesAssistantRelay:  "At mcp.bringyour.com, URnetwork's server passes the text on and could read it.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -336,7 +335,6 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		use, err := parseAssistantUse(action.GetDeviceAction())
 		add(ApprovalNoteDoesAssistantRead, true)
 		add(ApprovalNoteDoesAssistantChange, err == nil && use.Change)
-		add(ApprovalNoteDoesAssistantRelay, err == nil && use.Relay)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {

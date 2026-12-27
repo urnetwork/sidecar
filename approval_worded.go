@@ -117,7 +117,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesGitList: true, ApprovalNoteDoesGitCloud: true, ApprovalNoteDoesGitSession: true,
 	ApprovalNoteDoesGitRun: true, ApprovalNoteInsteadGitList: true, ApprovalNoteDoesPush: true, ApprovalNoteDoesReplaceCommits: true,
 	ApprovalNoteDoesDeleteRef: true, ApprovalNoteDoesMoveTag: true, ApprovalNoteDoesHostRuns: true,
-	ApprovalNoteDoesAssistantRead: true, ApprovalNoteDoesAssistantChange: true, ApprovalNoteDoesAssistantRelay: true,
+	ApprovalNoteDoesAssistantRead: true, ApprovalNoteDoesAssistantChange: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
@@ -188,7 +188,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineSetting: true, ApprovalLineSetupSites: true, ApprovalLineLaterSites: true,
 	ApprovalLineImportRepository: true,
 	ApprovalLineAssistant:        true, ApprovalLineAssistantSite: true, ApprovalLineAssistantCode: true, ApprovalLineAssistantReads: true,
-	ApprovalLineAssistantChanges: true, ApprovalLineAssistantRelay: true, ApprovalLineAssistantDays: true, ApprovalLineAssistantAddress: true,
+	ApprovalLineAssistantChanges: true, ApprovalLineAssistantDays: true, ApprovalLineAssistantAddress: true,
 }
 
 // The named choices.
@@ -206,7 +206,7 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordCalendarViewers: true, ApprovalWordNobody: true, ApprovalWordNotRead: true,
 	ApprovalWordOtherText: true, ApprovalWordRefNew: true, ApprovalWordRefAdds: true, ApprovalWordRefReplaces: true,
 	ApprovalWordAssistantFiles: true, ApprovalWordAssistantMail: true, ApprovalWordAssistantSessions: true,
-	ApprovalWordAssistantNetwork: true, ApprovalWordAssistantReadsOnly: true, ApprovalWordAssistantChanges: true, ApprovalWordAssistantRelay: true,
+	ApprovalWordAssistantNetwork: true, ApprovalWordAssistantReadsOnly: true, ApprovalWordAssistantChanges: true,
 	ApprovalWordRefMoves: true, ApprovalWordRefDeletes: true, ApprovalWordNone: true, ApprovalWordOff: true,
 	ApprovalWordProgramWhole: true, ApprovalWordProgramPart: true, ApprovalWordNetworkMembers: true,
 	ApprovalWordAnyAccount: true, ApprovalWordSharePreview: true, ApprovalWordEveryDay: true, ApprovalWordOnce: true,

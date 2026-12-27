@@ -233,9 +233,6 @@ func approvalKeyWords(action *protocol.CanonicalAction) string {
 		if use.Change {
 			act += " and change things there"
 		}
-		if use.Relay {
-			act += ", also through URnetwork's server, which could read it"
-		}
 		return act + ", for " + strconv.Itoa(use.Days) + " days, with the code " + use.Code
 	case StandingApprovalRepository:
 		use, err := parseGitRepositoryUse(device)
