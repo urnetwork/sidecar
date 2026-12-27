@@ -20,6 +20,8 @@
 //	    confirmed on /dev/tty; the repo deleted, and the provider's page where the app password is revoked named
 //	ur calendar link default <label>
 //	    confirmed on /dev/tty
+//	ur calendar proposed <run> [<event> (--add | --no | --undo | --out=<file>)]
+//	    the events a session's agent proposed and no calendar took, and the person's answer (cmd_calendar_proposed.go)
 //
 // A secret is never taken from argv, the environment or stdin, which a pipe or another process could fill or read:
 // only from /dev/tty, so with no terminal nothing is asked or saved. The daemon refuses set, rm, default and the
@@ -47,6 +49,8 @@ const urCalendarUsage = "  ur calendar [--from=<date>] [--to=<date>] [--calendar
 	"  ur calendar link ls [--json] [--network=<net>]\n" +
 	"  ur calendar link rm <label> [--network=<net>]\n" +
 	"  ur calendar link default <label> [--network=<net>]\n" +
+	"  ur calendar proposed <run> [--json] [--network=<net>]\n" +
+	"  ur calendar proposed <run> <event> (--add | --no | --undo | --out=<file>) [--network=<net>]\n" +
 	"  ur calendar reconcile <approval-id> <event> (--applied | --send) [--network=<net>]"
 
 var (
@@ -83,6 +87,8 @@ func runUrCalendar(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrCalendarLinkRm(ctx, cli, options)
 	case urOptionBool(options, "default"):
 		return runUrCalendarLinkDefault(ctx, cli, options)
+	case urOptionBool(options, "proposed"):
+		return runUrCalendarProposed(ctx, cli, options)
 	case urOptionBool(options, "reconcile"):
 		return runUrCalendarReconcile(ctx, cli, options)
 	case urOptionBool(options, "link"):
