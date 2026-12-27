@@ -182,6 +182,10 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.RefuseCode(ComputeRefusalRateLimited)
 			return
 		}
+		if devices := (*EnclaveDeviceLimitError)(nil); errors.As(err, &devices) {
+			req.Refuse(&ComputeRefusal{Code: ComputeRefusalDeviceLimit, Devices: devices})
+			return
+		}
 		req.Unavailable()
 		return
 	}

@@ -132,8 +132,10 @@ type EnclaveOrchestratorArgs struct {
 	ChainStop EnclaveChainStop
 	// Optional override for the month ledger. By default it shares the broker’s granted Env.
 	MonthReserve EnclaveMonthReserve
-	Clock        sidecar.Clock
-	Settings     *EnclaveOrchestratorSettings
+	// Whether the network has a place for one more device. nil checks none.
+	DeviceRoom ComputeDeviceRoomRead
+	Clock      sidecar.Clock
+	Settings   *EnclaveOrchestratorSettings
 }
 
 // The store checks its lease on each mutation. change never retries its callback.
@@ -161,6 +163,7 @@ type EnclaveOrchestrator struct {
 	firstHold     EnclaveFirstHold
 	chainStop     EnclaveChainStop
 	monthly       EnclaveMonthReserve
+	deviceRoom    ComputeDeviceRoomRead
 	clock         sidecar.Clock
 	settings      *EnclaveOrchestratorSettings
 }
@@ -209,7 +212,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), holdCursor: new(atomic.Pointer[EnclaveIncarnation]), upkeepCursor: new(atomic.Pointer[EnclaveIncarnation]),
 		closedCursor: new(atomic.Pointer[EnclaveIncarnation]),
 		redis:        args.Redis, provider: args.Provider,
-		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
+		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, deviceRoom: args.DeviceRoom, clock: clock, settings: settings,
 	}, nil
 }
 
@@ -317,10 +320,12 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	if !self.installation.accepts(ctx, request) {
 		return nil, ErrEnclaveProvider
 	}
+	devices, devicesTime := self.devices(ctx, ref.NetworkId)
 	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
 		indexerKeeperStartMaxCount: self.settings.IndexerKeeperStartMaxCount, indexerKeeperStartWindow: self.settings.IndexerKeeperStartWindow,
+		devices: devices, devicesTime: devicesTime,
 	})
 	if err != nil || record.State != enclaveRequested {
 		return record, err

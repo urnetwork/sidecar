@@ -360,6 +360,9 @@ func (self *EnclaveStore) accept(ctx context.Context, requested *EnclaveRecord, 
 		if err := enclaveCheckLimits(ctx, tx, requested, limits); err != nil {
 			return err
 		}
+		if err := enclaveCheckDevices(ctx, tx, requested, limits); err != nil {
+			return err
+		}
 		provider, _ := ComputeProviderCodeOf(requested.Provider)
 		var approvalId *sidecar.Id
 		var approvalUse *int32
