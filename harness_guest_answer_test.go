@@ -29,7 +29,7 @@ func newTestGuestAnswers(t *testing.T) *testGuestAnswers {
 	world := &testGuestAnswers{clock: newHarnessTestClock()}
 	world.harnessGuestAnswers = &harnessGuestAnswers{store: func() (SidecarStore, error) { return store, nil },
 		redact: func(text string) (string, error) {
-			return strings.ReplaceAll(text, "fixture-secret", "[redacted]"), world.redaction
+			return strings.NewReplacer("fixture-secret", "[redacted]", "fixture\u2764\ufe0fword", "[redacted]").Replace(text), world.redaction
 		}, grants: func(guest harnessGuest, now time.Time) (bool, bool) {
 			return !world.unknown && !slices.Contains(world.over, guest.Grant), !world.unknown
 		}, clock: world.clock, log: NewNoopLogger()}
@@ -288,12 +288,13 @@ func TestGuestAnswerHidesNothing(t *testing.T) {
 		t.Errorf("the guest gets %q", told.Text)
 	}
 
-	// a secret with something hidden between its letters is still found, and nothing is pushed far below
+	// a secret with something hidden between its letters is still found, and so is one that holds such a character itself.
+	// Nothing is pushed far below
 	world.begun(t, guest, "and again")
-	if err := world.ended(guest, "it is fix\u200bture-\u2060secret"+strings.Repeat("\n \u200b", 200)+"\nthe end", ""); err != nil {
+	if err := world.ended(guest, "it is fix\u200bture-\u2060secret or fixture\u2764\ufe0fword"+strings.Repeat("\n \u200b", 200)+"\nthe end", ""); err != nil {
 		t.Fatal(err)
 	}
-	if task := world.one(t); task.Text != "it is [redacted]\n\n\nthe end" {
+	if task := world.one(t); task.Text != "it is [redacted] or [redacted]\n\n\nthe end" {
 		t.Errorf("the person reads %q", task.Text)
 	}
 }

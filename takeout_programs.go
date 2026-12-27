@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,10 @@ func (self *takeoutProgramsSection) walk(ctx context.Context, walk takeoutWalk) 
 	if err := walk.visit(takeoutPartReadme(TakeoutPartPrograms)); err != nil {
 		return err
 	}
+	erased, err := self.erased(ctx)
+	if err != nil {
+		return err
+	}
 	versions = slices.Clone(versions)
 	slices.SortFunc(versions, func(a *ProgramVersion, b *ProgramVersion) int {
 		return slices.Compare(a.Program.Id[:], b.Program.Id[:])
@@ -54,7 +59,7 @@ func (self *takeoutProgramsSection) walk(ctx context.Context, walk takeoutWalk) 
 		name := fmt.Sprintf("%s/%s %s.agentx", takeoutPartFolder(TakeoutPartPrograms), takeoutPlainName(promptLine(version.Program.Name)), takeoutShortId(version.Program.Id))
 		note := ""
 		if err := walk.visit(&takeoutItem{
-			key: takeoutKey(TakeoutPartPrograms, fmt.Sprintf("%x", version.Program.Id[:])), name: newTakeoutNames().path(name), stamp: version.EntryId.String(),
+			key: takeoutKey(TakeoutPartPrograms, fmt.Sprintf("%x", version.Program.Id[:])), name: newTakeoutNames().path(name), stamp: version.EntryId.String(), erased: erased(version.Program.Id),
 			time: time.UnixMilli(version.PushTimeMillis), packed: true,
 			write: func(ctx context.Context, out io.Writer) (err error) {
 				note, err = takeoutProgramWrite(ctx, export, version.Program.Id, out)
@@ -66,6 +71,55 @@ func (self *takeoutProgramsSection) walk(ctx context.Context, walk takeoutWalk) 
 		}
 	}
 	return nil
+}
+
+// Whether the sessions that a program's history is made of (program_history_read.go) have lost text, as a text that changes
+// with it: the file has that text. The first session is in it for a log that was cut before. A session that comes changes
+// nothing, or a program at work would be copied for ever.
+func (self *takeoutProgramsSection) erased(ctx context.Context) (func(programId Id) string, error) {
+	// what can't tell its sessions can't export them either
+	none := func(Id) string { return "" }
+	storage, err := self.sidecar.SessionStorage()
+	if err != nil {
+		if takeoutAway(err) {
+			return nil, err
+		}
+		return none, nil
+	}
+	cards, err := self.sidecar.programListAgents(ctx)
+	if err != nil {
+		if ctx.Err() != nil || takeoutAway(err) {
+			return nil, err
+		}
+		return none, nil
+	}
+	sizes, err := storage.Sizes(ctx, &SessionSizesFilter{})
+	if err != nil {
+		return nil, err
+	}
+	return func(programId Id) string { return takeoutProgramErased(programId, cards, sizes.Runs) }, nil
+}
+
+func takeoutProgramErased(programId Id, cards []*ProgramListAgent, runs []*SessionRunSize) string {
+	var first *SessionRunSize
+	lost := []string{}
+	for _, run := range runs {
+		if run.AgentId == nil || !slices.ContainsFunc(cards, func(card *ProgramListAgent) bool { return card.Program == programId && card.AgentId == *run.AgentId }) {
+			continue
+		}
+		if first == nil || cmp.Or(cmp.Compare(run.FirstMillis, first.FirstMillis), run.RunId.Cmp(first.RunId)) < 0 {
+			first = run
+		}
+		if 0 < run.ErasedCount || 0 < run.DroppedCount {
+			// no history has a session that lacks something, so how much it lacks changes nothing more
+			lost = append(lost, run.RunId.String())
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	slices.Sort(lost)
+	return strings.Join(append([]string{first.RunId.String(), fmt.Sprint(first.FirstMillis)}, lost...), " ")
 }
 
 // Exports a program as the person's own act, which the takeout is, and says what isn't in the file.

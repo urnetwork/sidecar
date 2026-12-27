@@ -39,6 +39,7 @@ type testTakeoutThing struct {
 	version int
 	erased  int
 	err     error
+	table   bool
 }
 
 func newTestTakeoutSection(kind TakeoutPartKind, contents map[string]string) *testTakeoutSection {
@@ -73,7 +74,7 @@ func (self *testTakeoutSection) walk(ctx context.Context, walk takeoutWalk) erro
 			continue
 		}
 		if err := walk.visit(&takeoutItem{
-			key: takeoutKey(self.kind, takeoutPathKey(key)), name: takeoutPartFolder(self.kind) + "/" + key, stamp: fmt.Sprint(thing.version), erased: fmt.Sprint(thing.erased),
+			key: takeoutKey(self.kind, takeoutPathKey(key)), name: takeoutPartFolder(self.kind) + "/" + key, stamp: fmt.Sprint(thing.version), erased: fmt.Sprint(thing.erased), table: thing.table,
 			byteCount: int64(len(thing.content)), time: time.Date(2026, 3, 4, 5, 6, 8, 0, time.UTC),
 			write: func(ctx context.Context, out io.Writer) error {
 				if self.onWrite != nil {
@@ -564,6 +565,56 @@ func TestTakeoutSettles(t *testing.T) {
 				t.Errorf("what changes all the time was copied %d times", count)
 			}
 		})
+	}
+}
+
+// A table of many things is in the copy as it is at the end, however busy the network is: a login that is deleted while the
+// last round still copies something else is not in it.
+func TestTakeoutSettlesWithNoOldTable(t *testing.T) {
+	for _, archiveByteCount := range []int64{0, 1 << 20} {
+		t.Run(fmt.Sprint(archiveByteCount), func(t *testing.T) {
+			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"busy": "busy", "letter": "letter", "zz": "zz"})
+			files.things["list"] = &testTakeoutThing{content: "kept\na secret\n", table: true}
+			world := newTestTakeoutWorld(t, files)
+			takeout := world.takeout()
+			files.onWrite = func(key string) {
+				switch key {
+				case "busy":
+					files.things["busy"].version += 1
+					files.things["list"].version += 1
+				case "zz":
+					// the round wrote the list already
+					files.things["zz"].version += 1
+					if files.written["zz"] == takeoutRoundCount-1 {
+						files.things["list"] = &testTakeoutThing{content: "kept\n", version: 100, table: true}
+						files.things["new"] = &testTakeoutThing{content: "new"}
+					}
+				}
+			}
+			place := testTakeoutPlace(t, takeout, t.TempDir())
+			place.ArchiveByteCount = archiveByteCount
+			finished := testTakeoutWhole(t, takeout, place)
+			copied := testTakeoutUnzipped(t, testTakeoutFiles(t, finished.Path))
+			if copied["Files/list"] != "kept\n" || copied["Files/busy"] != "busy" || copied["Files/letter"] != "letter" || copied["Files/zz"] != "zz" {
+				t.Errorf("the list is %q, and the copy has %v", copied["Files/list"], slices.Sorted(maps.Keys(copied)))
+			}
+			if files.written["zz"] != takeoutRoundCount {
+				t.Errorf("zz was copied %d times", files.written["zz"])
+			}
+		})
+	}
+}
+
+// What can't be read is said once, however often the walk of its part begins anew.
+func TestTakeoutSaysWhatIsUnreadOnce(t *testing.T) {
+	walk := &takeoutWalking{}
+	for range 3 {
+		walk.unread("1/a", "a", errors.New("a seal that doesn't open"))
+		walk.missing("1/b/", "b", 2, errors.New("a folder that doesn't open"))
+		walk.unknown("1/b/")
+	}
+	if len(walk.unreads) != 3 {
+		t.Errorf("it says %d things", len(walk.unreads))
 	}
 }
 
