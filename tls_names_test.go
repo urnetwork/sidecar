@@ -42,11 +42,14 @@ type tlsNamesTestBackend struct {
 	standing    func(plan *tlsPublishPlan) *TlsPublishGrant
 	standingErr error
 	// the plan can't be read
-	noPlan    bool
-	bootId    string
-	state     ApprovalStatusState
-	callbacks []func()
-	reads     *CallbackList[func()]
+	noPlan bool
+	bootId string
+	// this device's grants with no end in the log, but for the revoked ones, and why they can't be read
+	endlessGrants []*tlsNameLeft
+	endlessErr    error
+	state         ApprovalStatusState
+	callbacks     []func()
+	reads         *CallbackList[func()]
 	// the reads of the poll, and those that an open name looked at
 	readCount int
 	lookCount int
@@ -141,6 +144,15 @@ func (self *tlsNamesTestBackend) grantNow(ctx context.Context, plan *tlsPublishP
 }
 
 func (self *tlsNamesTestBackend) granted(plan *tlsPublishPlan, now time.Time) bool { return false }
+
+func (self *tlsNamesTestBackend) endless(ctx context.Context) ([]*tlsNameLeft, error) {
+	grants, err := func() ([]*tlsNameLeft, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.endlessGrants), self.endlessErr
+	}()
+	return slices.DeleteFunc(grants, func(grant *tlsNameLeft) bool { return self.grantGone(grant.grantId, self.gate.now()) }), err
+}
 
 func (self *tlsNamesTestBackend) boot() string {
 	self.stateLock.Lock()
@@ -239,6 +251,11 @@ func (self *tlsNamesTestWorld) restart(t *testing.T, between ...func()) {
 	self.publisher = newTlsPublisher(self.gate, nil)
 	self.open(t)
 	self.names.bringBack()
+}
+
+// The address of the world's program.
+func (self *tlsNamesTestWorld) target() string {
+	return netip.AddrPortFrom(self.backend.services[self.port].address, uint16(self.port)).String()
 }
 
 func (self *tlsNamesTestWorld) ask() *TlsNamePublishParams {

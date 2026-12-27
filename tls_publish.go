@@ -239,6 +239,9 @@ type tlsPublishBackend interface {
 
 // What keeps a publication that comes back after a start of ur or the app (tls_names_back.go).
 type tlsPublishKeeper interface {
+	// A publication of name, or a change of who may open it, is about to be asked for. An error where a grant with no end
+	// that an earlier start left could still cover it: it isn't asked then.
+	publishStarting(ctx context.Context, name string) error
 	// The publication of name opened, or its grant, who may open it or its link changed.
 	publishChanged(name string)
 	// The link of name's publication is about to be replaced. On an error it isn't.
@@ -856,6 +859,11 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 			self.keeper.publishChanged(plan.name)
 		}
 	}()
+	if self.keeper != nil {
+		if err := self.keeper.publishStarting(ctx, plan.name); err != nil {
+			return nil, err
+		}
+	}
 	result, err := self.grant(ctx, plan, serverNames, settings)
 	if err != nil {
 		return nil, err

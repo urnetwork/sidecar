@@ -42,6 +42,8 @@ const (
 	// How long a name that can't come back waits before it is tried again: twice as long each time, up to the longest.
 	tlsNamesBackWait    = 5 * time.Second
 	tlsNamesBackMaxWait = 5 * time.Minute
+	// How often the network's log is asked for while nothing reads it yet.
+	tlsNamesReaderWait = 250 * time.Millisecond
 )
 
 // What a name is opened again with. Its row has the rest.
@@ -577,26 +579,11 @@ func (self *sidecarTlsNamesBackend) planNow(ctx context.Context) (time.Duration,
 func (self *sidecarTlsNamesBackend) grantNow(ctx context.Context, plan *tlsPublishPlan, grantId []byte) (*TlsPublishGrant, error) {
 	ctx, cancel := context.WithTimeout(ctx, tlsNamesEndTimeout)
 	defer cancel()
-	identity, follower := self.sidecar.Identity(), self.sidecar.ConfigFollower()
-	if identity == nil || follower == nil {
-		return nil, ErrTlsPublishUnavailable
-	}
-	_, client := follower.StandingPolicy()
-	if client == nil {
-		return nil, ErrTlsPublishUnavailable
-	}
-	if err := client.CatchUp(ctx); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrTlsPublishUnavailable, err)
-	}
-	covered := client.CoveredState()
-	if covered == nil {
-		return nil, fmt.Errorf("%w: the log has more to read", ErrTlsPublishUnavailable)
-	}
-	state, err := covered.Acl()
+	state, sidecarId, err := self.covered(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrTlsPublishUnavailable, err)
+		return nil, err
 	}
-	return tlsNameGrantAt(state, identity.SidecarId, plan, grantId, self.sidecar.clock.Now())
+	return tlsNameGrantAt(state, sidecarId, plan, grantId, self.sidecar.clock.Now())
 }
 
 // See tlsNamesBackend.grantNow, at a state that covers the log.

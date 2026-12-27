@@ -27,7 +27,8 @@
 //	end      the person's stop, which needs no approval, the time where it has one, or a no. The listener goes first, then the grant
 //	restart  a name that the person said yes to comes back by itself, under the grant that its yes activated and no other,
 //	         and waits with the reason while it can't. One that still asked is ended as restarted and its request taken
-//	         back. Both also hold for what `ur bridge public-tls` opened (tls_names_back.go)
+//	         back. Both also hold for what `ur bridge public-tls` opened (tls_names_back.go). A grant with no end that no
+//	         name has any more is ended (tls_names_left.go)
 //
 // The names are kept in the component's sealed store, the ended ones up to a bound, so that the person sees what became
 // of them. Safe for concurrent use.
@@ -111,6 +112,9 @@ type tlsNamesBackend interface {
 	// name be, nil while the network's rules don't let it, and ErrAclGrantEnded once it was taken back or is over. Any other
 	// error: not known now.
 	grantNow(ctx context.Context, plan *tlsPublishPlan, grantId []byte) (*TlsPublishGrant, error)
+	// This device's own publish grants with no end that a decision activated and that the network's log, read to its end
+	// for this call, has in force.
+	endless(ctx context.Context) ([]*tlsNameLeft, error)
 	// Which start of the computer this is, empty where the OS doesn't say.
 	boot() string
 	// Whether another device of the network holds a grant for this very name.
@@ -227,6 +231,11 @@ type tlsNames struct {
 	stateLock sync.Mutex
 	rows      []*tlsNameRow
 	held      map[string]*tlsNameHeld
+
+	// holds a value while a pass over what an earlier start left runs, which alone reads and changes the two below
+	leftPass  chan struct{}
+	left      []*tlsNameLeft
+	leftKnown bool
 }
 
 // The names of a component that publishes, nil for one that doesn't.
@@ -242,6 +251,7 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertM
 		names.runOrders(args.Publish.RunOwn)
 	}
 	names.bringBack()
+	names.runOrders(names.endLeftOver)
 	return names
 }
 
@@ -260,11 +270,12 @@ func openTlsNames(ctx context.Context, publisher *tlsPublisher, backend tlsNames
 	if clock == nil {
 		clock = &RealClock{}
 	}
-	self := &tlsNames{publisher: publisher, backend: backend, store: store, clock: clock, log: log, held: map[string]*tlsNameHeld{}}
+	self := &tlsNames{publisher: publisher, backend: backend, store: store, clock: clock, log: log, held: map[string]*tlsNameHeld{}, leftPass: make(chan struct{}, 1)}
 	self.ctx, self.cancel = context.WithCancel(ctx)
 	rows, err := self.read()
 	if err != nil {
-		// what it held is over in any case, and the grants end by their time
+		// what it held is over in any case. A grant with an end ends by its time, and one without is ended as nothing names it
+		// (endLeft)
 		self.logf("[tls]the public names kept do not read: %s", err)
 	}
 	owed := false

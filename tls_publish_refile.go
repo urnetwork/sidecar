@@ -185,6 +185,11 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		// what the publication has already: nothing to file
 		return result, nil
 	}
+	if self.keeper != nil {
+		if err := self.keeper.publishStarting(ctx, name); err != nil {
+			return nil, err
+		}
+	}
 	now := self.backend.now()
 	host := socketTlsHost(name)
 	detail := &SidecarActionDetail{LocalPort: uint32(publish.localAddress.Port()), Alpn: slices.Clone(publish.alpn)}

@@ -90,6 +90,8 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what the certificate comes to
+	certificateErr error
 	// what a test makes of the endpoint, nil for itself
 	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
@@ -135,7 +137,7 @@ func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *Sideca
 }
 
 func (self *tlsPublishGateBackend) ensureCertificate(ctx context.Context) error {
-	return nil
+	return self.certificateErr
 }
 
 func (self *tlsPublishGateBackend) daemonPorts() []int {

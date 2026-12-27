@@ -63,6 +63,7 @@ type tlsPublishTestBackend struct {
 	endpoints        []*tlsPublishTestEndpoint
 	revoked          [][]byte
 	revokeOrigins    []SidecarActOrigin
+	revokeErr        error
 	lastStoredAction *StoredCanonicalAction
 	// no requests rule takes the publish, and whether a standing grant covers it then
 	noRule          bool
@@ -244,6 +245,9 @@ func (self *tlsPublishTestBackend) serve(ctx context.Context, target *TlsFrontTa
 func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []byte, origin SidecarActOrigin) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.revokeErr != nil {
+		return self.revokeErr
+	}
 	self.revoked = append(self.revoked, grantId)
 	self.revokeOrigins = append(self.revokeOrigins, origin)
 	return nil
