@@ -12,7 +12,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v3.21.12
-// source: protocol/git_host.proto
+// source: git_host.proto
 
 package protocol
 
@@ -47,7 +47,7 @@ type GitHostRequest struct {
 
 func (x *GitHostRequest) Reset() {
 	*x = GitHostRequest{}
-	mi := &file_protocol_git_host_proto_msgTypes[0]
+	mi := &file_git_host_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -59,7 +59,7 @@ func (x *GitHostRequest) String() string {
 func (*GitHostRequest) ProtoMessage() {}
 
 func (x *GitHostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[0]
+	mi := &file_git_host_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72,7 +72,7 @@ func (x *GitHostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostRequest.ProtoReflect.Descriptor instead.
 func (*GitHostRequest) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{0}
+	return file_git_host_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *GitHostRequest) GetAddress() string {
@@ -138,16 +138,17 @@ func (*GitHostRequest_Sign) isGitHostRequest_Ask() {}
 
 func (*GitHostRequest_Allow) isGitHostRequest_Ask() {}
 
-// What the person set up for the repository.
+// What the person set up for the repository; without an address the name and email on their commits alone.
 type GitHostRead struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	PersonWanted  bool                   `protobuf:"varint,1,opt,name=person_wanted,json=personWanted,proto3" json:"person_wanted,omitempty"` // an agent's commit there waits for that name and email, so their app asks for them
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitHostRead) Reset() {
 	*x = GitHostRead{}
-	mi := &file_protocol_git_host_proto_msgTypes[1]
+	mi := &file_git_host_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -159,7 +160,7 @@ func (x *GitHostRead) String() string {
 func (*GitHostRead) ProtoMessage() {}
 
 func (x *GitHostRead) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[1]
+	mi := &file_git_host_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -172,7 +173,14 @@ func (x *GitHostRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostRead.ProtoReflect.Descriptor instead.
 func (*GitHostRead) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{1}
+	return file_git_host_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *GitHostRead) GetPersonWanted() bool {
+	if x != nil {
+		return x.PersonWanted
+	}
+	return false
 }
 
 // One signature that opens one connection to the repository's host.
@@ -191,7 +199,7 @@ type GitHostSign struct {
 
 func (x *GitHostSign) Reset() {
 	*x = GitHostSign{}
-	mi := &file_protocol_git_host_proto_msgTypes[2]
+	mi := &file_git_host_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -203,7 +211,7 @@ func (x *GitHostSign) String() string {
 func (*GitHostSign) ProtoMessage() {}
 
 func (x *GitHostSign) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[2]
+	mi := &file_git_host_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -216,7 +224,7 @@ func (x *GitHostSign) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostSign.ProtoReflect.Descriptor instead.
 func (*GitHostSign) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{2}
+	return file_git_host_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *GitHostSign) GetKeyId() []byte {
@@ -278,7 +286,7 @@ type GitHostAllow struct {
 
 func (x *GitHostAllow) Reset() {
 	*x = GitHostAllow{}
-	mi := &file_protocol_git_host_proto_msgTypes[3]
+	mi := &file_git_host_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -290,7 +298,7 @@ func (x *GitHostAllow) String() string {
 func (*GitHostAllow) ProtoMessage() {}
 
 func (x *GitHostAllow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[3]
+	mi := &file_git_host_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -303,7 +311,7 @@ func (x *GitHostAllow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostAllow.ProtoReflect.Descriptor instead.
 func (*GitHostAllow) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{3}
+	return file_git_host_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GitHostAllow) GetApproval() *GitHostApproval {
@@ -316,15 +324,15 @@ func (x *GitHostAllow) GetApproval() *GitHostApproval {
 // A person's yes, as the enclave has it.
 type GitHostApproval struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       []byte                 `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`   // ApprovalRequest, as stored
-	Decision      []byte                 `protobuf:"bytes,2,opt,name=decision,proto3" json:"decision,omitempty"` // its Signed ApprovalDecision, as stored
+	Request       []byte                 `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`     // ApprovalRequest, as stored
+	Decisions     [][]byte               `protobuf:"bytes,2,rep,name=decisions,proto3" json:"decisions,omitempty"` // each Signed ApprovalDecision the use spends, as stored
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GitHostApproval) Reset() {
 	*x = GitHostApproval{}
-	mi := &file_protocol_git_host_proto_msgTypes[4]
+	mi := &file_git_host_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -336,7 +344,7 @@ func (x *GitHostApproval) String() string {
 func (*GitHostApproval) ProtoMessage() {}
 
 func (x *GitHostApproval) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[4]
+	mi := &file_git_host_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -349,7 +357,7 @@ func (x *GitHostApproval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostApproval.ProtoReflect.Descriptor instead.
 func (*GitHostApproval) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{4}
+	return file_git_host_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GitHostApproval) GetRequest() []byte {
@@ -359,9 +367,9 @@ func (x *GitHostApproval) GetRequest() []byte {
 	return nil
 }
 
-func (x *GitHostApproval) GetDecision() []byte {
+func (x *GitHostApproval) GetDecisions() [][]byte {
 	if x != nil {
-		return x.Decision
+		return x.Decisions
 	}
 	return nil
 }
@@ -377,7 +385,7 @@ type GitHostResult struct {
 
 func (x *GitHostResult) Reset() {
 	*x = GitHostResult{}
-	mi := &file_protocol_git_host_proto_msgTypes[5]
+	mi := &file_git_host_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -389,7 +397,7 @@ func (x *GitHostResult) String() string {
 func (*GitHostResult) ProtoMessage() {}
 
 func (x *GitHostResult) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[5]
+	mi := &file_git_host_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -402,7 +410,7 @@ func (x *GitHostResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostResult.ProtoReflect.Descriptor instead.
 func (*GitHostResult) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{5}
+	return file_git_host_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GitHostResult) GetRefusal() string {
@@ -441,7 +449,7 @@ type GitHostSetUp struct {
 
 func (x *GitHostSetUp) Reset() {
 	*x = GitHostSetUp{}
-	mi := &file_protocol_git_host_proto_msgTypes[6]
+	mi := &file_git_host_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -453,7 +461,7 @@ func (x *GitHostSetUp) String() string {
 func (*GitHostSetUp) ProtoMessage() {}
 
 func (x *GitHostSetUp) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_git_host_proto_msgTypes[6]
+	mi := &file_git_host_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -466,7 +474,7 @@ func (x *GitHostSetUp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHostSetUp.ProtoReflect.Descriptor instead.
 func (*GitHostSetUp) Descriptor() ([]byte, []int) {
-	return file_protocol_git_host_proto_rawDescGZIP(), []int{6}
+	return file_git_host_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GitHostSetUp) GetRepository() []byte {
@@ -511,18 +519,19 @@ func (x *GitHostSetUp) GetPersonEmail() string {
 	return ""
 }
 
-var File_protocol_git_host_proto protoreflect.FileDescriptor
+var File_git_host_proto protoreflect.FileDescriptor
 
-const file_protocol_git_host_proto_rawDesc = "" +
+const file_git_host_proto_rawDesc = "" +
 	"\n" +
-	"\x17protocol/git_host.proto\x12\x11urnetwork.sidecar\"\xd6\x01\n" +
+	"\x0egit_host.proto\x12\x11urnetwork.sidecar\"\xd6\x01\n" +
 	"\x0eGitHostRequest\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x124\n" +
 	"\x04read\x18\x02 \x01(\v2\x1e.urnetwork.sidecar.GitHostReadH\x00R\x04read\x124\n" +
 	"\x04sign\x18\x03 \x01(\v2\x1e.urnetwork.sidecar.GitHostSignH\x00R\x04sign\x127\n" +
 	"\x05allow\x18\x04 \x01(\v2\x1f.urnetwork.sidecar.GitHostAllowH\x00R\x05allowB\x05\n" +
-	"\x03ask\"\r\n" +
-	"\vGitHostRead\"\xf2\x01\n" +
+	"\x03ask\"2\n" +
+	"\vGitHostRead\x12#\n" +
+	"\rperson_wanted\x18\x01 \x01(\bR\fpersonWanted\"\xf2\x01\n" +
 	"\vGitHostSign\x12\x15\n" +
 	"\x06key_id\x18\x01 \x01(\fR\x05keyId\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12\x1c\n" +
@@ -532,10 +541,10 @@ const file_protocol_git_host_proto_rawDesc = "" +
 	"\aprogram\x18\x06 \x01(\tR\aprogram\x12>\n" +
 	"\bapproval\x18\a \x01(\v2\".urnetwork.sidecar.GitHostApprovalR\bapproval\"N\n" +
 	"\fGitHostAllow\x12>\n" +
-	"\bapproval\x18\x01 \x01(\v2\".urnetwork.sidecar.GitHostApprovalR\bapproval\"G\n" +
+	"\bapproval\x18\x01 \x01(\v2\".urnetwork.sidecar.GitHostApprovalR\bapproval\"I\n" +
 	"\x0fGitHostApproval\x12\x18\n" +
-	"\arequest\x18\x01 \x01(\fR\arequest\x12\x1a\n" +
-	"\bdecision\x18\x02 \x01(\fR\bdecision\"\x7f\n" +
+	"\arequest\x18\x01 \x01(\fR\arequest\x12\x1c\n" +
+	"\tdecisions\x18\x02 \x03(\fR\tdecisions\"\x7f\n" +
 	"\rGitHostResult\x12\x18\n" +
 	"\arefusal\x18\x01 \x01(\tR\arefusal\x126\n" +
 	"\x06set_up\x18\x02 \x01(\v2\x1f.urnetwork.sidecar.GitHostSetUpR\x05setUp\x12\x1c\n" +
@@ -553,19 +562,19 @@ const file_protocol_git_host_proto_rawDesc = "" +
 	"\fperson_email\x18\x06 \x01(\tR\vpersonEmailB'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
-	file_protocol_git_host_proto_rawDescOnce sync.Once
-	file_protocol_git_host_proto_rawDescData []byte
+	file_git_host_proto_rawDescOnce sync.Once
+	file_git_host_proto_rawDescData []byte
 )
 
-func file_protocol_git_host_proto_rawDescGZIP() []byte {
-	file_protocol_git_host_proto_rawDescOnce.Do(func() {
-		file_protocol_git_host_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_protocol_git_host_proto_rawDesc), len(file_protocol_git_host_proto_rawDesc)))
+func file_git_host_proto_rawDescGZIP() []byte {
+	file_git_host_proto_rawDescOnce.Do(func() {
+		file_git_host_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_git_host_proto_rawDesc), len(file_git_host_proto_rawDesc)))
 	})
-	return file_protocol_git_host_proto_rawDescData
+	return file_git_host_proto_rawDescData
 }
 
-var file_protocol_git_host_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
-var file_protocol_git_host_proto_goTypes = []any{
+var file_git_host_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_git_host_proto_goTypes = []any{
 	(*GitHostRequest)(nil),  // 0: urnetwork.sidecar.GitHostRequest
 	(*GitHostRead)(nil),     // 1: urnetwork.sidecar.GitHostRead
 	(*GitHostSign)(nil),     // 2: urnetwork.sidecar.GitHostSign
@@ -574,7 +583,7 @@ var file_protocol_git_host_proto_goTypes = []any{
 	(*GitHostResult)(nil),   // 5: urnetwork.sidecar.GitHostResult
 	(*GitHostSetUp)(nil),    // 6: urnetwork.sidecar.GitHostSetUp
 }
-var file_protocol_git_host_proto_depIdxs = []int32{
+var file_git_host_proto_depIdxs = []int32{
 	1, // 0: urnetwork.sidecar.GitHostRequest.read:type_name -> urnetwork.sidecar.GitHostRead
 	2, // 1: urnetwork.sidecar.GitHostRequest.sign:type_name -> urnetwork.sidecar.GitHostSign
 	3, // 2: urnetwork.sidecar.GitHostRequest.allow:type_name -> urnetwork.sidecar.GitHostAllow
@@ -588,12 +597,12 @@ var file_protocol_git_host_proto_depIdxs = []int32{
 	0, // [0:6] is the sub-list for field type_name
 }
 
-func init() { file_protocol_git_host_proto_init() }
-func file_protocol_git_host_proto_init() {
-	if File_protocol_git_host_proto != nil {
+func init() { file_git_host_proto_init() }
+func file_git_host_proto_init() {
+	if File_git_host_proto != nil {
 		return
 	}
-	file_protocol_git_host_proto_msgTypes[0].OneofWrappers = []any{
+	file_git_host_proto_msgTypes[0].OneofWrappers = []any{
 		(*GitHostRequest_Read)(nil),
 		(*GitHostRequest_Sign)(nil),
 		(*GitHostRequest_Allow)(nil),
@@ -602,17 +611,17 @@ func file_protocol_git_host_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_git_host_proto_rawDesc), len(file_protocol_git_host_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_git_host_proto_rawDesc), len(file_git_host_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_protocol_git_host_proto_goTypes,
-		DependencyIndexes: file_protocol_git_host_proto_depIdxs,
-		MessageInfos:      file_protocol_git_host_proto_msgTypes,
+		GoTypes:           file_git_host_proto_goTypes,
+		DependencyIndexes: file_git_host_proto_depIdxs,
+		MessageInfos:      file_git_host_proto_msgTypes,
 	}.Build()
-	File_protocol_git_host_proto = out.File
-	file_protocol_git_host_proto_goTypes = nil
-	file_protocol_git_host_proto_depIdxs = nil
+	File_git_host_proto = out.File
+	file_git_host_proto_goTypes = nil
+	file_git_host_proto_depIdxs = nil
 }

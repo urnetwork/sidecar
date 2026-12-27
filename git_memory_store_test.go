@@ -49,7 +49,7 @@ func (self *testGitPageAgent) git(name string, argv ...string) (int, string) {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	call := &gitHostCall{HarnessRun: self.run, source: &testGitHostPage{self.person}, place: gitOwnHostStore(tree), directory: tree.directory(),
+	call := &gitHostCall{gitHostAgentRun: self.run, source: &testGitHostPage{self.person}, place: gitOwnHostStore(tree), directory: tree.directory(),
 		mark: func() error { return gitMarkUntrusted(tree) }}
 	person, _ := testGitPerson(self.t.Context())
 	result := GitRun(self.t.Context(), &GitRunArgs{FileSystem: tree, Dir: name, Settings: self.settings, Args: argv, connectHost: call.connect, pushHost: call.push,

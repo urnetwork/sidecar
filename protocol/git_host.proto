@@ -21,8 +21,10 @@ message GitHostRequest {
   }
 }
 
-// What the person set up for the repository.
-message GitHostRead {}
+// What the person set up for the repository; without an address the name and email on their commits alone.
+message GitHostRead {
+  bool person_wanted = 1;       // an agent's commit there waits for that name and email, so their app asks for them
+}
 
 // One signature that opens one connection to the repository's host.
 message GitHostSign {
@@ -43,7 +45,7 @@ message GitHostAllow {
 // A person's yes, as the enclave has it.
 message GitHostApproval {
   bytes request = 1;            // ApprovalRequest, as stored
-  bytes decision = 2;           // its Signed ApprovalDecision, as stored
+  repeated bytes decisions = 2; // each Signed ApprovalDecision the use spends, as stored
 }
 
 message GitHostResult {

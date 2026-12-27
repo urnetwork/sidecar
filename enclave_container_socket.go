@@ -666,7 +666,7 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 		return err
 	}
 	// fixed before the session's goroutines start, which only read the caller
-	caller.RunId = runId
+	caller.RunId, hello.containerRunId = runId, runId
 	if err := answer(""); err != nil {
 		return err
 	}

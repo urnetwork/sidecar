@@ -16,7 +16,11 @@ import (
 
 // One authority for a native tool or an authenticated socket call.
 // No part of the worktree is resolved on the daemon's filesystem.
-type gitContainerTool struct{ *GitTool }
+type gitContainerTool struct {
+	*GitTool
+	// The connected harness's run whose shell calls, nil for a call of this Harness's own and for no run.
+	shell *gitContainerRun
+}
 
 // Only the measured pipe can defer write review until it has verified
 // the actual destination branch and predecessor in the signed store.
@@ -236,6 +240,13 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		agent = &active.AgentId
 		life = context.WithValue(life, gitImportExecutionKey{}, active)
 	}
+	hosts, personOf := self.outside()
+	if network.sidecar.ProgramImportWrites() != nil {
+		// an import writes where its program says and nowhere else
+		hosts, personOf = nil, nil
+	}
+	var outside *gitHostCall
+	personWanted := false
 	var fetch string
 	result, err := gitContainerExchange(life, role, spec, self.settings, func(files GitFileSystem) *GitResult {
 		args := &GitRunArgs{FileSystem: files, Dir: dir, Settings: self.settings, Args: parsed.Args, Jj: parsed.jj,
@@ -243,6 +254,17 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 			Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
 				return self.remote(ctx, call, network.sidecar, hold, dir, remote)
 			}}
+		if outside = self.hostCall(life, call, hosts, files, dir); outside != nil {
+			args.connectHost, args.pushHost = outside.connect, outside.push
+		}
+		if hosts != nil && personOf != nil {
+			// asked of the person's devices, so for a commit that needs it alone
+			args.Committer.readPerson = func() (*GitPerson, error) { return personOf(life) }
+			args.Committer.wantPerson = func() {
+				personWanted = true
+				hosts.WantPerson()
+			}
+		}
 		args.observedBranch = func(repository *GitRepository, _ *GitCommitResult, push *GitPushResult) {
 			if repository == nil || push == nil || push.UpToDate || push.PushId == (Id{}) || push.NewTip == nil {
 				return
@@ -264,8 +286,15 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	if fetch != "" {
 		result.Stderr += fetch + "\n"
 	}
+	if personWanted {
+		result.Stderr += gitHostPersonWantedText
+	}
 	stdout, stderr, cut := gitCapOutput(result.Stdout, result.Stderr, self.settings.OutputByteCount)
-	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
+	details := gitToolDetailsOf(parsed.Command, result, cut)
+	if outside != nil {
+		details.Outside = outside.outside
+	}
+	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: details}, nil
 }
 
 // Native calls always persist the crossing and taint first, including
@@ -316,6 +345,9 @@ func (self *Sidecar) gitContainerMethod() *DaemonMethod {
 			return nil, ErrHarnessContainerUnavailable
 		}
 		tool := &gitContainerTool{GitTool: NewGitTool(harness, nil)}
+		if runId := call.Hello.containerRunId; runId != nil {
+			tool.shell = &gitContainerRun{sidecar: self, runId: *runId}
+		}
 		return tool.run(ctx, nil, params)
 	}}
 }

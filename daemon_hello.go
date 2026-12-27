@@ -72,7 +72,9 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 type DaemonHello struct {
 	// Set only by the restricted in-process container dispatcher.
 	fromContainer bool
-	UrLocal       int `json:"ur_local"`
+	// The run whose harness made the call from the container, by the caller's process; nil for none.
+	containerRunId *Id
+	UrLocal        int `json:"ur_local"`
 	// mcp, control, hook, git, git-hook, socket or harness-rpc.
 	Mode string `json:"mode"`
 	// The ur's version, which must be the daemon's.

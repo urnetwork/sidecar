@@ -128,7 +128,7 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 	last := plan.retry && self.args.Clock.Now().After(completeBy)
 	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{
-		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
+		ApprovalId: approvalId, Decisions: plan.decisions, Action: plan.request.Action.Bytes, Request: plan.request.Bytes, Detail: plan.request.Detail(), Retry: plan.retry, Last: last,
 	})
 	spendCtx = approvalCommandContext(spendCtx, plan.request)
 	// QD-2111. An unanswered command has no retry interval. The
