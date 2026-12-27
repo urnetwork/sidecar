@@ -58,10 +58,10 @@ func (self *testUrTakeout) methods() []*sidecar.DaemonMethod {
 		default:
 			dir := params.Dir
 			if self.standing.Copy != nil {
-				dir = self.standing.Copy.PlaceId
+				dir = self.standing.Copy.PlaceName
 			}
 			self.standing.State = sidecar.TakeoutRunning
-			self.standing.Copy = &sidecar.TakeoutCopy{PlaceId: dir, PlaceName: dir, DoneByteCount: 3 << 20, TotalByteCount: 6 << 20, PartKind: sidecar.TakeoutPartMail}
+			self.standing.Copy = &sidecar.TakeoutCopy{PlaceName: dir, DoneByteCount: 3 << 20, TotalByteCount: 6 << 20, PartKind: sidecar.TakeoutPartMail}
 		}
 	}
 	none := func(params *sidecar.DaemonTakeoutStartParams, reply *sidecar.DaemonTakeoutReply) {}
@@ -70,7 +70,7 @@ func (self *testUrTakeout) methods() []*sidecar.DaemonMethod {
 			last := self.calls[max(0, len(self.calls)-2)].method
 			if self.standing.State == sidecar.TakeoutRunning && last == sidecar.DaemonMethodTakeoutStatus {
 				self.standing.State = sidecar.TakeoutDone
-				self.standing.Finished = &sidecar.TakeoutFinished{Path: self.standing.Copy.PlaceId + "/ur-takeout-home-2026-12-27", ByteCount: 6 << 20, FileCount: 12, UnreadCount: 2}
+				self.standing.Finished = &sidecar.TakeoutFinished{Path: self.standing.Copy.PlaceName + "/ur-takeout-home-2026-12-27", ByteCount: 6 << 20, FileCount: 12, UnreadCount: 2}
 				self.standing.Copy = nil
 			}
 		}),
@@ -283,7 +283,7 @@ func TestUrTakeoutGoesOn(t *testing.T) {
 		takeout := newTestUrTakeout()
 		takeout.standing.State = sidecar.TakeoutStopped
 		takeout.standing.Problem = sidecar.TakeoutProblemNetwork
-		takeout.standing.Copy = &sidecar.TakeoutCopy{PlaceId: dir, PlaceName: dir, DoneByteCount: 1 << 20, TotalByteCount: 6 << 20}
+		takeout.standing.Copy = &sidecar.TakeoutCopy{PlaceName: dir, DoneByteCount: 1 << 20, TotalByteCount: 6 << 20}
 		return takeout
 	}
 	takeout := stopped()
