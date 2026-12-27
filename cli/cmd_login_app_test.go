@@ -11,6 +11,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
 
 // A daemon that answers what an app is to a sign-in here, one state for each question, the last staying.
@@ -23,7 +24,7 @@ type testUrAppTarget struct {
 	enrolled  int
 }
 
-func (self *testUrAppTarget) loginApp(network string) (*urLoginAppReply, error) {
+func (self *testUrAppTarget) loginApp(ctx context.Context, network string) (*urLoginAppReply, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.asked += 1
@@ -49,6 +50,8 @@ func TestLoginOffersTheAppSoThatBothCountAsOneDevice(t *testing.T) {
 		lines    []string
 		terminal bool
 		wait     time.Duration
+		// the system, "" for Linux
+		goos string
 		// whether ur signs in on its own, and whether the command succeeds
 		signsIn bool
 		fails   bool
@@ -75,8 +78,10 @@ func TestLoginOffersTheAppSoThatBothCountAsOneDevice(t *testing.T) {
 		{name: "set up by the app, a host without a browser", args: []string{"--device"}, states: []string{urLoginAppSetUp}, fails: true, asked: 1, says: []string{"ur login --separate"}},
 		{name: "--separate is the yes", args: []string{"--separate"}, states: []string{urLoginAppSetUp}, signsIn: true, never: []string{keeps, choice}},
 		{name: "--replace is a sign-in of its own", args: []string{"--replace"}, states: []string{urLoginAppSetUp}, signsIn: true, never: []string{keeps, choice}},
-		{name: "no app looks", states: []string{urLoginAppEmpty}, terminal: true, signsIn: true, asked: 1, says: []string{"Set up this computer", one}, never: []string{choice, keeps}},
+		{name: "no app looks", states: []string{urLoginAppEmpty}, terminal: true, signsIn: true, asked: 1, says: []string{"Set up this computer", one, "Flatpak is always a device of its own"}, never: []string{choice, keeps}},
 		{name: "no app looks, a host without a browser", args: []string{"--device"}, states: []string{urLoginAppEmpty}, terminal: true, signsIn: true, asked: 1, never: []string{"Set up this computer"}},
+		{name: "no app looks, on Windows", goos: "windows", states: []string{urLoginAppEmpty}, terminal: true, signsIn: true, asked: 1, says: []string{"Set up this computer", one}, never: []string{"Flatpak"}},
+		{name: "a Mac", goos: "darwin", states: []string{urLoginAppEmpty}, terminal: true, signsIn: true, asked: 1, says: []string{"two devices", "counts as one more"}, never: []string{"Set up this computer", one}},
 		{name: "nothing to ask", args: []string{"--network=home"}, states: []string{""}, terminal: true, signsIn: true, asked: 1, never: []string{"Set up this computer", keeps}},
 	} {
 		target := &testUrAppTarget{states: test.states}
@@ -86,6 +91,10 @@ func TestLoginOffersTheAppSoThatBothCountAsOneDevice(t *testing.T) {
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 		cli.settings.AppSetUpTimeout, cli.settings.AppSetUpInterval = test.wait, time.Millisecond
 		cli.offerPresenceKey = nil
+		cli.updateHost.goos = "linux"
+		if test.goos != "" {
+			cli.updateHost.goos = test.goos
+		}
 		signIns := 0
 		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 			signIns += 1
@@ -150,7 +159,7 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	}
 	expect := func(when string, name string, want string) {
 		t.Helper()
-		if reply, err := network.loginApp(name); err != nil || reply.State != want {
+		if reply, err := network.loginApp(world.ctx, name); err != nil || reply.State != want {
 			t.Fatalf("%s: %+v, %v, not %q", when, reply, err, want)
 		}
 	}
@@ -186,8 +195,25 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	awaitTestLoginOnline(t, world, hosted[0].Sidecar)
 	expect("paired", "", urLoginAppSetUp)
 	expect("paired, by its id", networkId.String(), urLoginAppSetUp)
-	if _, err := network.loginApp("no-such-network"); err == nil {
+	if _, err := network.loginApp(world.ctx, "no-such-network"); err == nil {
 		t.Error("a network that isn't here was answered")
+	}
+
+	// an unlock takes it through Unenrolled, where a sign-in must not find an empty computer
+	network.lock()
+	if err := sidecartest.AwaitSidecarState(world.ctx, hosted[0].Sidecar, sidecar.SidecarStateLocked); err != nil {
+		t.Fatal(err)
+	}
+	expect("locked", "", urLoginAppSetUp)
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	hosted[0].Sidecar.Unlock(nil)
+	for hosted[0].Sidecar.Status().State != sidecar.SidecarStateOnline {
+		expect("just unlocked", "", urLoginAppSetUp)
+		if world.ctx.Err() != nil {
+			t.Fatal("it never came back")
+		}
 	}
 
 	key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
@@ -198,4 +224,43 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	network.appLooked()
 	expect("signed in on its own", "", "")
 	expect("signed in on its own, by its id", networkId.String(), "")
+}
+
+// The app has no "Set up this computer" where the computer's keys are lost, so a sign-in there offers no app and says
+// itself what brings them back.
+func TestDaemonOffersNoAppWhereTheKeysAreLost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
+	defer cancel()
+	net := sidecartest.NewNet(ctx, nil)
+	t.Cleanup(net.Close)
+	engines := enginenet.NewEngines(t, net, nil)
+	instance, err := net.StartInstance("lost", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(instance.Close)
+	networkId := sidecar.NewId()
+	engines.Api().SetPersonalOwner(networkId, sidecar.NewId())
+	if _, err := instance.AddSidecarIn(networkId, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.RestartWithoutKeys(); err != nil {
+		t.Fatal(err)
+	}
+	network := &urDaemonNetwork{instance: instance.Instance(), log: sidecar.NewNoopLogger()}
+	startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		network.daemon = daemon
+		if err := daemon.AddSidecar(networkId, instance.Sidecar(networkId)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	network.appLooked()
+	for _, name := range []string{"", networkId.String()} {
+		if reply, err := network.loginApp(ctx, name); err != nil || reply.State != "" {
+			t.Errorf("of %q: %+v, %v", name, reply, err)
+		}
+	}
+	if status := instance.Sidecar(networkId).Status(); status.Reason != sidecar.SidecarReasonKeystoreLost {
+		t.Errorf("the keys aren't lost: %s (%s)", status.State, status.Reason)
+	}
 }

@@ -7,7 +7,10 @@
 //	set_up   the app set this computer up, so ur works here already. A sign-in would end that, so it takes a yes, or
 //	         --separate, which is the only yes without a terminal
 //	empty    nothing is set up here, and no app looks: one that is closed or signed out can't be seen, so a line on the
-//	         terminal says how to use it
+//	         terminal says how to use it. On a Mac it says that ur is a device of its own: the Mac apps have folders and
+//	         keys of their own (owner decision 1231), as the Flatpak has, which ur can't tell from another Linux app
+//
+// A computer whose keys are lost has none of these: the app offers it no set-up, and the sign-in says what to do.
 //
 // ur reads no app's sign-in for this and matches no two programs by anything of the machine: what counts is that the app
 // asked this daemon. Another program of the person's could say the same, and would gain a question. With --invite, which
@@ -49,7 +52,7 @@ type urLoginAppReply struct {
 
 // A target that knows what an app is to a sign-in into network now, empty for whichever enroll picks.
 type urLoginAppTarget interface {
-	loginApp(network string) (*urLoginAppReply, error)
+	loginApp(ctx context.Context, network string) (*urLoginAppReply, error)
 }
 
 var (
@@ -77,7 +80,7 @@ func urLoginAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, errors.New("login.app takes a network")
 				}
 			}
-			return host.loginApp(params.Network)
+			return host.loginApp(ctx, params.Network)
 		},
 	}}
 }
@@ -89,7 +92,14 @@ func (self *urDaemonNetwork) appLooked() {
 }
 
 // See urLoginAppTarget.
-func (self *urDaemonNetwork) loginApp(network string) (*urLoginAppReply, error) {
+func (self *urDaemonNetwork) loginApp(ctx context.Context, network string) (*urLoginAppReply, error) {
+	hosted := self.hosted()
+	for _, network := range hosted {
+		// one that was unlocked just now passes through Unenrolled, which is not what it is
+		if err := network.Sidecar.WaitSettled(ctx); err != nil {
+			return nil, err
+		}
+	}
 	target, err := self.enrollTarget(network)
 	if err != nil {
 		return nil, err
@@ -104,8 +114,9 @@ func (self *urDaemonNetwork) loginApp(network string) (*urLoginAppReply, error) 
 			}
 		}
 	}
-	if slices.ContainsFunc(self.hosted(), func(network sidecar.DaemonNetwork) bool {
-		return network.Sidecar.Status().State != sidecar.SidecarStateUnenrolled
+	if slices.ContainsFunc(hosted, func(network sidecar.DaemonNetwork) bool {
+		status := network.Sidecar.Status()
+		return status.State != sidecar.SidecarStateUnenrolled || status.Reason == sidecar.SidecarReasonKeystoreLost
 	}) {
 		return &urLoginAppReply{}, nil
 	}
@@ -135,11 +146,23 @@ func urLoginThroughApp(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		return useUrApp(ctx, cli, params)
 	case urLoginAppEmpty:
 		if device, _ := options.Bool("--device"); !device && cli.stdoutIsTerminal() {
-			cli.printf("If you use the URnetwork app on this computer, you can open it and choose \"Set up this computer\" " +
-				"instead: ur and the app then count as one device.\n")
+			cli.printf("%s\n", urLoginAppHint(cli.updateHost.goos))
 		}
 	}
 	return false, nil
+}
+
+// What a person who also uses the app should know before ur signs in on its own, on a system named as runtime's GOOS.
+func urLoginAppHint(goos string) string {
+	if goos == "darwin" {
+		return "On a Mac, ur and the URnetwork app are two devices. If the app is signed in here, ur counts as one more."
+	}
+	hint := "If you use the URnetwork app on this computer, you can open it and choose \"Set up this computer\" instead: " +
+		"ur and the app then count as one device."
+	if goos == "linux" {
+		hint += " The app's Flatpak is always a device of its own."
+	}
+	return hint
 }
 
 // Whether the person keeps the app's set-up.
