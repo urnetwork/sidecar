@@ -80,6 +80,15 @@ func (self *SafetyComponent) newModes() SafetyModeSource {
 	return modes
 }
 
+// The component's marks over the same settings and the member's vault.
+func (self *SafetyComponent) newMarks() SafetyMarkSource {
+	marks, err := NewSafetyMarks(self.sidecar.safetyApprovalSettingsHere, self.vault, self.settings)
+	if err != nil {
+		return nil
+	}
+	return marks
+}
+
 // An app's own replica where this Sidecar runs one, else the daemon's follower and its EVS component. Only the daemon's
 // own reads and its member.review.auto_approvals name it.
 func (self *Sidecar) safetyApprovalSourceHere() safetyApprovalSource {

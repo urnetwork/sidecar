@@ -208,6 +208,35 @@ func TestSweepGatesKeepContent(t *testing.T) {
 	}
 }
 
+// The switch back to observe stops a list under way (owner decision 1586): no DELETE after it, and the retry keeps the rest.
+func TestSweepTurnedToObserveStopsTheListUnderWay(t *testing.T) {
+	fixture := newSweepFixture(t)
+	path := checkTestPath("x")
+	ids := [][]byte{fixture.segment("s1", 10), fixture.segment("s2", 10), fixture.segment("s3", 10)}
+	stored := func() int {
+		count := 0
+		for _, id := range ids {
+			if fixture.segmentStored(id) {
+				count += 1
+			}
+		}
+		return count
+	}
+	fixture.onStep = func(name string, key string) error {
+		if stored() == 2 {
+			fixture.gate.set(sidecar.Format2Observe)
+		}
+		return nil
+	}
+	list := sweepTestList(path, ids, nil, nil)
+	if result, err := fixture.sweepList(list); !errors.Is(err, errSweepPurgeOff) || !errors.Is(err, ErrSweepRetry) || stored() != 2 {
+		t.Fatalf("%d of 3 stored, %+v %v", stored(), result, err)
+	}
+	if result, err := fixture.sweepList(list); err != nil || result.KeptCount != 3 || stored() != 2 {
+		t.Fatalf("the retry under observe: %d of 3 stored, %+v %v", stored(), result, err)
+	}
+}
+
 // The one-off passes need a build that passed the settle cases and a sure clock, and walk every ref of the repo:
 // a ref whose versions carry no bit 4 rereads no record.
 func TestSweepPassesWalkTheReposRefs(t *testing.T) {

@@ -69,6 +69,8 @@ const (
 	MailInboxSpamReasonSenderCheck = "sender_check"
 	// The mailbox's filter and its rules scored it at or past the threshold.
 	MailInboxSpamReasonFilter = "filter"
+	// The model that the person chose said so: MailInboxMessage.SpamModel (mail_spam_choice.go).
+	MailInboxSpamReasonModel = "model"
 )
 
 // The folders' words as the apps' and the daemon's calls name them (MailFolder). Format values: apps send them.
@@ -183,6 +185,8 @@ type MailInboxMessage struct {
 	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
+	// The model that said it is spam, by its name in the catalog, for the reason model alone.
+	SpamModel string `json:"spam_model,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
 	SpamScore uint32 `json:"spam_score"`
 	// The person's verdict, spam or not_spam, "" for none.
@@ -447,6 +451,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		switch {
 		case flags.VerdictSpam:
 			message.SpamReason = MailInboxSpamReasonVerdict
+		case flags.SpamModel != "":
+			message.SpamReason, message.SpamModel = MailInboxSpamReasonModel, flags.SpamModel
 		case entry.GetAuthResults().GetDmarc() == protocol.DmarcVerdict_DMARC_FAIL:
 			message.SpamReason = MailInboxSpamReasonSenderCheck
 		default:
@@ -456,11 +462,12 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 	return message
 }
 
-// The labels a message's reader is shown: every one set but the reports' own, which Reported says.
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says, and the spam model's,
+// which SpamModel does.
 func mailInboxLabels(flags *MailFlags) []string {
 	labels := []string{}
 	for _, label := range flags.Labels {
-		if label != MailLabelReported && label != MailLabelReportedProvider {
+		if label != MailLabelReported && label != MailLabelReportedProvider && !mailLabelOfSpamModel(label) {
 			labels = append(labels, label)
 		}
 	}

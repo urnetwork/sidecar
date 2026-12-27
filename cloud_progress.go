@@ -356,7 +356,12 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 		self.dropEnclaveRun(stackId)
 		return status, read, nil
 	}
-	status.Record, status.Left = read.Record, cloudStackLeft(read.Record)
+	status.Record, status.Left, status.Parts = read.Record, cloudStackLeft(read.Record), cloudStackParts(read.Record)
+	if read.Record.isErasedOfPaid() {
+		// nothing of it runs or costs money: the rest of its delete is all that waits
+		status.Emptied, status.Left, status.Vm = true, nil, &CloudVmStatus{State: "gone"}
+		return status, read, nil
+	}
 	if cloudEnclaveKind(read.Record.Kind) && self.args.Sidecar != nil {
 		status.Tier, status.TierOff = self.args.Sidecar.enclaveTiers(ctx).of(read.Record.Cloud, cloudEnclaveLabel(read.Record.Cloud, read.Record.MachineType))
 	}
@@ -409,7 +414,7 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	left := status.Code != "" && status.Record.Step == CloudStepDesignate
 	adapter, _, err := self.adapter(status.Record.Cloud)
 	status.Update = err == nil && !status.Running && self.updateOffered(status.Record, adapter)
-	if !listing && (status.Running || (status.Code != "" && !left)) {
+	if status.Emptied || !listing && (status.Running || (status.Code != "" && !left)) {
 		return status, nil
 	}
 	if err != nil {

@@ -41,6 +41,8 @@ type templateEvalTask struct {
 	// The tests that passed on the merged commit.
 	expected map[string]bool
 	manual   bool
+	// The command that ends with 0 once a task of the person's own is done, "" for a merged change's. No agent sees it.
+	check string
 }
 
 // What the miner reads and runs. Both answer for the run's own repository alone.
@@ -240,6 +242,9 @@ func (self *templateHistory) evalTasks(ctx context.Context, base string, asked m
 		}
 		if !manual && settings.TaskMaxCount <= mined {
 			return len(named) != 0, nil
+		}
+		if !manual && self.only != nil && !self.only(commit) {
+			return true, nil
 		}
 		task, err := self.evalTask(ctx, commit, manual, settings)
 		if err != nil {

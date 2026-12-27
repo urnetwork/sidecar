@@ -30,9 +30,6 @@ func TestEvsLfsWindowReadsItsSettingsFromDisk(t *testing.T) {
 	const unknownByteCount = 16 * 1024 * 1024
 	ctx := context.Background()
 	writer := newEvsSmallReadsWriter(t)
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.otherRef(EvsLfsRefName)
 	store := NewEvsLfsStore(writer.repo)
 	writer.server.know(EvsLfsSettingsPath)

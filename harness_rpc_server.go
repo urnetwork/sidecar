@@ -167,6 +167,9 @@ func (self *HarnessRpcServer) serveManageCommand(ctx context.Context, codec *Har
 	if command.Type == HarnessRpcNames {
 		return self.serveNames(ctx, codec, peer, command)
 	}
+	if command.Type == HarnessRpcRunAct {
+		return self.serveRunAct(ctx, codec, peer, command)
+	}
 	if command.Type == HarnessRpcStopAsking {
 		return codec.WriteResponse(self.stopAsking(ctx, codec, peer, command))
 	}

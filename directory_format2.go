@@ -7,10 +7,8 @@
 //
 //	format    the directory repo's format as GET .../refs lists it (§11.6's format row), which the copy keeps and
 //	          never lowers (Format2)
-//	start     §19.11's format2 gate governs it: a daemon whose network the gate admits (EvsClient.Format2Admitted,
-//	          bound by BindFormat2Gate) writes its directory items as format 2's, its first card or repo file the
-//	          push that raises the repo; every other daemon follows once its copy reads the repo at format 2, so one
-//	          outside the gate in a format-1 directory keeps writing entries, which M6 clients still read
+//	start     every daemon writes its directory items as format 2's from its first one, as every repo is of format 2
+//	          from its creation
 //	carrier   the carrier writer the run, worker and repo writers append through hands an announce draft at format 2
 //	          to the card or the repo file in place of an entry: run and worker items join this sidecar's card, whose
 //	          items the carrier keeps (seeded from the last card this device wrote), one card write carrying every
@@ -26,7 +24,7 @@
 //	          announcement at a higher version (MaintainRepos), so a live repo item's last M6 entry expires 30 days
 //	          after the r/ file supersedes it
 //	notices   q/ notices turn versionless with the cards ref's other files: the binding writes d/, r/ and q/ as the
-//	          directory's reserved writer (EvsReservedDirectory, versionless once the gate admits the network), and a
+//	          directory's reserved writer (EvsReservedDirectory, versionless), and a
 //	          rewrite's replaced content is purged about a minute later, so "from the version it read" rides path CAS
 //	          on the path's current version, which the notices already use (directory_notice.go); repair stays the
 //	          safety net
@@ -64,7 +62,7 @@ func init() {
 		return client.carrierWriter()
 	}
 	directoryRepoMigrate = func(client *DirectoryClient, winner *directoryVersion) bool {
-		return directoryRepoItemOnEntry(winner) && client.carriesFiles()
+		return directoryRepoItemOnEntry(winner)
 	}
 }
 
@@ -81,15 +79,13 @@ func DefaultDirectoryFormat2Settings() *DirectoryFormat2Settings {
 	}
 }
 
-// The client's carrier: the gate, and the items this sidecar's card carries.
+// The client's carrier: the items this sidecar's card carries.
 type directoryCarrier struct {
 	// one card's items computed and written at a time, so a write never drops another's item
 	writeLock sync.Mutex
 
 	stateLock sync.Mutex
-	// §19.11's format2 gate for the network (EvsClient.Format2Admitted); nil admits nothing
-	admitted func() bool
-	settings *DirectoryFormat2Settings
+	settings  *DirectoryFormat2Settings
 	// this sidecar's card's items by announcement_id, seeded once from the last card this device wrote
 	items  map[Id]*protocol.Announcement
 	seeded bool
@@ -100,14 +96,6 @@ func (self *DirectoryClient) carrier() *directoryCarrier {
 	return self.part(directoryCarrierPart, func() any {
 		return &directoryCarrier{settings: DefaultDirectoryFormat2Settings(), items: map[Id]*protocol.Announcement{}}
 	}).(*directoryCarrier)
-}
-
-// Binds §19.11's format2 gate for the network, EvsClient.Format2Admitted; nil unbinds it, admitting nothing.
-func (self *DirectoryClient) BindFormat2Gate(admitted func() bool) {
-	carrier := self.carrier()
-	carrier.stateLock.Lock()
-	defer carrier.stateLock.Unlock()
-	carrier.admitted = admitted
 }
 
 // Sets the move's settings; nil keeps them.
@@ -124,21 +112,6 @@ func (self *DirectoryClient) SetFormat2Settings(settings *DirectoryFormat2Settin
 // Whether the directory's repo is at format 2 as the copy's last listing gave it.
 func (self *DirectoryClient) Format2() bool {
 	return directoryRepoFormat2 <= self.store.State().Format
-}
-
-// Whether this daemon writes its items as format 2's: the copy reads the repo at format 2, or the gate admits the
-// network, whose first such write raises it.
-func (self *DirectoryClient) carriesFiles() bool {
-	if self.Format2() {
-		return true
-	}
-	carrier := self.carrier()
-	admitted := func() func() bool {
-		carrier.stateLock.Lock()
-		defer carrier.stateLock.Unlock()
-		return carrier.admitted
-	}()
-	return admitted != nil && admitted()
 }
 
 // The record writer every directory writer appends through: announce drafts go to the card or the repo file once this
@@ -158,7 +131,7 @@ func (self *DirectoryClient) carrierWriter() RecordWriter {
 
 // See the type's comment. A carried draft answers no entry ref.
 func (self *directoryCarrierWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
-	if draft == nil || draft.Kind != RecordKindAnnounce || !self.client.carriesFiles() {
+	if draft == nil || draft.Kind != RecordKindAnnounce {
 		return self.next.Append(draft)
 	}
 	item, ok := draft.Body.(*protocol.Announcement)

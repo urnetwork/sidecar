@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -412,15 +413,23 @@ func TestTlsNamesOwnAddressIsLookedAtByItself(t *testing.T) {
 		row := world.names.row(name.Key)
 		return row != nil && row.Own != nil && row.Own.State == TlsNameOwnCertificate
 	})
-	// and after a restart it is not open
+	// after a start it waits with its name, which comes back by itself (tls_names_back.go)
 	world.names.close()
 	world.publisher.close()
+	world.clock.Advance(time.Hour)
 	world.publisher = newTlsPublisher(world.gate, nil)
 	world.open(t)
 	world.names.own = own
-	if ended := world.until(t, TlsNameEnded); ended.Own == nil || ended.Own.Host != tlsNameOwnTestHost || ended.Own.State != TlsNameOwnWaiting || ended.Own.Url != "" {
-		t.Fatalf("%+v", ended.Own)
+	if waiting := world.until(t, TlsNameWaiting); waiting.Own == nil || waiting.Own.Host != tlsNameOwnTestHost || waiting.Own.State != TlsNameOwnWaiting || waiting.Own.Url != "" {
+		t.Fatalf("%+v", waiting.Own)
 	}
+	// and is looked at again as soon as the name is open
+	world.names.bringBack()
+	world.until(t, TlsNameOpen)
+	testAwaitDone(t, "the address to be looked at after the start", func() bool {
+		row := world.names.row(name.Key)
+		return row != nil && row.Own != nil && row.Own.State == TlsNameOwnCertificate && row.Own.CheckedMs == world.clock.Now().UnixMilli()
+	})
 }
 
 // The secret link opens the own address too, once that is open.

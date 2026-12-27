@@ -367,7 +367,7 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 			world.enclaveIds = append(world.enclaveIds, device.id)
 		}()
 	}
-	device.repos = &testProviderKeyRepos{testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}}
+	device.repos = &testProviderKeyRepos{testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice}}
 	kind := *testProviderKeyKind(t)
 	scope := kind.Scope
 	kind.Scope = func(base *DeviceSealer) *DeviceSealer {

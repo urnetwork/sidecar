@@ -36,9 +36,11 @@ func checkCloudAwsPriceTable(table *CloudPriceTable) error {
 			}
 		}
 	}
-	for region, price := range table.DiskGibNanoUsdPerHour {
-		if !cloudAwsRegionPattern.MatchString(region) || price < 0 {
-			return fmt.Errorf("%w: the price table holds a malformed disk price", errCloudAwsSettings)
+	for _, prices := range []map[string]int64{table.DiskGibNanoUsdPerHour, table.AddressNanoUsdPerHour} {
+		for region, price := range prices {
+			if !cloudAwsRegionPattern.MatchString(region) || price < 0 {
+				return fmt.Errorf("%w: the price table holds a malformed disk or address price", errCloudAwsSettings)
+			}
 		}
 	}
 	return nil
@@ -51,9 +53,12 @@ func cloudAwsPlanPrice(settings *cloudAwsConfig, plan *CloudPlan) (*CloudPrice, 
 	if err != nil || price == nil {
 		return nil, err
 	}
+	ownDisksGiB := int64(CloudAwsBootDiskGiB)
 	if cloudAwsKindIsEnclave(plan.Kind) {
+		ownDisksGiB += CloudEnclaveScratchGiB
 		price.VmNanoUsdPerHour += price.VmNanoUsdPerHour * settings.SevSnpFeePercent / 100
 	}
+	price.BootDiskNanoUsdPerHour = settings.PriceTable.DiskGibNanoUsdPerHour[plan.Region] * ownDisksGiB
 	if err := price.check(); err != nil {
 		return nil, err
 	}

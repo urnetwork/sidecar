@@ -609,8 +609,7 @@ func TestHarnessMeterShareRendersUnderHarnessThree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if (sessionHarnessRenderer{}).Id() != SessionRendererHarness3 || harness3.Id() != SessionRendererHarness3 ||
-		sessionRendererHarnessWorkParts != SessionRendererHarness3 {
+	if (sessionHarnessRenderer{}).Id() != SessionRendererHarness3 || harness3.Id() != SessionRendererHarness3 {
 		t.Fatal("this release does not render by harness-3")
 	}
 	for _, id := range []string{"harness-1", "harness-2"} {

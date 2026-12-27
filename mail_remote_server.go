@@ -164,16 +164,6 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(page, nil)
-	case MailRemoteCallSearch:
-		request := &mailRemoteSearchRequest{}
-		if err := mailRemoteUnjsonRequest(body, request); err != nil {
-			return nil, nil, ErrMailClientInvalid
-		}
-		page, err := self.SearchMessages(ctx, request.args())
-		if err != nil {
-			return nil, nil, err
-		}
-		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallRead:
 		request := &mailRemoteMessageRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {

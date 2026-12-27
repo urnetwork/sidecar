@@ -24,16 +24,7 @@ func TestEvsWorldLfsPruneBesideADeleteAndARestore(t *testing.T) {
 		net := sidecartest.NewNet(t.Context(), nil)
 		// one net at a time holds the hooks
 		defer net.Close()
-		settings := DefaultEvsWorldSettings()
-		settings.Format2 = DefaultEvsWorldFormat2Settings()
-		settings.InstanceFormats = map[string]uint32{}
-		for _, instance := range settings.Instances {
-			settings.InstanceFormats[instance] = sidecar.EvsRepoFormat2
-		}
-		for _, device := range settings.Devices {
-			device.Format2 = true
-		}
-		world := NewEvsWorld(net, settings)
+		world := NewEvsWorld(net, DefaultEvsWorldSettings())
 		needed, unneeded := EvsWorldContent("an object the branch needs", 20*1024), EvsWorldContent("an object nothing needs", 20*1024)
 		repository := sidecartest.NewLfsPruneRepository(t, needed, net.Clock())
 		whole := func(ctx context.Context, content []byte) bool {

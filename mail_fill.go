@@ -238,7 +238,7 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 			}
 			sites = []string{"https://" + query.RpId}
 		} else {
-			sites = mailFillSites(entry, origin, self.settings.FillSiteMaxCount)
+			sites = self.fillSites(ctx, entry, origin)
 		}
 		if len(sites) == 0 || query.WithCode && len(entry.GetTotp().GetSecret()) == 0 || !mailFillMatches(words, entry, sites) {
 			continue
@@ -281,7 +281,7 @@ func (self *MailVault) fillCredential(ctx context.Context, request *MailFillSele
 	if err != nil {
 		return nil, err
 	}
-	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || len(mailFillSites(entry, origin, self.settings.FillSiteMaxCount)) == 0 {
+	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || len(self.fillSites(ctx, entry, origin)) == 0 {
 		return nil, ErrMailVaultEntryAbsent
 	}
 	answer := &MailFillCredential{EntryId: request.EntryId, Origin: origin}

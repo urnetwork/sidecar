@@ -172,12 +172,14 @@ const (
 	// This device no longer holds all the run read.
 	ApprovalNoteCheckReadMissing = "check_read_missing"
 	// Requests like it always come to the person; the check's limit is reached; it asked in this run before; it does not run
-	// here; the person has not acknowledged its disclosure.
+	// here; the person has not acknowledged its disclosure; the person said of an act of this run, or of one like it, that it
+	// should have been asked.
 	ApprovalNoteCheckAlways          = "check_always"
 	ApprovalNoteCheckLimit           = "check_limit"
 	ApprovalNoteCheckAskedBefore     = "check_asked_before"
 	ApprovalNoteCheckUnavailable     = "check_unavailable"
 	ApprovalNoteCheckNotAcknowledged = "check_not_acknowledged"
+	ApprovalNoteCheckMarked          = "check_marked"
 	// A rule or a reason this build does not name, by its number.
 	ApprovalNoteCheckOther = "check_other"
 )

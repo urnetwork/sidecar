@@ -59,7 +59,7 @@ type ProgramTemplateRepository struct {
 	DraftQuote func(model string) (ProgramTemplateDraftQuote, error)
 	// Resolves what the enclave's reader found of a library, at this
 	// commit. Nil where nobody can look for it.
-	TeachOffer func(library string) (ProgramTemplateTeachOffer, error)
+	TeachOffer func(library, model string) (ProgramTemplateTeachOffer, error)
 	// Looks up the verified release's platform-specific artifact. Never reads the repository.
 	ReleaseTool        func(tool, version string) (ProgramSha256, bool)
 	Base               string
@@ -161,10 +161,6 @@ type ProgramTemplatePreview struct {
 
 // Missing provider evidence must never turn into a local shell or a guessed host.
 var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
-
-// A model that drafts changes, or that writes a first skill for a library, was asked for while ProgramSettings.EvalDrafts
-// is off. The template installs and measures without one.
-var ErrProgramTemplateDraftsNotYet = errors.New("this version of Sidecar can't have a model draft changes or teach it a library yet: choose no model for drafts (leave out --drafts and --teach)")
 
 // The CI gate waits for the jobs of the repository's own workflow, which a phone app doesn't read (§15.3).
 var ErrProgramTemplateComputer = errors.New("this repository has workflows of its own, which the CI gate goes into: set it up on a computer")
@@ -823,7 +819,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if err := preview.includeDrafts(quote, ceilings.RunNanoUsd); err != nil {
 		return nil, err
 	}
-	preview.Teach, err = self.previewTeach(snapshot, library, preview.RunNanoUsd)
+	preview.Teach, err = self.previewTeach(snapshot, library, draftModel, preview.RunNanoUsd)
 	if err != nil {
 		return nil, err
 	}

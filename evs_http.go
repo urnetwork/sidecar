@@ -104,6 +104,9 @@ var (
 // EVS_HOLDER_OFFLINE, the code of an *EvsHolderOfflineError as a tool, the sdk and the cli name it (§11.20).
 const EvsHolderOfflineCode = "EVS_HOLDER_OFFLINE"
 
+// The holder could not be reached: no listener, or no ACCEPT in time. The link redials on its own.
+var ErrStorageHolderOffline = errors.New("storage holder offline")
+
 // The store's holder is another device and could not be reached: what errors.Is matches an *EvsHolderOfflineError by.
 var ErrEvsHolderOffline = errors.New("evs: the store's holder is offline")
 

@@ -336,6 +336,8 @@ func (self *Daemon) ownBusyWith() string {
 		return "socket forward"
 	case self.storageJobsActive():
 		return "storage job"
+	case self.storagePagesOpen():
+		return "storage files"
 	case self.storageMoveOpen():
 		return "storage move"
 	case self.settings.Busy != nil && self.settings.Busy():

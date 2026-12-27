@@ -187,6 +187,7 @@ type FakeAws struct {
 	// whether AWS holds the account back, and whether its quota of vCPUs is spent
 	blocked    bool
 	quotaSpent bool
+	erase      fakeAwsErase
 }
 
 // A template parameter's constraints.
@@ -259,6 +260,7 @@ func (self *FakeAws) EndpointUrls() map[string]string {
 		"ec2":            "https://ec2.{region}." + fakeAwsHostSuffix,
 		"cloudformation": "https://cloudformation.{region}." + fakeAwsHostSuffix,
 		"rolesanywhere":  "https://rolesanywhere.{region}." + fakeAwsHostSuffix,
+		"iam":            "https://iam.us-east-1." + fakeAwsHostSuffix,
 	}
 }
 
@@ -784,7 +786,7 @@ func (self *FakeAws) roundTrip(request *http.Request) (*http.Response, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	switch service {
-	case "ec2", "cloudformation":
+	case "ec2", "cloudformation", "iam":
 		return self.queryWithLock(request, body, service, region), nil
 	case "rolesanywhere":
 		if request.Method == http.MethodPost && request.URL.Path == "/sessions" {
@@ -847,6 +849,8 @@ func (self *FakeAws) queryWithLock(request *http.Request, body []byte, service s
 	var answer string
 	if service == "ec2" {
 		answer, status, code = self.ec2WithLock(form, role, region, call)
+	} else if service == "iam" {
+		answer, status, code = self.iamWithLock(form, role, call)
 	} else {
 		answer, status, code = self.cloudFormationWithLock(form, role, region, call)
 	}
@@ -904,7 +908,7 @@ func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region stri
 			items += `<item><reservationId>r-` + fakeAwsHex(9)[:17] + `</reservationId><instancesSet><item><instanceId>` + instance.id +
 				`</instanceId><instanceState><name>` + instance.state + `</name></instanceState><instanceType>` + instance.instanceType +
 				`</instanceType><placement><availabilityZone>` + instance.region + `a</availabilityZone></placement>` +
-				fakeAwsStateReason(instance) + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
+				fakeAwsStateReason(instance) + self.tagSetWithLock(instance.id, instance.stackTag) + `</item></instancesSet></item>`
 		}
 		return `<DescribeInstancesResponse><reservationSet>` + items + `</reservationSet></DescribeInstancesResponse>`, http.StatusOK, ""
 	case "DescribeInstanceAttribute":
@@ -930,7 +934,7 @@ func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region stri
 				continue
 			}
 			items += `<item><volumeId>` + volume.id + `</volumeId><size>` + strconv.FormatInt(volume.sizeGiB, 10) + `</size>` +
-				fakeAwsTagSet(volume.stackTag) + `</item>`
+				self.tagSetWithLock(volume.id, volume.stackTag) + `</item>`
 		}
 		return `<DescribeVolumesResponse><volumeSet>` + items + `</volumeSet></DescribeVolumesResponse>`, http.StatusOK, ""
 	case "StartInstances", "StopInstances", "TerminateInstances", "GetConsoleOutput", "ModifyInstanceAttribute":
@@ -1034,11 +1038,14 @@ func (self *FakeAws) instanceActWithLock(action string, instance *fakeAwsInstanc
 
 // One CloudFormation action under role: DescribeStacks on the role's own stack alone.
 func (self *FakeAws) cloudFormationWithLock(form url.Values, role *fakeAwsRole, region string, call *FakeAwsCall) (string, int, string) {
+	name := form.Get("StackName")
+	call.Resource = name
+	if answer, status, code, ok := self.cloudFormationEraseWithLock(form, role, region); ok {
+		return answer, status, code
+	}
 	if form.Get("Action") != "DescribeStacks" {
 		return "", http.StatusForbidden, "AccessDenied"
 	}
-	name := form.Get("StackName")
-	call.Resource = name
 	if name != role.stackName {
 		return "", http.StatusForbidden, "AccessDenied"
 	}
@@ -1046,8 +1053,13 @@ func (self *FakeAws) cloudFormationWithLock(form url.Values, role *fakeAwsRole, 
 	if stack == nil || stack.region != region || stack.status == "DELETE_COMPLETE" {
 		return "", http.StatusBadRequest, "ValidationError"
 	}
+	return fakeAwsDescribedStack(stack), http.StatusOK, ""
+}
+
+// DescribeStacks's answer of stack.
+func fakeAwsDescribedStack(stack *fakeAwsStack) string {
 	return `<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackName>` + stack.name + `</StackName><StackId>` +
-		stack.arn + `</StackId><StackStatus>` + stack.status + `</StackStatus><CreationTime>` + stack.created.UTC().Format(time.RFC3339) + `</CreationTime></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`, http.StatusOK, ""
+		stack.arn + `</StackId><StackStatus>` + stack.status + `</StackStatus><CreationTime>` + stack.created.UTC().Format(time.RFC3339) + `</CreationTime></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`
 }
 
 // One Roles Anywhere trust anchor call under the session's role.

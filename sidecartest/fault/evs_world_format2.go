@@ -1,16 +1,15 @@
-// Format 2 on the evs world (EVS2-M10-30; §11.6's format row, §19.11's format2 gate, D-EVS-39, FS-72's M10 cases):
-// what a world sets so a row runs format 2's mechanisms through the client and engine as built, and the steps that
-// stand for evs and taskworker rolled back to format 1 and forward again.
+// Format 2 on the evs world (EVS2-M10-30; §11.6's format row, §19.11's format2 line, D-EVS-39, FS-72's M10 cases):
+// the purge's and the drops' modes, and the steps that stand for evs and taskworker rolled back to format 1 and
+// forward again.
 //
-//	gate        EvsWorldSettings.Format2 lists the world's network in §19.11's format2 gate, with its purge and drop
-//	            modes, in the gates Setup writes; nil leaves it out, as format 1's rows run
-//	instances   an instance runs at the format EvsWorldSettings.InstanceFormats names, 1 where it names none, and
+//	modes       EvsWorldSettings.Format2 is the purge's and the drops' modes in the gates Setup writes; nil has both
+//	            on, as released
+//	instances   an instance runs at the format EvsWorldSettings.InstanceFormats names, 2 where it names none, and
 //	            SetInstanceFormat sets the format of its next start, so a Kill and a Restart over the same stores
 //	            stand for evs rolled back to a format-1 binary, or forward to format 2's
-//	devices     a device whose settings say Format2 has the format-2 reader installed and core's gates read from the
-//	            world's, so it writes format 2 while the gate admits the network; AdjustClient's MaxFormat 1 holds such
-//	            a device to format 1 whatever the gate says: the format-1 client FS-72 names
-//	taskworker  EvacuateAt runs one evacuation as taskworker's job does, at a format, reading the world's gate, and
+//	devices     every device reads and writes format 2; AdjustClient's MaxFormat 1 holds one to format 1: the format-1
+//	            client FS-72 names
+//	taskworker  EvacuateAt runs one evacuation as taskworker's job does, at a format, reading the world's modes, and
 //	            hands its check what the run alarmed
 //	formats     FormatHolds, read after every step, holds repo/'s format to §11.6's row: it never falls, and it stands
 //	            at 2 once the ledger saw a versionless write commit, since the raise precedes its push's step 7
@@ -38,47 +37,40 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// §19.11's format2 gate as a world's Setup writes it.
+// §19.11's format2 line as a world's Setup writes it.
 type EvsWorldFormat2Settings struct {
 	// The purge's and the drops' modes as the file spells them: "observe" or "on".
 	Purge string
 	Drop  string
 }
 
-// Both modes observe, as §23.9's rollout opens the gate.
+// Both modes on, as released.
 func DefaultEvsWorldFormat2Settings() *EvsWorldFormat2Settings {
+	return &EvsWorldFormat2Settings{Purge: "on", Drop: "on"}
+}
+
+// Both modes observing: what the switch back does.
+func ObservingEvsWorldFormat2Settings() *EvsWorldFormat2Settings {
 	return &EvsWorldFormat2Settings{Purge: "observe", Drop: "observe"}
 }
 
-// The gates Setup writes: evs open to the world's network, and format2 too, in its modes as they stand, when the
-// settings ask.
+// The gates Setup writes: evs open to the world's network, and format2's modes as they stand.
 func (self *EvsWorld) gatesText() string {
 	network := connect.Id(self.NetworkId).String()
-	text := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n", network)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if format2 := self.format2; format2 != nil {
-		text += fmt.Sprintf("  format2: {enabled: true, networks: [%q], percent: 0, purge: %q, drop: %q}\n", network, format2.Purge, format2.Drop)
-	}
-	return text
+	return fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: %q, drop: %q}\n", network, self.format2.Purge, self.format2.Drop)
 }
 
-// A step action: the format2 gate's purge and drop modes become modes', as an operator's edit of sidecar.yml reread by
-// every process. The world's network must be in the gate already.
+// A step action: the purge's and the drops' modes become modes', as an operator's edit of sidecar.yml reread by every
+// process.
 func (self *EvsWorld) SetFormat2Modes(modes *EvsWorldFormat2Settings) func(ctx context.Context, net *Net) error {
 	return func(ctx context.Context, net *Net) error {
-		err := func() error {
+		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			if self.format2 == nil {
-				return errors.New("the world's network is not in the format2 gate")
-			}
 			self.format2 = &EvsWorldFormat2Settings{Purge: modes.Purge, Drop: modes.Drop}
-			return nil
 		}()
-		if err != nil {
-			return err
-		}
 		return net.Fakes().Gates.Set(self.gatesText())
 	}
 }
@@ -90,7 +82,7 @@ func (self *EvsWorld) instanceFormat(instance string) uint32 {
 	if format, ok := self.instanceFormats[instance]; ok {
 		return format
 	}
-	return sidecar.EvsRepoFormat1
+	return sidecar.EvsRepoFormat2
 }
 
 // A step action: instance's next start runs at format, which a Kill and a Restart of it put in force.
@@ -104,18 +96,6 @@ func (self *EvsWorld) SetInstanceFormat(instance string, format uint32) func(ctx
 		self.instanceFormats[instance] = format
 		return nil
 	}
-}
-
-// Whether the world's gates admit its network to format 2, read on each call as core's newest answer carries it.
-func (self *EvsWorld) Format2Admitted() bool {
-	return self.net.Host().GatesOrClosed().Format2().Admits(connect.Id(self.NetworkId))
-}
-
-// A device's client as a composition sets it up for format 2: core's gates as the world's say, and the format-2
-// reader. Its settings' MaxFormat still holds it to format 1.
-func (self *EvsWorld) enableFormat2(client *sidecar.EvsClient) {
-	client.SetFormat2Source(self.Format2Admitted)
-	client.EnableFormat2Reader()
 }
 
 // A step action: device writes content to path with §18.5's versioning setting ("on", "off" or "" for the path's),
@@ -396,7 +376,7 @@ func EvsWorldAlarmsName(alarms []string, alarm string) bool {
 
 // A step action: one hourly evacuation run on the repo's cluster as taskworker's job runs it at format (taskworker
 // rolled back to format 1, or forward to format 2), with the engine settings the Net's tier gives taskworker's jobs
-// at that format where it names any (EvsTier.JobSettings), reading the world's format2 gate, its spool in the
+// at that format where it names any (EvsTier.JobSettings), reading the world's modes, its spool in the
 // system's temporary directory, which the run removes; check gets the run's result and every alarm it raised. A run
 // a store error ends runs once more, as Evacuate's does, and check reads that run alone.
 func (self *EvsWorld) EvacuateAt(format uint32, check func(result *evsservice.EvacuationResult, alarms []string) error) func(ctx context.Context, net *Net) error {
@@ -420,9 +400,13 @@ func (self *EvsWorld) EvacuateAt(format uint32, check func(result *evsservice.Ev
 				evsSettings = tierSettings
 			}
 			log := &evsWorldAlarmLog{}
+			observe, err := evsservice.NewPurgeObserveCheck(net.Host(), &evsservice.PurgeObserveDeps{EvsSettings: evsSettings, Log: log})
+			if err != nil {
+				return nil, nil, err
+			}
 			evacuator, err := evsservice.NewEvacuator(net.Host(), &evsservice.EvacuatorDeps{
 				Settings: evsservice.DefaultEvacuatorSettings(), EvsSettings: evsSettings, Log: log,
-				Format2: evsservice.NewFormat2Gate(net.Host()), Usage: &evsWorldStoredDeltas{},
+				Format2: evsservice.NewFormat2Gate(net.Host()), Usage: &evsWorldStoredDeltas{}, Observe: observe,
 			})
 			if err != nil {
 				return nil, nil, err

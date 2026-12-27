@@ -70,7 +70,7 @@ func TestCoreOfAPageIsReadWhereItsSocketIsRefused(t *testing.T) {
 					armed += 2
 					clock.awaitArmed(t, armed)
 				}
-				if want := connected || admittedOffline; EvsFormat2AdmittedBy(generation.currentCore()) != want {
+				if want := connected || admittedOffline; testCoreListsTheGate(generation.currentCore()) != want {
 					t.Errorf("by requests %t, connected %t: the gate is held %t, want %t", byRequests, connected, !want, want)
 				}
 			}
@@ -214,7 +214,7 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	waitRequest()
 	reply(20, `["format2"]`)
 	interval := clock.awaitArmed(t, 6)
-	if interval != settings.ProtocolSettings.SyncRefetchInterval || !EvsFormat2AdmittedBy(generation.currentCore()) {
+	if interval != settings.ProtocolSettings.SyncRefetchInterval || !testCoreListsTheGate(generation.currentCore()) {
 		t.Fatal("a current authenticated response did not open the network")
 	}
 	clock.Advance(interval)
@@ -224,7 +224,7 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	}
 	reply(20, `[]`)
 	clock.awaitArmed(t, 8)
-	if core := generation.currentCore(); core == nil || EvsFormat2AdmittedBy(core) {
+	if core := generation.currentCore(); core == nil || testCoreListsTheGate(core) {
 		t.Fatal("the explicit closed rollout became unknown")
 	}
 	api.SetByJwt(token(NewId()))
@@ -244,4 +244,9 @@ func TestCoreRolloutInvalidatesInFlightExpiredAndReplacedAnswers(t *testing.T) {
 	if generation.currentCore() != nil {
 		t.Fatal("refresh accepted a response behind the last core notice")
 	}
+}
+
+// Whether core's answer lists the one gate these tests' answers open.
+func testCoreListsTheGate(core *SidecarSyncCore) bool {
+	return core != nil && slices.Contains(core.Gates, "format2")
 }

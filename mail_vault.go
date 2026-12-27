@@ -108,6 +108,8 @@ const mailVaultSlotKeyIndex = 0
 type MailVaultSettings struct {
 	// The mailbox's shared Block Wizard settings. Nil uses its defaults.
 	Block *MailBlockSettings
+	// The spam model's bounds (mail_spam_choice.go). Nil uses their defaults.
+	SpamChoice *MailSpamChoiceSettings
 	// Account summaries in one page of an OS chooser: 64.
 	FillMaxCount int
 	// Entries one page may inspect before it answers with what it has and a cursor: 4096.
@@ -227,6 +229,8 @@ type MailVault struct {
 	log           Logger
 	settings      *MailVaultSettings
 	progress      func(erasure *SidecarErasure)
+	// the addresses that came to another network (mail_fill_moved.go), nil for none
+	fillMoved *mailFillMoved
 
 	stateLock sync.Mutex
 	// Each vault path a committed ERASE named, with that erasure's id, read through erasuresThrough of the erasure ref.

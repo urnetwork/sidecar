@@ -1104,6 +1104,7 @@ func TestTlsNamesStayUntilThePersonEndsThem(t *testing.T) {
 	if choices, err = world.names.choices(t.Context(), &TlsNameChoicesParams{Port: world.port}); err != nil || choices.LongestMs != (7*24*time.Hour).Milliseconds() {
 		t.Fatalf("%+v, %v", choices, err)
 	}
+	ask = world.ask()
 	ask.ExpiresMs = TlsNameNoEndMs
 	if published, err = world.names.publish(t.Context(), ask); err != nil || published.Problem != TlsNameProblemChanged || len(world.gate.authorized) != 0 {
 		t.Fatalf("%+v, %v", published, err)

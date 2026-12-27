@@ -156,7 +156,7 @@ func newDepositWorld(t *testing.T) *depositWorld {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: world.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: world.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)

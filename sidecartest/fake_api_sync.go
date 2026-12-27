@@ -178,12 +178,8 @@ func (self *FakeApi) handleSyncCore(writer http.ResponseWriter, request *http.Re
 	}
 	networkId := connect.Id(client.networkId)
 	gates := []string{}
-	for _, name := range []string{sidecar.ServiceGateEvs, sidecar.EvsFormat2GateName, sidecar.ServiceGateGkm, sidecar.ServiceGateSockets, sidecar.ServiceGateTlsedge, sidecar.ServiceGateMxedge, sidecar.ServiceGateSmtpedge} {
-		gate := self.sync.gates.Service(name)
-		if name == sidecar.EvsFormat2GateName {
-			gate = self.sync.gates.Format2().Gate()
-		}
-		if gate.Admits(networkId) {
+	for _, name := range []string{sidecar.ServiceGateEvs, sidecar.ServiceGateGkm, sidecar.ServiceGateSockets, sidecar.ServiceGateTlsedge, sidecar.ServiceGateMxedge, sidecar.ServiceGateSmtpedge} {
+		if self.sync.gates.Service(name).Admits(networkId) {
 			gates = append(gates, name)
 		}
 	}

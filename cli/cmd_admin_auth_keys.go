@@ -218,7 +218,12 @@ func revokeUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, au
 
 // Signs the person in for run, in the network called name where one is given, and out again.
 func runUrAsPerson(ctx context.Context, cli *urCli, why string, name string, run func(person *urPersonSignIn) error) error {
-	person, err := signInUrPerson(ctx, cli, why)
+	return runUrAsPersonBy(ctx, cli, why, name, true, run)
+}
+
+// runUrAsPerson, with ur.io's page among the ways to sign in where page says so.
+func runUrAsPersonBy(ctx context.Context, cli *urCli, why string, name string, page bool, run func(person *urPersonSignIn) error) error {
+	person, err := signInUrPersonBy(ctx, cli, why, page)
 	if err != nil {
 		return err
 	}

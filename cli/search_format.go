@@ -182,6 +182,9 @@ func urSearchGroupLine(group *sidecar.SearchToolGroup) string {
 	if group.Member != "" {
 		where = append(where, "("+group.Member+")")
 	}
+	if group.Network != "" {
+		where = append(where, "in "+group.Network)
+	}
 	state := "idle"
 	if group.Active {
 		state = "active"

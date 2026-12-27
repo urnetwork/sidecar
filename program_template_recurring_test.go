@@ -28,11 +28,11 @@ func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
 		},
 		Harness: func() (*Harness, error) {
 			t.Error("the ordinary launcher reached the Harness")
-			return nil, ErrProgramRunNotBuilt
+			return nil, ErrProgramTemplateUnavailable
 		},
 		Ceilings: func(context.Context) (*ProgramRunCeilings, error) {
 			t.Error("the ordinary launcher requested a budget")
-			return nil, ErrProgramRunNotBuilt
+			return nil, ErrProgramTemplateUnavailable
 		},
 	}, nil)
 	if err != nil {
@@ -57,7 +57,7 @@ type testTemplateLauncher struct {
 // Counts a run of another kind, which nothing here builds.
 func (self *testTemplateLauncher) runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error) {
 	self.other++
-	return nil, ErrProgramRunNotBuilt
+	return nil, ErrProgramTemplateUnavailable
 }
 
 // Counts the template's run.
@@ -76,7 +76,7 @@ func TestProgramTemplatePersonalRoute(t *testing.T) {
 		Program: func(context.Context, Id) (*ProgramVersion, error) { return version, nil },
 		Harness: func() (*Harness, error) {
 			t.Error("a template reached this device's Harness")
-			return nil, ErrProgramRunNotBuilt
+			return nil, ErrProgramTemplateUnavailable
 		},
 	}, nil)
 	if err != nil {

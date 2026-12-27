@@ -23,7 +23,7 @@
 //	         SafetySettings.WindowTokenCount ids a window and EngineWindowMaxCount windows a call
 //	logits   [[benign, malicious], ...]: one pair a window, in the windows' order, each a finite number
 //
-// The model's two outputs are Prompt Guard 2's labels in their order: 0 benign, 1 malicious.
+// The model's two outputs are its labels in their order: 0 benign, 1 malicious.
 
 package sidecar
 

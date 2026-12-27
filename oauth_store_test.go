@@ -26,10 +26,6 @@ import (
 // repo, with a write that fails where a test says.
 type testConnectionRepos struct {
 	*testDeviceSealDevice
-	// whether the world's evs takes versionless files; true unless a test says otherwise
-	versionless bool
-	// what a wait for that answer gives in its place, nil for the answer
-	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created, and those it deleted
 	created []Id
 	deleted []Id
@@ -86,18 +82,6 @@ func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) erro
 	repo.files = map[string]*testDeviceSealFile{}
 	self.deleted = append(self.deleted, repoId)
 	return nil
-}
-
-func (self *testConnectionRepos) versionlessAdmitted() bool {
-	return self.versionless
-}
-
-// The test's answer where it set one, else whether versionless forms are admitted.
-func (self *testConnectionRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
-	if self.awaitVersionless != nil {
-		return self.awaitVersionless(ctx, timeout)
-	}
-	return self.versionless, nil
 }
 
 func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
@@ -180,7 +164,7 @@ type testConnectionDevice struct {
 // the defaults.
 func newTestConnectionDevice(t testing.TB, world *testDeviceSealWorld, args *testDeviceSealDeviceArgs, definitions ServiceDefinitionSource, settings *OauthSettings) *testConnectionDevice {
 	device := &testConnectionDevice{testDeviceSealDevice: world.device(args)}
-	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}
+	device.repos = &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
 		Sealer: device.sealer,
 		Store:  device.testDeviceSealDevice,
@@ -1065,8 +1049,8 @@ func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 }
 
 // Only the person's own act on their own device makes a connection: an unconfirmed save, a read_only device's, a
-// tagged sidecar's, a service no verified policy lists, a person's own definition off a desktop, a network outside
-// format 2's gate, and a feature or API host the definition does not name are each refused, and none makes a repo.
+// tagged sidecar's, a service no verified policy lists, a person's own definition off a desktop,
+// and a feature or API host the definition does not name are each refused, and none makes a repo.
 func TestConnectionSaveRefusals(t *testing.T) {
 	world, member, definitions, desktop := newTestConnectionWorld(t)
 	readOnly := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, readOnly: true}, definitions, nil)
@@ -1102,15 +1086,6 @@ func TestConnectionSaveRefusals(t *testing.T) {
 		if _, err := desktop.store.Save(ctx, args); !errors.Is(err, ErrConnectionInvalid) {
 			t.Errorf("a save naming what the definition does not: %v", err)
 		}
-	}
-	desktop.repos.versionless = false
-	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, errConnectionVersionless) {
-		t.Errorf("outside format 2's gate: %v", err)
-	}
-	desktop.repos.awaitVersionless = func(context.Context, time.Duration) (bool, error) { return false, ErrEvsFormat2GateUnknown }
-	if _, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", []byte("a token"))); !errors.Is(err, ErrEvsFormat2GateUnknown) ||
-		errors.Is(err, errConnectionVersionless) {
-		t.Errorf("a save where the network's answer never came: %v", err)
 	}
 	for _, device := range []*testConnectionDevice{desktop, readOnly, tagged, empty, phone} {
 		if len(device.repos.created) != 0 {
@@ -1170,31 +1145,6 @@ func TestConnectionStoreSaveHoldsToItsMember(t *testing.T) {
 	args.MemberId = &member
 	if _, err := desktop.store.Save(t.Context(), args); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A login a service gave is not lost because this device has not heard yet whether its network can keep it: the save
-// waits for the answer, within its bound, where asking once would have refused it.
-func TestConnectionSaveWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
-	_, _, _, desktop := newTestConnectionWorld(t)
-	waits := 0
-	desktop.repos.versionless = false
-	desktop.repos.awaitVersionless = func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits += 1
-		if timeout != DefaultOauthSettings().ConnectionGateWaitMax || timeout <= 0 {
-			t.Errorf("a save waits %v for the answer", timeout)
-		}
-		return true, nil
-	}
-	entry, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("a token")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if waits != 1 {
-		t.Errorf("the save waited for the answer %d times", waits)
-	}
-	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "a token" {
-		t.Errorf("the saved login opened as %q", opened)
 	}
 }
 

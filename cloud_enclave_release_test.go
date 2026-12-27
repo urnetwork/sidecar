@@ -162,8 +162,9 @@ func testCloudReleaseBeside(t *testing.T, args *EnclaveVerifyArgs, machineType s
 		t.Fatal(err)
 	}
 	provider := &CloudEnclaveProvider{args: provides, settings: DefaultCloudEnclaveSettings()}
+	region := map[string]string{EnclaveProviderGcp: "us-central1", EnclaveProviderAws: "us-east-2"}[bootstrap.GetCloud()]
 	return provider.releaseOf(&CloudEnclaveVerifyArgs{
-		Bootstrap: args.Bootstrap, Nonce: args.Nonce, MachineType: machineType, Region: "us-central1",
+		Bootstrap: args.Bootstrap, Nonce: args.Nonce, MachineType: machineType, Region: region,
 	}, bootstrap, args.Answer)
 }
 
@@ -656,8 +657,8 @@ func TestSidecarCloudWizardChecksTheRelease(t *testing.T) {
 		if missing := provider.releaseCheckMissing(cloud); missing != "" {
 			t.Errorf("no release is checked for %s: %s", cloud, missing)
 		}
-		// the check is there, and something it asks isn't yet: no enclave is offered. On Google Cloud the machines can prove
-		// their boot, and this tree's policy pins no image; on AWS no custodian vouches for the chip
+		// the check is there, and something it asks isn't: no enclave is offered. The machines of both clouds can prove their
+		// boot, and this tree's policy pins no image
 		if provider.args.ReleaseMissing == nil {
 			t.Fatal("the wizard's provider doesn't say what its check lacks")
 		}
@@ -666,7 +667,7 @@ func TestSidecarCloudWizardChecksTheRelease(t *testing.T) {
 			t.Errorf("%s is open", cloud)
 		}
 		for shape, machineType := range DefaultCloudSettings().Clouds[cloud].ShapeMachineTypes {
-			if want := cloudEnclaveProofMissing(cloud, machineType); (want == "") != (cloud == CloudGcp) || want != "" && missing != want {
+			if want := cloudEnclaveProofMissing(cloud, machineType); want != "" {
 				t.Errorf("%s's %s on %s: %q, want %q", cloud, shape, machineType, missing, want)
 			}
 		}

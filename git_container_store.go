@@ -39,6 +39,11 @@ func (self *gitPipeFS) storePlace(repoId Id) gitStorePlace {
 	return &gitContainerStorePlace{files: self, name: repoId.String()}
 }
 
+// The place of an outside repository's store there, which goes with the container as the others do.
+func (self *gitPipeFS) hostStorePlaceOf(name string) gitStorePlace {
+	return &gitContainerStorePlace{files: self, name: gitHostStoreName(name)}
+}
+
 // See gitStorePlace: a directory of the container, never opened here.
 func (self *gitContainerStorePlace) storeDirectory() string {
 	return path.Join(self.files.storeRoot, self.name+evsLocalBareRepoExtension)

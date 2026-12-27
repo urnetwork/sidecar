@@ -221,7 +221,7 @@ func TestEvsLfsPruneHostPassesOverADayAhead(t *testing.T) {
 	}
 }
 
-// Nothing is removed while the storage format is unknown or not 2, or the device gives a reason of its own: the reason
+// Nothing is removed while the device gives a reason not to: the reason
 // stands in the status and the log, the day stays open, and it is tried again after a wait that doubles to its bound.
 // A repo with no git-lfs store, and one this device may not write, show nothing.
 func TestEvsLfsPruneHostRefusals(t *testing.T) {
@@ -237,12 +237,6 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 	}
 	_, unneeded := test.put("an unneeded object")
 	test.clock().advance(31 * day)
-	client := test.repo.client
-	gate := func(admitted bool, known bool) {
-		client.stateLock.Lock()
-		defer client.stateLock.Unlock()
-		client.format2Source = func() (bool, bool) { return admitted, known }
-	}
 	wait := time.Minute
 	refused := func(want error) {
 		t.Helper()
@@ -259,11 +253,6 @@ func TestEvsLfsPruneHostRefusals(t *testing.T) {
 		test.clock().advance(wait)
 		wait = min(2*wait, 4*time.Hour)
 	}
-	gate(false, false)
-	refused(ErrEvsFormat2GateUnknown)
-	gate(false, true)
-	refused(ErrEvsLfsPruneFormat)
-	gate(true, true)
 	for _, refusal := range []error{ErrEvsLfsPruneClock, ErrEvsLfsPruneLocked, ErrEvsLfsPruneNoWriter, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock, ErrEvsLfsPruneClock} {
 		test.refusal = refusal
 		refused(refusal)

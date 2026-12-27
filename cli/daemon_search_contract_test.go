@@ -53,7 +53,6 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	for _, f := range files {
 		f.repoId, err = engines.CreateRepo(world.ctx, &enginenet.CreateRepoArgs{
 			Sidecar: pair.writer, Gkm: keys, Kind: protocol.RepoKind_REPO_KIND_GENERAL,

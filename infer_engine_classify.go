@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The safety classifier in the engine helper (DESIGN-COMPUTE §27.5's desktop row, §6.5; SAFE-M13-03): ONNX Runtime
-// scoring token windows with the release's Prompt Guard 2 export, in the ur-engine helper beside LiteRT-LM, under the
+// scoring token windows with the release's model, in the ur-engine helper beside LiteRT-LM, under the
 // helper's confinement: it holds no key, reads only its engine and model files, and has no network (question
 // compute-plan-safe-engine-binary, QD-1370: the helper's methods, not a second engine process in ur). The daemon's side
 // is SafetyEngineScorer (safety_engine.go).
@@ -47,7 +47,7 @@ const (
 	inferEngineMethodClassifyUnload = "classify_unload"
 )
 
-// The model's tensors, by the names Prompt Guard 2's export gives them.
+// The model's tensors, by the names its publisher gives them.
 const (
 	ortInputIdsName      = "input_ids"
 	ortAttentionMaskName = "attention_mask"
@@ -231,6 +231,11 @@ func (self *inferEngineClassify) load(rawParams json.RawMessage) (uint64, error)
 			return 0, inferEngineClassifyError("%s", err)
 		}
 	}
+	return self.openModel(params)
+}
+
+// Binds params' runtime where none is yet and opens a session on its model, both files vouched for by the caller.
+func (self *inferEngineClassify) openModel(params *inferEngineClassifyLoadParams) (uint64, error) {
 	self.loadLock.Lock()
 	defer self.loadLock.Unlock()
 	runtime, err := self.bind(params)
@@ -307,6 +312,11 @@ func (self *inferEngineClassify) classify(rawParams json.RawMessage) (string, er
 	if err := json.Unmarshal(rawParams, params); err != nil {
 		return "", inferEngineClassifyError("classify's params do not read")
 	}
+	return self.scoreWindows(params)
+}
+
+// params' windows' logits, as SafetyScorer's JSON.
+func (self *inferEngineClassify) scoreWindows(params *inferEngineClassifyParams) (string, error) {
 	windows, err := parseSafetyWindowsJson(params.Windows, self.settings)
 	if err != nil {
 		return "", inferEngineClassifyError("%s", err)
@@ -420,15 +430,20 @@ func (self *inferEngineClassify) unload(rawParams json.RawMessage) error {
 	if err := json.Unmarshal(rawParams, params); err != nil {
 		return inferEngineClassifyError("classify_unload's params do not read")
 	}
+	return self.releaseModel(params.Handle)
+}
+
+// Releases handle's session once a classification in flight on it ends.
+func (self *inferEngineClassify) releaseModel(handle uint64) error {
 	session := func() *inferEngineClassifySession {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		session := self.sessions[params.Handle]
-		delete(self.sessions, params.Handle)
+		session := self.sessions[handle]
+		delete(self.sessions, handle)
 		return session
 	}()
 	if session == nil {
-		return inferEngineClassifyError("no model of handle %d", params.Handle)
+		return inferEngineClassifyError("no model of handle %d", handle)
 	}
 	session.runLock.Lock()
 	defer session.runLock.Unlock()

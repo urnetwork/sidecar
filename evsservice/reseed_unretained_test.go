@@ -376,7 +376,7 @@ func TestReseedRefusesAnUnjudgedStatementNoRetainedRowAdmits(t *testing.T) {
 // whether the lock stood there being not judged.
 func TestReseedLeavesTheLockUnjudgedAtAPinBeforeEvsRetention(t *testing.T) {
 	fixture := newReseedFixture(t)
-	fixture.gateFormat2(true)
+	fixture.takeArrivals()
 	check := fixture.check
 	rows := sidecartest.FakeGkmAuthRows(&protocol.AclRepo{
 		RepoId: check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Lock: protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED,

@@ -338,7 +338,7 @@ func TestAlarmRevokeAnswerStartsAtTheAlarmThoughFilesAreLost(t *testing.T) {
 	if revokeCode(err) != DeviceRevokeCodeLosesFiles || len(world.posted(t)) != 0 || alarm() == nil {
 		t.Fatalf("one press: %v, %d statements", err, len(world.posted(t)))
 	}
-	plan, err := world.sidecar.PreviewApprovalRevoke(item.ApprovalId)
+	plan, err := world.sidecar.PreviewApprovalRevoke(t.Context(), item.ApprovalId)
 	if err != nil || plan.SinceN != alarmed || plan.Loses == nil || plan.Loses.Projects != 1 || plan.Loses.Vaults != 1 {
 		t.Fatalf("the alarm's plan: %+v, %v", plan, err)
 	}

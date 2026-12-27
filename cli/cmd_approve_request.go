@@ -388,7 +388,7 @@ type urUnlockRefusedError struct {
 
 // What the person reads.
 func (self *urUnlockRefusedError) Error() string {
-	return "nothing was approved: " + self.words
+	return "nothing was approved: " + self.words + urUnlockWaysHere(self.reason)
 }
 
 // Whether err is the person's own no, to the unlock or to the question before a presence key. Every other failure is

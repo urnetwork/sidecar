@@ -62,7 +62,7 @@ func testProgramRunSupportLogCanary(t *testing.T, log *sidecar.SupportLog) {
 			args.Confirmed = true
 			_, err := run.Start(t.Context(), args)
 			runRefused := &sidecar.ProgramRunRefusedError{}
-			if !errors.As(err, &runRefused) && !errors.Is(err, sidecar.ErrProgramRunNotBuilt) {
+			if !errors.As(err, &runRefused) {
 				t.Fatalf("canary run %d: %v", i, err)
 			}
 			refused += 1

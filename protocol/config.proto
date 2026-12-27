@@ -234,6 +234,14 @@ enum GoAppsMode {                      // whether the members' Go apps join the 
   GO_APPS_MODE_OFF = 2;
 }
 
+// Whether two devices of this network reach each other directly, where they can (D-PROTO-10, D-BRIDGE-5; §17.5). It
+// shows each device's internet address to the other. Off, everything between them goes through relays.
+enum DirectLinksMode {
+  DIRECT_LINKS_MODE_UNSPECIFIED = 0;   // on
+  DIRECT_LINKS_MODE_ON = 1;
+  DIRECT_LINKS_MODE_OFF = 2;
+}
+
 enum DirectoryRunsMode {
   DIRECTORY_RUNS_MODE_UNSPECIFIED = 0; // auto
   DIRECTORY_RUNS_MODE_AUTO = 1;
@@ -302,6 +310,7 @@ message ServiceSettings {
   reserved 13;                         // the first draft's rows of a Team's own roles; a role's one place is the access
                                        //   policy's `roles` (§8.5) with RoleRights (§7.5)
   GoAppsMode go_apps = 14;             // on (CO-201)
+  DirectLinksMode direct_links = 15;   // on (D-PROTO-10)
 }
 
 enum VersioningMode {

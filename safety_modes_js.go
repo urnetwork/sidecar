@@ -16,3 +16,8 @@ func (self safetyApprovalScope) enclaveModePlace(store *MemberHarnessConfig, act
 func (self *SafetyComponent) newModes() SafetyModeSource {
 	return nil
 }
+
+// See newModes.
+func (self *SafetyComponent) newMarks() SafetyMarkSource {
+	return nil
+}

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A person's report of a message as spam (DESIGN.md §15.9's Mail tool 3, §21.8's Burner's reports; owner decisions 911
 // and 918; QD-1768, QD-1819; DEC-4, MAIL-6; DESIGN-UI.md B18 and B20): MailClient.ReportSpam, which the sdk's
@@ -16,7 +16,8 @@
 //	           other message nothing is sent
 //	provider   off at first. For a message URnetwork did not carry, one RFC 5965 report carrying the whole message goes to
 //	           abuse@ the domain of the provider whose DKIM signature passed at reception, from the address the message
-//	           reached, as any mail this device sends: through §5.4's gate, which asks the person the first time
+//	           reached, as any mail this device sends, but §5.4's gate asks the person about each, and their yes
+//	           approves the address for no other mail: the message named it, so it may be the spammer's
 //	once       each report leaves a label of its own on the message (MailLabelReported, MailLabelReportedProvider), so no
 //	           device of the person's sends it again
 //
@@ -503,7 +504,7 @@ func (self *MailClient) reportSpamToProvider(ctx context.Context, ref MailMessag
 		return MailSpamReportStateFailed, nil
 	}
 	testHookBarrier("mail.spam_report.provider.before", "")
-	sent, err := self.SubmitMessage(ctx, &MailSubmitArgs{Source: message, Recipients: []string{recipient}})
+	sent, err := self.SubmitMessage(ctx, &MailSubmitArgs{Source: message, Recipients: []string{recipient}, asksEach: true})
 	testHookBarrier("mail.spam_report.provider.after", "")
 	pending := &ApprovalPendingError{}
 	switch {

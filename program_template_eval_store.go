@@ -38,6 +38,32 @@ type templateEvalStored struct {
 	Arms    []string                   `json:"arms"`
 	Report  *ProgramTemplateEvalReport `json:"report"`
 	Drafts  *templateEvalStoredDrafts  `json:"drafts,omitempty"`
+	// Of a library's first skill alone, with the harness whose records say what was opened.
+	Form  SkillTranscriptForm      `json:"form,omitempty"`
+	Teach *templateEvalStoredTeach `json:"teach,omitempty"`
+}
+
+// How far a library's first skill came, the tasks it was written from, and where it would go.
+type templateEvalStoredTeach struct {
+	State  string            `json:"state"`
+	Source []ProgramEvalTask `json:"source"`
+	Paths  []string          `json:"paths"`
+}
+
+// The report in the words a person reads.
+func (self *templateEvalStored) words() string {
+	if self.Teach != nil {
+		return self.Report.teachWords(self.Teach.State)
+	}
+	return self.Report.Words()
+}
+
+// How far its skill came, "" for a rule's report.
+func (self *templateEvalStored) teachState() string {
+	if self.Teach == nil {
+		return ""
+	}
+	return self.Teach.State
 }
 
 // The drafts of one rule, with the plan they share.
@@ -87,10 +113,14 @@ func (self *ProgramTemplateEvalRef) evidence(raw []byte, scope ProgramTemplateRe
 	stored := &templateEvalStored{}
 	if len(raw) == 0 || settings.templateEval().ReportMaxByteCount < len(raw) || ProgramSha256(sha256.Sum256(raw)) != self.Sha256 || json.Unmarshal(raw, stored) != nil ||
 		stored.Format != templateEvalStoredFormat || stored.Rule != self.Rule || stored.Report == nil || stored.Preview.RuleSha256 != self.RuleSha256 ||
-		stored.Preview.Model != self.Model || stored.Preview.CliVersion != self.CliVersion || stored.Report.Verdict != self.Verdict || len(stored.Arms) < 2 {
+		stored.Preview.Model != self.Model || stored.Preview.CliVersion != self.CliVersion || stored.Report.Verdict != self.Verdict ||
+		stored.Preview.Library != self.Library || stored.Preview.LibrarySha256 != self.LibrarySha256 || stored.teachState() != self.Teach || self.Teach == "" && len(stored.Arms) < 2 {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	evidence := &ProgramTemplateReportEvidence{Scope: scope, Preview: stored.Preview, Tasks: stored.Tasks, Arms: stored.Arms, Report: stored.Report}
+	evidence := &ProgramTemplateReportEvidence{Scope: scope, Preview: stored.Preview, Tasks: stored.Tasks, Arms: stored.Arms, Report: stored.Report, Form: stored.Form}
+	if teach := stored.Teach; teach != nil {
+		evidence.Teach = &ProgramTemplateTeachEvidence{State: teach.State, Source: teach.Source, Paths: teach.Paths}
+	}
 	if stored.Drafts != nil {
 		plan := stored.Drafts.Plan.plan(stored.Preview.rule(stored.Arms[1]), settings)
 		for _, draft := range stored.Drafts.Drafts {
@@ -103,11 +133,26 @@ func (self *ProgramTemplateEvalRef) evidence(raw []byte, scope ProgramTemplateRe
 // Whether a record's report is one a runner writes.
 func (self *ProgramTemplateEvalRef) valid() bool {
 	commit, err := hex.DecodeString(cmp.Or(self.Commit, strings.Repeat("0", 40)))
+	verdicts := []string{"helps", "hurts", "costs more for nothing", "no detectable difference"}
+	if self.Library != "" {
+		if !templateLibraryFits(self.Library) || self.LibrarySha256 == (ProgramSha256{}) {
+			return false
+		}
+		if verdicts = append(verdicts, templateVerdictRare); self.Teach != templateTeachMeasured {
+			// nothing was measured, so there is no text and nothing is claimed of one
+			if self.Teach != templateTeachNotNeeded && self.Teach != templateTeachDropped || self.RuleSha256 != (ProgramSha256{}) {
+				return false
+			}
+			verdicts = []string{""}
+		}
+	} else if self.Teach != "" || self.LibrarySha256 != (ProgramSha256{}) {
+		return false
+	}
 	return self.Rule != "" && programPlainText(self.Rule, false) && self.Words != "" && programPlainText(self.Words, false) && programPlainText(self.Model, false) &&
-		programPlainText(self.CliVersion, false) && self.RuleSha256 != (ProgramSha256{}) && self.Settings != (ProgramSha256{}) && self.Sha256 != (ProgramSha256{}) &&
+		programPlainText(self.CliVersion, false) && (self.RuleSha256 != (ProgramSha256{}) || verdicts[0] == "") && self.Settings != (ProgramSha256{}) && self.Sha256 != (ProgramSha256{}) &&
 		3 <= self.Runs && 0 <= self.SpreadPpm && self.SpreadPpm <= 1e6 && 0 < self.AtMillis && err == nil && len(commit) == 20 &&
 		strings.HasPrefix(self.File, templateEvalFolder) && templatePath(self.File) &&
-		slices.Contains([]string{"helps", "hurts", "costs more for nothing", "no detectable difference"}, self.Verdict)
+		slices.Contains(verdicts, self.Verdict)
 }
 
 // Commits a rule's report to the reports' branch, in the member's repository alone, and answers what the record holds.
@@ -120,7 +165,8 @@ func (self *templateEvaluation) keep(ctx context.Context, rule *templateEvalRule
 		return nil, templateRefusal(nil, "The report of %s is larger than a report may be, so it wasn't kept.", rule.name())
 	}
 	ref := &ProgramTemplateEvalRef{Rule: rule.name(), RuleSha256: stored.Preview.RuleSha256, Model: stored.Preview.Model, CliVersion: stored.Preview.CliVersion, Settings: self.cell.Settings,
-		Runs: stored.Preview.Runs, SpreadPpm: stored.Report.spreadPpm(), AtMillis: at.UnixMilli(), Verdict: stored.Report.Verdict, Words: stored.Report.Words(),
+		Runs: stored.Preview.Runs, SpreadPpm: stored.Report.spreadPpm(), AtMillis: at.UnixMilli(), Verdict: stored.Report.Verdict, Words: stored.words(),
+		Library: stored.Preview.Library, LibrarySha256: stored.Preview.LibrarySha256, Teach: stored.teachState(),
 		File: templateEvalFolder + rule.file(), Sha256: sha256.Sum256(raw)}
 	if ref.Commit, err = self.rooms.EvalKeep(ctx, map[string]string{ref.File: string(raw)}, "Report on "+templateDeliveryLine(rule.name(), 200)+"\n\n"+ref.Words); err != nil {
 		return nil, err
@@ -222,6 +268,8 @@ func (self *programTemplateNative) ReadTemplateReport(ctx context.Context, scope
 			case finding.Place != templateEvalPlace(ref.Rule, ref.RuleSha256):
 			case finding.Change == ProgramTemplateChangeRemove:
 				evidence.Removal = pull
+			case finding.Change == ProgramTemplateChangeAdd && evidence.Teach != nil:
+				evidence.Teach.Pull = pull
 			case finding.Change == ProgramTemplateChangeDraft:
 				for i := range evidence.Drafts {
 					if evidence.Drafts[i].Draft.scope == finding.Rule {
