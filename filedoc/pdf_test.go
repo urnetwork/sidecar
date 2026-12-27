@@ -257,6 +257,8 @@ func TestPdfReadOnly(t *testing.T) {
 func FuzzPdf(f *testing.F) {
 	f.Add(testPdf(testPdfObjects, ""), uint64(1))
 	f.Add(testPackedPdf(testPdfObjects), uint64(2))
+	f.Add(testWidePdf(func(number int, line *[3]int64) {}), uint64(3))
+	f.Add(testWidePdf(func(number int, line *[3]int64) { line[2] = -line[2] }), uint64(4))
 	f.Fuzz(func(t *testing.T, content []byte, seed uint64) {
 		defer endless(string(content), seed)()
 		limits := DefaultLimits()
