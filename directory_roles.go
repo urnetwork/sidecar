@@ -58,10 +58,19 @@ type DirectoryRole struct {
 	PolicyGroup string   `json:"policy_group,omitempty"`
 	Rights      []string `json:"rights,omitempty"`
 	HolderIds   []Id     `json:"holder_ids,omitempty"`
+	// who has the role by the policy, or has the built-in one
+	MemberIds []Id `json:"member_ids,omitempty"`
 
 	role ConfigFollowRole
-	// who has the role by the policy, or has the built-in one
-	memberIds []Id
+}
+
+// Whether the member has the whole role: its part in the policy and the rights that the log gives. A part that the role
+// doesn't have is one that everybody has.
+func (self *DirectoryRole) Has(memberId Id) bool {
+	if self.RoleId == nil {
+		return slices.Contains(self.MemberIds, memberId)
+	}
+	return slices.Contains(self.MemberIds, memberId) && (len(self.Rights) == 0 || slices.Contains(self.HolderIds, memberId))
 }
 
 // A group, and the role that follows it.
@@ -75,6 +84,8 @@ type DirectoryRoleGroup struct {
 	PersonCount  int    `json:"person_count"`
 	OutsideCount int64  `json:"outside_count,omitempty"`
 	RoleKey      string `json:"role_key,omitempty"`
+	// its people who are in the network
+	MemberIds []Id `json:"member_ids,omitempty"`
 }
 
 // Somebody whose group and role differ.
@@ -144,7 +155,7 @@ func (self *Sidecar) readDirectoryRoles(groups *DirectoryGroups) (*directoryRole
 		}
 		for _, person := range held.People {
 			if person.MemberId != nil && person.Member {
-				role.memberIds = append(role.memberIds, *person.MemberId)
+				role.MemberIds = append(role.MemberIds, *person.MemberId)
 			}
 		}
 		read.roles = append(read.roles, role)
@@ -164,7 +175,7 @@ func (self *directoryRolesRead) role(key string) *DirectoryRole {
 // Whether the member has the role's part in the policy, and its part in the log. A part that the role doesn't have is
 // one that everybody has.
 func (self *directoryRolesRead) holds(role *DirectoryRole, memberId Id) (inPolicy bool, inLog bool) {
-	inPolicy = role.PolicyGroup == "" || slices.Contains(role.memberIds, memberId)
+	inPolicy = role.PolicyGroup == "" || slices.Contains(role.MemberIds, memberId)
 	if role.role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && self.state.roleRights[role.role.RoleId].GetRights() == 0 {
 		return inPolicy, true
 	}
@@ -173,7 +184,7 @@ func (self *directoryRolesRead) holds(role *DirectoryRole, memberId Id) (inPolic
 
 // Whether the member has anything of the role.
 func (self *directoryRolesRead) holdsAny(role *DirectoryRole, memberId Id) bool {
-	return role.PolicyGroup != "" && slices.Contains(role.memberIds, memberId) || self.state.followRoleHeld(role.role, memberId)
+	return role.PolicyGroup != "" && slices.Contains(role.MemberIds, memberId) || self.state.followRoleHeld(role.role, memberId)
 }
 
 // Whether a change of who has the role waits for its signatures.
@@ -310,6 +321,7 @@ func (self *directoryRolesRead) answer(mayChange bool) *DirectoryRoles {
 		for _, person := range group.People {
 			if person.In && self.state.Member(person.MemberId) != nil {
 				row.PersonCount += 1
+				row.MemberIds = append(row.MemberIds, person.MemberId)
 			}
 		}
 		answer.Groups = append(answer.Groups, row)

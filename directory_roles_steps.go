@@ -66,6 +66,18 @@ type DirectoryRolesStep struct {
 	Addresses map[Id]string `json:"-"`
 }
 
+// The rights as a statement has them.
+func (self *DirectoryRolesStep) memberRights() (rights MemberRights, err error) {
+	for _, name := range self.Rights {
+		right, err := ParseMemberRight(name)
+		if err != nil {
+			return 0, err
+		}
+		rights |= right
+	}
+	return rights, nil
+}
+
 func (self *DirectoryRoles) role(key string) *DirectoryRole {
 	for _, role := range self.Roles {
 		if role.Key == key {
@@ -185,7 +197,7 @@ func (self *DirectoryRoles) peopleSteps(change *DirectoryRolesChange) ([]*Direct
 			addresses[person.MemberId] = person.Email
 			if gives {
 				holderIds = append(holderIds, person.MemberId)
-				if !slices.Contains(role.memberIds, person.MemberId) {
+				if !slices.Contains(role.MemberIds, person.MemberId) {
 					policy.Edits = append(policy.Edits, &AclPolicyEdit{Act: AclPolicyEditPersonAdd, Group: role.PolicyGroup, Email: person.Email})
 					policy.Members[person.Email] = person.MemberId
 				}
