@@ -429,3 +429,23 @@ func TestTakeoutProgramNote(t *testing.T) {
 		t.Errorf("a whole one says %q", note)
 	}
 }
+
+// The page says that a plan has ended where it has, and not on a free network that keeps its own storage.
+func TestTakeoutPlanEnded(t *testing.T) {
+	end, with, own := time.Now().Add(time.Hour), true, false
+	for _, c := range []struct {
+		limits *QuotaLimits
+		ended  bool
+	}{
+		{},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &own}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 100}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}, ended: true},
+		{limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, GraceEndTime: &end}, ended: true},
+	} {
+		if ended := takeoutPlanEnded(c.limits); ended != c.ended {
+			t.Errorf("%+v: %t", c.limits, ended)
+		}
+	}
+}
