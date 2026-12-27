@@ -286,7 +286,11 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 	tee := resolved != nil && resolved.Entry.Kind == InferCatalogKindTee
 	var attestation *protocol.AttestationResult
 	var sawOutput, invalidAttestation bool
+	var ownRequestId Id
 	for event := range events {
+		if event.requestId != (Id{}) {
+			ownRequestId = event.requestId
+		}
 		switch event.Kind {
 		case InferEventUsage:
 			reply.Usage = event.Usage
@@ -326,18 +330,19 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		reply.RecordError = fmt.Sprintf("%v: attestation does not match the resolved TEE model", ErrInferModelCallInvalid)
 		return reply, nil
 	}
-	// a remote call's charge names the id its usage carries; a call no broker charges gets one here
+	// a remote call's charge names the id its events and its usage carry; a call no broker charges gets one here
 	requestId := ""
-	if reply.Usage == nil || reply.Usage.requestId == (Id{}) {
+	if ownRequestId == (Id{}) && (reply.Usage == nil || reply.Usage.requestId == (Id{})) {
 		requestId = NewId().String()
 	}
 	body, err := InferModelCall(&InferModelCallArgs{
-		Call:        resolved,
-		RequestId:   requestId,
-		Usage:       reply.Usage,
-		Attestation: attestation,
-		StartedAt:   startedAt,
-		Duration:    clock.Now().Sub(startedAt),
+		Call:         resolved,
+		RequestId:    requestId,
+		ownRequestId: ownRequestId,
+		Usage:        reply.Usage,
+		Attestation:  attestation,
+		StartedAt:    startedAt,
+		Duration:     clock.Now().Sub(startedAt),
 	})
 	if err == nil {
 		_, err = writer.Append(&RecordDraft{

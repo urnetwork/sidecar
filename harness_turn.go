@@ -1270,6 +1270,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			if event.Kind == InferEventAttestation && receipt != nil {
 				receipt.attestation = event.Attest
 			}
+			if receipt != nil && event.requestId != (Id{}) {
+				receipt.requestId = event.requestId
+			}
 			stream.take(event)
 			if event.Kind == InferEventToolCallEnd && failure == nil {
 				readCtx := context.WithValue(ctx, harnessTeacherPackKey{}, toolAdmission.taught)
