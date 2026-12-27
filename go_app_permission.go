@@ -325,7 +325,7 @@ func (self *goAppVault) replace(ctx context.Context, path string, version string
 		return "", errGoAppStoreMoved
 	}
 	isPassing := goAppPassing(path)
-	if isPassing && data != nil && self.sidecar.EvsClient().Format2Admitted() {
+	if isPassing && data != nil {
 		args.Versioning = "off"
 	}
 	result, err := repo.Write(ctx, args)

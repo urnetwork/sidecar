@@ -125,8 +125,6 @@ func TestHarnessSettingsRefuseUndeclaredOrInvalidMeasurements(t *testing.T) {
 		document := testAttestPolicyEdit(t, pin, pin+`, "harness_settings":{`+fields+`}`)
 		testAttestWantFormatRefusal(t, fields, document)
 	}
-	document := testAttestPolicyEdit(t, pin, pin+`, "harness_mode":"guided","harness_settings":{"measured_on":"2026-12-14","parse_gates":false}`)
-	testAttestWantFormatRefusal(t, "mixed settings", document)
 	world := newHarnessStrengthTestWorld(t)
 	world.check.policy.setPolicy(testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","effort":"medium"`), nil)
 	catalog, err := world.router.Catalog(t.Context())

@@ -996,6 +996,9 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 			RefreshToken: &DeviceSealedSecret{Purpose: ConnectionRefreshTokenPurpose(args.ClientId), Platform: platform},
 			Scopes:       []string{},
 		}
+		if platform == DeviceSealPlatformAny && args.Source == ConnectionTokenSignedIn {
+			connection.takeOver(standing)
+		}
 		connection.Tokens = append(connection.Tokens, standing)
 	}
 	// its holders are sealed anew, each to the ReaderKey gkm serves it now
@@ -1008,6 +1011,22 @@ func (self *ConnectionStore) nextToken(ctx context.Context, args *ConnectionWrit
 		standing.Scopes = slices.Clone(args.Scopes)
 	}
 	return connection, ConnectionTokenWritten, nil
+}
+
+// Puts entry, a sign-in's with another client of the definition, in the place of the one that every device used: ur.io's
+// page signs in with a client of its own. Whoever held the former value is sealed the new one, and an attempt to refresh
+// the former one ends with it. As when the same client signs in again, that value is dropped and not revoked.
+func (self *Connection) takeOver(entry *ConnectionTokenEntry) {
+	index := slices.IndexFunc(self.Tokens, func(other *ConnectionTokenEntry) bool { return other.Platform == DeviceSealPlatformAny })
+	if index < 0 {
+		return
+	}
+	former := self.Tokens[index]
+	entry.RefreshToken.Entries = slices.Clone(former.RefreshToken.Entries)
+	self.Tokens = slices.Delete(self.Tokens, index, index+1)
+	if self.Refresh != nil && self.Refresh.ClientId == former.ClientId {
+		self.Refresh = nil
+	}
 }
 
 // A connection opened for one refresh and its calls (§25.6's Readers): the record, the entry this device refreshes

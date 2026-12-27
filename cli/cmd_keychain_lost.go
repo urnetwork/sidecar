@@ -31,7 +31,7 @@ var (
 	// No refusal of these says what the typed words were.
 	errUrRecoveryCodeWrong = errors.New("this isn't the recovery code of your membership in this network. Check the words and their order, and that it is your newest code")
 	errUrRecoveryCodeNone  = errors.New("no recovery code can open this network's keys on this computer. ur keychain start-over adds the computer as a new device")
-	errUrKeysNoMember      = errors.New("an older ur set this computer up and didn't record whose device it is, so ur can neither recover its keys nor start over")
+	errUrKeysNoMember      = errors.New("this computer's setup doesn't say whose device it is, so ur can neither recover its keys nor start over")
 	errUrKeysOtherMember   = errors.New("these keys belong to another person of the network. Only they can get them back or start over")
 	errUrKeysLimited       = errors.New("too many wrong tries. Try again in 10 minutes")
 	errUrKeysLocked        = errors.New("this computer's key store is locked. Unlock it and run this again")

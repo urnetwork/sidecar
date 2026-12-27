@@ -119,16 +119,14 @@ func windowsPublicKeyOf(blob []byte) crypto.PublicKey {
 // transports and algorithms.
 func WindowsPasskeyAuthenticatorInfo() []byte {
 	const (
-		cborMajorUnsigned byte = 0
-		cborMajorNegative byte = 1
-		cborMajorArray    byte = 4
-		cborTrue          byte = 0xf5
+		cborMajorArray byte = 4
+		cborTrue       byte = 0xf5
 	)
 	text := func(out []byte, value string) []byte {
 		return append(presenceCborAppendHead(out, presenceCborMajorText, uint64(len(value))), value...)
 	}
 	key := func(out []byte, value uint64) []byte {
-		return presenceCborAppendHead(out, cborMajorUnsigned, value)
+		return presenceCborAppendHead(out, presenceCborMajorUnsigned, value)
 	}
 	info := presenceCborAppendHead(nil, presenceCborMajorMap, 5)
 	info = presenceCborAppendHead(key(info, 1), cborMajorArray, 2)
@@ -142,7 +140,7 @@ func WindowsPasskeyAuthenticatorInfo() []byte {
 	info = text(presenceCborAppendHead(key(info, 9), cborMajorArray, 1), "internal")
 	info = presenceCborAppendHead(key(info, 10), cborMajorArray, 1)
 	info = text(presenceCborAppendHead(info, presenceCborMajorMap, 2), "alg")
-	info = presenceCborAppendHead(info, cborMajorNegative, uint64(-1-int64(presenceCoseAlgEs256)))
+	info = presenceCborAppendHead(info, presenceCborMajorNegative, uint64(-1-int64(presenceCoseAlgEs256)))
 	return text(text(info, "type"), "public-key")
 }
 
