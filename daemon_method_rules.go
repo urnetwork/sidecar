@@ -709,6 +709,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.secret.reveal":                      methodSecret | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.send":                               methodPersonOnly,
 	"mail.send_result":                        methodPlain,
+	"mail.spam":                               methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.status":                             methodPlain,
 	"mail.store.allowed":                      methodAsksAncestry,
 	"mail.store.designate.begin":              methodAsksAncestry | methodConfirm,
