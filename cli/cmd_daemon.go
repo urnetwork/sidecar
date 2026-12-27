@@ -175,6 +175,9 @@ type urNetworkStatus struct {
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
 	// What other devices say of this one's copy of the network's log (status_witness.go), nil where nothing compares it.
 	Witness *urNetworkWitness `json:"witness,omitempty"`
+	// Not connected because the network had as many devices connected as its plan allows: when this one tries again, in ms
+	// since the epoch; 0 for not so.
+	DeviceLimitRetryMs int64 `json:"device_limit_retry_ms,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -458,6 +461,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			StorageStart:   string(network.Sidecar.StorageStart()),
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
+		if !status.DeviceLimitRetryAt.IsZero() {
+			networkStatus.DeviceLimitRetryMs = status.DeviceLimitRetryAt.UnixMilli()
+		}
 		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
@@ -565,6 +571,10 @@ var errUrOtherMember = errors.New("this computer is set up for another person of
 var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was set up. Its Owner or a Billing admin buys " +
 	"the Team plan with ur admin team buy, or on " + urAdminTeamPageUrl + " (signed in). After that, set up this device")
 
+// A limit of the network refused this device: a device past the number its plan connects, above all. The refusal's own
+// words follow it.
+var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
+
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
@@ -628,6 +638,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		}
 		var left *sidecar.SidecarEnrollLeftError
 		isLeft := errors.As(err, &left)
+		var limited *sidecar.SidecarApiError
+		if !isLeft && errors.As(err, &limited) && limited.QuotaRefusal != nil {
+			// the refusal's own words after it: which limit, how much of it is used, and what helps
+			return nil, fmt.Errorf("%w. %s", errUrAtLimit, limited.Error())
+		}
 		if first && isLeft {
 			// the claim stays and says so to the person: a second try would leave a second device
 			enrolled = true

@@ -26,7 +26,7 @@ const quotaLimitNone = int64(-1)
 // enforce_sidecar_limits is off, an answer that leaves enforced out reading off. A key an enforced answer lacks
 // reads 0, not included, which refuses, as no answer at all does, so a limit this build does not know fails
 // closed. The closure floor and pacing are no local pre-check's: they hold whatever Enforced says
-// (host_quota_keys.go).
+// (host_quota_keys.go). A limit of the plan is held with quotaLocalPlanLimit instead.
 func quotaLocalLimit(limits *QuotaLimits, limitKey string) int64 {
 	switch {
 	case limits == nil:
@@ -35,6 +35,21 @@ func quotaLocalLimit(limits *QuotaLimits, limitKey string) int64 {
 		return quotaLimitNone
 	}
 	return limits.Limits[limitKey]
+}
+
+// quotaLocalLimit for a limit of the plan, such as its published names or its throwaway addresses, held on the
+// person's own device before they ask for one more: no answer, or an enforced one without the key, reads as none, so
+// nobody within their plan is stopped because a count could not be read (owner decision 1496). The server holds the
+// plan where it counts. A guard against abuse keeps quotaLocalLimit, which refuses then.
+func quotaLocalPlanLimit(limits *QuotaLimits, limitKey string) int64 {
+	if limits == nil || !limits.Enforced {
+		return quotaLimitNone
+	}
+	limit, ok := limits.Limits[limitKey]
+	if !ok {
+		return quotaLimitNone
+	}
+	return limit
 }
 
 // GET /sidecar/limits: the token's network's tier and every limit after its network_sidecar_limit rows,

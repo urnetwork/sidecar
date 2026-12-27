@@ -87,6 +87,11 @@ func (self *sidecarHttpLeg) subprotocolStats() SidecarSubprotocolStats {
 	return SidecarSubprotocolStats{}
 }
 
+// Zero: a page Worker's requests are its page's, whose own client is the device.
+func (self *sidecarHttpLeg) deviceLimitRetryAt() time.Time {
+	return time.Time{}
+}
+
 // Nothing to close: no component and no client strategy.
 func (self *sidecarHttpLeg) close() {
 }
@@ -134,6 +139,11 @@ func (self *sidecarHttpGeneration) reconcileComponents() {
 // Zero: no dispatcher.
 func (self *sidecarHttpGeneration) subprotocolStats() SidecarSubprotocolStats {
 	return SidecarSubprotocolStats{}
+}
+
+// Zero: no client of its own.
+func (self *sidecarHttpGeneration) deviceLimitRetryAt() time.Time {
+	return time.Time{}
 }
 
 // Waits for the poll loop, which ends with the generation's ctx. See sidecarLegGeneration.

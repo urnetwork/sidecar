@@ -87,6 +87,27 @@ func TestQuotaLocalLimitFollowsEnforced(t *testing.T) {
 	}
 }
 
+// A limit of the plan stops nobody where it could not be read (owner decision 1496): no answer, or an enforced one
+// without the key. A plan that has none of it reads 0, which refuses.
+func TestQuotaLocalPlanLimitStopsNobodyUnread(t *testing.T) {
+	limits := map[string]int64{"mail_burners_active": 5, "tls_endpoints": 0}
+	for _, c := range []struct {
+		limits   *QuotaLimits
+		limitKey string
+		want     int64
+	}{
+		{limits: &QuotaLimits{Tier: "free", Limits: limits, Enforced: true}, limitKey: "mail_burners_active", want: 5},
+		{limits: &QuotaLimits{Tier: "free", Limits: limits, Enforced: true}, limitKey: "tls_endpoints", want: 0},
+		{limits: &QuotaLimits{Tier: "free", Limits: limits, Enforced: true}, limitKey: "a_limit_from_later", want: -1},
+		{limits: &QuotaLimits{Tier: "free", Limits: limits}, limitKey: "tls_endpoints", want: -1},
+		{limits: nil, limitKey: "mail_burners_active", want: -1},
+	} {
+		if limit := quotaLocalPlanLimit(c.limits, c.limitKey); limit != c.want {
+			t.Errorf("%+v %s: %d, want %d", c.limits, c.limitKey, limit, c.want)
+		}
+	}
+}
+
 // An answer that is not the route's is refused whole, never taken in part.
 func TestSidecarApiLimitsRefusesAnAnswerThatIsNotItsShape(t *testing.T) {
 	for _, body := range []string{
