@@ -120,6 +120,7 @@ config_compile.go
 config_coverage.go
 config_delegation.go
 config_enclave.go
+config_enclave_mail.go
 config_forwarding.go
 config_go_app.go
 config_head.go

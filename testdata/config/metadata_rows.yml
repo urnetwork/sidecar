@@ -162,6 +162,7 @@ IndexerSet.retire: {number: 4, type: bool, row: api-7, sees: "indexer designatio
 IndexerSet.sealed_services: {number: 5, type: bytes, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.store: {number: 6, type: bool, row: api-7, sees: "indexer designations as ids (signer, subject, scope, retire, store; services sealed"}
 IndexerSet.merge: {number: 8, type: HostedMerge, row: api-7, sees: "one that gives a device's own store over with that store, the move, the sidecars that wrote there and the repos that came as in its row"}
+IndexerSet.mail: {number: 9, type: bool, row: api-7, pending: "owner decision 1543, for a design-records fold: api-7 gains that a designated enclave receives the network's mail, which its streams show the mail edge anyway", until: M14}
 
 RecoveryBind.header: {number: 1, type: StatementHeader, row: api-7, sees: "headers (signer's pin, nonce, expiry)"}
 RecoveryBind.member_id: {number: 2, type: bytes, row: api-7, sees: "recovery bindings and rebinds as ids (member, signer, reason, the new and replaced recovery signing keys' hashes)"}
@@ -258,6 +259,7 @@ IndexerRow.at: {number: 4, type: uint64, row: api-7, sees: "each indexer designa
 IndexerRow.sealed_services: {number: 5, type: bytes, row: api-7, sees: "each indexer designation folded into the projection rows while it holds, with its signer and position"}
 IndexerRow.nonce: {number: 6, type: bytes, row: api-7, sees: "its IndexerSet header's nonce, 16 random bytes the entry already shows (owner decision 634)"}
 IndexerRow.store: {number: 7, type: bool, row: api-7, sees: "its store flag (owner decision 816)"}
+IndexerRow.mail: {number: 10, type: bool, row: api-7, pending: "owner decision 1543, for a design-records fold: api-7 gains that a designated enclave receives the network's mail, folded into rows", until: M14}
 
 # A Team's own roles (owner decisions 1286 and 1290): what a role lets its people manage, and who they are, stand in the
 # log in clear, since api and every gate check them. A role's name stands in the policy, which evs holds as ciphertext.

@@ -72,6 +72,8 @@ const (
 	ComputeAuthFeatureMailRules ComputeAuthFeatures = 32
 	// A network's own roles and the rights they give.
 	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
+	// The yes to the network's mail in the enclave that a designation names (§11.10).
+	ComputeAuthFeatureEnclaveMail ComputeAuthFeatures = 256
 )
 
 // The features this release of the broker implements, an identifier set and no tunable. It is every one the root
@@ -86,10 +88,12 @@ const (
 //	mail_rules           nothing: no route here is a mailbox's
 //	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
 //	                     here (enclaveManager)
+//	enclave_mail         nothing: it gives rights on a mail listen and on repos, and no route here is either's
 //
 // server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
-	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles
+	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles |
+	ComputeAuthFeatureEnclaveMail
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {

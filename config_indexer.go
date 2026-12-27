@@ -93,6 +93,9 @@ func configCheckIndexerSet(state *ConfigState, statement *configStatement) error
 	if len(designation.GetEnclaveId()) != 0 {
 		return configCheckEnclaveIndexerSet(state, statement)
 	}
+	if err := configCheckEnclaveMail(state, statement); err != nil {
+		return err
+	}
 	subjectId, err := IdFromBytes(designation.GetSidecarId())
 	if err != nil {
 		return fmt.Errorf("%w: a sidecar_id of %d bytes", ErrConfigRule, len(designation.GetSidecarId()))

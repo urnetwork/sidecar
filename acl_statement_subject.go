@@ -56,7 +56,7 @@ func AclDerivedAtom(kind byte, value []byte) Id {
 // The active rule a grant_id names, an activated grant's, or nil.
 func (self *AclState) grantRule(grantId []byte) *aclRule {
 	for i := range self.rules {
-		if bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
+		if !self.rules[i].mailEnclave && bytes.Equal(self.rules[i].row.GetRuleId(), grantId) {
 			return &self.rules[i]
 		}
 	}

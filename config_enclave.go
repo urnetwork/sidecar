@@ -477,6 +477,9 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
 	}
+	if err := configCheckEnclaveMail(state, statement); err != nil {
+		return err
+	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 		return configRoleAdmitsMembers(role)
 	}); !ok {
@@ -506,6 +509,7 @@ func configApplyEnclaveIndexerSet(next *configStateBuilder, statement *configSta
 		return nil
 	}
 	next.putIndexer(key, &bridge.IndexerRow{
+		Mail:           designation.GetMail(),
 		Scope:          uint32(designation.GetScope()),
 		Signer:         statement.signers[0].RowsSigner(),
 		At:             statement.n,

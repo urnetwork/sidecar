@@ -35,9 +35,10 @@
 //	         (R, T_e). A covered agent's own not_after drops no holder where it is covered, and a ReaderKey's lapse is
 //	         no expiry: KeyHolders holds neither
 //
-// Only an entry that wrote a sidecar, member or Delegation row, or the acl rows, can shrink, so every other entry costs
-// nothing here; one that did is judged over every repo the rows hold and the config repo beside them, and so is every
-// base. Bounding that by the repos the entry's subject can reach is the review phase's.
+// Only an entry that wrote a sidecar, member or Delegation row, or the acl rows, or that ended or moved the yes to the
+// network's mail in an enclave (config_enclave_mail.go), can shrink, so every other entry costs nothing here; one that did
+// is judged over every repo the rows hold and the config repo beside them, and so is every base. Bounding that by the
+// repos the entry's subject can reach is the review phase's.
 //
 // The config repo's row is ACL's state's own until the config's first shrink (QD-719): no RepoCreate files it, so the
 // rows hold none and the state adds AclRepo{repo_id: Genesis.config_repo_id, kind: config} with holders_shrunk_at 0,
@@ -247,7 +248,7 @@ func configShrinkRepoIds(state *ConfigState) []Id {
 // beside the list, so what shrinks is the end of consent the entry made, compared as before.
 func configAdvanceShrinks(before *ConfigState, next *configStateBuilder, effects []*configStatement) {
 	touched := next.sidecarsCopied.any() || next.membersCopied.any() || next.delegationsCopied.any() ||
-		next.state.aclRows != before.aclRows
+		next.state.aclRows != before.aclRows || configMailEnclaveChanged(before, next)
 	if !touched {
 		return
 	}

@@ -169,6 +169,8 @@ type aclRule struct {
 	index int32
 	// false for an activated grant whose requests rule the rows no longer hold (FS-14)
 	enabled bool
+	// one that the mail enclave's designation makes, in no row: no statement names it (config_enclave_mail.go)
+	mailEnclave bool
 	// a share grant's asker (AclRule.maker_sidecar_id), and that its member is no admin of the network now, which pauses
 	// the grant (judgeShareMakers); the zero id for every other rule
 	makerId   Id
@@ -386,6 +388,9 @@ type AclState struct {
 	// whether a store indexer's designation stands (§7.9's retire row): a paired device's admission then grants nothing
 	storeIndexerStands bool
 
+	// the tag of the enclave that receives the network's mail, zero for none (config_enclave_mail.go)
+	mailEnclaveTagId Id
+
 	// whether AclRows.bridge is bytes no verifier folded: no route row names an advertiser, and every egress mode reads
 	// as none (acl_reach.go), the closed direction
 	bridgeMalformed bool
@@ -550,12 +555,15 @@ func (self *AclState) indexRules() error {
 		requestRuleIds[string(request.GetRuleId())] = true
 	}
 	rowRules := self.rows.GetRules()
+	filedCount := len(rowRules)
+	rowRules = append(slices.Clip(rowRules), self.mailEnclaveRules()...)
 	self.rules = make([]aclRule, len(rowRules))
 	self.ruleWordCount = (len(rowRules) + 63) / 64
 	for i, row := range rowRules {
 		rule := &self.rules[i]
 		rule.row = row
 		rule.index = int32(i)
+		rule.mailEnclave = filedCount <= i
 		rule.expiresMs = row.GetExpires()
 		rule.enabled = len(row.GetSourceRuleId()) == 0 || requestRuleIds[string(row.GetSourceRuleId())]
 		for _, action := range row.GetActions() {
@@ -1043,6 +1051,13 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 		}
 		for _, atomIndex := range sidecar.atoms {
 			sidecar.srcRules.union(self.srcRulesByAtom[atomIndex])
+		}
+		if self.mailEnclaveIncarnation(sidecar) {
+			for j := range self.rules {
+				if rule := &self.rules[j]; rule.mailEnclave {
+					sidecar.srcRules.set(rule.index)
+				}
+			}
 		}
 		if sidecar.paired {
 			// D-ACL-29: the member's atoms for reach rules alone

@@ -171,13 +171,14 @@ message EnclaveEvidenceRequest {
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1;
   bytes bootstrap = 2;
-  bool mail_receiver_up = 3;            // the indexer's
+  bool mail_receiver_up = 3;            // the indexer's: it may listen for the network's mail, and the mail edge has it
   bool search_up = 4;                   // the indexer's
   bool harness_serving = 5;             // an agents' enclave's
   bool cards_taken_over = 6;            // an agents' enclave's
   bool input_known = 7;                 // an agents' enclave's: the field below is its daemon's word, not its default
   bool took_tainted = 8;                // it took untrusted input while its internet access was off (§7.10), which an
                                         // egress change that leaves none files as field 49 (§16.3)
+  bool mail_receiving = 9;              // the indexer's: the mail edge gives it streams now, its key being live
 }
 
 // ENCLAVE_SETTINGS's request (0x1408, storage-plan-cloud-settings-rpc's answer, QD-1543): in the person's own cloud,

@@ -97,6 +97,10 @@ message IndexerSet {                   // network: an Owner or Admin; member: a 
   // under INDEXER_SCOPE_HOSTED alone (decision 1347): the subject's own word that its store is given over; a retirement
   // of a designation that has one names it by migration_id alone
   HostedMerge merge = 8;
+  // DESIGN-COMPUTE §11.10 (decision 1543): beside enclave_id alone, the signer's yes that the one standing enclave it names
+  // receives the network's mail, in the clear, since the services are sealed and every reader has to judge it alike. Only
+  // under the enclave_mail feature: every reader refuses a statement with it at a position before that feature's base
+  bool mail = 9;
 }
 
 // A device's own store given over to the hosted store, whose log this is (§7.9's merge row). From its entry on the

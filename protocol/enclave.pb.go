@@ -1013,14 +1013,16 @@ type EnclaveEvidenceResult struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Answer         *EnclaveEvidenceAnswer `protobuf:"bytes,1,opt,name=answer,proto3" json:"answer,omitempty"`
 	Bootstrap      []byte                 `protobuf:"bytes,2,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
-	MailReceiverUp bool                   `protobuf:"varint,3,opt,name=mail_receiver_up,json=mailReceiverUp,proto3" json:"mail_receiver_up,omitempty"` // the indexer's
+	MailReceiverUp bool                   `protobuf:"varint,3,opt,name=mail_receiver_up,json=mailReceiverUp,proto3" json:"mail_receiver_up,omitempty"` // the indexer's: it may listen for the network's mail, and the mail edge has it
 	SearchUp       bool                   `protobuf:"varint,4,opt,name=search_up,json=searchUp,proto3" json:"search_up,omitempty"`                     // the indexer's
 	HarnessServing bool                   `protobuf:"varint,5,opt,name=harness_serving,json=harnessServing,proto3" json:"harness_serving,omitempty"`   // an agents' enclave's
 	CardsTakenOver bool                   `protobuf:"varint,6,opt,name=cards_taken_over,json=cardsTakenOver,proto3" json:"cards_taken_over,omitempty"` // an agents' enclave's
 	InputKnown     bool                   `protobuf:"varint,7,opt,name=input_known,json=inputKnown,proto3" json:"input_known,omitempty"`               // an agents' enclave's: the field below is its daemon's word, not its default
 	TookTainted    bool                   `protobuf:"varint,8,opt,name=took_tainted,json=tookTainted,proto3" json:"took_tainted,omitempty"`            // it took untrusted input while its internet access was off (§7.10), which an
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// egress change that leaves none files as field 49 (§16.3)
+	MailReceiving bool `protobuf:"varint,9,opt,name=mail_receiving,json=mailReceiving,proto3" json:"mail_receiving,omitempty"` // the indexer's: the mail edge gives it streams now, its key being live
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EnclaveEvidenceResult) Reset() {
@@ -1105,6 +1107,13 @@ func (x *EnclaveEvidenceResult) GetInputKnown() bool {
 func (x *EnclaveEvidenceResult) GetTookTainted() bool {
 	if x != nil {
 		return x.TookTainted
+	}
+	return false
+}
+
+func (x *EnclaveEvidenceResult) GetMailReceiving() bool {
+	if x != nil {
+		return x.MailReceiving
 	}
 	return false
 }
@@ -1648,7 +1657,7 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x0fevidence_sha256\x18\x06 \x01(\fR\x0eevidenceSha256\x12&\n" +
 	"\x0fssh_keys_sha256\x18\a \x01(\fR\rsshKeysSha256\".\n" +
 	"\x16EnclaveEvidenceRequest\x12\x14\n" +
-	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"\xd5\x02\n" +
+	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"\xfc\x02\n" +
 	"\x15EnclaveEvidenceResult\x12@\n" +
 	"\x06answer\x18\x01 \x01(\v2(.urnetwork.sidecar.EnclaveEvidenceAnswerR\x06answer\x12\x1c\n" +
 	"\tbootstrap\x18\x02 \x01(\fR\tbootstrap\x12(\n" +
@@ -1658,7 +1667,8 @@ const file_protocol_enclave_proto_rawDesc = "" +
 	"\x10cards_taken_over\x18\x06 \x01(\bR\x0ecardsTakenOver\x12\x1f\n" +
 	"\vinput_known\x18\a \x01(\bR\n" +
 	"inputKnown\x12!\n" +
-	"\ftook_tainted\x18\b \x01(\bR\vtookTainted\"=\n" +
+	"\ftook_tainted\x18\b \x01(\bR\vtookTainted\x12%\n" +
+	"\x0email_receiving\x18\t \x01(\bR\rmailReceiving\"=\n" +
 	"\x16EnclaveSettingsRequest\x12#\n" +
 	"\rsealed_bundle\x18\x01 \x01(\fR\fsealedBundle\"I\n" +
 	"\x15EnclaveSettingsResult\x120\n" +

@@ -1873,6 +1873,7 @@ type IndexerRow struct {
 	// other row
 	EnclaveId     []byte `protobuf:"bytes,8,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
 	TimeMs        int64  `protobuf:"varint,9,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	Mail          bool   `protobuf:"varint,10,opt,name=mail,proto3" json:"mail,omitempty"` // IndexerSet.mail: the named enclave receives the network's mail (decision
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1968,6 +1969,13 @@ func (x *IndexerRow) GetTimeMs() int64 {
 		return x.TimeMs
 	}
 	return 0
+}
+
+func (x *IndexerRow) GetMail() bool {
+	if x != nil {
+		return x.Mail
+	}
+	return false
 }
 
 // Kept for the membership's life.
@@ -3545,7 +3553,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"liftedPark\":\n" +
 	"\x0eCascadeSpanRow\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\x04R\x04from\x12\x14\n" +
-	"\x05until\x18\x02 \x01(\x04R\x05until\"\xf6\x01\n" +
+	"\x05until\x18\x02 \x01(\x04R\x05until\"\x8a\x02\n" +
 	"\n" +
 	"IndexerRow\x12\x1d\n" +
 	"\n" +
@@ -3558,7 +3566,9 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x05store\x18\a \x01(\bR\x05store\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\b \x01(\fR\tenclaveId\x12\x17\n" +
-	"\atime_ms\x18\t \x01(\x03R\x06timeMs\"\xce\x01\n" +
+	"\atime_ms\x18\t \x01(\x03R\x06timeMs\x12\x12\n" +
+	"\x04mail\x18\n" +
+	" \x01(\bR\x04mail\"\xce\x01\n" +
 	"\tMemberRow\x12\x1b\n" +
 	"\tmember_id\x18\x01 \x01(\fR\bmemberId\x121\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x1d.urnetwork.sidecar.MemberRoleR\x04role\x12.\n" +
