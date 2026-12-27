@@ -2,6 +2,7 @@
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
 //	                                   set up and wait to be let in, each for ur approve device
+//	ur devices list                    every device of the network, a page at a time (cmd_devices_list.go)
 //	ur devices refuse <sidecar_id>     takes a device that waits, and that the person doesn't know, off the network's
 //	                                   list, once they said so on the terminal. It signs nothing and bans nobody
 //	ur devices revoke <name|sidecar_id> [--still-have | --compromise [--since=<time|position>]]
@@ -48,10 +49,11 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices list [--search=<text>] [--connected] [--all] [--network=<name>]",
 			"  ur devices refuse <sidecar_id> [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices and those that wait to be let in, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, or with list every device of the network, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -107,6 +109,9 @@ func urDeviceRefusalError(refusal *sidecar.DaemonDeviceRefusal) error {
 func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "revoke") {
 		return runUrDevicesRevoke(ctx, cli, options)
+	}
+	if urOptionBool(options, "list") {
+		return runUrDevicesList(ctx, cli, options)
 	}
 	if urOptionBool(options, "refuse") {
 		return runUrDevicesRefuse(ctx, cli, options)
