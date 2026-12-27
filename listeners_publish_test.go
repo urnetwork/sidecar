@@ -34,6 +34,22 @@ type testListenersFiles struct {
 	stateLock sync.Mutex
 	manual    bool
 	err       error
+	// the repo keeps every version (sidecar.ListenersKeptFiles)
+	kept bool
+}
+
+// See sidecar.ListenersKeptFiles.
+func (self *testListenersFiles) KeepsVersions() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.kept
+}
+
+// The repo keeps every version, or the newest alone, from now on.
+func (self *testListenersFiles) keep(kept bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.kept = kept
 }
 
 func (self *testListenersFiles) WriteListenersFile(ctx context.Context, data []byte) error {

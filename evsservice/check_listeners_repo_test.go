@@ -43,22 +43,26 @@ func TestListenersRepoPushFileShape(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		changes []*sidecar.EvsCheckedChange
-		want    EvsCheckReason
+		// what each side of the format gate answers: the network is in it, or outside
+		admitted EvsCheckReason
+		outside  EvsCheckReason
 	}{
-		{name: "ordinary slot and parent", changes: []*sidecar.EvsCheckedChange{parent, file}},
-		{name: "kept slot", changes: []*sidecar.EvsCheckedChange{parent, kept}, want: EvsCheckReasonChangeShape},
-		{name: "index slot", changes: []*sidecar.EvsCheckedChange{parent, index}, want: EvsCheckReasonChangeShape},
-		{name: "multiple slots", changes: []*sidecar.EvsCheckedChange{file, kept}, want: EvsCheckReasonChangeShape},
-		{name: "non-admin remove", changes: []*sidecar.EvsCheckedChange{parent, remove}, want: EvsCheckReasonScope},
+		{name: "versionless slot and parent", changes: []*sidecar.EvsCheckedChange{parent, file}, outside: EvsCheckReasonChangeShape},
+		{name: "kept slot and parent", changes: []*sidecar.EvsCheckedChange{parent, kept}, admitted: EvsCheckReasonChangeShape},
+		{name: "index slot", changes: []*sidecar.EvsCheckedChange{parent, index}, admitted: EvsCheckReasonChangeShape, outside: EvsCheckReasonChangeShape},
+		{name: "multiple slots", changes: []*sidecar.EvsCheckedChange{file, kept}, admitted: EvsCheckReasonChangeShape, outside: EvsCheckReasonChangeShape},
+		{name: "non-admin remove", changes: []*sidecar.EvsCheckedChange{parent, remove}, admitted: EvsCheckReasonScope, outside: EvsCheckReasonScope},
 	} {
-		view.Payload = &sidecar.EvsCheckedPayload{Changes: test.changes}
-		refusal := checkListenersRepoChanges(view)
-		if test.want == 0 {
-			if refusal != nil {
-				t.Errorf("%s: %v", test.name, refusal)
+		for admitted, want := range map[bool]EvsCheckReason{true: test.admitted, false: test.outside} {
+			view.Payload, view.Format2Admitted = &sidecar.EvsCheckedPayload{Changes: test.changes}, admitted
+			refusal := checkListenersRepoChanges(view)
+			if want == 0 {
+				if refusal != nil {
+					t.Errorf("%s, format 2 admitted %t: %v", test.name, admitted, refusal)
+				}
+			} else if refusal == nil || refusal.Reason != want {
+				t.Errorf("%s, format 2 admitted %t: %v, want reason %v", test.name, admitted, refusal, want)
 			}
-		} else if refusal == nil || refusal.Reason != test.want {
-			t.Errorf("%s: %v, want reason %v", test.name, refusal, test.want)
 		}
 	}
 }
