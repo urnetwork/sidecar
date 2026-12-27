@@ -305,6 +305,15 @@ type MailForwardSettings struct {
 	DueAbsentTimeout time.Duration
 	// The most failed tries of one component pass: 16, so an outage that fails them all costs a pass 16 reads.
 	DueFailureMaxCount int
+	// The most messages a mailbox forwards a UTC day: 500, more than a person's mail and few enough that a flood let in
+	// by a filter's mistake does little to the network's name.
+	DayMaxCount int
+	// The part of the plan's internet messages a day that forwards may take: one in 2, the rest a person's own.
+	DayShareDivisor int
+	// How many forwards in a row the target's server refuses for good before forwarding pauses: 3, past one odd message.
+	RefusedMaxCount int
+	// The newest forwards the entry names, whose results the pause reads and whose keys count once: 16.
+	RecentMaxCount int
 }
 
 // The one default.
@@ -318,14 +327,20 @@ func DefaultMailForwardSettings() *MailForwardSettings {
 		DueLifetime:         5 * 24 * time.Hour,
 		DueAbsentTimeout:    time.Hour,
 		DueFailureMaxCount:  16,
+		DayMaxCount:         500,
+		DayShareDivisor:     2,
+		RefusedMaxCount:     3,
+		RecentMaxCount:      16,
 	}
 }
 
-// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds, and a retry within its bounds.
+// Whether every value is in range: a code of 4 to 9 digits, which a uint32 holds, a retry within its bounds, and the
+// refusals that pause among those the entry names.
 func (self *MailForwardSettings) valid() bool {
 	return self != nil && 4 <= self.CodeDigitCount && self.CodeDigitCount <= 9 && 0 < self.CodeLifetime && 0 < self.CodeAttemptMaxCount &&
 		0 < self.DueRetryInterval && self.DueRetryInterval <= self.DueRetryMaxInterval && self.DueRetryMaxInterval < self.DueLifetime &&
-		0 < self.DueAbsentTimeout && 0 < self.DueFailureMaxCount
+		0 < self.DueAbsentTimeout && 0 < self.DueFailureMaxCount && 0 < self.DayMaxCount && 0 < self.DayShareDivisor &&
+		0 < self.RefusedMaxCount && self.RefusedMaxCount <= self.RecentMaxCount
 }
 
 // The receiver's wakes for the closed apps of the devices paired with it (mail_remote_wake.go; QD-1684). Every value
