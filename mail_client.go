@@ -352,7 +352,7 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
-	// What the network's rules want before this device's person can have an address (mail_rules.go), nil for nothing.
+	// Why this device's person can have no address (mail_rules.go), nil where they can.
 	// Each device tells it of its own person, so a paired device's receiver never does.
 	Rules *MailRulesStatus `json:"-"`
 	// What another device began of turning mail on here and never finished, which a person may have this device start
@@ -1529,7 +1529,7 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 		create.MailboxRepoId = mailboxId
 	}
 	lookup, err := config.CreateAddress(ctx, create)
-	return lookup, self.rulesRefusal(err)
+	return lookup, err
 }
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
@@ -1604,7 +1604,7 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 		Action:        args.Action,
 	})
 	if err != nil {
-		return nil, self.rulesRefusal(err)
+		return nil, err
 	}
 	return mailAgentAddressOf(lookup)
 }
@@ -1672,7 +1672,7 @@ func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupAr
 	}
 	defer self.lookAgain()
 	repo, err := repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
-	return repo, self.rulesRefusal(err)
+	return repo, err
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.

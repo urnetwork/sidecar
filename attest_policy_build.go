@@ -941,7 +941,6 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
 					entry.HarnessStrength = held.HarnessStrength
-					entry.LegacyHarness = held.LegacyHarness
 					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
 				}
 				if change.HarnessSettings == nil {
