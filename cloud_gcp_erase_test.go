@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+//go:build !ios_extension && !sidecar_http && !js
 
 // The two halves of a Google stack's deletion, against the stand-in that answers as Google's documents say.
 
