@@ -67,8 +67,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := devices.devicesDaemon()
-	// the migration, export and import methods beside them (storage-daemon-migrate), and the restore's
-	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon))
+	// the migration, export and import methods beside them (storage-daemon-migrate), the restore's, and ur takeout's
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon), sidecar.DaemonTakeoutMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.

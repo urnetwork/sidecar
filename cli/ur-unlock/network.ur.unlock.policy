@@ -237,4 +237,24 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+
+  <action id="network.ur.unlock.takeout">
+    <description>Copy everything into a folder</description>
+    <message>ur was asked to copy everything you have in the network $(network) into the folder $(folder), as files that any program on this computer can read. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.takeout-logins">
+    <description>Copy everything, with the saved logins, into a folder</description>
+    <message>ur was asked to copy everything you have in the network $(network), with all your saved logins and their passwords, into the folder $(folder), as files that any program on this computer can read. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>
