@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -570,19 +571,24 @@ func TestEnclaveResolverLetsGoOfAnAskerThatDoesNotRead(t *testing.T) {
 	})
 }
 
-// Listens for client on a loopback port of its own.
+// Listens for client on a loopback port of its own. The system gives a port that is free for packets, which a listener of
+// another program may still hold for connections: then another port is asked for, a few times over.
 func listenTestEnclaveResolver(t *testing.T, resolver *EnclaveResolver, client netip.Addr) (*EnclaveResolverService, netip.AddrPort) {
 	t.Helper()
-	packets, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	connections, err := net.Listen("tcp", packets.LocalAddr().String())
-	if err != nil {
+	for left := 32; ; left -= 1 {
+		packets, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		connections, err := net.Listen("tcp", packets.LocalAddr().String())
+		if err == nil {
+			return resolver.serve(packets, connections, client), netip.MustParseAddrPort(packets.LocalAddr().String())
+		}
 		packets.Close()
-		t.Fatal(err)
+		if !errors.Is(err, syscall.EADDRINUSE) || left == 0 {
+			t.Fatal(err)
+		}
 	}
-	return resolver.serve(packets, connections, client), netip.MustParseAddrPort(packets.LocalAddr().String())
 }
 
 // The answer at resolver to a question of name's address, over network.
