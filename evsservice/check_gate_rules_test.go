@@ -13,7 +13,6 @@ package evsservice
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"net/http"
 	"strings"
