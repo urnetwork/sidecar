@@ -97,9 +97,9 @@ var limitKeyWords = map[string]*limitWords{
 	"directory_target_pending":       {one: "waiting request for one device", many: "waiting requests for one device", everyPlan: true},
 	"directory_card_bytes":           {bytes: true, many: " a directory card", none: "directory cards", subject: "This device", everyPlan: true},
 
-	// a Team route on another plan, and a join past the paid seats (§20.9)
-	"team":       {whole: "This needs the Team plan."},
-	"team_seats": {one: "paid seat", many: "paid seats", subject: "Your team"},
+	// a Team route on another plan, and a join or a member's role past the paid seats (§20.9)
+	"team":                 {whole: "This needs the Team plan."},
+	QuotaLimitKeyTeamSeats: {one: "paid seat", many: "paid seats", subject: "Your team"},
 	// a local store's holder, whatever the plan (§11.13.1)
 	QuotaLimitKeyStoreCap:  {whole: "The device that keeps your network's storage has reached the cap set on it."},
 	QuotaLimitKeyStoreDisk: {whole: "The device that keeps your network's storage is out of free space."},
@@ -134,7 +134,7 @@ func LimitSentence(refusal *QuotaRefusal) string {
 	}
 	switch {
 	case !refusal.Upgrade:
-	case refusal.LimitKey == "team_seats":
+	case refusal.LimitKey == QuotaLimitKeyTeamSeats:
 		sentences = append(sentences, "An Owner or a Billing admin can add a seat at ur.io.")
 	case refusal.LimitKey == "compute_balance":
 		sentences = append(sentences, "Adding credit lifts this.")
@@ -158,7 +158,7 @@ func (self *limitWords) sentence(refusal *QuotaRefusal) string {
 		if self.none != "" {
 			included = self.none
 		}
-		if self.everyPlan || refusal.LimitKey == "team_seats" {
+		if self.everyPlan || refusal.LimitKey == QuotaLimitKeyTeamSeats {
 			return fmt.Sprintf("%s can't have more %s now.", subject, included)
 		}
 		return fmt.Sprintf("%s's plan doesn't include %s.", subject, included)
@@ -173,7 +173,7 @@ func (self *limitWords) sentence(refusal *QuotaRefusal) string {
 		amount = limitCountWords(refusal.Limit) + " " + self.many
 	}
 	switch {
-	case refusal.LimitKey == "team_seats":
+	case refusal.LimitKey == QuotaLimitKeyTeamSeats:
 		return fmt.Sprintf("%s is using all of its %s.", subject, amount)
 	case self.everyPlan:
 		return fmt.Sprintf("%s has reached the limit of %s%s.", subject, amount, self.window)
