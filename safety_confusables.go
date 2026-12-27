@@ -6,7 +6,7 @@
 // signed manifest beside the exported models (question compute-plan-safe-confusables-table, QD-1368), and the device
 // loads it only once its SHA-256 matches (SAFE-M13-05): it moves only with a release, as the model does. Until a
 // verified table loads, the normalizer has none, and every verdict asks, reason unavailable (SafetyNormalize), never
-// a view without skeletons.
+// a view without them.
 //
 // The file's format, which LoadSafetyConfusables reads strictly: UTF-8, a byte order mark allowed first; "#" starts a
 // comment; each other line is "source ; target ; type", the source one code point and the target one or more, in hex
