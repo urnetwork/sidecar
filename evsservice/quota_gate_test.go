@@ -692,3 +692,51 @@ func TestCheckStorageLimitMailDepositOnlyIntoMailRepos(t *testing.T) {
 		}
 	}
 }
+
+// A network that nothing pays for (server's getQuotaStorageWithoutPlan) adds nothing to any kind of repo but its log and
+// its mail settings: no file, no record and no mail, a deposit from outside included. Deleting goes on in every kind.
+func TestCheckStorageLimitWithoutAPlanByRepoKind(t *testing.T) {
+	quota := newQuotaGateFixture(t)
+	networkId, repoId := testId("unpaid network"), testId("unpaid repo")
+	refusal := &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 4096, Used: 4096, Upgrade: true}
+	quota.host.Quota.SetStorageRefusal(connect.Id(networkId), refusal)
+	quota.gate.refresh(quota.ctx)
+	viewOf := func(kind protocol.RepoKind, refKind protocol.EvsRefKind, flags protocol.EvsPushFlag, objects ...*sidecar.EvsNewObject) *PushView {
+		return &PushView{
+			RepoId:    repoId,
+			Statement: &sidecar.EvsStatement{Push: &protocol.EvsPush{RefKind: uint32(refKind), Flags: uint32(flags)}},
+			Payload:   &sidecar.EvsCheckedPayload{NewObjects: objects},
+			Repo:      &protocol.EvsRepoObject{Kind: kind},
+			NetworkId: networkId,
+			Quota:     quota.gate,
+			Auth:      &quotaGateRepoView{repoId: repoId, row: &protocol.AclRepo{Kind: kind}},
+		}
+	}
+	segment := &sidecar.EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT}
+	for value, name := range protocol.RepoKind_name {
+		kind := protocol.RepoKind(value)
+		if kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED {
+			continue
+		}
+		settings := kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_MAILCFG
+		for _, refKind := range []protocol.EvsRefKind{protocol.EvsRefKind_EVS_REF_SHARED, protocol.EvsRefKind_EVS_REF_OWNED, protocol.EvsRefKind_EVS_REF_DEPOSIT} {
+			got := checkStorageLimit(viewOf(kind, refKind, 0, segment))
+			if settings && got != nil {
+				t.Errorf("%s, %s: refused: %v", name, refKind, got)
+			}
+			if !settings && (got == nil || got.Code != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT || got.Quota == nil || *got.Quota != *refusal) {
+				t.Errorf("%s, %s: new payload got %v", name, refKind, got)
+			}
+			for _, flag := range []protocol.EvsPushFlag{
+				protocol.EvsPushFlag_EVS_PUSH_DELETE, protocol.EvsPushFlag_EVS_PUSH_ERASE, protocol.EvsPushFlag_EVS_PUSH_CONSUME, protocol.EvsPushFlag_EVS_PUSH_DROP,
+			} {
+				if got := checkStorageLimit(viewOf(kind, refKind, flag)); got != nil {
+					t.Errorf("%s, %s: %s refused: %v", name, refKind, flag, got)
+				}
+			}
+		}
+		if got := quota.gate.CheckUpload(connect.Id(networkId), false, QuotaMailRepo(kind, protocol.RepoInbox_REPO_INBOX_NONE)); got == nil {
+			t.Errorf("%s: an upload was taken", name)
+		}
+	}
+}

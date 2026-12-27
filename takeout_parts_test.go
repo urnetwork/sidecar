@@ -441,6 +441,7 @@ func TestTakeoutPlanEnded(t *testing.T) {
 		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &own}},
 		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 100}},
 		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}, ended: true},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StoredByteCount: 1}, ended: true},
 		{limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}},
 		{limits: &QuotaLimits{Tier: storageTierCommunity, GraceEndTime: &end}, ended: true},
 	} {

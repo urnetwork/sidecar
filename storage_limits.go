@@ -110,6 +110,13 @@ func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
 	}
 }
 
+// Whether something of the network is with our servers and neither a plan nor credit pays for it, so they take no new
+// file or mail of it (server's networkStorageUnpaidSql): api then answers that nothing is included.
+func storageLimitsUnpaid(limits *QuotaLimits) bool {
+	return limits != nil && limits.Tier == storageTierCommunity && limits.StorageHosted != nil && *limits.StorageHosted &&
+		limits.StorageIncluded == 0 && 0 < limits.StoredByteCount
+}
+
 // The tier as the store's rules read it: Community's for any network whose store is local (storageLimitsStoreLocal),
 // so each rule owner decision 816 gave Community binds a local Pro network too; else the tier api named, and Pro's for a
 // hosted network api names free, a compute plan's whose payment is retried past Pro's grace. "" for nil.

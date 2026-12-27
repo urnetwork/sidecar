@@ -48,6 +48,25 @@ func TestMailGraceReadsTheLimitsGrace(t *testing.T) {
 	if moved.ReadOnly() || moved.Chosen() {
 		t.Fatalf("moved mail repos: %+v", moved)
 	}
+	// no grace, and nothing pays for what is with us: the mail there waits as in a chosen downgrade's
+	with, own := true, false
+	unpaid := &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StoredByteCount: 1}
+	if grace := MailGraceOf(unpaid, true); !grace.ReadOnly() || !grace.Chosen() || !grace.End.IsZero() {
+		t.Fatalf("nothing pays: %+v", grace)
+	}
+	if grace := MailGraceOf(unpaid, false); grace.ReadOnly() {
+		t.Fatalf("nothing pays, the mail at home: %+v", grace)
+	}
+	for _, paid := range []*QuotaLimits{
+		{Tier: storageTierCommunity, StorageHosted: &with, StoredByteCount: 1, StorageIncluded: 256 << 20},
+		{Tier: storageTierCommunity, StorageHosted: &with, StoredByteCount: 1, StorageIncluded: -1},
+		{Tier: storageTierCommunity, StorageHosted: &own, StoredByteCount: 1},
+		{Tier: storageTierPro, StorageHosted: &with, StoredByteCount: 1},
+	} {
+		if grace := MailGraceOf(paid, true); grace != nil {
+			t.Fatalf("%+v: %+v", paid, grace)
+		}
+	}
 	if grace := MailGraceOf(&QuotaLimits{GraceKind: "other", GraceEndTime: &end}, true); grace != nil {
 		t.Fatalf("an unknown grace kind: %+v", grace)
 	}

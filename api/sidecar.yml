@@ -14681,7 +14681,8 @@ components:
           description: |
             What the network stores with URnetwork without credit, in bytes.
             What lies above it is paid from the credit. -1 is no end. Absent
-            where nothing of the network lies there.
+            where nothing of the network lies there, and where neither a plan
+            nor credit pays, so that no new file or mail is taken.
           type: integer
           format: int64
         storage_move_open:

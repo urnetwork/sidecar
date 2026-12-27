@@ -53,8 +53,9 @@ type QuotaLimits struct {
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
 	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
 	// What the network stores there without credit, in bytes: 10 GB on Pro and on a compute plan, a Team's for each paid
-	// seat together, and room for the settings alone where nothing is paid (owner decision 1341). What lies above it is
-	// paid from the credit. -1 is no end. Absent where nothing of the network lies there.
+	// seat together, and room for the settings alone where credit pays without a plan (owner decision 1341). What lies
+	// above it is paid from the credit. -1 is no end. Absent where nothing of the network lies there, and where neither a
+	// plan nor credit pays, so that no new file or mail is taken.
 	StorageIncluded int64 `json:"storage_included,omitempty"`
 	// Whether the network's current store and its log are hosted, a compute plan's or a Team's, or kept by the network
 	// itself (§20.7; DESIGN-SECOND-PASS.md §48.11). nil and left out where api does not say: unknown, never the
