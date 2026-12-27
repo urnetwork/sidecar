@@ -67,7 +67,7 @@ func TestAMemberActIsTakenForItselfAlone(t *testing.T) {
 	aboutClients := func(clientIds ...Id) func(act *protocol.MemberAct) {
 		return func(act *protocol.MemberAct) {
 			act.Kind, act.MemberId = protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS, nil
-			act.ClientsSha256, act.ClientCount = (&MemberActSubject{ClientIds: clientIds}).clients()
+			act.ClientsSha256, act.ClientCount = (&MemberActSubject{ClientIds: clientIds}).Clients()
 		}
 	}
 	kind := func(kind protocol.MemberActKind) func(act *protocol.MemberAct) {

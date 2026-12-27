@@ -12,7 +12,9 @@
 //	          both. The device keeps the log's statement to itself until api has denied the person (HeldMemberRemoval), so
 //	          what goes out first ends within minutes, where the log's own would hold for days
 //	judged    by ConfigState.VerifyMemberAct over the log that api holds, never by api's rows alone: they say which devices
-//	          enrolled, and a stolen sign-in can enroll one. Who may is the log's rule for the removal itself
+//	          enrolled, and a stolen sign-in can enroll one. Who may is the log's rule for the removal itself. Where a
+//	          store of the network's own holds the log, api can't ask it: CheckMemberActStatement, and api takes a device
+//	          that enrolled long enough ago (server's network_member_act_model.go)
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret.
 
@@ -88,7 +90,7 @@ func (self *MemberActSubject) check() error {
 }
 
 // The clients' digest and how many they are, whatever their order and however often one is named.
-func (self *MemberActSubject) clients() ([]byte, uint32) {
+func (self *MemberActSubject) Clients() ([]byte, uint32) {
 	if len(self.ClientIds) == 0 {
 		return nil, 0
 	}
@@ -108,7 +110,7 @@ func (self *MemberActSubject) is(act *protocol.MemberAct) bool {
 	if self.MemberId != (Id{}) {
 		memberId = self.MemberId.Bytes()
 	}
-	clientsSha256, clientCount := self.clients()
+	clientsSha256, clientCount := self.Clients()
 	return act.GetKind() == self.Kind && bytes.Equal(act.GetMemberId(), memberId) &&
 		bytes.Equal(act.GetClientsSha256(), clientsSha256) && act.GetClientCount() == clientCount
 }
@@ -134,7 +136,7 @@ func (self *sidecarAct) addMemberAct(subject *MemberActSubject) error {
 		return fmt.Errorf("no randomness for a nonce: %w", err)
 	}
 	notAfterMs := self.sidecar.statementTime().Add(memberActLifetime).UnixMilli()
-	clientsSha256, clientCount := subject.clients()
+	clientsSha256, clientCount := subject.Clients()
 	act := &protocol.MemberAct{
 		NetworkId:     self.identity.NetworkId.Bytes(),
 		SidecarId:     self.identity.SidecarId.Bytes(),

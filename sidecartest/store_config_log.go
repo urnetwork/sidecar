@@ -1335,3 +1335,15 @@ func caseConfigLogRead(env *configLogSuiteEnv) error {
 func (self *ConfigLogSuiteWorld) OwnerIdentityPublicKey() []byte {
 	return IdentityPublicKeyOf(self.env.owner.key)
 }
+
+// act signed by the owner's first device as SignMemberAct signs one, beside the log: what a test's removal carries to api.
+func (self *ConfigLogSuiteWorld) SignMemberActAsOwner(act *protocol.MemberAct) []byte {
+	bodyBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(act)
+	signedBytes, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body:      bodyBytes,
+		SignerId:  self.env.owner.sidecarId.Bytes(),
+		Signature: SigningKeyOf(self.env.owner.key).Sign(sidecar.MemberActPurpose, bridge.SignedType_SIGNED_MEMBER_ACT, bodyBytes),
+		Type:      uint32(bridge.SignedType_SIGNED_MEMBER_ACT),
+	})
+	return signedBytes
+}
