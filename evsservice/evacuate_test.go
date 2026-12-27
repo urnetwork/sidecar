@@ -32,6 +32,8 @@ import (
 
 // The push fixture with an evacuator's settings and a stop at one barrier.
 type evacuateFixture struct {
+	// whether the purge deletes, as the tests of a dead record's slots set it; nil for the host's own
+	format2 Format2Gate
 	*pushFixture
 	settings *EvacuatorSettings
 	// barriers a run passed, in order
@@ -65,6 +67,7 @@ func (self *evacuateFixture) evacuator() *Evacuator {
 	evacuator, err := NewEvacuator(self.host.ServiceHost(), &EvacuatorDeps{
 		Settings:    self.settings,
 		EvsSettings: self.settings2(),
+		Format2:     self.format2,
 		atStep: func(name string, key string) error {
 			self.steps = append(self.steps, name)
 			if name == self.stopAt {
