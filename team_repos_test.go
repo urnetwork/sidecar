@@ -322,6 +322,79 @@ func TestARepoLeftKeyingIsNotTakenForFinished(t *testing.T) {
 	}
 }
 
+// A directory that evs lost with its store reads there as one its creator never finished. Another admin's device tells
+// them apart, by the group's key it holds or by evs taking re-seeds, and sets no lost one up anew: that would take it off
+// the close report, by which the admins learn that nothing brought its contents back (§19.10).
+func TestADirectoryLostWithTheStoreIsNotSetUpAnew(t *testing.T) {
+	directory := testTeamRepoKinds[:1]
+	unplaced := protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
+	for name, c := range map[string]struct {
+		// evs's refusal of the directory, none for one that is keying
+		refusal   protocol.EvsRefusalCode
+		keyHeld   bool
+		reseeding bool
+		created   []protocol.RepoKind
+	}{
+		"lost, and this device held its key":         {refusal: unplaced, keyHeld: true},
+		"lost, held, while evs takes re-seeds":       {refusal: unplaced, keyHeld: true, reseeding: true},
+		"unplaced while evs takes re-seeds":          {refusal: unplaced, reseeding: true},
+		"keying while evs takes re-seeds":            {reseeding: true},
+		"left unplaced by its creator":               {refusal: unplaced, created: directory},
+		"left keying by its creator":                 {created: directory},
+		"left keying, its key passed on before that": {keyHeld: true, created: directory},
+	} {
+		team := newTestConfigTeam(t)
+		newTestTeamRepoDevice(t, team.testConfigNet, team.owner, newEvsTestStore(t)).filer.pass(t.Context(), quotaTierTeam)
+		directoryId := Id(team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_DIRECTORY).GetRepoId())
+		core := newTestTeamRepoSidecar(t)
+		if c.keyHeld {
+			keys, generations := gkmTestLadder(t, newGkmTestSigner("the directory's creator"))
+			held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := core.instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(directoryId, 1), held); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reseeding, looked := c.reseeding, 0
+		look := newTestTeamRepoLook(t, core, team.testConfigNet, func(writer http.ResponseWriter, request *http.Request) {
+			status, reply := http.StatusOK, proto.Message(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
+			switch {
+			case strings.HasSuffix(request.URL.Path, "/refs"):
+				if reseeding {
+					writer.Header().Set(EvsRefsReseedHeader, EvsRefsReseedOn)
+				}
+				reply = &protocol.EvsRefsReply{}
+			case strings.HasSuffix(request.URL.Path, "/"+evsUrlId(directoryId)):
+				looked += 1
+				reply = &protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_KEYING}
+				if c.refusal != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+					status, reply = http.StatusNotFound, &protocol.EvsRefusalReply{Code: c.refusal}
+				}
+			}
+			body, err := proto.Marshal(reply)
+			if err != nil {
+				t.Error(err)
+			}
+			writer.WriteHeader(status)
+			writer.Write(body)
+		})
+		admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+		admin.filer.stands = look.stands
+		admin.requirePass(t, name+", the first look", quotaTierTeam, time.Minute, nil, nil)
+		admin.clock.Advance(time.Minute)
+		admin.requirePass(t, name+", a minute on", quotaTierTeam, 0, nil, c.created)
+		// the re-seeding ends before the report is written
+		reseeding = false
+		admin.clock.Advance(admin.filer.settings.TeamRepoMaxRetryWait)
+		admin.requirePass(t, name+", once evs takes no more re-seeds", quotaTierTeam, 0, nil, c.created)
+		if looked != 1 {
+			t.Errorf("%s: the device asked evs %d times for the directory", name, looked)
+		}
+	}
+}
+
 // A person's own new team record: none beside a live one, none from a device whose member is no Owner or Admin, one
 // once the Team's is deleted, which the device then finishes as any it files.
 func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
