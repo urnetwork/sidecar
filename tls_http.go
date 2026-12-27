@@ -31,7 +31,9 @@
 //	   from the request's context (TlsVisitorOf; TLS-M8-02)
 //
 // A WebSocket upgrade is a request like any other, so it passes only after the check, and the hijacked stream
-// carries bytes only after the target answered it. Each visitor connection has its own target transport, so target
+// carries bytes only after the target answered it. A request that goes on, a WebSocket or a long answer, is checked
+// again every AudienceRecheckInterval: once the same request would be refused, an invitation taken back, a route no
+// longer public, a member removed, a link or sign-in ended, its connection resets. Each visitor connection has its own target transport, so target
 // connections, their PROXY headers and passes never cross visitors. The first request must arrive within
 // FirstRequestTimeout of the handshake; later ones within net/http's own RequestHeaderTimeout.
 //
@@ -247,6 +249,10 @@ func (self *tlsHttpFront) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		verdict.pass.token = token
 	}
+	// what goes on, a WebSocket or a long answer, ends once the rules no longer let its visitor in
+	defer conn.recheck(func() bool {
+		return self.front.audience.stillPasses(r, conn, view, verdict.pass)
+	})()
 	passed := r.WithContext(context.WithValue(r.Context(), tlsAudiencePassKey{}, verdict.pass))
 	if handler != nil {
 		self.serveHandler(w, passed, handler)
