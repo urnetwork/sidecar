@@ -219,3 +219,43 @@ func TestSessionSizesSyntheticCorpusWithinEstimate(t *testing.T) {
 		t.Fatal("the history is not the writing device's")
 	}
 }
+
+// The list of runs says of a helper's run which run started it, from any of its context entries.
+func TestSessionSizesNameTheRunAHelperHelps(t *testing.T) {
+	world := newTestSessionAdminWorld(t)
+	lead, _ := testSessionContinueSource(t, world, "The person's question.", "The answer.")
+	helper, _ := testSessionContinueSource(t, world, "The helper's part.", "Its result.")
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &helper.run.RunId,
+		Body: &protocol.ContextBody{Stage: 1, Harness: sidecar.HarnessRunHarnessName, HelperOfRunId: lead.run.RunId.Bytes()}})
+	testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceObserved, RunId: &helper.run.RunId,
+		Body: &protocol.ContextBody{Stage: 2, Harness: sidecar.HarnessRunHarnessName, Model: "other"}})
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := sidecar.NewSessionStorage(&sidecar.SessionStorageArgs{Record: world.record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes, err := storage.Sizes(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, run := range sizes.Runs {
+		switch run.RunId {
+		case helper.run.RunId:
+			found += 1
+			if run.HelperOfRunId == nil || *run.HelperOfRunId != lead.run.RunId {
+				t.Errorf("the helper's run is listed as %+v", run)
+			}
+		case lead.run.RunId:
+			found += 1
+			if run.HelperOfRunId != nil {
+				t.Errorf("the leading run is listed as %+v", run)
+			}
+		}
+	}
+	if found != 2 {
+		t.Fatalf("%d of the two runs are listed", found)
+	}
+}
