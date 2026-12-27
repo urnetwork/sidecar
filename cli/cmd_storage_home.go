@@ -156,6 +156,9 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 	if place.Browser {
 		lines = append(lines, "  If that browser's data is cleared, all of it is gone. A phone or a computer keeps it safer.")
 	}
+	if place.JoinsAdmins {
+		lines = append(lines, fmt.Sprintf("  The move makes %s an admin of what your other devices made, too, for good.", to))
+	}
 	lines = append(lines, "  The copy where it is now is deleted only once the new one was read back whole and both are the same.")
 	if look.NeedsSecond {
 		lines = append(lines, "  Another admin has to approve it too.")

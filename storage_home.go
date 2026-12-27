@@ -160,6 +160,9 @@ type StorageHomePlace struct {
 	Phone     bool
 	Browser   bool
 	Enclave   bool
+	// The move makes it an admin of repos that only the person's other devices administer, for good. The person is told
+	// before the yes.
+	JoinsAdmins bool
 	// Why it can't be chosen now, "" for it can.
 	Blocked string
 	// The space that it is short of (Blocked room), 0 for not known.
