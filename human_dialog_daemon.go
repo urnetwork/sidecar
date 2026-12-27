@@ -27,6 +27,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -203,7 +204,7 @@ func (self *DaemonHumanInputs) changeWithLock() {
 func (self *DaemonHumanInputs) open(ctx context.Context, request *HumanInputRequest) *daemonHumanPrompt {
 	prompt := &daemonHumanPrompt{ctx: ctx, request: *request, ready: make(chan struct{})}
 	prompt.request.Fields = slices.Clone(request.Fields)
-	prompt.request.SavedNames = slices.Clone(request.SavedNames)
+	prompt.request.SavedNames, prompt.request.SavedFor = slices.Clone(request.SavedNames), maps.Clone(request.SavedFor)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.prompts = append(self.prompts, prompt)
@@ -399,6 +400,9 @@ type DaemonHumanRequest struct {
 	AgentName  string   `json:"agent_name,omitempty"`
 	DeviceName string   `json:"device_name,omitempty"`
 	SavedNames []string `json:"saved_names,omitempty"`
+	// HumanInputRequest's SavedFor and Resembles, which its own JSON leaves out too.
+	SavedFor  map[string]string `json:"saved_for,omitempty"`
+	Resembles string            `json:"resembles,omitempty"`
 	// An answer waits on the person's presence.
 	Answering bool `json:"answering,omitempty"`
 }
@@ -408,6 +412,7 @@ func (self *DaemonHumanRequest) Shown() *HumanInputRequest {
 	shown := self.Request
 	shown.Fields = slices.Clone(self.Request.Fields)
 	shown.AgentName, shown.DeviceName, shown.SavedNames = self.AgentName, self.DeviceName, slices.Clone(self.SavedNames)
+	shown.SavedFor, shown.Resembles = maps.Clone(self.SavedFor), self.Resembles
 	return &shown
 }
 
@@ -461,7 +466,7 @@ func (self *DaemonHumanInputs) read() (*DaemonHumanPending, chan struct{}) {
 		}
 		view := &DaemonHumanRequest{
 			Request: prompt.request, AgentName: prompt.request.AgentName, DeviceName: prompt.request.DeviceName,
-			SavedNames: prompt.request.SavedNames, Answering: prompt.attempt != nil,
+			SavedNames: prompt.request.SavedNames, SavedFor: prompt.request.SavedFor, Resembles: prompt.request.Resembles, Answering: prompt.attempt != nil,
 		}
 		encoded, err := json.Marshal(view)
 		if err != nil || 0 < reply.MoreCount || 0 < len(reply.Requests) && self.settings.ReplyByteCount < byteCount+len(encoded) {

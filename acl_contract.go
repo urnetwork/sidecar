@@ -252,8 +252,11 @@ type AclContractVerdict struct {
 	// a reply's verdict should no origin stand
 	noOrigin       AclContractOutcome
 	noOriginReason AclContractReason
-	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow)
-	shareRow bool
+	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow), and whose half of it no
+	// policy at api holds (ShareRowHalves)
+	shareRow            bool
+	shareRowSource      bool
+	shareRowDestination bool
 }
 
 // Whether the contract may go on as the verdict stands: a skip or an allow. A reply first needs Origin.

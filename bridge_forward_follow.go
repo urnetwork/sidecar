@@ -67,6 +67,8 @@ const (
 	forwarderPoisonedPrefix   = "poisoned/"
 	forwarderCompiledName     = "compiled"
 	forwarderBindingsName     = "bindings"
+	// the newest generation of each share's signer it signed with (bridge_forward_share.go)
+	forwarderShareFloorsName = "share-floors"
 	// the signing keys its compiles have used, one a key named by its hash in hex (Forwarder.signingKeys)
 	forwarderSigningKeyPrefix = "keys/"
 	// the digits a position, a version or a generation is written in, so names sort in number order

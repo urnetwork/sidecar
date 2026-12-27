@@ -116,6 +116,8 @@ type MailSettings struct {
 	IndexerKeyTimeout time.Duration
 	// A test's clock for the device's mail alone (SetClockForTest); nil for the device's.
 	clock Clock
+	// A test's reading of our server's time for the device's mail alone (SetServerTimeForTest); nil for api's answers'.
+	serverTime func() (time.Time, bool)
 }
 
 // The one default: a daemon's, and on the phone legs the iOS or the Android app's (owner decision 815).

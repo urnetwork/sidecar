@@ -1005,6 +1005,10 @@ func (self *enclaveAttempt) designate(ctx context.Context) error {
 	if needed, err := enclaveDesignationNeeded(self.file, self.target, prior, exists); err != nil || !needed {
 		return err
 	}
+	if state.enclaveEverLetIn(self.target.EnclaveId, self.target.SidecarId) {
+		// another incarnation was let in before: the designation it had was withdrawn, and a start restores none
+		return ErrEnclaveSettingsConflict
+	}
 	follower := device.ConfigFollower()
 	if follower == nil {
 		return ErrEnclaveIndexerUnavailable

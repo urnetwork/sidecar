@@ -13,7 +13,8 @@
 //
 // Neither side waits for the other: each step is this network's own, or api's. Every step is tried though one before it
 // failed, the strongest first, and each is done again harmlessly, so a share whose end was cut off is ended by the same
-// call. It answers the steps that failed, joined, and nothing for a share that is over.
+// call. It answers the steps that failed, joined, and nothing for a share that is over. While the device that holds this
+// network's storage is offline, the end is api's and each host's, and the log follows (bridge_share_ending.go).
 
 package sidecar
 
@@ -35,6 +36,9 @@ type BridgeShareEnded struct {
 	// How many grants of this network's were revoked, and aliases released.
 	GrantCount int `json:"grant_count"`
 	AliasCount int `json:"alias_count"`
+	// It is over, and is written into this network's log by itself once the device that holds its storage is online
+	// (bridge_share_ending.go).
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // Ends the share, or withdraws its open invite (the file's comment). A person's confirmed command by an admin's device.
@@ -51,6 +55,50 @@ func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin,
 	if err != nil {
 		return nil, err
 	}
+	if self.shareStorageThere(ctx) != nil {
+		return self.endShareAway(ctx, origin, acts, shareId, given, taken)
+	}
+	ended, err := self.endShareSteps(ctx, origin, acts, shareId, given, taken)
+	if err != nil && bridgeShareStorageGone(err) {
+		// it went away meanwhile
+		return self.endShareAway(ctx, origin, acts, shareId, given, taken)
+	}
+	return ended, err
+}
+
+// What of a share this network's log and config still hold.
+type bridgeShareLeft struct {
+	grantIds [][]byte
+	paths    []string
+	held     map[uint32]*BridgeLedgerAlias
+	files    bool
+}
+
+// Whether the log and the config hold nothing of it.
+func (self *bridgeShareLeft) none() bool {
+	return len(self.grantIds) == 0 && !self.files && len(self.held) == 0
+}
+
+// What of the share is left to end in the log and the config.
+func (self *BridgeFiler) shareLeft(acts *bridgeShareActs, shareId Id, given bool, taken bool) *bridgeShareLeft {
+	left := &bridgeShareLeft{}
+	if given {
+		left.grantIds = append(left.grantIds, self.givenGrants(acts, shareId)...)
+		left.paths = append(left.paths, ConfigHeadBridgeShareGrantPath(shareId))
+	}
+	if taken {
+		left.grantIds = append(left.grantIds, self.takenGrants(acts, shareId)...)
+		left.paths = append(left.paths, ConfigHeadBridgeSharePath(shareId))
+		left.held = bridgeShareAliasesHeld(acts.view.ledger, shareId)
+	}
+	for _, path := range left.paths {
+		left.files = left.files || acts.view.head != nil && acts.view.head.File(path) != nil
+	}
+	return left
+}
+
+// The steps of an end, each tried though one before it failed (the file's comment).
+func (self *BridgeFiler) endShareSteps(ctx context.Context, origin *BridgeFileOrigin, acts *bridgeShareActs, shareId Id, given bool, taken bool) (*BridgeShareEnded, error) {
 	ended := &BridgeShareEnded{ShareId: shareId, Given: given}
 	failures := []error{}
 	step := func(what string, err error) {
@@ -58,58 +106,48 @@ func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin,
 			failures = append(failures, fmt.Errorf("%s: %w", what, err))
 		}
 	}
-	paths := []string{}
-	if given {
-		for _, grantId := range self.givenGrants(acts, shareId) {
-			err := self.revokeShareGrant(ctx, origin, grantId)
-			step("the share's grant was not revoked", err)
-			if err == nil {
-				ended.GrantCount += 1
-			}
+	left := self.shareLeft(acts, shareId, given, taken)
+	for _, grantId := range left.grantIds {
+		err := self.revokeShareGrant(ctx, origin, grantId)
+		step("a grant of the share was not revoked", err)
+		if err == nil {
+			ended.GrantCount += 1
 		}
-		paths = append(paths, ConfigHeadBridgeShareGrantPath(shareId))
 	}
-	if taken {
-		for _, grantId := range self.takenGrants(acts, shareId) {
-			err := self.revokeShareGrant(ctx, origin, grantId)
-			step("a device's grant was not revoked", err)
-			if err == nil {
-				ended.GrantCount += 1
-			}
-		}
-		paths = append(paths, ConfigHeadBridgeSharePath(shareId))
-	}
-	step("the share's file was not taken out of the config", self.dropShareFiles(ctx, acts, paths))
+	step("the share's file was not taken out of the config", self.dropShareFiles(ctx, acts, left.paths))
 	// the log's side went first: the hosts serve the share by its grant, which ends even where api cannot be asked
 	testHookBarrier("bridge_share.end.before", shareId.String())
 	rowErr := acts.api.DeleteBridgeShare(ctx, shareId)
 	testHookBarrier("bridge_share.end.after", shareId.String())
 	step("the share was not ended at the server", ignoreShareGone(rowErr))
-	if taken {
-		held := bridgeShareAliasesHeld(acts.view.ledger, shareId)
-		if 0 < len(held) {
-			err := self.releaseAliases(ctx, origin, acts, held)
-			step("the share's addresses were not released", err)
-			if err == nil {
-				ended.AliasCount = len(held)
-			}
+	if 0 < len(left.held) {
+		err := self.releaseAliases(ctx, origin, acts, left.held)
+		step("the share's addresses were not released", err)
+		if err == nil {
+			ended.AliasCount = len(left.held)
 		}
 	}
 	if 0 < len(failures) {
 		// the records and the key stay, so the same call finds the share again
 		return ended, fmt.Errorf("%w: %w", ErrBridgeFileUncertain, errors.Join(failures...))
 	}
+	self.dropShareRecords(ctx, acts, shareId)
+	return ended, nil
+}
+
+// Forgets what this device kept of a share that is over: its key and its records.
+func (self *BridgeFiler) dropShareRecords(ctx context.Context, acts *bridgeShareActs, shareId Id) {
 	if acts.keys != nil {
 		if err := acts.keys.Delete(ctx, shareId); err != nil {
 			self.log.Warningf("bridge share %s: its key was not dropped: %v", shareId, err)
 		}
 	}
-	for _, name := range []string{bridgeShareInviteRecordName(shareId), bridgeShareAcceptRecordName(shareId), bridgeShareTakenRecordName(shareId), bridgeShareUseRecordName(shareId)} {
+	for _, name := range []string{bridgeShareInviteRecordName(shareId), bridgeShareAcceptRecordName(shareId), bridgeShareTakenRecordName(shareId),
+		bridgeShareUseRecordName(shareId), bridgeShareEndingRecordName(shareId)} {
 		if err := self.removeRecord(name); err != nil {
 			self.log.Warningf("bridge share %s: its record was not dropped: %v", shareId, err)
 		}
 	}
-	return ended, nil
 }
 
 // The share whose way in the grant is, by this network's config. False for any other grant.

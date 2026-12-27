@@ -358,6 +358,8 @@ type urDaemonNetwork struct {
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
 	mcpServer    *mcp.McpServer
+	// the same server's tools for assistants outside URnetwork, nil until it stands (daemon_assistants.go)
+	assistants urAssistantTools
 	// local model work, shared across the instance's networks
 	localInference *urLocalInference
 	// how many calls the gateway answers now, nil on a daemon that runs none
@@ -1666,7 +1668,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
-		// a mount an earlier daemon served over http and ssh is served again, with no ur mount add
+		// a mount that a person made, and that an earlier daemon served over http and ssh, is served again with no ur mount
+		// add; an agent's opens nothing (evs_local_daemon_networks.go)
+		// where the person said that git's listeners stand, before the first of them opens
+		if err := loadUrGitListen(daemon, stateDirectory); err != nil {
+			log.Warningf("[ur]git's http and ssh stay on this computer alone, since where they listen could not be read: %s", err)
+		}
 		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
 			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
 				log.Warningf("[ur]git's http did not start: %s", err)
@@ -1815,9 +1822,16 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
 				removeTls := startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the private tools for the assistants outside that the person lets in (daemon_assistants.go)
+				removeAssistants := startUrAssistants(ctx, running, &network.assistants, log)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
 				network.bridges.follow(running, follower)
-				return removeTls
+				return func() {
+					removeAssistants()
+					if removeTls != nil {
+						removeTls()
+					}
+				}
 			}}
 			if follower := startUrConfigFollower(running, log, followed.follow); follower != nil {
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
@@ -1874,10 +1888,6 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
 	network.serveMcp(mcpServer)
-	if settings.Directory.SearchInstructions {
-		// §16.11's instructions from M10: search_agents as their tool, and a personal network's text
-		mcpServer.SetClaimsInstructions(mcp.DirectoryInstructionsSearch)
-	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeMcp, mcpServer.Serve); err != nil {
 		daemon.Close()
 		return err
@@ -1886,12 +1896,13 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// each PreToolUse's paths
 	home, _ := os.UserHomeDir()
 	ingest := mcp.NewIngest(&mcp.IngestArgs{
-		Server:  mcpServer,
-		Restore: restorePoints,
-		Home:    home,
-		Record:  settings.Record,
-		// §16.18's file events, which Ingest.FileEvents turns on (M6's, off by default): fsnotify on each run's worktree
+		Server:    mcpServer,
+		Restore:   restorePoints,
+		Home:      home,
+		Record:    settings.Record,
 		FileWatch: urFsnotifyWatch,
+		// §16.18's file events, each run's worktree watched while it works there
+		WorktreeWatch: newUrWorktreeWatches().watch,
 		// §16.7's Run announcement row: a run's start, activity and end to its network's team directory, under the
 		// claims value its session starts under (mcp's ingest_directory.go); a network with no directory hears nothing
 		Lifecycle: mcp.NewDirectoryLifecycle(&mcp.DirectoryLifecycleArgs{
@@ -1915,8 +1926,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}),
 	})
 	// §16.18's harness OpenTelemetry (QD-822; status_telemetry.go): the telemetry listener on 127.0.0.1 at the port ur
-	// install sealed, taking its token for model calls alone, while Ingest.ModelCalls is on (M6's, off by
-	// default); it ends before the ingest it captures into
+	// install sealed, taking its token for model calls alone; it ends before the ingest it captures into
 	telemetry := mcp.NewIngestTelemetryListener(&mcp.IngestTelemetryListenerArgs{Ingest: ingest, StateDirectory: stateDirectory})
 	hosted.sealRuns = func() {
 		telemetry.Close()
@@ -1936,6 +1946,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	network.assistants.serve(mcp.NewMcpAssistants(mcpServer))
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	harnessEvidence.Install(mcpServer)

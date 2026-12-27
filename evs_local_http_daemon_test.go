@@ -37,7 +37,7 @@ func TestDaemonGitHttpServesTheMountsOfDirectories(t *testing.T) {
 	}
 
 	dir := receiver.clone()
-	mount, err := receiver.mounts.Add(context.Background(), evsTestId("a folder's repo"), &EvsMountArgs{Dir: dir, AgentLabel: "agent one"})
+	mount, err := receiver.mounts.Add(context.Background(), evsTestId("a folder's repo"), &EvsMountArgs{Dir: dir, AgentLabel: "agent one", Person: true})
 	if err != nil {
 		t.Fatal(err)
 	}

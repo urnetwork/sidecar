@@ -133,15 +133,18 @@ func urAgentsTeamOne(list *sidecar.TeamAgents, text string) (*sidecar.TeamAgent,
 
 // A harness by the name that people know it by.
 func urAgentsTeamHarness(id string) string {
-	switch id {
-	case "ur":
+	if id == "ur" {
 		return "URnetwork"
-	case sidecar.HarnessModelsCodex:
-		return "Codex"
-	case sidecar.HarnessModelsClaudeCode:
-		return "Claude Code"
 	}
-	return urSearchSafe(id)
+	return urSearchSafe(sidecar.SharedSessionHarnessName(id))
+}
+
+// The same for a sentence, which needs a name.
+func urAgentsTeamHarnessNamed(id string) string {
+	if name := urAgentsTeamHarness(id); name != "" {
+		return name
+	}
+	return "another program"
 }
 
 // Whose a session is, and where it is.
@@ -368,6 +371,9 @@ func urAgentsTeamAsks(facts *sidecar.TeamAgentRequestFacts) []string {
 		fmt.Sprintf("%s asks to use %s", who, name),
 		fmt.Sprintf("they could %s, until %s", urAgentsTeamLevel(facts.Level, facts.LimitNanoUsd), urAgentsTeamTime(facts.UntilMillis)),
 	}
+	if facts.Copied && facts.Level == sidecar.TeamAgentLevelPrompt {
+		lines = append(lines, "their tasks are worked on by URnetwork's harness, on a copy of your session in "+urAgentsTeamHarnessNamed(facts.HarnessName)+"; your session and your files stay as they are")
+	}
 	if facts.Reason != "" {
 		lines = append(lines, fmt.Sprintf("their reason: %q", urSearchSafe(facts.Reason)))
 	}
@@ -486,8 +492,13 @@ func runUrAgentsUse(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		cli.printf("%s stops what it does for you\n", agent.Name)
 		return nil
 	case text != "":
+		cant := fmt.Sprintf(urAgentsCant, person)
+		if agent.Copied {
+			cant += fmt.Sprintf("\nURnetwork's harness works on it, on a copy of this session. It doesn't know what %s did in %s after the copy was made.",
+				person, urAgentsTeamHarnessNamed(agent.HarnessName))
+		}
 		question := fmt.Sprintf("Give %s (%s) this task? Your tasks may cost %s in all.\n%s\n%s\n", agent.Name, urAgentsTeamWhere(agent),
-			urAgentsTeamUsd(given.LimitNanoUsd), urAgentsTeamLines(text), fmt.Sprintf(urAgentsCant, person))
+			urAgentsTeamUsd(given.LimitNanoUsd), urAgentsTeamLines(text), cant)
 		params := &sidecar.DaemonTeamAgentTaskParams{Network: network, Ref: agent.TeamAgentRef, TaskId: sidecar.NewId(), Text: text}
 		if err := urAgentsTeamAct(ctx, cli, sidecar.DaemonMethodTeamAgentTask, params, question, nil); err != nil {
 			return err
@@ -680,8 +691,6 @@ func runUrAgentsShare(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	question, done := "Take "+urSearchSafe(name)+" out of what your team sees? Who has access keeps it.", "your team doesn't see this session any more"
 	if shown {
 		switch {
-		case page.NotShown == sidecar.TeamAgentNotShownHarness:
-			return fmt.Errorf("a session of %s can't be shared yet, because what a teammate's tasks cost there can't be limited", urAgentsTeamHarness(page.HarnessName))
 		case page.NotShown != "":
 			return errors.New("this session isn't open now; open it first, then share it")
 		case !page.Offered:
@@ -689,13 +698,39 @@ func runUrAgentsShare(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		question = "Show " + urSearchSafe(name) + " to your team? They see its name and the device it runs on, and can ask to use it. You decide."
 		done = "your team sees this session now"
+		if page.Copied {
+			question += "\n" + strings.Join(urAgentsTeamCopied(page), "\n")
+		}
 	}
 	params := &sidecar.DaemonTeamAgentShowParams{Network: network, AgentId: page.AgentId, Shown: shown}
 	if err := urAgentsTeamAct(ctx, cli, sidecar.DaemonMethodTeamAgentShow, params, question, nil); err != nil {
 		return err
 	}
 	cli.printf("%s\n", done)
+	if !shown || !page.Copied {
+		return nil
+	}
+	if now, err := urAgentsTeamOwn(ctx, cli, network, name); err == nil && now.Copy != nil {
+		cli.printf("copied files: %d\n", now.Copy.FileCount)
+		if now.Copy.LeftOutCount != 0 {
+			cli.printf("files left out because of their size: %d\n", now.Copy.LeftOutCount)
+		}
+	}
 	return nil
+}
+
+// What the team gets of a session in another maker's harness, a line each.
+func urAgentsTeamCopied(page *sidecar.TeamAgentPage) []string {
+	files := "No files are copied: this device knows no folder of the session."
+	if page.Folder != "" {
+		files = "Copied too: the files that git tracks in " + urSearchSafe(page.Folder) + "."
+	}
+	harness := urAgentsTeamHarnessNamed(page.HarnessName)
+	return []string{
+		"What teammates ask for is worked on by URnetwork's harness, on a copy made now: the conversation so far, which it can quote in an answer.",
+		files,
+		"It doesn't use " + harness + ", and your session and your files stay as they are.",
+	}
 }
 
 // ur agents end <agent> [<person>].

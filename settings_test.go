@@ -284,10 +284,13 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
-				// §16.18's v1 capture (MCP-M6-03), off by default
-				FileEvents:              false,
+				// §16.18's v1 capture (MCP-M6-03)
+				FileEvents:              true,
 				FileEventDirectoryCount: 4096,
-				ModelCalls:              false,
+				FileEventQuiet:          300 * time.Millisecond,
+				FileEventInterval:       5 * time.Second,
+				FileEventEntryCount:     16,
+				ModelCalls:              true,
 				TelemetryByteCount:      4 * 1024 * 1024,
 				ModelCallFieldByteCount: 128,
 				// the telemetry listener and its token (QD-822): the token's 32 bytes are the owner's, the rest are

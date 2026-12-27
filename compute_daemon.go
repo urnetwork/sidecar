@@ -145,6 +145,8 @@ type DaemonComputeStatementParams struct {
 	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
 	// themself; empty for a read the daemon sends with its own token.
 	Answer json.RawMessage `json:"answer,omitempty"`
+	// The credits alone, whole months back from the month, as the service answers them.
+	Lots bool `json:"lots,omitempty"`
 }
 
 // compute.budgets's params. Its reply is the device's []*ComputeBudgetRow.
@@ -532,6 +534,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				client, err := open(call, params)
 				if err != nil {
 					return nil, err
+				}
+				if params.Lots {
+					return answer(client.StatementLots(ctx, params.Month))
 				}
 				if ctx, err = withComputeViewAnswer(ctx, computeStatementRoute, params.Answer, personal(ctx, call)); err != nil {
 					return nil, err

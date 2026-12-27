@@ -105,11 +105,13 @@ const (
 	SidecarActionGitRepositoryUse SidecarActionKind = 33
 	// A push to an outside git host (CO-191).
 	SidecarActionGitPush SidecarActionKind = 34
+	// An outside assistant's use of the private tools through one computer (owner decision 1597; assistant_use.go).
+	SidecarActionAssistantUse SidecarActionKind = 35
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGitPush
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionAssistantUse
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -297,6 +299,11 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	{
 		Kind:     SidecarActionGitPush,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionAssistantUse,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
 	},

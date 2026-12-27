@@ -1276,6 +1276,27 @@ func computeOptionalTimeOf(millis *int64) *time.Time {
 	return &timeOf
 }
 
+// GET /compute/statement?part=lots (§9.13, §14.3): the lots made up to month's end alone, whole months back, as the
+// service answers them, for the app that pages through the credits. They name no agent, model or member. month is
+// YYYY-MM, UTC.
+func (self *SidecarApi) ComputeStatementLots(ctx context.Context, month string) (json.RawMessage, error) {
+	if !computeMonthValid(month) {
+		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
+	}
+	answer := json.RawMessage{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     computeStatementRoute,
+		operation: "compute_statement",
+		method:    "GET",
+		url:       self.computeUrl("/compute/statement", url.Values{"month": []string{month}, "part": []string{"lots"}}),
+		bearer:    true,
+	}, nil, &answer)
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
 // GET /compute/statement (§9.13, §14.3): month's day rows, by kind, model, enclave, member, agent and sidecar, and the
 // lots bought or redeemed in it. month is YYYY-MM, UTC.
 func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*ComputeStatement, error) {
