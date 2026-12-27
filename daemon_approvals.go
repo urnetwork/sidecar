@@ -967,3 +967,20 @@ func (self *DaemonClient) CallPresenceAct(ctx context.Context, network string, b
 	}
 	return nil, self.Call(ctx, finishMethod, finish, true, result)
 }
+
+// ctx for registering a presence key that a program brought to this device, once a caller's asker was asked where the log
+// asks for no other key of this device's. It asks before the key proves itself, and what signs asks again only where this
+// device's last key went meanwhile.
+func (self *Sidecar) beforeOwnKey(ctx context.Context) (context.Context, error) {
+	authority, identity, _, err := self.presenceStanding()
+	if err != nil {
+		return nil, err
+	}
+	ctx = self.letsInDevice(ctx, sidecarLetIn{deviceId: identity.SidecarId, key: true}, nil)
+	if len(authority.LiveKeys(identity.SidecarId)) == 0 {
+		if err := askActUnlock(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return ctx, nil
+}
