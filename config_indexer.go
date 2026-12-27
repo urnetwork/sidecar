@@ -981,7 +981,9 @@ func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statem
 // device's store admits, or the network's indexer enclave. Services ride sealed to the config's current generation
 // (designation.ConfigKey, else the installed config keys); search is refused on an app host, an indexer being an
 // always-on `ur daemon` (owner decisions 150, 197). An enclave gets the network's mail only once that is open
-// (ErrIndexerEnclaveMail).
+// (ErrIndexerEnclaveMail), and this act is then the whole yes to it: what it receives, reads and deposits stands on the
+// designation alone (config_enclave_mail.go). A network whose enclave_mail feature is off gets the prompt that turns it on
+// (*AuthFeatureRequiredError), and nothing is signed.
 //
 // A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
@@ -1064,6 +1066,7 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			}
 		}
 	}
+	enclaveMail := false
 	if statement.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK && slices.Contains(services, protocol.IndexerService_INDEXER_SERVICE_MAIL) {
 		isEnclave, err := self.indexerNamesEnclave(designation, statement)
 		if err != nil {
@@ -1071,6 +1074,13 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		}
 		if isEnclave && !self.enclaveMailOpenTo(statement) {
 			return ErrIndexerEnclaveMail
+		}
+		if isEnclave {
+			// the yes to its mail: nothing else is asked for or approved (config_enclave_mail.go)
+			if err := self.CheckAuthFeature(AuthFeatureEnclaveMail); err != nil {
+				return err
+			}
+			enclaveMail = true
 		}
 	}
 	var seal func(header *bridge.StatementHeader, statement proto.Message) error
@@ -1093,7 +1103,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			if err != nil {
 				return err
 			}
-			statement.(*protocol.IndexerSet).SealedServices = sealed
+			if designation := statement.(*protocol.IndexerSet); enclaveMail {
+				designation.SealedMailServices = sealed
+			} else {
+				designation.SealedServices = sealed
+			}
 			return nil
 		}
 	}

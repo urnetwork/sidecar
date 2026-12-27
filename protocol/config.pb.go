@@ -939,9 +939,15 @@ type IndexerSet struct {
 	EnclaveId []byte `protobuf:"bytes,7,opt,name=enclave_id,json=enclaveId,proto3" json:"enclave_id,omitempty"`
 	// under INDEXER_SCOPE_HOSTED alone (decision 1347): the subject's own word that its store is given over; a retirement
 	// of a designation that has one names it by migration_id alone
-	Merge         *HostedMerge `protobuf:"bytes,8,opt,name=merge,proto3" json:"merge,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Merge *HostedMerge `protobuf:"bytes,8,opt,name=merge,proto3" json:"merge,omitempty"`
+	// DESIGN-COMPUTE §11.10 (decision 1543): beside enclave_id, its services, sealed as sealed_services are and in their
+	// place, and with that the signer's yes that the one enclave it names receives the network's mail. The place says it in
+	// the clear, since every reader has to judge it alike and the gates open no services. Only under the enclave_mail
+	// feature. To a reader from before the field such a statement designates no service, which it refuses, so none takes it
+	// for a designation without the mail. In every other form the field counts for nothing, as to that reader
+	SealedMailServices []byte `protobuf:"bytes,9,opt,name=sealed_mail_services,json=sealedMailServices,proto3" json:"sealed_mail_services,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *IndexerSet) Reset() {
@@ -1026,6 +1032,13 @@ func (x *IndexerSet) GetEnclaveId() []byte {
 func (x *IndexerSet) GetMerge() *HostedMerge {
 	if x != nil {
 		return x.Merge
+	}
+	return nil
+}
+
+func (x *IndexerSet) GetSealedMailServices() []byte {
+	if x != nil {
+		return x.SealedMailServices
 	}
 	return nil
 }
@@ -4048,7 +4061,7 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12*\n" +
-	"\x11sponsor_member_id\x18\x03 \x01(\fR\x0fsponsorMemberId\"\xca\x02\n" +
+	"\x11sponsor_member_id\x18\x03 \x01(\fR\x0fsponsorMemberId\"\xfc\x02\n" +
 	"\n" +
 	"IndexerSet\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1d\n" +
@@ -4060,7 +4073,8 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x05store\x18\x06 \x01(\bR\x05store\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\a \x01(\fR\tenclaveId\x124\n" +
-	"\x05merge\x18\b \x01(\v2\x1e.urnetwork.sidecar.HostedMergeR\x05merge\"\xde\x01\n" +
+	"\x05merge\x18\b \x01(\v2\x1e.urnetwork.sidecar.HostedMergeR\x05merge\x120\n" +
+	"\x14sealed_mail_services\x18\t \x01(\fR\x12sealedMailServices\"\xde\x01\n" +
 	"\vHostedMerge\x122\n" +
 	"\x15source_genesis_sha256\x18\x01 \x01(\fR\x13sourceGenesisSha256\x12!\n" +
 	"\fmigration_id\x18\x02 \x01(\fR\vmigrationId\x12>\n" +

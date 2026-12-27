@@ -72,6 +72,10 @@ const (
 	ComputeAuthFeatureMailRules ComputeAuthFeatures = 32
 	// A network's own roles and the rights they give.
 	ComputeAuthFeatureTeamRoles ComputeAuthFeatures = 64
+	// A grant of one agent on another person's device.
+	ComputeAuthFeatureAgentRequests ComputeAuthFeatures = 128
+	// The yes to the network's mail in the enclave that a designation names (§11.10).
+	ComputeAuthFeatureEnclaveMail ComputeAuthFeatures = 256
 	// The default policy's rule for a public name with no end.
 	ComputeAuthFeaturePublishUntilEnded ComputeAuthFeatures = 512
 )
@@ -89,11 +93,14 @@ const (
 //	publish_until_ended  nothing: no route here publishes a name
 //	team_roles           nothing: a caller's Role is the built-in one, so a right that an own role gives allows no more
 //	                     here (enclaveManager)
+//	agent_requests       nothing: the log reader judges who may ask, and the agent's own device counts what the asker's
+//	                     calls spend (harness_guest_budget.go)
+//	enclave_mail         nothing: it gives rights on a mail listen and on repos, and no route here is either's
 //
 // server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
 	ComputeAuthFeatureEnclaves | ComputeAuthFeatureImplicitTagOwners | ComputeAuthFeatureMailRules | ComputeAuthFeatureTeamRoles |
-	ComputeAuthFeaturePublishUntilEnded
+	ComputeAuthFeatureAgentRequests | ComputeAuthFeatureEnclaveMail | ComputeAuthFeaturePublishUntilEnded
 
 // Who a request is, from the token and the newest verified state. Immutable once the guard has it.
 type ComputeCaller struct {

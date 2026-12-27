@@ -108,6 +108,8 @@ type EnclaveLauncher struct {
 	ownStorage func() bool
 	// Whether an enclave may be given the network's mail (Sidecar.enclaveMailOpen); nil says no.
 	mailOpen func() bool
+	// Whether the network's mail is on (Sidecar.networkMailOn); nil says no.
+	mailOn func(ctx context.Context) (bool, error)
 	// Held while one more enclave is reviewed and its request filed, so that two taps read one another's name and cost.
 	againLock sync.Mutex
 }
@@ -147,7 +149,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
 		},
 		seal: self.SealActionDetail5, host: host, balance: self.enclaveBalance, withdraw: self.withdrawEnclaveRequest,
-		ownStorage: self.enclaveOwnStorage, mailOpen: self.enclaveMailOpen,
+		ownStorage: self.enclaveOwnStorage, mailOpen: self.enclaveMailOpen, mailOn: self.networkMailOn,
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
@@ -376,6 +378,47 @@ func (self *EnclaveLauncher) mailRole(role string) error {
 	return nil
 }
 
+// nil where a start of the mail indexer can end in one that receives, asked before a price: the network's mail is on,
+// without which no receiver is registered and the start would only run into its time limit, and for a new one the network
+// takes the designation that lets it receive (else an *AuthFeatureRequiredError).
+func (self *EnclaveLauncher) mailReady(ctx context.Context, review *EnclaveLaunchReview) error {
+	if review.Role != "indexer" {
+		return nil
+	}
+	if review.Incarnation <= 1 {
+		state, err := self.state()
+		if err != nil {
+			return err
+		}
+		if err := authFeatureRequired(state, self.device.authFeatureCore(), review.DeviceId, AuthFeaturesImplemented(), AuthFeatureEnclaveMail); err != nil {
+			return err
+		}
+	}
+	on := false
+	if self.mailOn != nil {
+		var err error
+		if on, err = self.mailOn(ctx); err != nil {
+			return err
+		}
+	}
+	if !on {
+		return fmt.Errorf("%w: %w", ErrEnclaveIndexerUnavailable, ErrMailReceiveNetworkOff)
+	}
+	return nil
+}
+
+// Whether the network's mail is on, by api's own answer.
+func (self *Sidecar) networkMailOn(ctx context.Context) (bool, error) {
+	if self.sidecarApi == nil {
+		return false, ErrMailUnbound
+	}
+	status, err := self.sidecarApi.MailStatus(ctx)
+	if err != nil {
+		return false, err
+	}
+	return status != nil && status.Enabled, nil
+}
+
 // Whether this network's log is on its own devices (storageLimitsStoreLocal), false before api has said it.
 func (self *Sidecar) enclaveOwnStorage() bool {
 	mode, _, _ := self.storageModeForNetwork(self.enrolledNetworkId())
@@ -507,6 +550,9 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		return nil, err
 	}
 	if err := self.mailRole(review.Role); err != nil {
+		return nil, err
+	}
+	if err := self.mailReady(ctx, review); err != nil {
 		return nil, err
 	}
 	// one more device for a new enclave. A start takes its predecessor's place, which can still be counted

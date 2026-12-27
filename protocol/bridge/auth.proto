@@ -232,6 +232,9 @@ message IndexerRow {
   // other row
   bytes  enclave_id = 8;
   int64  time_ms = 9;
+  bool   mail = 10;                      // the services came as IndexerSet.sealed_mail_services: the named enclave
+                                         // receives the network's mail (decision 1543); only beside enclave_id, and only
+                                         // under the enclave_mail feature
 }
 
 // Kept for the membership's life.

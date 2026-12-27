@@ -169,7 +169,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 		return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 	}
-	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy)
+	head, err := configHeadWithAuthFeatures(testConfigHead(t, net.testConfigNet), sign, AuthFeatureEnclaves|AuthFeatureComputePolicy|AuthFeatureEnclaveMail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +212,7 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 		},
 		// as once the network's mail may go to an enclave (TestTheNetworksMailGoesToNoEnclaveYet has the build as it is)
 		mailOpen: func() bool { return true },
+		mailOn:   func(context.Context) (bool, error) { return true, nil },
 	}
 	t.Cleanup(device.InstallGate(test))
 	t.Cleanup(device.RegisterEffectLookup(SidecarActionEnclaveCreate, test.Lookup))

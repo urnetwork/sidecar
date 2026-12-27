@@ -469,13 +469,18 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 		return fmt.Errorf("%w: a designation naming a sidecar and an enclave", ErrConfigRule)
 	case designation.GetScope() != protocol.IndexerScope_INDEXER_SCOPE_NETWORK:
 		return fmt.Errorf("%w: an enclave is designated at network scope alone", ErrConfigRule)
-	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0:
+	case !designation.GetRetire() && len(designation.GetSealedServices()) == 0 && !configDesignationGivesMail(designation):
 		return fmt.Errorf("%w: a designation of no service", ErrConfigRule)
 	case designation.GetStore():
 		// IndexerSet.store by enclave_id: its incarnations' bit-4 check is not built, so it is refused (config_indexer.go)
 		return fmt.Errorf("%w: a store designation names the indexer enclave's admission, never its enclave_id", ErrConfigRule)
 	case len(statement.signers) != 1 || statement.signers[0].Kind != ConfigSignerSidecar:
 		return fmt.Errorf("%w: a designation takes one device's signature", ErrConfigSigner)
+	}
+	if configDesignationGivesMail(designation) {
+		if err := state.RequireAuthFeature(AuthFeatureEnclaveMail, statement.n); err != nil {
+			return err
+		}
 	}
 	if _, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 		return configRoleAdmitsMembers(role)
@@ -505,14 +510,19 @@ func configApplyEnclaveIndexerSet(next *configStateBuilder, statement *configSta
 		next.putIndexer(key, nil)
 		return nil
 	}
+	services, mail := designation.GetSealedServices(), configDesignationGivesMail(designation)
+	if mail {
+		services = designation.GetSealedMailServices()
+	}
 	next.putIndexer(key, &bridge.IndexerRow{
 		Scope:          uint32(designation.GetScope()),
 		Signer:         statement.signers[0].RowsSigner(),
 		At:             statement.n,
-		SealedServices: bytes.Clone(designation.GetSealedServices()),
+		SealedServices: bytes.Clone(services),
 		Nonce:          bytes.Clone(designation.GetHeader().GetNonce()),
 		EnclaveId:      enclaveId.Bytes(),
 		TimeMs:         statement.timeMs,
+		Mail:           mail,
 	})
 	return nil
 }

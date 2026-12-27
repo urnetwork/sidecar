@@ -755,6 +755,9 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 				return fmt.Errorf("rows: indexers[%d]: store requires network scope, signer and position", i)
 			}
 		}
+		if !configIndexerRowMailFits(row) {
+			return fmt.Errorf("rows: indexers[%d] gives mail to no enclave", i)
+		}
 		key := configIndexerKey{scope: scope}
 		if len(row.GetEnclaveId()) != 0 {
 			// an enclave's designation (DESIGN-COMPUTE §11.10): network scope, no sidecar

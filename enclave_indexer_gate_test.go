@@ -123,6 +123,53 @@ func TestARentedEnclaveGetsNoNetworkMail(t *testing.T) {
 	}
 }
 
+// A start that couldn't end in a computer that receives is refused before a price: with the network's mail off, or before
+// the feature that the designation's yes to its mail needs. An agents' enclave asks for neither.
+func TestAMailComputerIsNotStartedWhereItCouldNotReceive(t *testing.T) {
+	test := newTestEnclaveLaunch(t, true)
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1", Role: "indexer"}
+	refused := func(what string, want error) {
+		t.Helper()
+		if _, err := test.launch.IndexerShape(t.Context()); !errors.Is(err, want) {
+			t.Errorf("%s, the size: %v", what, err)
+		}
+		if _, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, want) {
+			t.Errorf("%s, the review: %v", what, err)
+		}
+	}
+	unread := errors.New("api didn't answer")
+	test.launch.mailOn = func(context.Context) (bool, error) { return false, nil }
+	refused("mail off", ErrMailReceiveNetworkOff)
+	test.launch.mailOn = func(context.Context) (bool, error) { return false, unread }
+	refused("not known", unread)
+	test.launch.mailOn = nil
+	refused("nobody to ask", ErrMailReceiveNetworkOff)
+	test.launch.mailOn = func(context.Context) (bool, error) { return true, nil }
+	if _, err := test.launch.Plan(t.Context(), spec); err != nil {
+		t.Fatalf("with mail on: %v", err)
+	}
+
+	// an older network, whose log doesn't have the feature yet
+	state := test.launch.state
+	test.launch.state = func() (*ConfigState, error) { return newTestEnclaveNet(t).log.State(), nil }
+	required := &AuthFeatureRequiredError{}
+	review := &EnclaveLaunchReview{Role: "indexer", Incarnation: 1}
+	if err := test.launch.mailReady(t.Context(), review); !errors.As(err, &required) || required.Feature != AuthFeatureEnclaveMail {
+		t.Errorf("without the feature: %v", err)
+	}
+	// the next incarnation signs no designation, and an agents' enclave none at all
+	for _, review := range []*EnclaveLaunchReview{{Role: "indexer", Incarnation: 2}, {Role: "agents", Incarnation: 1}} {
+		if err := test.launch.mailReady(t.Context(), review); err != nil {
+			t.Errorf("%s, incarnation %d: %v", review.Role, review.Incarnation, err)
+		}
+	}
+	test.launch.state, test.launch.mailOn = state, nil
+	spec.Role = "agents"
+	if _, err := test.launch.Plan(t.Context(), spec); err != nil {
+		t.Fatalf("an agents' enclave with mail off: %v", err)
+	}
+}
+
 // In the person's own cloud: the create is refused before the cloud is asked for anything.
 func TestAnEnclaveInOnesOwnCloudGetsNoNetworkMail(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)

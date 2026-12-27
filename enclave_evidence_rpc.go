@@ -19,8 +19,11 @@ import (
 type EnclaveReadiness struct {
 	HarnessServing bool
 	CardsTakenOver bool
+	// It may listen for the network's mail, and the mail edge has it. In a Team that begins before its 24 hours are over.
 	MailReceiverUp bool
 	SearchUp       bool
+	// The mail edge gives it streams now, its key being live. No part of what makes a start ready.
+	MailReceiving bool
 }
 
 // What binds the EVIDENCE server to one boot and its quote and authorization sources.
@@ -139,6 +142,7 @@ func (self *EnclaveEvidenceServer) handle(ctx context.Context, request *Subproto
 		case protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER:
 			result.MailReceiverUp = health.MailReceiverUp
 			result.SearchUp = health.SearchUp
+			result.MailReceiving = health.MailReceiverUp && health.MailReceiving
 		}
 	}
 	if self.tainted != nil && self.role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
