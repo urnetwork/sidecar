@@ -45,7 +45,7 @@
 //	          The person's word stands for that Genesis, whichever holder lists it, in memory, so a restart before the
 //	          join compares again. A store a pre-approved auth key's bundle named needs none either, and the device
 //	          admits itself there (storage_join_bundle.go)
-//	keeps     a device whose own store holds anything that can't follow it yet stays with that store, however it was
+//	keeps     a device whose own store holds anything that can't follow it stays with that store, however it was
 //	          let in, and its status says so (storage_join_keep.go)
 //	admission the store's device admits this device by an ordinary SidecarAdmit; each pass reads a chosen candidate's log
 //	          again, and once it admits this device standing, unpaired, unsuspended and under its identity key, and

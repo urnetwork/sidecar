@@ -97,6 +97,8 @@ type testStaleWorld struct {
 func newTestStaleWorld(t *testing.T, member bool) *testStaleWorld {
 	t.Helper()
 	sidecar, authority, deltaApi := newActTestSidecar(t)
+	// a device that is in itself, as Devices needs
+	sidecar.lifecycle.state = SidecarStateOffline
 	world := &testStaleWorld{
 		sidecar:     sidecar,
 		authority:   authority,

@@ -336,6 +336,10 @@ func TestThreadFinishNamesTheDeviceWithoutASession(t *testing.T) {
 			if err != nil || sheet.Digest != "" || sheet.Blocked != "Open Claude Code or another harness with sidecar on "+where+" to finish this" {
 				t.Errorf("runner %T on %q: the sheet %+v, %v", runner, name, sheet, err)
 			}
+			// an app says it in words of its own, of the device and never of the repository
+			if err == nil && (sheet.BlockedBy == nil || *sheet.BlockedBy != ThreadBlock{Id: ThreadBlockedOpenHarness, Text: name}) {
+				t.Errorf("runner %T on %q: the sheet waits for %+v", runner, name, sheet.BlockedBy)
+			}
 		}
 	}
 	if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.Thread.State != ThreadStateOpen || held.Thread.WaitsOn == ThreadWaitsOnReviewer {

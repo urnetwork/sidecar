@@ -51,12 +51,14 @@ type providerKeyPath struct {
 
 // Registers the provider key path for key entries of the catalog.
 func init() {
-	registerInferRemotePath(InferCatalogKindKey, func(local *Sidecar, settings *InferSettings) (InferRemotePath, error) {
-		if local == nil {
-			return nil, errComputeComponentNil
-		}
-		return &providerKeyPath{clock: clockOrReal(local.clock), log: local.log, keys: local.ProviderKeyStore, spending: local.providerKeySpending, allowed: local.providerKeyAllowed}, nil
-	})
+	registerInferRemotePath(InferCatalogKindKey, newProviderKeyPath)
+}
+
+func newProviderKeyPath(local *Sidecar, settings *InferSettings) (InferRemotePath, error) {
+	if local == nil {
+		return nil, errComputeComponentNil
+	}
+	return &providerKeyPath{clock: clockOrReal(local.clock), log: local.log, keys: local.ProviderKeyStore, spending: local.providerKeySpending, allowed: local.providerKeyAllowed}, nil
 }
 
 // In a catalog's context: which keys the program that asks through the gateway may use, a func(*ProviderKeyEntry) bool.

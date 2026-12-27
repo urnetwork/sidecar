@@ -52,15 +52,18 @@ var searchMcpComputedDocuments = []struct {
 	docKind IndexDocKind
 	named   func(path string) bool
 }{
-	{docKind: IndexDocRecord, named: func(path string) bool {
-		_, ok := RecordStreamPathCounter(path)
-		return ok
-	}},
+	{docKind: IndexDocRecord, named: searchMcpNamesRecord},
 	{docKind: IndexDocDerived, named: func(path string) bool {
 		text, ok := strings.CutPrefix(path, indexRunCardPrefix)
 		runId, err := hex.DecodeString(text)
 		return ok && err == nil && len(runId) == len(Id{}) && hex.EncodeToString(runId) == text
 	}},
+}
+
+// Whether path is an entry's place in a writer's stream.
+func searchMcpNamesRecord(path string) bool {
+	_, ok := RecordStreamPathCounter(path)
+	return ok
 }
 
 // Whether key, the ref key this device holds of the hit's repo, makes the hit's id from its ref and name. The id is

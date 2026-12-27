@@ -36,6 +36,9 @@ const (
 	ApprovalNoteDoesRecoverSigned   = "does_recover_signed"
 	ApprovalNoteDoesRecoverSameCode = "does_recover_same_code"
 	ApprovalNoteDoesRecoverFrom     = "does_recover_from"
+	// A recovery that went ahead though it was stopped, on a device that refuses it: what that costs this device, and that
+	// removing the recovered one ends it.
+	ApprovalNoteDoesRecoverRefused = "does_recover_refused"
 	// The program's schedule asks, whatever the act is.
 	ApprovalNoteDoesScheduled = "does_scheduled"
 	// Mail: it is sent, an address is made, a list is left, and mail goes to a server that can't prove who it is.
@@ -121,6 +124,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesRecoverSigned:   "The new device gets in once three days have passed and enough admins have signed, unless an Owner or an admin stops it.",
 	ApprovalNoteDoesRecoverSameCode: "This device got in with one of this person's recovery codes, so denying doesn't stop this recovery. The new device then also needs an admin's signature. Another Owner can stop it, or a device of this person that got in another way.",
 	ApprovalNoteDoesRecoverFrom:     "The device can get in from {time}.",
+	ApprovalNoteDoesRecoverRefused:  "This recovery was stopped, so this device doesn't accept the new device. Until you remove the new device, this device gets no more changes to your network.",
 	ApprovalNoteDoesScheduled:       "The program's schedule asks for your approval here.",
 	ApprovalNoteDoesSendMail:        "Approving sends this email.",
 	ApprovalNoteDoesMailAgain:       "After this, agents can send email from this address to these addresses outside your network without asking you again, unless they have read text from outside. Approving with a computer’s unlock allows this email only.",
@@ -208,12 +212,18 @@ type ApprovalRecovery struct {
 	ActivatesAfterMs int64
 	// the code is said to be the reader's own
 	Mine bool
+	// this device refuses the recovery and stands before it (SidecarApprovalItem.Refused)
+	Refused bool
 }
 
 // Whose code it was, what becomes of the recovery, who can stop it and when its device gets in at the earliest. None for
-// an admission that no recovery key began, and for an item from before these facts.
+// an admission that no recovery key began, and for an item from before these facts. Of one that is over, only what it
+// costs a device that refuses it.
 func (self *ApprovalRecovery) Meanings() []*ApprovalNote {
 	notes := []*ApprovalNote{}
+	if self.Kind == SidecarApprovalRecoveryUnseen && self.Refused {
+		return append(notes, approvalDoes(ApprovalNoteDoesRecoverRefused))
+	}
 	window := self.Kind == SidecarApprovalRecoveryWindow
 	if !window && self.Kind != SidecarApprovalAdmission {
 		return notes
