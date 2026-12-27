@@ -11,6 +11,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Shorten the current room's funded interval. A later
@@ -140,6 +141,15 @@ func (self *EnclaveOrchestrator) intentionalStop(ctx context.Context, lease *enc
 			return err
 		}
 		ref := record.Ref
+		if record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			// also where the seller had lost the room already, which leaves no other trace of the person's word
+			if _, err := tx.Exec(ctx, `
+				UPDATE compute_enclave SET stop_asked = true
+				WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 AND NOT stop_asked
+			`, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `
 			UPDATE compute_enclave SET balance_restart = false
 			WHERE enclave_id = $1 AND incarnation = $2 AND network_id = $3 AND balance_restart
