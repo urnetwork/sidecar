@@ -248,15 +248,15 @@ func TestStatementRoleMovesReadTheProposedStatement(t *testing.T) {
 		body       proto.Message
 		want       []MemberRoleMove
 	}{
-		"an AdminSet": {bridge.SignedType_SIGNED_ADMIN_SET, adminSet, raised},
-		"a proposal": {bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, &protocol.AuthorityProposal{
+		"an AdminSet": {signedType: bridge.SignedType_SIGNED_ADMIN_SET, body: adminSet, want: raised},
+		"a proposal": {signedType: bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL, body: &protocol.AuthorityProposal{
 			StatementType: uint32(bridge.SignedType_SIGNED_ADMIN_SET), Statement: testConfigMarshal(t, adminSet),
-		}, raised},
-		"a cosign":                {bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: proposalId}, raised},
-		"a cosign of no proposal": {bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: make([]byte, 32)}, nil},
-		"a member's admission": {bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{MemberId: joiner.Bytes(), Role: testRoleMember},
-			[]MemberRoleMove{{MemberId: joiner, NewRole: testRoleMember}}},
-		"a member's removal": {bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{MemberId: auditor.Bytes()}, nil},
+		}, want: raised},
+		"a cosign":                {signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, body: &protocol.AuthorityCosign{ProposalId: proposalId}, want: raised},
+		"a cosign of no proposal": {signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, body: &protocol.AuthorityCosign{ProposalId: make([]byte, 32)}},
+		"a member's admission": {signedType: bridge.SignedType_SIGNED_MEMBER_ADMIT, body: &protocol.MemberAdmit{MemberId: joiner.Bytes(), Role: testRoleMember},
+			want: []MemberRoleMove{{MemberId: joiner, NewRole: testRoleMember}}},
+		"a member's removal": {signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{MemberId: auditor.Bytes()}},
 	} {
 		moves, err := team.log.State().StatementRoleMoves(team.sign(team.owner, statement.signedType, statement.body))
 		if err != nil || !slices.Equal(moves, statement.want) {

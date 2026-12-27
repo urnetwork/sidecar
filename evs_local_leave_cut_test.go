@@ -706,9 +706,13 @@ func TestEvsMountStartRemovesHalfWrittenPacks(t *testing.T) {
 }
 
 // What git writes into a mount is on the disk once it answers, its objects and its refs, in a mount that an older build made
-// too: what the queue says of a push waiting for the holder holds after a power failure.
+// too: what the queue says of a push waiting for the holder holds after a power failure. A git before 2.36 leaves that to
+// the system (DESIGN 11.11).
 func TestEvsMountHasGitSyncWhatItWrites(t *testing.T) {
 	mount := newEvsTestReceiver(t, newEvsTestPublisher(t)).mount
+	if version := mount.git.Version(); slices.Compare(version[:], []int{2, 36}) < 0 {
+		t.Skipf("git %v has no core.fsync", version)
+	}
 	flushes := func(input string, args ...string) (string, int) {
 		trace := filepath.Join(t.TempDir(), "trace.json")
 		out, err := mount.git.RunWith(t.Context(), &EvsGitRunArgs{Dir: mount.BareDir, Input: strings.NewReader(input), Env: []string{"GIT_TRACE2_EVENT=" + trace}, Args: args})

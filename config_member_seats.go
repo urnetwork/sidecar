@@ -124,6 +124,7 @@ type TeamSeatsError struct {
 	Refusal *QuotaRefusal
 }
 
+// The limit's sentence.
 func (self *TeamSeatsError) Error() string {
 	return LimitSentence(self.Refusal)
 }

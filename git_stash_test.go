@@ -8,6 +8,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,8 @@ func TestStashPopConflictMatchesStock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// an older git (2.34 among them) names the base by what it is, not by whose it is
+	stockText = bytes.ReplaceAll(stockText, []byte("||||||| constructed merge base\n"), []byte("||||||| Stash base\n"))
 	if bundledText, err := os.ReadFile(filepath.Join(bundledDir, "a.txt")); err != nil || string(bundledText) != string(stockText) {
 		t.Fatalf("a.txt reads %q, stock git's %q: %v", bundledText, stockText, err)
 	}
