@@ -174,6 +174,14 @@ type WebSearchPolicyEngine struct {
 	Payees []WebSearchAddress
 	// Of an engine without Payees: every payee must be new.
 	PayeeFresh bool
+	// The engine's pill under the policy that holds the line (ComputePolicy.SearchTier), empty where the line was read
+	// alone, which is Not private.
+	Tier ModelTier
+}
+
+// The engine's pill, Not private where nothing says a better one.
+func (self *WebSearchPolicyEngine) tier() ModelTier {
+	return self.Tier.Lower(ModelTierLight)
 }
 
 // The asset's EIP-712 domain.
@@ -530,9 +538,21 @@ func (self *webSearchSidecarPolicy) Line(ctx context.Context) (*WebSearchPolicyL
 	if len(policy.Search) == 0 {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, nil, "the signed policy carries no search line")
 	}
-	line, err := ParseWebSearchPolicyLine(policy.Search, self.settings)
+	line, err := policy.WebSearchLine(self.settings)
 	if err != nil {
 		return nil, webSearchRefusal(WebSearchCodeSearchOff, err, "%s", err)
+	}
+	return line, nil
+}
+
+// The policy's search line with each engine's pill, both of the one signed document.
+func (self *ComputePolicy) WebSearchLine(settings *WebSearchSettings) (*WebSearchPolicyLine, error) {
+	line, err := ParseWebSearchPolicyLine(self.Search, settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range line.Engines {
+		entry.Tier = self.SearchTier(entry.Engine)
 	}
 	return line, nil
 }

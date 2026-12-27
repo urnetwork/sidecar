@@ -28,7 +28,8 @@
 //	    a change to the models key: printed, then taken on a yes at /dev/tty, refused without a terminal and, by the
 //	    daemon, to a caller with a harness process among its ancestors (DESIGN §5.8); a Confirm method, never MCP.
 //	    --mcp-mail=off keeps mail and calendars from every MCP session (QD-1658)
-//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it
+//	    --search-engine names the one engine web searches may ask; auto is Brave, then Parallel where Brave can't take it,
+//	    each only while its own privacy tier is on (ur models tiers)
 //	    --alternate model=entry,entry names other providers of that model. model= removes that list
 //	    --egress sets the default remote model route unless --provider names one provider (DESIGN-COMPUTE §30.8)
 //
@@ -652,7 +653,7 @@ func urModelsSettingsLines(settings *sidecar.InferModelsSettings) []string {
 		mcpMail = "on"
 	}
 	lines = append(lines, "sign_in_mail: "+sidecar.HarnessSanitizeLine(settings.SignInMail), "mcp_mail: "+mcpMail,
-		"search_engine: "+urSearchEngineText(settings.SearchEngine))
+		"search_engine: "+urSearchEngineText(settings.SearchEngine, settings.SearchEnginesOff))
 	for _, name := range slices.Sorted(maps.Keys(settings.Alternates)) {
 		lines = append(lines, fmt.Sprintf("alternates %s: %s", sidecar.HarnessSanitizeLine(name), sidecar.HarnessSanitizeLine(strings.Join(settings.Alternates[name], ", "))))
 	}
@@ -842,14 +843,26 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 	return params, nil
 }
 
-// A choice of search engine with what it means: whose the question becomes.
-func urSearchEngineText(engine string) string {
+// A choice of search engine with what it means: whose the question becomes, and that it's nobody's where the privacy
+// tier of the engine is off, as off names them.
+func urSearchEngineText(engine string, off []string) string {
 	if engine == "" || engine == sidecar.WebSearchEngineAuto {
 		names := []string{}
 		for _, one := range sidecar.WebSearchEngines {
-			names = append(names, sidecar.WebSearchEngineName(one))
+			if !slices.Contains(off, one) {
+				names = append(names, sidecar.WebSearchEngineName(one))
+			}
+		}
+		switch len(names) {
+		case 0:
+			return sidecar.WebSearchEngineAuto + " (no web search: the privacy tiers of its engines are off)"
+		case 1:
+			return sidecar.WebSearchEngineAuto + " (" + names[0] + " only: the other's privacy tier is off)"
 		}
 		return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + ")"
+	}
+	if slices.Contains(off, engine) {
+		return engine + " (no web search: " + sidecar.WebSearchEngineName(engine) + "'s privacy tier is off)"
 	}
 	return engine + " (" + sidecar.WebSearchEngineName(engine) + " only)"
 }
@@ -896,7 +909,7 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 		change("mcp_mail", onOff(now.McpMail), onOff(*params.McpMail))
 	}
 	if params.SearchEngine != nil {
-		change("search_engine", urSearchEngineText(now.SearchEngine), urSearchEngineText(*params.SearchEngine))
+		change("search_engine", urSearchEngineText(now.SearchEngine, now.SearchEnginesOff), urSearchEngineText(*params.SearchEngine, now.SearchEnginesOff))
 	}
 	if params.Allow != nil {
 		from := "every model"
@@ -935,6 +948,9 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	if (params.Residency != nil || params.AddSeller != "") && !now.Placement {
 		return errors.New("the daemon did not report a readable placement policy")
+	}
+	if engine := params.SearchEngine; engine != nil && slices.Contains(now.SearchEnginesOff, *engine) {
+		return fmt.Errorf("searches can't go to %s alone while its privacy tier is off: ur models tiers shows which tier it has and turns it on", sidecar.WebSearchEngineName(*engine))
 	}
 	if params.Egress != nil {
 		if now.NetworkId == (sidecar.Id{}) {

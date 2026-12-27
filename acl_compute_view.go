@@ -210,9 +210,20 @@ type ComputeSearchPolicy struct {
 	// The one engine the person's own settings hold their searches to, empty for the signed list's order. Set as refused
 	// is.
 	chosen string
-	// Why no search may go out now though the network has it on: Not private is off, by the person's switch or the
-	// network's, or their settings don't read. Set for a device's own searches (webSearchSidecarNetworkPolicy).
+	// Why no search may go out now though the network has it on: the settings of the person and the network that say
+	// who may read their work don't read. Set for a device's own searches (webSearchSidecarNetworkPolicy).
 	refused error
+	// Nil where an engine of a pill may be asked, by the person and the network, else why not
+	// (ComputeModelGate.AllowsSearch); nil itself for every one. Set as refused is.
+	allowsTier func(tier ModelTier) error
+}
+
+// Why an engine of tier may not be asked, nil where it may.
+func (self *ComputeSearchPolicy) tierRefusal(tier ModelTier) error {
+	if self.allowsTier == nil {
+		return nil
+	}
+	return self.allowsTier(tier)
 }
 
 // Search: on, every mode, the broker's cap, unless the block says.

@@ -142,7 +142,7 @@ type InferModelsSearchEntry struct {
 	Name     string       `json:"name"`
 	Provider string       `json:"provider"`
 	Label    ComputeLabel `json:"label"`
-	// Its pill, always not_private: the provider reads every question.
+	// Its engine's pill (ComputePolicy.SearchTier): every engine reads the questions it answers.
 	Tier ModelTier `json:"tier"`
 	// The catalog price, in USD as an exact decimal number.
 	UsdPerSearch json.Number `json:"usd_per_search"`
@@ -319,7 +319,7 @@ func inferModelsSearchEntries(catalog *InferCatalog, policy *ComputePolicy, sett
 			Name:         entry.SearchId(),
 			Provider:     entry.Provider,
 			Label:        entry.Label,
-			Tier:         ModelTierNotPrivate,
+			Tier:         policy.SearchTier(entry.Provider),
 			UsdPerSearch: inferModelsSearchPrice(entry.Search.NanoUsdPerSearch),
 			Disclosure:   disclosure,
 		})
@@ -519,6 +519,9 @@ type InferModelsSettings struct {
 	SearchEngine string `json:"search_engine"`
 	// The engines the network leaves on, nil where it names none.
 	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
+	// The engines that no search asks whatever SearchEngine says, since their privacy tier is off for the person or the
+	// network; only as this device read it.
+	SearchEnginesOff []string `json:"search_engines_off,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -792,8 +795,29 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 		settings.NetworkResidency, settings.NetworkTiers = json.RawMessage(network.Residency), network.Tiers
 		settings.NetworkSearchEngines = view.Search().Engines
 	}
+	settings.SearchEnginesOff = self.searchEnginesOff(ctx)
 	settings.McpReadRule, _ = self.currentMcpReadRule(identity, read)
 	return settings, nil
+}
+
+// The engines that no search asks for their privacy tier, off for the person or the network (§59.5), nil where the
+// policy or the settings don't read, which no search passes either.
+func (self *Sidecar) searchEnginesOff(ctx context.Context) []string {
+	policy := self.inferCurrentPolicy()
+	if policy == nil || len(policy.Search) == 0 {
+		return nil
+	}
+	gate, err := self.modelTierGate(ctx)
+	if err != nil {
+		return nil
+	}
+	off := []string{}
+	for _, engine := range WebSearchEngines {
+		if gate.AllowsSearch(policy.SearchTier(engine)) != nil {
+			off = append(off, engine)
+		}
+	}
+	return off
 }
 
 // The settings the change says a value for, which are answered by it though the value is the one that counts already.

@@ -171,6 +171,15 @@ func (self *ComputeModelGate) AllowsTier(tier ModelTier) error {
 	return nil
 }
 
+// AllowsTier for a web search engine of tier. An engine carries no label, so a network's floor above none, which leaves
+// out everything that is Not private, binds it as Not private off does (§47.6, §59.5).
+func (self *ComputeModelGate) AllowsSearch(tier ModelTier) error {
+	if self.floor != ComputeLabelNone && tier == ModelTierNotPrivate {
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleFloor, Reason: "your network lets nothing that is Not private read your work"}
+	}
+	return self.AllowsTier(tier)
+}
+
 // Nil where a model named name, of label, may run here; else a *ComputeModelRefusedError naming the rule, or a name
 // outside §6.3's grammar. name is the canonical name the call runs, which the router resolves an alias to first; the
 // provider is its first part.

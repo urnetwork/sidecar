@@ -25,7 +25,7 @@ func testModelTiersPage(version uint32) *ComputePolicyDisclosure {
 }
 
 // testInferCheckPolicy with the page and a line for each company: Tinfoil's and the person's own Google Cloud may be
-// Enterprise privacy, Chutes and Cathedral Privacy light, everything else is Not private.
+// Enterprise privacy, Chutes, Cathedral and Brave Privacy light, everything else is Not private.
 func testModelTiersPolicy() *ComputePolicy {
 	policy := testInferCheckPolicy()
 	add := func(id string, tier ModelTier, name string) {
@@ -42,6 +42,7 @@ func testModelTiersPolicy() *ComputePolicy {
 	add("inference:engy", ModelTierNotPrivate, "engy")
 	add("plan:chatgpt", ModelTierNotPrivate, "ChatGPT")
 	add("harness:claude", ModelTierNotPrivate, "Claude Code")
+	add("search:brave", ModelTierLight, "Brave")
 	add("search:parallel", ModelTierNotPrivate, "Parallel")
 	add("key:custom", ModelTierNotPrivate, "Provider keys")
 	policy.Disclosures = append(policy.Disclosures, testModelTiersPage(1))
@@ -97,11 +98,31 @@ func TestModelTiersOnePill(t *testing.T) {
 			t.Errorf("an enclave of %s at %q: %q, want %q", c.provider, c.label, got, c.want)
 		}
 	}
+	unlisted, early := testModelTiersPolicy(), testInferCheckPolicy()
+	unlisted.Tiers = slices.DeleteFunc(unlisted.Tiers, func(line *ComputePolicyTier) bool { return line.Id == "search:brave" })
+	for _, c := range []struct {
+		name   string
+		policy *ComputePolicy
+		engine string
+		want   ModelTier
+	}{
+		{name: "Brave, by the owner's word (1557)", policy: policy, engine: WebSearchEngineBrave, want: ModelTierLight},
+		{name: "Parallel", policy: policy, engine: WebSearchEngineParallel, want: ModelTierNotPrivate},
+		{name: "an engine nobody knows", policy: policy, engine: "other", want: ModelTierNotPrivate},
+		{name: "Brave without its line", policy: unlisted, engine: WebSearchEngineBrave, want: ModelTierNotPrivate},
+		{name: "Brave before the page", policy: early, engine: WebSearchEngineBrave, want: ModelTierNotPrivate},
+		{name: "Brave without a policy", policy: nil, engine: WebSearchEngineBrave, want: ModelTierNotPrivate},
+	} {
+		if got := c.policy.SearchTier(c.engine); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
 	// a policy that promises what its kind can't show is refused whole
 	for name, change := range map[string]func(*ComputePolicy){
 		"a direct provider above Not private": func(p *ComputePolicy) { p.tierLine("inference:engy").Tier = ModelTierLight },
 		"a plan above Not private":            func(p *ComputePolicy) { p.tierLine("plan:chatgpt").Tier = ModelTierEnterprise },
-		"a search above Not private":          func(p *ComputePolicy) { p.tierLine("search:parallel").Tier = ModelTierLight },
+		"Parallel above Not private":          func(p *ComputePolicy) { p.tierLine("search:parallel").Tier = ModelTierLight },
+		"Brave above Privacy light":           func(p *ComputePolicy) { p.tierLine("search:brave").Tier = ModelTierEnterprise },
 		"an unknown tier":                     func(p *ComputePolicy) { p.tierLine("inference:chutes").Tier = "best" },
 		"a company twice":                     func(p *ComputePolicy) { p.Tiers = append(p.Tiers, p.Tiers[0]) },
 		"a company without a disclosure":      func(p *ComputePolicy) { p.tierLine("inference:chutes").Id = "inference:nobody" },
@@ -295,18 +316,71 @@ func TestModelTiersOffStopsARun(t *testing.T) {
 	}
 }
 
-// PMT-3: a web search is Not private, whoever has that off. The agent is told whose decision it is and not to try again,
-// and nothing is asked or sent.
+// PMT-3: each search engine goes by its own pill, whoever has a tier off (owner decision 1557): Brave answers with Not
+// private off and Parallel is left out, whatever the person chose; Parallel alone with Privacy light off; and none with
+// both off. A search that nobody may answer is refused before anything is asked or sent, and the agent is told whose
+// decision it is and not to try again.
 func TestModelTiersOffStopsWebSearch(t *testing.T) {
-	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{Tiers: []ModelTier{ModelTierEnterprise, ModelTierLight}}}
-	refusal := NewComputeModelGate(nil, key, nil).AllowsTier(ModelTierNotPrivate)
-	if refusal == nil {
-		t.Fatal("the gate lets Not private through")
+	line := &WebSearchPolicyLine{Engines: []*WebSearchPolicyEngine{{Engine: WebSearchEngineBrave, Tier: ModelTierLight}, {Engine: WebSearchEngineParallel, Tier: ModelTierNotPrivate}}}
+	tiers := map[string]ModelTier{WebSearchEngineBrave: ModelTierLight, WebSearchEngineParallel: ModelTierNotPrivate}
+	for _, on := range testModelTiersSets() {
+		for _, chosen := range []string{"", WebSearchEngineBrave, WebSearchEngineParallel} {
+			want, wantOff := []string{}, []string{}
+			for _, engine := range WebSearchEngines {
+				switch {
+				case chosen != "" && chosen != engine:
+				case slices.Contains(on, tiers[engine]):
+					want = append(want, engine)
+				default:
+					wantOff = append(wantOff, engine)
+				}
+			}
+			for whose, gate := range map[string]*ComputeModelGate{
+				"the person's":  NewComputeModelGate(nil, &HarnessModelsKeyRead{Key: &HarnessModelsKey{Tiers: on}}, nil),
+				"the network's": NewComputeModelGate(&ComputeNetworkModels{Floor: ComputeLabelNone, Providers: []string{"*"}, Tiers: on}, nil, nil),
+			} {
+				tool := &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, chosen: chosen, allowsTier: gate.AllowsSearch}}}
+				may, err := tool.checkNetwork(t.Context(), line, "fast", "")
+				if len(want) == 0 {
+					if WebSearchErrorCode(err) != WebSearchCodeSearchOff || !errors.Is(err, ErrComputeModelRefused) || !strings.Contains(err.Error(), "Don't try again") {
+						t.Errorf("%s tiers %v, chosen %q: refused as %v", whose, on, chosen, err)
+					}
+				} else if err != nil || !slices.Equal(may.engines, want) || !slices.Equal(may.tierOff, wantOff) {
+					t.Errorf("%s tiers %v, chosen %q: %+v, %v; want %v without %v", whose, on, chosen, may, err, want, wantOff)
+				}
+				for engine, tier := range tiers {
+					if (tool.allowsTier(t.Context(), tier) == nil) != slices.Contains(on, tier) {
+						t.Errorf("%s tiers %v: right before it's asked, %s is taken as another", whose, on, engine)
+					}
+				}
+			}
+		}
 	}
-	tool := &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, refused: refusal}}}
-	_, err := tool.checkNetwork(t.Context(), &WebSearchPolicyLine{Engines: []*WebSearchPolicyEngine{{Engine: WebSearchEngineBrave}}}, "fast", "")
-	if err == nil || !errors.Is(err, ErrComputeModelRefused) || !strings.Contains(err.Error(), "Don't try again") {
-		t.Fatalf("the search is refused as %v", err)
+	// tee_only is Not private off, so Brave goes on
+	gate := NewComputeModelGate(nil, &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: true}}, nil)
+	tool := &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, allowsTier: gate.AllowsSearch}}}
+	if may, err := tool.checkNetwork(t.Context(), line, "fast", ""); err != nil || !slices.Equal(may.engines, []string{WebSearchEngineBrave}) {
+		t.Errorf("under tee_only: %+v, %v", may, err)
+	}
+	// a Team's floor counts as Not private off, whatever its tiers say, and the agent is told that it is the Team's
+	for _, floor := range []ComputeLabel{ComputeLabelAp, ComputeLabelA1, ComputeLabelA2} {
+		gate := NewComputeModelGate(&ComputeNetworkModels{Floor: floor, Providers: []string{"*"}}, &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}, nil)
+		tool := &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, allowsTier: gate.AllowsSearch}}}
+		if may, err := tool.checkNetwork(t.Context(), line, "fast", ""); err != nil || !slices.Equal(may.engines, []string{WebSearchEngineBrave}) || !slices.Equal(may.tierOff, []string{WebSearchEngineParallel}) {
+			t.Errorf("under a floor of %s: %+v, %v", floor, may, err)
+		}
+		tool = &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, chosen: WebSearchEngineParallel, allowsTier: gate.AllowsSearch}}}
+		if _, err := tool.checkNetwork(t.Context(), line, "fast", ""); WebSearchErrorCode(err) != WebSearchCodeSearchOff || !strings.Contains(err.Error(), "your network lets nothing that is Not private read your work") {
+			t.Errorf("under a floor of %s, Parallel chosen: %v", floor, err)
+		}
+	}
+	// settings that don't read let nobody read a search
+	tool = &WebSearchTool{network: &testWebSearchNetwork{search: &ComputeSearchPolicy{Enabled: true, refused: ErrHarnessConfigUnreadable}}}
+	if _, err := tool.checkNetwork(t.Context(), line, "fast", ""); WebSearchErrorCode(err) != WebSearchCodeSearchOff || !errors.Is(err, ErrHarnessConfigUnreadable) {
+		t.Errorf("under unread settings: %v", err)
+	}
+	if tool.allowsTier(t.Context(), ModelTierLight) == nil {
+		t.Error("unread settings let an engine be asked")
 	}
 }
 
@@ -455,7 +529,7 @@ func TestModelTiersPageRead(t *testing.T) {
 		companies         []string
 	}{
 		{text: "de enterprise", on: false, used: false, teamOff: false, companies: []string{"own_device Local models", "model Tinfoil", "own_cloud Google Cloud"}},
-		{text: "de light", on: true, used: true, teamOff: false, companies: []string{"model Chutes", "enclave Cathedral"}},
+		{text: "de light", on: true, used: true, teamOff: false, companies: []string{"model Chutes", "enclave Cathedral", "search Brave"}},
 		{text: "de not private", on: true, used: false, teamOff: true, companies: []string{"model engy", "plan ChatGPT", "harness Claude Code", "search Parallel", "key Provider keys"}},
 	} {
 		state, companies := page.Tiers[i], []string{}

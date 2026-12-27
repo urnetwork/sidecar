@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -320,6 +321,55 @@ func TestWebSearchHeldToOneEngine(t *testing.T) {
 	held.Engines = []string{sidecar.WebSearchEngineBrave}
 	if came := world.cameTo(held); came != "unavailable brave" || world.traffic() != [4]int{1, 0, 2, 1} {
 		t.Fatalf("Brave alone: %q, %v", came, world.traffic())
+	}
+}
+
+// With Not private off a search is Brave's alone (decision 1557): where Brave can't answer, it fails with Brave's reason,
+// names Parallel's tier, and nothing goes to Parallel. A tier that is switched off while the search is on its way counts
+// too, for the engine that hasn't been asked yet.
+func TestWebSearchTierOffKeepsParallelOut(t *testing.T) {
+	refused := errors.New("the tier is off")
+	for _, c := range []struct {
+		name    string
+		outcome *computetest.FakeBraveStep
+		came    string
+		brave   int
+	}{
+		{name: "gone", outcome: &computetest.FakeBraveStep{Outcome: computetest.FakeBraveStatus, Status: http.StatusServiceUnavailable}, came: "unavailable brave parallel=tier", brave: 1},
+		{name: "refuses us", outcome: &computetest.FakeBraveStep{Outcome: computetest.FakeBraveStatus, Status: http.StatusForbidden}, came: "unavailable brave parallel=tier", brave: 1},
+	} {
+		world := testWebSearchBothWorld(t)
+		world.brave.Script(c.outcome)
+		query := testWebSearchQuery()
+		query.Engines, query.TierOff = []string{sidecar.WebSearchEngineBrave}, []string{sidecar.WebSearchEngineParallel}
+		_, err := world.client.Search(t.Context(), query)
+		if came := testWebSearchCameTo(nil, err); came != c.came || world.traffic() != [4]int{c.brave, 0, 0, 0} || !strings.Contains(err.Error(), "Parallel wasn't used: its privacy tier is off") {
+			t.Errorf("Brave %s: %q, %v, %v", c.name, came, world.traffic(), err)
+		}
+	}
+	// switched off between the two engines
+	world := testWebSearchBothWorld(t)
+	world.brave.Script(&computetest.FakeBraveStep{Outcome: computetest.FakeBraveStatus, Status: http.StatusServiceUnavailable})
+	asked := []sidecar.ModelTier{}
+	query := testWebSearchQuery()
+	query.AllowsTier = func(ctx context.Context, tier sidecar.ModelTier) error {
+		if asked = append(asked, tier); len(asked) == 1 {
+			return nil
+		}
+		return refused
+	}
+	if _, err := world.client.Search(t.Context(), query); sidecar.WebSearchErrorCode(err) != sidecar.WebSearchCodeSearchOff || !errors.Is(err, refused) || world.traffic() != [4]int{1, 0, 0, 0} {
+		t.Errorf("switched off on the way: %v, %v", err, world.traffic())
+	}
+	if len(asked) != 2 {
+		t.Errorf("the tiers were read %d times for two engines", len(asked))
+	}
+	// off before the first: nothing leaves, and nobody is counted as passed over
+	world = testWebSearchBothWorld(t)
+	query = testWebSearchQuery()
+	query.AllowsTier = func(ctx context.Context, tier sidecar.ModelTier) error { return refused }
+	if _, err := world.client.Search(t.Context(), query); !errors.Is(err, refused) || world.traffic() != [4]int{} {
+		t.Errorf("both off: %v, %v", err, world.traffic())
 	}
 }
 

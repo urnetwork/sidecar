@@ -14,8 +14,8 @@
 //	            never goes past the network's rule or a choice of one engine. The objective and the mode are
 //	            Parallel's: Brave reads the queries alone
 //	page        where the policy has the page of the privacy tiers, a first search shows that page instead and takes its
-//	            one yes, which is for every model and provider (cmd_models_tiers.go); web search is of the tier Not
-//	            private, and none is sent while that is off
+//	            one yes, which is for every model and provider (cmd_models_tiers.go); Brave's search is
+//	            of the tier Privacy light and Parallel's Not private, and an engine whose tier is off gets nothing
 //	disclosure  before that page, at a terminal no run binds, a first search shows its engine's whole text, search:brave or search:parallel, on /dev/tty and takes the
 //	            person's acknowledgment by CTRUST's flow (urAskDisclosureOnTty), then asks again; without a terminal
 //	            it answers disclosure_required naming `ur disclosures ack` and that id; with a harness process
