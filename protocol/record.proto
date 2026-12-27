@@ -552,6 +552,7 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
   SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;    // an agent's use of a repository on an outside git host (CO-191)
   SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (CO-191)
+  SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE = 36;  // an agent replaces or deletes a file in a folder that the person gave (COMPUTE 16.8)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }

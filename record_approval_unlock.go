@@ -477,6 +477,16 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			return ""
 		}
 		return approvalUnlockPush(push)
+	case SidecarActionGivenFolderChange:
+		change, err := parseGivenFolderChange(action.GetDeviceAction())
+		if err != nil {
+			return ""
+		}
+		act := "replace the file "
+		if change.Deletes {
+			act = "delete the file "
+		}
+		return act + name(change.Path) + " in the folder " + name(change.folderText())
 	case SidecarActionGitRepositoryUse:
 		use, err := parseGitRepositoryUse(action.GetDeviceAction())
 		if err != nil {

@@ -133,6 +133,7 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionThreadsFinish,
 	SidecarActionGitRepositoryUse,
 	SidecarActionGitPush,
+	SidecarActionGivenFolderChange,
 }
 
 // A refusal's reason for the log, set on every leg with a gate to refuse (approval_refusal.go), and read after init.

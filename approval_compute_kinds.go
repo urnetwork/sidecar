@@ -109,7 +109,7 @@ const (
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGitPush
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGitPush || kind == SidecarActionGivenFolderChange
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -295,6 +295,11 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	{
 		Kind:     SidecarActionGitPush,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionGivenFolderChange,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
 	},
