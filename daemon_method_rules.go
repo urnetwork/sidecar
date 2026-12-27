@@ -654,6 +654,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"listeners.view":                          methodPlain,
 	"listeners.watch":                         methodPlain,
 	"lock":                                    methodPlain,
+	"login.app":                               methodPlain,
 	"logout":                                  methodPersonOnly | methodConfirm,
 	"logout.storage":                          methodPlain,
 	"mail.attach_file":                        methodPersonOnly | methodAsksAncestry,
