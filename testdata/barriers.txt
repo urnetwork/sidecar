@@ -133,6 +133,8 @@ barrier bridge_share.provide_mode.after bridge_share.go
 barrier bridge_share.provide_mode.before bridge_share.go
 barrier bridge_share.signer.after bridge_share_invite.go
 barrier bridge_share.signer.before bridge_share_invite.go
+barrier bridge_share.statement.after bridge_share_statement.go
+barrier bridge_share.statement.before bridge_share_statement.go
 barrier bridge_share_key.create.after bridge_share_key.go
 barrier bridge_share_key.create.before bridge_share_key.go
 barrier bridge_share_signer.renew.write.after bridge_share_signer.go
@@ -1434,7 +1436,7 @@ secret auth_key enclave_guest_cloud.go
 secret bridge-share-code bridge_share_invite.go
 secret bridge-share-key bridge_share_key.go
 secret bridge-share-signer bridge_share_key.go
-secret bridge-share-signer bridge_share_signer.go
+secret bridge-share-signer bridge_share_signer_use.go
 secret bridge-share-table-key bridge_share_seal.go
 secret by_client_jwt api_client.go
 secret by_client_jwt api_routes_core.go
@@ -1486,6 +1488,7 @@ secret delegation_signing_seed config_authkey.go
 secret delegation_signing_seed identity_admission.go
 secret delegation_signing_seed identity_preapproval.go
 secret device_sealed_secret oauth_seal.go
+secret device_sealed_secret plan_device_store.go
 secret dkim_private_key record_secret_match_components.go
 secret dkim_private_key smtp_dkim_keys.go
 secret dkim_private_key smtp_dkim_rotate.go
