@@ -9,6 +9,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -139,10 +140,16 @@ func (self *storageFollowTestStore) ServeHTTP(w http.ResponseWriter, request *ht
 		self.gkm(w, request)
 		return
 	}
-	for path, code := range self.refuses {
-		if !strings.Contains(request.URL.Path, path) {
-			continue
+	paths := []string{}
+	for path := range self.refuses {
+		if strings.Contains(request.URL.Path, path) {
+			paths = append(paths, path)
 		}
+	}
+	if len(paths) != 0 {
+		// what is said of something in a repo comes before what is said of the repo
+		path := slices.MaxFunc(paths, func(a string, b string) int { return cmp.Compare(len(a), len(b)) })
+		code := self.refuses[path]
 		if code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 			io.WriteString(w, self.name)
 			return
