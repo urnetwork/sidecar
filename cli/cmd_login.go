@@ -53,8 +53,8 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if !goesOn {
-			cli.printf("not joined\n")
-			return nil
+			// an error, so that ur setup ends here too
+			return errors.New("you said no, so no team was joined")
 		}
 		invite = parsed
 	}

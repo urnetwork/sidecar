@@ -29,10 +29,10 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 		signIn bool
 	}{
 		{name: "a yes", status: 200, answer: reading, line: "y", says: []string{"the team acme", "as admin", "from dana@team.example", "until 2030-01-0"}, signIn: true},
-		{name: "a no", status: 200, answer: reading, line: "", says: []string{"the team acme", "not joined"}},
+		{name: "a no", status: 200, answer: reading, line: "", says: []string{"the team acme"}, fails: "no team was joined"},
 		{name: "no terminal", status: 200, answer: reading, blind: true, says: []string{"the team acme"}, fails: "this needs a terminal"},
 		{name: "accepted", status: 200, answer: `{"network_name":"acme","invited_role":"member","accepted":true}`, line: "yes", says: []string{"one more device"}, signIn: true},
-		{name: "a name that changed hands", status: 200, answer: `{"network_name":"acme","invited_role":"member","name_changed_ms":1893585600000}`, line: "n", says: []string{"changed hands on 2030-01-0"}},
+		{name: "a name that changed hands", status: 200, answer: `{"network_name":"acme","invited_role":"member","name_changed_ms":1893585600000}`, line: "n", says: []string{"changed hands on 2030-01-0"}, fails: "no team was joined"},
 		{name: "ended", status: 200, answer: `{"error":{"code":"invite_expired","message":"synthetic"}}`, line: "y", fails: "has ended"},
 		{name: "wrong or unknown", status: 200, answer: `{"error":{"code":"invite_invalid","message":"synthetic"}}`, line: "y", fails: "doesn't exist any more"},
 		{name: "a later code", status: 200, answer: `{"error":{"code":"invite_later","message":"synthetic words"}}`, line: "y", fails: "synthetic words"},
@@ -76,7 +76,7 @@ func TestLoginShowsWhatAnInviteIsFor(t *testing.T) {
 				return "", nil, errors.New("synthetic")
 			}
 			code := cli.main(t.Context(), []string{"ur", "login", "--separate", "--invite=" + link})
-			if reads != 1 || (signIns == 1) != c.signIn || c.fails != "" && (code == urExitOk || !strings.Contains(stderr.String(), c.fails)) || c.name == "a no" && code != urExitOk {
+			if reads != 1 || (signIns == 1) != c.signIn || c.fails != "" && (code == urExitOk || !strings.Contains(stderr.String(), c.fails)) {
 				t.Fatalf("%d reads, %d sign-ins, exit %d: %q", reads, signIns, code, stderr)
 			}
 			for _, says := range c.says {
