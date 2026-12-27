@@ -45,6 +45,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -1257,10 +1258,16 @@ func (self *gkmGroupManager) rotationPendingInFlow(state GkmAuthView) (bool, err
 // claim's pin and time where this device retains that state; else, the claim being before its previous base, whether
 // the holder's row stood at the claim's position, a sidecar admitted and live by then and a Delegation filed by then,
 // a forwarding holder's by its live Delegation's row. An error for a claim this state cannot place: ahead of it, or
-// off its chain, which the generation's own checks alarm.
+// off its chain, which the generation's own checks alarm. Never one that this device left out of the claim at a fork
+// (gkm_rotate_fork.go).
 func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(holder GkmHolder) bool, error) {
 	rotate := late.top.generation.Rotate
-	claimState, err := late.state.At(rotate.GetAuth())
+	return self.stagedHoldersAt(late.state, rotate, rotate.GetAuth())
+}
+
+// stagedHoldersInFlow's answer for the claim of rotate made at auth, by the log alone.
+func (self *gkmGroupManager) claimHoldersAt(state GkmAuthView, rotate *protocol.GenRotate, auth *bridge.AuthPin) (func(holder GkmHolder) bool, error) {
+	claimState, err := state.At(auth)
 	if err == nil {
 		staged, err := KeyHolders(claimState, self.repoId, time.UnixMilli(rotate.GetTimeMs()))
 		if err != nil {
@@ -1280,7 +1287,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 	if !errors.Is(err, ErrGkmAuthNotRetained) {
 		return nil, fmt.Errorf("gen/%d's state: %w", rotate.GetGeneration(), err)
 	}
-	return gkmStagedByRows(late.state, rotate.GetAuth().GetVersion()), nil
+	return gkmStagedByRows(state, auth.GetVersion()), nil
 }
 
 // Whether a holder at state is one a claim at claimVersion, a position state no longer retains, staged for, by its row
@@ -1323,8 +1330,13 @@ func gkmLateAnsweredRecordName(repoId Id) string {
 
 // The recipients the keychain records as answered for generation of the repo.
 func (self *GkmGroupClient) lateAnswered(repoId Id, generation uint64) (map[string]bool, error) {
+	return self.recordedRecipients(gkmLateAnsweredRecordName(repoId), generation)
+}
+
+// The recipients that a record in gkmLateAnsweredRecordName's form names for generation, none for another's.
+func (self *GkmGroupClient) recordedRecipients(name string, generation uint64) (map[string]bool, error) {
 	answered := map[string]bool{}
-	encoded, err := self.getRecord(gkmLateAnsweredRecordName(repoId))
+	encoded, err := self.getRecord(name)
 	if errors.Is(err, ErrGkmKeyMissing) {
 		return answered, nil
 	}
@@ -1359,18 +1371,19 @@ func (self *GkmGroupClient) noteLateAnswered(repoId Id, generation uint64, recip
 	for _, recipient := range recipients {
 		answered[recipient] = true
 	}
-	sorted := make([]string, 0, len(answered))
-	for recipient := range answered {
-		sorted = append(sorted, recipient)
-	}
-	slices.Sort(sorted)
+	return self.recordRecipients(gkmLateAnsweredRecordName(repoId), generation, slices.Collect(maps.Keys(answered)))
+}
+
+// Writes a record in gkmLateAnsweredRecordName's form, over the one before it.
+func (self *GkmGroupClient) recordRecipients(name string, generation uint64, recipients []string) error {
+	sorted := slices.Sorted(slices.Values(recipients))
 	encoded := []byte{gkmRecordVersion}
 	encoded = binary.BigEndian.AppendUint64(encoded, generation)
 	for _, recipient := range sorted {
 		encoded = binary.BigEndian.AppendUint16(encoded, uint16(len(recipient)))
 		encoded = append(encoded, recipient...)
 	}
-	return self.args.Secrets.Put(gkmLateAnsweredRecordName(repoId), encoded)
+	return self.args.Secrets.Put(name, encoded)
 }
 
 // Judges the delivery that holds a late delivery's path in groupId, as any member judges one it reads when it
