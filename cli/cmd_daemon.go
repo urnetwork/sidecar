@@ -578,8 +578,9 @@ var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was s
 var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
 
 // The hosted Sidecar that an enrollment takes: the network's named, else the only one where it waits to re-enroll or is an
-// app's. Nil for a further network's.
-func (self *urDaemonNetwork) enrollTarget(network string) (*sidecar.Sidecar, error) {
+// app's. Nil for a further network's, as an invite's into another one than the app's is: inviteGenesisSha256 is the start
+// of the log that its link names, nil for no invite.
+func (self *urDaemonNetwork) enrollTarget(network string, inviteGenesisSha256 []byte) (*sidecar.Sidecar, error) {
 	if network != "" {
 		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
 		if err != nil {
@@ -589,6 +590,10 @@ func (self *urDaemonNetwork) enrollTarget(network string) (*sidecar.Sidecar, err
 		return target, nil
 	}
 	hosted := self.hosted()
+	if len(hosted) == 1 && hosted[0].Sidecar.Paired() && inviteGenesisSha256 != nil && !urInviteLeadsTo(hosted[0].Sidecar, inviteGenesisSha256) {
+		// the app keeps its network, which the Team's key could not re-enroll
+		return nil, nil
+	}
 	if len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()) {
 		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
 		return hosted[0].Sidecar, nil
@@ -622,7 +627,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			}
 		}()
 	}
-	target, err := self.enrollTarget(network)
+	var inviteGenesisSha256 []byte
+	if credential.Anchor != nil {
+		inviteGenesisSha256 = credential.Anchor.GenesisSha256
+	}
+	target, err := self.enrollTarget(network, inviteGenesisSha256)
 	if err != nil {
 		credential.Erase()
 		return nil, err

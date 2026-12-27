@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,14 +22,15 @@ type testUrAppTarget struct {
 	states    []string
 	asked     int
 	networks  []string
+	invites   [][]byte
 	enrolled  int
 }
 
-func (self *testUrAppTarget) loginApp(ctx context.Context, network string) (*urLoginAppReply, error) {
+func (self *testUrAppTarget) loginApp(ctx context.Context, params *urLoginAppParams) (*urLoginAppReply, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.asked += 1
-	self.networks = append(self.networks, network)
+	self.networks, self.invites = append(self.networks, params.Network), append(self.invites, params.GenesisSha256)
 	return &urLoginAppReply{State: testUrNext(&self.states)}, nil
 }
 
@@ -136,16 +138,54 @@ func TestLoginOffersTheAppSoThatBothCountAsOneDevice(t *testing.T) {
 	}
 }
 
-// An invite is another network's, so ur login --invite asks nothing of the app.
-func TestLoginWithAnInviteAsksNothingOfTheApp(t *testing.T) {
-	target := &testUrAppTarget{states: []string{urLoginAppSetUp}}
-	daemon := startTestControlDaemon(t, target, nil)
-	cli, _, _ := newTestUrCli(daemon.socketPath)
-	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
-		return "", nil, errors.New("synthetic: the browser was closed")
+// Where the app has set the computer up, ur login --invite says what becomes of the invitation before the sign-in uses
+// it: a Team is joined beside the app's network, and a link for the app's own network is not used.
+func TestLoginWithAnInviteSaysWhatTheAppsNetworkIsToIt(t *testing.T) {
+	link := newTestUrInviteLink(t)
+	invite, err := sidecar.ParseMemberInvite(link, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code := cli.main(t.Context(), []string{"ur", "login", "--invite=" + newTestUrInviteLink(t)}); code != urExitFailed || target.asked != 0 {
-		t.Errorf("exit %d, asked %d times", code, target.asked)
+	const beside, own = "ur joins the team beside it", "the invitation wasn't used"
+	for _, test := range []struct {
+		name    string
+		args    []string
+		state   string
+		signsIn bool
+		says    string
+		never   []string
+	}{
+		{name: "a Team's link", state: urLoginAppBeside, signsIn: true, says: beside, never: []string{own}},
+		{name: "a link for the app's network", state: urLoginAppNetwork, says: own, never: []string{beside}},
+		{name: "a computer without the app", signsIn: true, never: []string{own, beside}},
+		{name: "--separate", args: []string{"--separate"}, state: urLoginAppNetwork, signsIn: true, never: []string{own, beside}},
+	} {
+		target := &testUrAppTarget{states: []string{test.state}}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		signIns := 0
+		cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+			signIns += 1
+			return "", nil, errors.New("synthetic: the browser was closed")
+		}
+		if code := cli.main(t.Context(), append([]string{"ur", "login", "--invite=" + link}, test.args...)); code != urExitFailed || (signIns == 1) != test.signsIn {
+			t.Errorf("%s: exit %d, %d sign-ins", test.name, code, signIns)
+		}
+		target.stateLock.Lock()
+		invites := target.invites
+		target.stateLock.Unlock()
+		if len(test.args) == 0 && (len(invites) != 1 || !bytes.Equal(invites[0], invite.Fragment().GenesisSha256)) || len(test.args) != 0 && len(invites) != 0 {
+			t.Errorf("%s: the daemon was asked %d times, or of another log", test.name, len(invites))
+		}
+		shown := stdout.String() + stderr.String()
+		if !strings.Contains(shown, test.says) || strings.Contains(shown, link) {
+			t.Errorf("%s: lacks %q, or shows the link", test.name, test.says)
+		}
+		for _, unwanted := range test.never {
+			if strings.Contains(shown, unwanted) {
+				t.Errorf("%s: says %q", test.name, unwanted)
+			}
+		}
 	}
 }
 
@@ -159,7 +199,7 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	}
 	expect := func(when string, name string, want string) {
 		t.Helper()
-		if reply, err := network.loginApp(world.ctx, name); err != nil || reply.State != want {
+		if reply, err := network.loginApp(world.ctx, &urLoginAppParams{Network: name}); err != nil || reply.State != want {
 			t.Fatalf("%s: %+v, %v, not %q", when, reply, err, want)
 		}
 	}
@@ -185,6 +225,7 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	network.appLooked()
 
 	networkId, appClientId := world.net.DefaultNetworkId(), sidecar.NewId()
+	world.api.SetPersonalOwner(networkId, sidecar.NewId())
 	if _, err := network.PairChild(world.ctx, world.api.ChildClientToken(networkId, sidecar.NewId(), sidecar.Id{}, appClientId)); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +236,7 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	awaitTestLoginOnline(t, world, hosted[0].Sidecar)
 	expect("paired", "", urLoginAppSetUp)
 	expect("paired, by its id", networkId.String(), urLoginAppSetUp)
-	if _, err := network.loginApp(world.ctx, "no-such-network"); err == nil {
+	if _, err := network.loginApp(world.ctx, &urLoginAppParams{Network: "no-such-network"}); err == nil {
 		t.Error("a network that isn't here was answered")
 	}
 
@@ -224,6 +265,97 @@ func TestDaemonKnowsWhatTheAppIsToASignIn(t *testing.T) {
 	network.appLooked()
 	expect("signed in on its own", "", "")
 	expect("signed in on its own, by its id", networkId.String(), "")
+}
+
+// A Team's key enrolls beside the network that the app set up, which stays the app's child as it was. Regression
+// test for ur login --invite on a computer that the app set up.
+func TestDaemonJoinsATeamBesideTheAppsNetwork(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	anchorOf := func(value byte) *sidecar.SidecarEnrollAnchor {
+		return &sidecar.SidecarEnrollAnchor{GenesisSha256: bytes.Repeat([]byte{value}, 32), HeadVersion: 7, HeadChain: bytes.Repeat([]byte{value + 1}, 32)}
+	}
+	appNetworkId, teamId := world.net.DefaultNetworkId(), sidecar.NewId()
+	world.api.SetPersonalOwner(appNetworkId, sidecar.NewId())
+	world.api.SetTeamOwner(teamId, sidecar.NewId(), sidecar.NewId())
+	enroll := func(networkId sidecar.Id, anchor *sidecar.SidecarEnrollAnchor) *urEnrollReply {
+		t.Helper()
+		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
+		reply, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key, Anchor: anchor}, "")
+		if err != nil || reply.NetworkId == nil || *reply.NetworkId != networkId {
+			t.Fatalf("%+v, %v", reply, err)
+		}
+		return reply
+	}
+	expect := func(when string, anchor *sidecar.SidecarEnrollAnchor, want string) {
+		t.Helper()
+		if reply, err := network.loginApp(world.ctx, &urLoginAppParams{GenesisSha256: anchor.GenesisSha256}); err != nil || reply.State != want {
+			t.Fatalf("%s: %+v, %v, not %q", when, reply, err, want)
+		}
+	}
+	own, team := anchorOf(1), anchorOf(5)
+	expect("nothing set up", team, "")
+
+	// a sign-in of ur's own first, so that the computer knows its network's log as one that has read it does
+	enroll(appNetworkId, own)
+	expect("ur's own network", own, "")
+	if _, err := network.PairChild(world.ctx, world.api.ChildClientToken(appNetworkId, sidecar.NewId(), sidecar.Id{}, sidecar.NewId())); err != nil {
+		t.Fatal(err)
+	}
+	running, ok := network.daemon.SidecarForNetwork(appNetworkId)
+	if !ok || !running.Paired() {
+		t.Fatal("the app's network isn't paired")
+	}
+	awaitTestLoginOnline(t, world, running)
+	generation := running.BoundGeneration()
+	expect("a Team's link", team, urLoginAppBeside)
+	expect("a link for the app's network", own, urLoginAppNetwork)
+
+	if reply := enroll(teamId, team); reply.Generation != 1 {
+		t.Errorf("the Team's device has generation %d", reply.Generation)
+	}
+	joined, ok := network.daemon.SidecarForNetwork(teamId)
+	if !ok || joined == running || joined.Paired() || len(network.hosted()) != 2 {
+		t.Fatalf("%d networks are hosted", len(network.hosted()))
+	}
+	if !running.Paired() || running.BoundGeneration() != generation {
+		t.Error("the app's network changed")
+	}
+	expect("the app's network beside the Team", own, urLoginAppNetwork)
+}
+
+// A key of the app's own network takes the app's place in it, as ur login --separate asks.
+func TestDaemonTakesTheAppsPlaceInItsOwnNetwork(t *testing.T) {
+	world := newTestCloudBootWorld(t, sidecartest.FakeCloudVmGcp)
+	network := world.start()
+	if err := network.instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	networkId := world.net.DefaultNetworkId()
+	world.api.SetPersonalOwner(networkId, sidecar.NewId())
+	anchor := &sidecar.SidecarEnrollAnchor{GenesisSha256: bytes.Repeat([]byte{1}, 32), HeadVersion: 7, HeadChain: bytes.Repeat([]byte{2}, 32)}
+	enroll := func() {
+		t.Helper()
+		key := world.api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: networkId})
+		if _, err := network.enroll(world.ctx, &sidecar.SidecarEnrollCredential{AuthKey: key, Anchor: anchor}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enroll()
+	if _, err := network.PairChild(world.ctx, world.api.ChildClientToken(networkId, sidecar.NewId(), sidecar.Id{}, sidecar.NewId())); err != nil {
+		t.Fatal(err)
+	}
+	running, ok := network.daemon.SidecarForNetwork(networkId)
+	if !ok || !running.Paired() {
+		t.Fatal("the app's network isn't paired")
+	}
+	enroll()
+	if hosted := network.hosted(); len(hosted) != 1 || hosted[0].Sidecar != running || running.Paired() || running.BoundGeneration() != 3 {
+		t.Errorf("%d networks, paired %t, generation %d", len(hosted), running.Paired(), running.BoundGeneration())
+	}
 }
 
 // The app has no "Set up this computer" where the computer's keys are lost, so a sign-in there offers no app and says
@@ -256,7 +388,7 @@ func TestDaemonOffersNoAppWhereTheKeysAreLost(t *testing.T) {
 	})
 	network.appLooked()
 	for _, name := range []string{"", networkId.String()} {
-		if reply, err := network.loginApp(ctx, name); err != nil || reply.State != "" {
+		if reply, err := network.loginApp(ctx, &urLoginAppParams{Network: name}); err != nil || reply.State != "" {
 			t.Errorf("of %q: %+v, %v", name, reply, err)
 		}
 	}
