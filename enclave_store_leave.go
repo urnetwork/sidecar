@@ -19,6 +19,7 @@ import (
 )
 
 func init() {
+	enclaveStoreMoves = func() bool { return ReopenEnclaveStore != nil }
 	enclaveStoreLeaves = func(ctx context.Context, sidecar *Sidecar, enclaveId Id) (bool, error) {
 		return sidecar.enclaveGives(ctx, EnclaveIdTagAtom(enclaveId))
 	}

@@ -172,7 +172,8 @@ func (self *EnclaveCloudStore) indexerHolds(networkId Id) bool {
 		return false
 	}
 	state := volume.admitted()
-	if state == nil || state.teamNetwork() {
+	// a Team's storage comes into no enclave. One that has it already goes on: closed, it would take the network's log along
+	if state == nil || state.teamNetwork() && !volume.host.running.givesHeldStore() {
 		return false
 	}
 	signed, ok := state.StoreIndexer()

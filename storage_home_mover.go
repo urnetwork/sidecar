@@ -201,7 +201,7 @@ func (self *storageHomeMover) here(standing *storageHomeStanding) *StorageHomePl
 
 // Whether a naming of the device as the network's holder would stand, by the judge that a naming has.
 func (self *storageHomeMover) mayHold(standing *storageHomeStanding, sidecarId Id) bool {
-	designation := &IndexerDesignation{SidecarId: sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+	designation := &IndexerDesignation{SidecarId: sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, home: true}
 	_, err := CheckStoreDesignation(standing.state, standing.identity.SidecarId, designation, self.sidecar.clock.Now().UnixMilli())
 	return err == nil
 }
