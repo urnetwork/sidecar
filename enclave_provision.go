@@ -813,8 +813,10 @@ func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifec
 	return attempt.target, nil
 }
 
-// The network designation follows the standing admission and names
-// the stable enclave id. Replacing a running indexer is a separate act.
+// The network designation follows the standing admission and names the stable enclave id, once: with the first of its
+// computers that is let in, whatever its number, since those before it may have failed. A later one goes on under the
+// designation that stands, and where that was taken back since, nothing names it again without the person's new setup.
+// Replacing another enclave's is a separate act.
 func (self *enclaveAttempt) designate(ctx context.Context) error {
 	device := self.host.device
 	state, err := device.verifiedConfigState()
@@ -833,13 +835,10 @@ func (self *enclaveAttempt) designate(ctx context.Context) error {
 		return ErrEnclaveAdmitSigner
 	}
 	prior, exists := state.EnclaveIndexer(now, 0, nil)
-	if self.target.Incarnation > 1 {
-		if !exists || prior.EnclaveId != self.target.EnclaveId {
-			return ErrEnclaveSettingsConflict
-		}
+	if exists && prior.EnclaveId == self.target.EnclaveId && 1 < self.target.Incarnation {
 		return nil
 	}
-	if exists {
+	if exists || state.enclaveEverLetIn(self.target.EnclaveId, self.target.SidecarId) {
 		return ErrEnclaveSettingsConflict
 	}
 	follower := device.ConfigFollower()
