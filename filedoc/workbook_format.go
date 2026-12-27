@@ -369,7 +369,7 @@ func formattedText(value cellValue, format string, is1904 bool) string {
 	case valueText:
 		sections := formatSections(format)
 		if len(sections) == 4 && strings.Contains(sections[3], "@") {
-			if strings.Count(sections[3], "@")*len(value.text) > cellByteCount {
+			if int64(strings.Count(sections[3], "@"))*int64(len(value.text)) > cellByteCount {
 				return value.text
 			}
 			text := strings.Builder{}
