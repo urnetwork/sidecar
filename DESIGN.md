@@ -27119,10 +27119,6 @@ func (self *SidecarStorage) SetCap(byteCount int64, callback SidecarResultCallba
 	// it holds, now or later: 0 none, the default; past it the holder refuses pushes that add payload as §20.7's
 	// over-limit list does, maintenance, erasure, closure and config pushes passing, and deletes nothing; the
 	// person's act; remote: storage.cap, confirmed
-func (self *SidecarStorage) SetFormat2(on bool, purge bool, drop bool, callback SidecarResultCallback) // whether the
-	// store this device holds takes storage format 2 (§11.13.1's Format 2 table), off until the person who holds it
-	// turns it on; on alone deletes nothing, and purge and drop delete for good, so the app asks first and names each;
-	// the call says the whole choice; the person's act, never an agent's; remote: storage.format2, confirmed
 func (self *SidecarStorage) SetCacheCap(byteCount int64, callback SidecarResultCallback) // this device's cache of a
 	// store another device holds, Community's alone (§11.11): 0 none, -1 the host class's default (18.4); a lower cap
 	// evicts clean, unpinned content

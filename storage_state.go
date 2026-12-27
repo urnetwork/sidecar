@@ -1,7 +1,7 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
-// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
-// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode).
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
+// gave, which an offline start reads (StorageMode).
 // The confirmed store in use is kept separately so a tier change cannot change the store after a restart. So is the mark of
 // this device's own store's merge into the hosted store (storage_merge_home.go), which says whether the store may take
 // writes.

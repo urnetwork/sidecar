@@ -965,7 +965,6 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.conflicts.take":                  methodPersonOnly | methodConfirm,
 	"storage.designate":                       methodConfirm,
 	"storage.export":                          methodPlain,
-	"storage.format2":                         methodPersonOnly | methodConfirm, // what it deletes is gone for good
 	"storage.go_on_without":                   methodConfirm,
 	"storage.import":                          methodConfirm,
 	"storage.join":                            methodConfirm,
