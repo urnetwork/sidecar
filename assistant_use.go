@@ -67,7 +67,6 @@ const (
 	ApprovalLineAssistantCode    = "assistant_code"
 	ApprovalLineAssistantReads   = "assistant_reads"
 	ApprovalLineAssistantChanges = "assistant_changes"
-	ApprovalLineAssistantRelay   = "assistant_relay"
 	ApprovalLineAssistantDays    = "assistant_days"
 	ApprovalLineAssistantAddress = "assistant_address"
 
@@ -77,11 +76,9 @@ const (
 	ApprovalWordAssistantNetwork   = "assistant_network"
 	ApprovalWordAssistantReadsOnly = "assistant_reads_only"
 	ApprovalWordAssistantChanges   = "assistant_also_changes"
-	ApprovalWordAssistantRelay     = "assistant_also_relay"
 
 	ApprovalNoteDoesAssistantRead   = "does_assistant_read"
 	ApprovalNoteDoesAssistantChange = "does_assistant_change"
-	ApprovalNoteDoesAssistantRelay  = "does_assistant_relay"
 )
 
 // Each area's choice on the card.
@@ -119,7 +116,8 @@ type AssistantUse struct {
 	RequestId Id `json:"request_id"`
 	// As the assistant calls itself. Text from outside.
 	Name string `json:"name"`
-	// The site that the browser returns to with the answer, or "this computer" for an app on the person's own.
+	// Where the browser returns to with the answer: a site, "this computer" for a program on the person's own, or an
+	// installed app's scheme.
 	Site string `json:"site"`
 	// The computer that serves it.
 	SidecarId Id     `json:"sidecar_id"`
@@ -130,8 +128,6 @@ type AssistantUse struct {
 	Change bool `json:"change"`
 	// It is over this many days after the yes.
 	Days int `json:"days"`
-	// It may also use these tools at the shared address, where URnetwork's server passes the text on and could read it.
-	Relay bool `json:"relay,omitempty"`
 	// What the browser shows beside the request.
 	Code string `json:"code"`
 }
@@ -139,8 +135,17 @@ type AssistantUse struct {
 // An assistant on the person's own computer has no site.
 const AssistantSiteThisComputer = "this computer"
 
-// The site of a redirect as a card shows it, an error for one that no answer may go to: https on a public name, or a port
-// of the computer that the browser runs on.
+// An installed app takes the answer under a scheme of its own (RFC 8252 §7.1), which stands for its site: cursor://.
+const assistantAppSiteEnd = "://"
+
+// The schemes that a browser, or the system, acts on by itself, and that are no installed app's.
+var assistantRefusedSchemes = []string{
+	"about", "blob", "chrome", "data", "edge", "file", "filesystem", "ftp", "http", "https", "intent", "javascript", "jar", "mailto",
+	"ms-msdt", "search-ms", "sms", "tel", "vbscript", "view-source", "ws", "wss",
+}
+
+// The site of a redirect as a card shows it, an error for one that no answer may go to: https on a public name, a port of
+// the computer that the browser runs on, or an installed app.
 func AssistantRedirectSite(redirectUri string, settings *AssistantUseSettings) (string, error) {
 	parsed, err := url.Parse(redirectUri)
 	if err != nil || parsed.User != nil || parsed.Fragment != "" || parsed.Opaque != "" || strings.ContainsFunc(redirectUri, unicode.IsControl) {
@@ -152,6 +157,8 @@ func AssistantRedirectSite(redirectUri string, settings *AssistantUseSettings) (
 		return AssistantSiteThisComputer, nil
 	case parsed.Scheme == "https" && assistantSiteHolds(host, settings):
 		return host, nil
+	case assistantAppSiteHolds(parsed.Scheme + assistantAppSiteEnd):
+		return parsed.Scheme + assistantAppSiteEnd, nil
 	}
 	return "", ErrAssistantUseInvalid
 }
@@ -168,6 +175,15 @@ func assistantSiteHolds(host string, settings *AssistantUseSettings) bool {
 		}
 	}
 	return true
+}
+
+// Whether site stands for an installed app: a scheme of its own, in small letters.
+func assistantAppSiteHolds(site string) bool {
+	scheme, ok := strings.CutSuffix(site, assistantAppSiteEnd)
+	if !ok || len(scheme) < 2 || 64 < len(scheme) || slices.Contains(assistantRefusedSchemes, scheme) || scheme[0] < 'a' || 'z' < scheme[0] {
+		return false
+	}
+	return strings.Trim(scheme, "abcdefghijklmnopqrstuvwxyz0123456789+-.") == ""
 }
 
 // The name an assistant gave itself as it may be kept and shown: one line, no hidden signs, cut to the bound. "" where
@@ -192,7 +208,7 @@ func AssistantNameOf(text string, settings *AssistantUseSettings) string {
 // Whether the record holds.
 func (self *AssistantUse) check(settings *AssistantUseSettings) error {
 	if self == nil || self.RequestId == (Id{}) || self.SidecarId == (Id{}) || self.Name == "" || AssistantNameOf(self.Name, settings) != self.Name ||
-		self.Site != AssistantSiteThisComputer && !assistantSiteHolds(self.Site, settings) ||
+		self.Site != AssistantSiteThisComputer && !assistantSiteHolds(self.Site, settings) && !assistantAppSiteHolds(self.Site) ||
 		!slices.Contains(settings.Days, self.Days) || len(self.Code) != settings.CodeCharCount || strings.Trim(self.Code, "0123456789") != "" {
 		return ErrCanonicalActionInvalid
 	}
@@ -248,9 +264,6 @@ func (self *AssistantUse) Lines() []string {
 	if self.Change {
 		lines = append(lines, "Also changes things there. What reaches other people still asks you each time")
 	}
-	if self.Relay {
-		lines = append(lines, "Also through mcp.bringyour.com, where URnetwork's server passes the text on and could read it")
-	}
 	ends := fmt.Sprintf("Ends after %d days", self.Days)
 	if self.Days == 1 {
 		ends = "Ends after 1 day"
@@ -304,9 +317,6 @@ func (self *AssistantUse) pageLines() []*ApprovalLine {
 		change, text = ApprovalWordAssistantChanges, "Also changes things"
 	}
 	said.word(ApprovalLineAssistantChanges, "assistant.change", change, text)
-	if self.Relay {
-		said.word(ApprovalLineAssistantRelay, "assistant.relay", ApprovalWordAssistantRelay, "Also through mcp.bringyour.com")
-	}
 	said.count(ApprovalLineAssistantDays, "assistant.days", self.Days)
 	said.text(ApprovalLineAssistantAddress, "assistant.address", self.Address)
 	return said.lines

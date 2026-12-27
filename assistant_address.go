@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/urnetwork/sidecar/bridge"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Prefix of the host at which a computer serves its person's assistants.
