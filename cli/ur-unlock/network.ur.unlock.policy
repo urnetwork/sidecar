@@ -307,4 +307,64 @@
       <allow_active>auth_self</allow_active>
     </defaults>
   </action>
+
+  <action id="network.ur.unlock.fill-password">
+    <description>Fill in a saved password in a web browser</description>
+    <message>URnetwork was asked to fill in the password for $(login) in $(browser). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.fill-code">
+    <description>Fill in a one-time code in a web browser</description>
+    <message>URnetwork was asked to fill in the one-time code for $(login) in $(browser). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.fill-passkey">
+    <description>Sign in with a passkey in a web browser</description>
+    <message>URnetwork was asked to sign in with the passkey for $(login) in $(browser). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.fill-passkey-new">
+    <description>Make a passkey in a web browser</description>
+    <message>URnetwork was asked to make a passkey for $(login) in $(browser). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.fill-address">
+    <description>Make a new address in a web browser</description>
+    <message>URnetwork was asked to make a new address and password for $(login) in $(browser). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.browser-pair">
+    <description>Let a web browser ask for saved logins</description>
+    <message>URnetwork was asked to let $(browser) ask for logins, addresses and passkeys from Burner in the network $(network). It shows the number $(code). Each one still takes an unlock. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>
