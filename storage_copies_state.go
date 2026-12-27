@@ -927,16 +927,20 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		isDesignated := slices.Contains(designated, sidecarId)
-		if sidecarId == holderId || !isDesignated && !state.OwnersConsentedDevice(sidecarId, now) {
+		if !isDesignated && !state.OwnersConsentedDevice(sidecarId, now) {
 			continue
 		}
 		answer, heardAtMs := self.storageCopyAnswerOf(record, identity.SidecarId, sidecarId)
+		if sidecarId == holderId && (!page.HolderThis || answer == nil || answer.State != StorageCopyAhead) {
+			// the holder keeps the storage and no copy, but for one from before that has what the storage doesn't
+			continue
+		}
 		row := &StorageCopy{SidecarId: sidecarId, Name: names[sidecarId], ThisDevice: sidecarId == identity.SidecarId, Kind: StorageHolderDevice, HeardAtMs: heardAtMs}
 		if row.ThisDevice {
 			row.HeardAtMs = now.UnixMilli()
 		}
 		self.fillStorageCopyRow(row, answer, state, isDesignated)
-		row.CanAdd = owner && !isDesignated && answer != nil && answer.Keeps && !answer.leaves()
+		row.CanAdd = owner && sidecarId != holderId && !isDesignated && answer != nil && answer.Keeps && !answer.leaves()
 		row.CanRemove = owner && isDesignated
 		row.CanDelete = row.ThisDevice && row.State == StorageCopyAhead && self.mayDeleteStorageCopy(record, state, sidecarId)
 		row.CanTakeOver = owner && isDesignated && row.MissingKnown && self.storageHolderLost(page) &&
