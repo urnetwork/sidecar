@@ -964,6 +964,14 @@ func goAppPublishFacts(name string, names map[Id]string, permissions []*GoAppPer
 	return facts.made()
 }
 
+// Which Go app starts on which device, and the addresses it keeps from the file before.
+func goAppRunOnFacts(name string, names map[Id]string, deviceId Id, kept []*GoAppPermission) []*ApprovalLine {
+	facts := &harnessSaveFacts{}
+	facts.name(HarnessSaveFactGoApp, name)
+	facts.devices(ApprovalLineDevice, names, deviceId)
+	return append(facts.made(), goAppPublishFacts(name, names, kept)...)
+}
+
 // What a Go app may spend in a day.
 func goAppBudgetFacts(name string, nanoUsd int64) []*ApprovalLine {
 	facts := &harnessSaveFacts{}

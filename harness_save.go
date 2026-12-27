@@ -101,6 +101,8 @@ const (
 	HarnessSaveTeamRoles HarnessSave = "team_roles"
 	// An address that a Go app may open, for whom and for how long.
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
+	// A Go app's file that starts on another device of the person's, and goes on there.
+	HarnessSaveGoAppRunOn HarnessSave = "go_app_run_on"
 	// More money that a Go app may spend in a day.
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 	// A machine in the person's own cloud: made, started, stopped, resized or deleted.
