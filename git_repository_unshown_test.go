@@ -81,7 +81,7 @@ func (self *testUnshownVault) WritePaths(ctx context.Context, args *EvsWritePath
 // members' requests are off a repository that isn't for the team needs no directory, and files none, also on the device
 // of an administrator.
 func TestGitRepositoryChoice(t *testing.T) {
-	const team, personal = `{"tier":"team","limits":{},"enforced":true}`, `{"tier":"personal","limits":{},"enforced":true}`
+	const team, personal = `{"tier":"team","limits":{"storage":1},"enforced":true}`, `{"tier":"free","limits":{"storage":1},"enforced":true}`
 	for _, c := range []struct {
 		name     string
 		requests bool
