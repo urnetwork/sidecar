@@ -78,7 +78,6 @@ func TestUrStorageHomeSaysWhatOneCopyMeansThenBringsItHere(t *testing.T) {
 	}
 }
 
-// Without a device ur lists them. One that is named, by its name or id, is asked about at once. An enclave is no choice.
 // As a plan ends, this computer writes down by itself that the storage may come here. That is no move under way: both ways
 // in ask with the same words, and the yes is to what was looked at.
 func TestUrStorageHomeAsksForWhatThisComputerOnlyWroteDown(t *testing.T) {
@@ -107,6 +106,7 @@ func TestUrStorageHomeAsksForWhatThisComputerOnlyWroteDown(t *testing.T) {
 	}
 }
 
+// Without a device ur lists them. One that is named, by its name or id, is asked about at once.
 func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 	scene := newTestUrMigrationScene()
 	places := []*sidecar.DaemonStoragePlace{
@@ -128,7 +128,7 @@ func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 	} {
 		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {waits}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: waits}}}
 		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), test.args, test.answers...)
-		if strings.Contains(asked, "sam-tower, ") != test.listed || strings.Contains(asked, "sealed") || strings.Contains(asked+out, "\u202e") {
+		if strings.Contains(asked, "sam-tower, ") != test.listed || strings.Contains(asked, "an enclave in your cloud account") != test.listed || strings.Contains(asked+out, "\u202e") {
 			t.Errorf("%s: asked %q", name, asked)
 		}
 		for _, want := range []string{"keep it open until your storage has moved.\n", "only while URnetwork is open on sam-phone",
@@ -145,10 +145,73 @@ func TestUrStorageMoveToADeviceThatIsNamedOrPicked(t *testing.T) {
 		}
 	}
 
-	for device, want := range map[string]string{"old laptop": "old laptop isn't online", "sealed": "no device that can hold your storage", "tablet": "no device that can hold your storage"} {
+	for device, want := range map[string]string{"old laptop": "old laptop isn't online", "tablet": "no device that can hold your storage"} {
 		migrations := &testUrMigrations{home: look}
 		if _, _, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", device}, "y"); !strings.Contains(refusal, want) || len(migrations.actsTaken()) != 0 {
 			t.Errorf("%s: refused with %q", device, refusal)
+		}
+	}
+}
+
+// Before the yes to an enclave ur says that it restarts and stays locked until the person unlocks it, and before the one to
+// our servers by which way it goes and what a missing plan means.
+func TestUrStorageMoveIntoAnEnclaveAndOutToURnetwork(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	enclaveId := sidecar.NewId()
+	places := []*sidecar.DaemonStoragePlace{
+		{ClientId: scene.readmitId, Name: "sam-laptop", This: true},
+		{ClientId: sidecar.StorageHomeServersId, Servers: true},
+		{ClientId: enclaveId, Name: "sealed", Enclave: true},
+	}
+	look := map[string]*sidecar.DaemonStorageLookHomeReply{"device": scene.lookHome(places...)}
+	restarts := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, enclaveId, "sealed")
+	restarts.Direction, restarts.WaitsFor = string(sidecar.StorageHomeToEnclave), string(sidecar.StorageMoveWaitEnclaveRestart)
+	thenUp := scene.moveHome(sidecar.SidecarMigrationRunning, true, sidecar.StorageHomeStageFetch, scene.readmitId, "sam-laptop")
+	thenUp.Direction, thenUp.ThenUp = string(sidecar.StorageHomeToDevice), true
+	for name, test := range map[string]struct {
+		device      string
+		move        *sidecar.DaemonStorageMigration
+		destination sidecar.Id
+		asked       string
+		said        []string
+		unsaid      string
+	}{
+		"an enclave": {
+			device: "sealed", move: restarts, destination: enclaveId, asked: "Move your storage to sealed? [y/N] ",
+			said: []string{
+				"sealed restarts once first", "each time your cloud provider restarts it", "encrypted for your devices",
+				"The enclave restarts once, to show that your storage opens there again. After a few minutes, unlock it: ur storage unlock.",
+			},
+			unsaid: "Keep URnetwork open there",
+		},
+		"our servers": {
+			device: "urnetwork", move: thenUp, destination: sidecar.StorageHomeServersId, asked: "Move your storage to URnetwork? [y/N] ",
+			said:   []string{"From there they go on to URnetwork by themselves, if you have a plan with storage.", "and then on to URnetwork by itself."},
+			unsaid: "restarts",
+		},
+	} {
+		migrations := &testUrMigrations{home: look, lists: [][]*sidecar.DaemonStorageMigration{{}, {test.move}}, acts: []*sidecar.DaemonStorageMigrateReply{{Migration: test.move}}}
+		out, asked, refusal := testUrStorageHome(t, startTestMigrationsDaemon(t, migrations), []string{"move", test.device}, "y")
+		if !strings.HasPrefix(asked, test.asked) || strings.Contains(out, test.unsaid) {
+			t.Errorf("%s: asked %q, said:\n%s%s", name, asked, out, refusal)
+		}
+		for _, want := range test.said {
+			if !strings.Contains(out+strings.Join(urStorageMoveLines(test.move), "\n"), want) {
+				t.Errorf("%s: no %q in:\n%s%s", name, want, out, refusal)
+			}
+		}
+		if acts := migrations.actsTaken(); len(acts) != 1 || testUrParams(t, acts[0])["destination"] != test.destination.String() {
+			t.Errorf("%s: acts %+v", name, acts)
+		}
+	}
+	for code, want := range map[string]string{
+		sidecar.StorageRefusalEnclaveUnconfirmed: "didn't open your storage again", sidecar.StorageRefusalEnclaveGone: "was deleted before",
+		sidecar.StorageRefusalEnclaveBack: "was taken back", sidecar.StorageRefusalEnclaveOpens: "delete the enclave first",
+	} {
+		stopped := scene.moveHome(sidecar.SidecarMigrationFailed, false, sidecar.StorageHomeStageFetch, enclaveId, "sealed")
+		stopped.Direction, stopped.StoppedCode = string(sidecar.StorageHomeToEnclave), code
+		if lines := strings.Join(urStorageMoveLines(stopped), "\n"); !strings.Contains(lines, want) {
+			t.Errorf("%s: %q", code, lines)
 		}
 	}
 }
