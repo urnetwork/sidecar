@@ -250,19 +250,21 @@ paths:
       summary: Check the signed-in network's sidecar availability before enrollment
       description: |
         Report the rollout eligibility and client-facing gates of the network
-        in the signed network JWT. The lookup takes no network selector,
-        creates no client, and changes no enrollment or rollout state.
+        in the signed JWT: the network sign-in's, or that of a device's own
+        client, which some apps alone keep over a restart. The lookup takes
+        no network selector, creates no client, and changes no enrollment or
+        rollout state.
         The deployment must support marked client mints, enrollment and identity
         binding before it reports availability.
         Before stage 2 the network must be on the same preview list the mint
         uses. Stage 2 opens preview eligibility. In either stage, at least
         one component gate must be open for the network to be available.
         Availability is off by default. Until a
-        deployment turns it on, every accepted network sign-in receives
+        deployment turns it on, every accepted sign-in receives
         `gate_closed` and an empty component list in both stages.
       operationId: sidecarAvailability
       security:
-        - NetworkJwtAuth: []
+        - BearerAuth: []
       parameters:
         - name: X-UR-Intended-Network-Id
           in: header
@@ -280,14 +282,20 @@ paths:
         "400":
           description: The intended network header is malformed.
         "401":
-          description: The network JWT is missing, invalid or revoked.
+          description: The JWT is missing, invalid or revoked.
         "403":
-          $ref: "#/components/responses/ClientJwtRefused"
           description: |
-            This route accepts a signed network sign-in JWT only. It refuses
-            client JWTs (including sidecar JWTs), API keys, JWTs carrying
-            API-key provenance, and credentials without the required role. The
-            refusal is plain text.
+            This route accepts a signed network sign-in JWT and the client JWT
+            of a network's own device. It refuses sidecar JWTs, the client JWTs
+            of an Embed network, of a client an agent key opened, of an adopted
+            device and of a child client, API keys, JWTs carrying API-key
+            provenance, and credentials without the required role. The refusal
+            is plain text: the example is a refused client JWT's.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: A client token cannot administer the network. Use the network's root token or an API key.
         "412":
           description: The intended network does not match the bearer credential.
         "503":
