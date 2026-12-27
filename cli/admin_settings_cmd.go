@@ -17,10 +17,10 @@
 // record_required is never set through MCP.
 //
 // --feature turns one authorization feature on (CACL-M11-03): agent_repos, compute_policy, listeners, enclaves,
-// mail_rules, team_roles, a Team's own roles (§7.5), or publish_until_ended, a public name with no end (§13.9), a name
-// that is none refused before anything is asked. It reads the feature's state first and refuses, asking nothing, one
-// this device may not turn on, saying why: this release does not implement it, the services serving the network do
-// not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
+// mail_rules, team_roles, a Team's own roles (§7.5), enclave_mail, the network's mail in the enclave that an Owner or
+// Admin names (DESIGN-COMPUTE §11.10), or publish_until_ended, a public name with no end (§13.9), a name that is none
+// refused before anything is asked. It reads the feature's state first and refuses, asking nothing, one this device may
+// not turn on, saying why: this release does not implement it, the services serving the network do not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
 // Confirm method admin.settings.feature files it (sidecar.TurnOnAuthFeature), which the daemon refuses as the root does.
 //
@@ -220,7 +220,7 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, mail_rules, team_roles or publish_until_ended, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves, mail_rules, team_roles, enclave_mail or publish_until_ended, not %q", name)
 	}
 	return feature, nil
 }
