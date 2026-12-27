@@ -154,8 +154,10 @@ type Takeout struct {
 	closed     bool
 	stillCount int
 	running    *takeoutRunning
-	counted    *takeoutCount
-	countErr   TakeoutProblem
+	// how the last act that ended did, for a Wait that comes after it
+	endedErr error
+	counted  *takeoutCount
+	countErr TakeoutProblem
 	// nil while it wasn't read
 	state  *takeoutState
 	toldAt time.Time
@@ -417,7 +419,7 @@ func (self *Takeout) begin(copies bool, work func(ctx context.Context, running *
 		self.stateLock.Lock()
 		running.err = err
 		if self.running == running {
-			self.running = nil
+			self.running, self.endedErr = nil, err
 			self.itemByteCount, self.itemWritten = 0, 0
 		}
 		close(running.done)

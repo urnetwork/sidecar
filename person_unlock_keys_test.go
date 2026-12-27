@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -179,8 +180,20 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if (&PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveWithout, Network: "acme"}).whole() {
 		t.Error("a prompt that names no device is one to answer")
 	}
-	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockKeyAdd, PersonUnlockNetworkStart, PersonUnlockStorageMove} {
-		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n"}).whole() {
+	takeout := &PersonUnlockPrompt{Purpose: PersonUnlockTakeout, Network: "acme\" now", Folder: "/home/ada/a \"copy\"\nhere"}
+	if want := `copy everything you have in the network "acme? now" into the folder "/home/ada/a ?copy? here", as files that any program on this computer can read`; takeout.Words() != want || !takeout.whole() {
+		t.Errorf("%q, whole %t", takeout.Words(), takeout.whole())
+	}
+	takeout.Purpose, takeout.Folder = PersonUnlockTakeoutLogins, "/"+strings.Repeat("d", 200)+"/last"
+	if words := takeout.Words(); !strings.Contains(words, "with all your saved logins and their passwords") || !strings.Contains(words, `the folder "…ddd`) || !strings.Contains(words, `ddd/last", as files`) {
+		t.Errorf("%q", words)
+	}
+	takeout.Folder = " \n"
+	if takeout.whole() {
+		t.Error("a copy that names no folder is one to answer")
+	}
+	for _, purpose := range []PersonUnlockPurpose{PersonUnlockRecoveryCode, PersonUnlockKeyAdd, PersonUnlockNetworkStart, PersonUnlockStorageMove, PersonUnlockTakeout, PersonUnlockTakeoutLogins} {
+		if (&PersonUnlockPrompt{Purpose: purpose, Network: " \n", Folder: "/copy"}).whole() {
 			t.Errorf("a prompt for %s that names no network is one to answer", purpose)
 		}
 	}

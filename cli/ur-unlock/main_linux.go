@@ -13,7 +13,8 @@
 //	             which takes neither, or recovery_code, whose name is the network's, or device_admit, another device let
 //	             into the network, whose detail is how the number that the person compared begins, two groups of five
 //	             digits, or the device's short id, or key_add, this computer's first approval key there, whose name is
-//	             the network's. The caller is who the bus says it is, never who the message says, and polkit asks that
+//	             the network's, or takeout or takeout_logins, whose name is the network's and detail the folder's path.
+//	             The caller is who the bus says it is, never who the message says, and polkit asks that
 //	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
 //	             them are the policy file's
@@ -56,7 +57,7 @@ const (
 
 	// The most characters of a site, an account or a device's name that a prompt shows.
 	textMaxCount = 80
-	// The most of what a request does, which holds two names at most.
+	// The most of what a request does, which holds two names at most, and of a folder's path.
 	actMaxCount = 400
 
 	polkitName      = "org.freedesktop.PolicyKit1"
@@ -98,6 +99,9 @@ const (
 	purposeStorageMoveLeave   = "storage_move_leave"
 	// The logins and the mail that a removed device had deleted, deleted for good.
 	purposeRemovedDelete = "removed_delete"
+	// A readable copy of everything into a folder, and one with the saved logins.
+	purposeTakeout       = "takeout"
+	purposeTakeoutLogins = "takeout_logins"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -131,6 +135,9 @@ var actions = map[string]string{
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
 	purposeRemovedDelete:      "network.ur.unlock.removed-delete",
+
+	purposeTakeout:       "network.ur.unlock.takeout",
+	purposeTakeoutLogins: "network.ur.unlock.takeout-logins",
 }
 
 // The purposes that are a request's.
@@ -209,6 +216,11 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"device": quoted(name)}
+	case purposeTakeout, purposeTakeoutLogins:
+		if !says(name) || !says(detail) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"network": quoted(name), "folder": quotedTo(detail, actMaxCount)}
 	case purposeStorageMoveLeave:
 		if !says(name) || !says(detail) {
 			return answerFailed, nil
@@ -306,7 +318,12 @@ func device(name string, shortId string) string {
 
 // name as the prompt has it, cleaned and in quotes that it cannot close.
 func quoted(name string) string {
-	return "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
+	return quotedTo(name, textMaxCount)
+}
+
+// quoted of at most maxCount characters.
+func quotedTo(name string, maxCount int) string {
+	return "\"" + strings.ReplaceAll(cleanTo(name, maxCount), "\"", "?") + "\""
 }
 
 // Who asks for a request, as the prompt names them: the agent in quotes, no quote inside them.
