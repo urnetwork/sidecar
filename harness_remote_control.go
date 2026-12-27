@@ -70,6 +70,8 @@ type HarnessRemoteReply struct {
 	Tune *HarnessTuneReply `json:"tune,omitempty"`
 	// of a names
 	Names *HarnessNamesReply `json:"names,omitempty"`
+	// of a run_act
+	RunAct *HarnessRunActReply `json:"run_act,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -731,6 +733,15 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.Names, err = self.link.Names(ctx, &args)
+	case HarnessRemoteRunAct:
+		var args HarnessRunActCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		if id, ok := harnessWatchId(args.Agent); !ok || self.attached != (Id{}) && self.attached != id {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.RunAct, err = self.link.RunAct(ctx, &args)
 	case HarnessRemoteStopAsking:
 		var args HarnessStopAskingCall
 		if self.session != nil || !harnessRemoteBody(p.Body, &args) {

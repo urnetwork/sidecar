@@ -1004,7 +1004,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		},
 	}
 	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
-	return slices.Concat(methods, threadDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source))
+	return slices.Concat(methods, threadDaemonMethods(source), runActDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source))
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

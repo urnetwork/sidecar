@@ -79,6 +79,9 @@ type mailClientTestApi struct {
 	// what the enable answers in place of turning mail on, nil for none
 	enableErr error
 	status    *MailNetworkStatus
+	// the header blocks reported as spam, and what the next report answers (mail_spam_choice_test.go)
+	spamReports   []string
+	spamReportErr error
 }
 
 func (self *mailClientTestApi) MailEnable(ctx context.Context) (*MailEnabled, error) {

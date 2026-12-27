@@ -56,7 +56,7 @@ func mailLabelHasMeaning(label string) bool {
 	case MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelRuleUnopened:
 		return true
 	}
-	return false
+	return mailLabelOfSpamChoice(label)
 }
 
 // MAIL-FORMAT.md's bounds on f/. Format values.
@@ -116,6 +116,10 @@ type MailFlags struct {
 	// The person's verdict: the later of spam and not-spam where both are set, so at most one is true.
 	VerdictSpam    bool
 	VerdictNotSpam bool
+	// When the person said spam, in wall ms, 0 where they didn't.
+	VerdictSpamTimeMillis uint64
+	// The spam model that said spam (mail_spam_choice.go), "" for none. The person's verdict outranks it.
+	SpamModel string
 }
 
 // Whether label is set.
@@ -282,6 +286,10 @@ func (self *mailFlagMerger) flags(messageId Id) *MailFlags {
 		flags.VerdictSpam = spam.set
 		flags.VerdictNotSpam = notSpam.set
 	}
+	if flags.VerdictSpam {
+		flags.VerdictSpamTimeMillis = MailHlcWallMillis(spam.hlc)
+	}
+	flags.SpamModel = mailSpamModelOf(flags.Labels)
 	return flags
 }
 

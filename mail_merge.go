@@ -582,7 +582,7 @@ func (self *mailMergeRun) filePaths(ctx context.Context) ([]string, error) {
 				return nil, err
 			}
 			for _, name := range names {
-				if path := family + "/" + directory + "/" + name; path != mailBlockKeyPath() && path != mailBlockPublicationPath() {
+				if path := family + "/" + directory + "/" + name; path != mailBlockKeyPath() && path != mailBlockPublicationPath() && path != mailSpamChoicePath() {
 					paths = append(paths, path)
 				}
 			}
