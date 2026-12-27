@@ -11050,6 +11050,8 @@ the token         FB section 5's, at most an hour and bound to the sidecar's key
                   the thread of the token's member, a tagged sidecar's in its sponsor's (28.11), and answers a
                   member's device its member's events (scope=member) and a tagged sender its own items'
                   (scope=mine)
+                  On a network that keeps its own storage, Community or Pro without a compute plan, api
+                  grants it by its own record of the client, and nothing else of our storage (DESIGN §7.8)
 a message         its SupportBody, as JSON: v, product, client_ref, entry, tier, kind, text, the sender (the
                   person, or the agent's registered name, where it runs, its run's taint and who approved it),
                   the bundle's and files' SHA-256 and sizes, and the support:urnetwork version it went under;
