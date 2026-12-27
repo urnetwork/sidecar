@@ -59,6 +59,8 @@ type cloudEnclaveRun struct {
 	sealed []byte
 	// whether the incarnation's running entry was made (cloud_enclave_record.go)
 	recorded bool
+	// the signed opening of the network's storage on its disk (enclave_store_reopen_device.go)
+	opening *enclaveStoreOpening
 }
 
 // The enclave run of stackId this wizard holds, nil for none.
@@ -217,7 +219,9 @@ type cloudEnclaveStackVm struct {
 	wizard  *CloudWizard
 	record  *CloudStackRecord
 	// what DeleteVm left, one of CloudNameLeft's values
-	left         string
+	left string
+	// a VM whose disk holds the network's storage or a part of it: DeleteVm stops it and deletes nothing
+	stops        bool
 	maxByteCount int64
 }
 
@@ -258,6 +262,9 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	}
 	vm := &cloudEnclaveStackVm{
 		adapter: self.adapter, deleter: deleter, wizard: wizard, record: record, maxByteCount: wizard.settings.ConsoleReadMaxByteCount,
+		// the machine has the disk with the network's storage, or with the last of it as that moves away; an update's next
+		// one has none yet
+		stops: !record.updating() && (wizard.reopensStore(record) || record.Prior != nil && wizard.storeLeaves(ctx, record)),
 	}
 	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
 	if err != nil {
@@ -273,6 +280,8 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		Vm:          vm,
 	})
 	switch {
+	case vm.stops && (errors.Is(err, ErrCloudEnclaveVmStands) || errors.Is(err, ErrCloudEnclaveEvidence) || errors.Is(err, ErrCloudEnclaveEnrolled)):
+		return cloudRefusal(CloudCodeEvidence, "the computer's evidence was refused"+cloudEvidenceChecks(err)+": it was stopped, and the storage on its disk was kept, closed")
 	case errors.Is(err, ErrCloudEnclaveVmStands):
 		record.keepLeft(CloudLeftVm)
 		return cloudEnclaveRefused(record, cloudEvidenceChecks(err))
@@ -316,6 +325,9 @@ func (self *CloudWizard) verifiedEnclaveRun(record *CloudStackRecord) (*cloudEnc
 // the settings sent.
 func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStackRecord) (string, error) {
 	wizard := self.wizard
+	if wizard.reopensStore(record) {
+		return self.reopenStore(ctx, record)
+	}
 	provider := wizard.args.Enclaves
 	run, err := wizard.verifiedEnclaveRun(record)
 	if err != nil {
@@ -415,6 +427,16 @@ func cloudEnclaveSettingsRefused(err error) bool {
 // of the member's harnesses. A designation names the enclave, not the incarnation, so a restart signs none where it
 // stands; and the incarnation the restart replaced is done with, with its VM after an image update.
 func (self *cloudCreateRun) enclaveDesignate(ctx context.Context, record *CloudStackRecord) error {
+	if self.wizard.reopensStore(record) {
+		// named by its opening, which removed the earlier starts too
+		if record.updating() {
+			if err := deleteCloudVm(ctx, self.adapter, record.Prior.Resources); err != nil {
+				return err
+			}
+		}
+		record.Prior = nil
+		return nil
+	}
 	if err := self.designateEnclave(ctx, record); err != nil {
 		return err
 	}

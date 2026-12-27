@@ -240,6 +240,12 @@ func (self *storageComponent) Attach(env *SidecarEnv) error {
 	if err := self.sidecar.attachStorageCopies(env); err != nil {
 		return err
 	}
+	// an enclave's own storage answers the same call itself, to the device that started it (enclave_store_reopen_guest.go)
+	if _, confined := self.fs.(storageIndexerVolume); !confined {
+		if err := self.sidecar.attachEnclaveStoreRead(env); err != nil {
+			return err
+		}
+	}
 	self.stateLock.Lock()
 	self.api = env.SidecarApi
 	service := self.service

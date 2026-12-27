@@ -138,7 +138,12 @@ func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
 	t.Helper()
-	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
+	return newTestCloudEnclaveWorldOn(t, role, newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0))
+}
+
+// newTestCloudEnclaveWorld's over admit.
+func newTestCloudEnclaveWorldOn(t *testing.T, role protocol.EnclaveRole, admit *testEnclaveAdmitWorld) *testCloudEnclaveWorld {
+	t.Helper()
 	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
 	world := &testCloudEnclaveWorld{

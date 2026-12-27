@@ -190,6 +190,48 @@ func runUrEnclaveCloudGuest(ctx context.Context, cli *urCli, state *urEnclaveBoo
 			}
 			return volume.Mount(ctx, state.Sidecar, bootstrap)
 		},
+		Reopen: func(ctx context.Context, reopening *sidecar.EnclaveStoreReopening) (*protocol.EnclaveProvisionBundle, error) {
+			if state.Sidecar == nil || state.Follower != nil || volume == nil || ctx.Err() != nil || reopening.SidecarId != guestId {
+				return nil, sidecar.ErrEnclaveBootRefused
+			}
+			opener, err := sidecar.NewEnclaveStoreOpener(ctx, &sidecar.EnclaveStoreOpenerArgs{
+				Reopening: reopening, Running: state.Sidecar, Store: volume, Formats: enclave.Formats,
+				Follow: func(ctx context.Context) error {
+					if state.Follower != nil {
+						return nil
+					}
+					follower, err := followUrEnclaveConfig(state.Sidecar)
+					if err == nil {
+						state.Follower = follower
+					}
+					return err
+				},
+			})
+			if err != nil {
+				return nil, err
+			}
+			// it goes on answering the yes it took, whose first answer may have been lost
+			if remove, err = state.Sidecar.AddComponent(opener); err != nil {
+				return nil, err
+			}
+			bundle, err := opener.Wait(ctx)
+			if err != nil {
+				return nil, err
+			}
+			clock := settings.Clock
+			if clock == nil {
+				clock = sidecar.RealClock{}
+			}
+			// the follower reads the log from the store that this computer now serves
+			for current(ctx) != nil {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-clock.After(enclave.ReadinessPollInterval):
+				}
+			}
+			return bundle, nil
+		},
 		Join: func(ctx context.Context, joined *sidecar.EnclaveGuestJoined) error {
 			if joined == nil {
 				return sidecar.ErrEnclaveBootRefused
