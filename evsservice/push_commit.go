@@ -70,6 +70,8 @@ type EvsCommitted struct {
 	Purge *PurgeCommit
 	// The engine's clock read after step 7's 200, never earlier: a DROP's seen_ms (push_drop.go).
 	SeenAt time.Time
+	// Whether a re-seed wrote it, a move's among them.
+	Reseeded bool
 }
 
 // Step 8's push sequence and hints (§11.10), which EVS1-M2-15 builds: raises {evsq_<repo_id>} and returns its new
@@ -800,6 +802,7 @@ func (self *pushAttempt) newCommitted(head *EvsStoredHead) *EvsCommitted {
 		RecordByteCount:  recordByteCount,
 		RequestByteCount: self.request.requestByteCount,
 		Purge:            self.purgeCommit(head.Version()),
+		Reseeded:         self.reseed != nil,
 		// read after step 7's 200 returned, whichever path calls this
 		SeenAt: self.engine.clock.Now(),
 	}
