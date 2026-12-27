@@ -16,6 +16,7 @@ type storagePagesLocalSteps struct {
 	keepCopy    func(self *Sidecar, ctx context.Context) time.Duration
 	stepTake    func(self *Sidecar, ctx context.Context, take *storageTake) (time.Duration, error)
 	checkExport func(self *Sidecar, ctx context.Context, picked StorageFolder) error
+	checkCopy   func(self *Sidecar, ctx context.Context) error
 	openExport  func(self *Sidecar, ctx context.Context, record *storageBackRecord) (*storageBackSource, error)
 }
 
@@ -26,5 +27,6 @@ func linkStoragePages() {
 	storagePagesLocal = &storagePagesLocalSteps{
 		keepCopy: (*Sidecar).keepStorageCopy, stepTake: (*Sidecar).stepStorageTake,
 		checkExport: (*Sidecar).checkStorageBackExport, openExport: (*Sidecar).openStorageBackCopy,
+		checkCopy: (*Sidecar).checkStorageBackCopy,
 	}
 }

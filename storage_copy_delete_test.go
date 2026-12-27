@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The network uses another storage than the one the copy is of, with nothing brought along: the copy's Genesis is another.
@@ -127,6 +128,31 @@ func TestACopyOfAnotherStorageGoesOnlyByAPersonsYes(t *testing.T) {
 				t.Errorf("the next copy: %+v", record.Own)
 			}
 		})
+	}
+}
+
+// Somebody who is no Owner any more has their copy's row and its yes: the holder shows its storage to an Owner's device alone, so
+// nothing else would ever take the copy away.
+func TestACopyOfNoOwnersIsItsPersonsToDelete(t *testing.T) {
+	take := newStorageTakeTestCopyAt(t, false, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	sidecar, keeperId, directory := take.device.sidecar, take.keeper.sidecarId, bytes.Clone(take.record().Own.Directory)
+	sidecar.keepStorageCopy(t.Context())
+	if own := take.record().Own; own == nil || take.copyIn(directory) == nil {
+		t.Fatalf("it went by itself: %+v", own)
+	}
+	status := &SidecarStorageState{}
+	if sidecar.fillStorageCopiesStatus(status); !status.CopyStays {
+		t.Errorf("nothing leads to its page: %+v", status)
+	}
+	if row := take.row(); row.State != StorageCopyAhead || !row.CanDelete || row.CanAdd || row.CanRemove || row.CanTakeOver {
+		t.Fatalf("its row: %+v", row)
+	}
+	if err := sidecar.ActOnStorageCopies(t.Context(), &StorageCopiesAct{Act: StorageCopiesActDelete, SidecarId: &keeperId}, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.keepStorageCopy(t.Context())
+	if record := take.record(); record.Own != nil || len(record.Deleted) != 0 || take.copyIn(directory) != nil {
+		t.Errorf("after the yes: %+v", record)
 	}
 }
 

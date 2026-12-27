@@ -111,6 +111,8 @@ type StorageBringBackPage struct {
 	Error        string                  `json:"error"`
 	// the device that holds the network's storage, "" for our servers
 	HolderName string `json:"holder_name"`
+	// this device keeps a full copy that has what the storage doesn't: it can be picked in place of files
+	CanPickCopy bool `json:"can_pick_copy,omitempty"`
 	// what the choice needs where the storage is, and what is free there, -1 for not known
 	NeedByteCount int64 `json:"need_byte_count"`
 	FreeByteCount int64 `json:"free_byte_count"`
@@ -120,6 +122,8 @@ type StorageBringBackPage struct {
 const (
 	// has what was picked checked, in place of anything picked before. Answers once that began
 	StorageBringBackActCheck = "check"
+	// the same with this device's own full copy, which has what the storage doesn't (StorageBringBackPage.CanPickCopy)
+	StorageBringBackActCheckCopy = "check_copy"
 	// opens it with the 12 words. Answers at its end
 	StorageBringBackActOpen   = "open"
 	StorageBringBackActChoose = "choose"

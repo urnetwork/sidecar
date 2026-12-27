@@ -89,7 +89,7 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 			if test.goesOn || test.again != nil {
 				times = 2
 			}
-			if asked != times || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakenAlready.Message {
+			if asked != times || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakeSecond.Message {
 				t.Fatalf("asked %d times: %+v", asked, kept)
 			}
 			if !test.goesOn && !equalConfigAdoptionPin(take.log().Pin(), take.world.net.statesAt[take.copiedThrough].Pin()) {
