@@ -386,6 +386,9 @@ func (self *EvsClient) unsettledReason(record *evsQueueRecord) string {
 	case EvsQueueCodeContent:
 		return EvsUnsettledReasonContentLost
 	}
+	if self.repoDeleted(record.RepoId) {
+		return EvsUnsettledReasonRepositoryGone
+	}
 	// who leaves a deposit is no writer of its repo, and may not even see it
 	if state, err := self.verifier.config(); err == nil && record.Kind != EvsQueueKindDeposit {
 		if state.Repo(record.RepoId) == nil {
@@ -396,7 +399,7 @@ func (self *EvsClient) unsettledReason(record *evsQueueRecord) string {
 		}
 	}
 	switch record.refusal() {
-	case "REPO_DELETED", "NOT_FOUND", "SHREDDING", "DROPPED":
+	case evsQueueCodeRepoDeleted, "NOT_FOUND", "SHREDDING", "DROPPED":
 		return EvsUnsettledReasonRepositoryGone
 	case "SCOPE":
 		return EvsUnsettledReasonNotAllowed
