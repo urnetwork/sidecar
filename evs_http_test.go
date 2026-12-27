@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -491,6 +492,8 @@ func TestEvsEndpointIsNotToldOfTheSwapThatBroughtIt(t *testing.T) {
 		}()
 		endpoint, moved := client.endpointUntilSwapped()
 		for endpoint.baseUrl != after {
+			// js/wasm has one thread and no preemption: the swap runs only when this loop gives way
+			runtime.Gosched()
 			endpoint, moved = client.endpointUntilSwapped()
 		}
 		<-swapped
