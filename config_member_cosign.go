@@ -13,6 +13,9 @@
 //	        shown; one that closed, expired or came to do something else signs nothing, be it while the person took the
 //	        presence check. Under one such check where the log covers it. A cosign of an AdminSet that is kept for want of
 //	        an answer goes again only while the admins stand as they did then (recheckAdminSet)
+//	seats   a change that needs a paid seat where the Team has none free any more is not signed: ReadMemberProposals
+//	        names the refusal, CosignMemberProposal answers it, and the change stays open until it expires, so the same
+//	        approval goes through once a seat is bought (config_member_seats.go)
 //	who     a device of another Owner or Admin, as every verifier counts them: never the member it changes, and never
 //	        one whose member signed already
 
@@ -67,6 +70,9 @@ type MemberProposal struct {
 	// was moved into them, as this device sees them; ReadMemberProposals' alone. Shown and never held: whoever proposed it
 	// was, and went on all the same.
 	Inboxes []*InboxKeys
+	// The refusal of a change that takes a paid seat where the Team has none free, as api counts them; nil where it needs
+	// none, or api gave no count. ReadMemberProposals' alone.
+	Seats *QuotaRefusal
 	// Lowercase hex of what it does at this state, which CosignMemberProposal takes back.
 	Effect string
 	// The member a MemberRevoke removes.
@@ -185,7 +191,7 @@ func (self *Sidecar) MemberProposals() ([]*MemberProposal, error) {
 // MemberProposals with each one's Inboxes, for the person who decides whether to sign it: this device looks once for
 // the key of each inbox it goes on reading, for inboxKeyLook in all. One whose key it could not find by then reads as
 // waiting, so that a key server out of reach never keeps a change from the admin who is asked to sign it. The merged repos
-// are looked at within the same time.
+// are looked at within the same time. Each names in Seats what refuses it for want of a paid seat.
 func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal, error) {
 	proposals, err := self.MemberProposals()
 	if err != nil {
@@ -213,6 +219,7 @@ func (self *Sidecar) ReadMemberProposals(ctx context.Context) ([]*MemberProposal
 			return nil, ctx.Err()
 		}
 		proposal.Inboxes = append(inboxesNotHere(inboxes), moved...)
+		proposal.Seats = self.teamSeatsRefusal(ctx, proposal.Moves)
 	}
 	return proposals, nil
 }
@@ -252,7 +259,8 @@ type MemberCosign struct {
 
 // Signs this device's AuthorityCosign of an open change to the Team's people. Refused through MCP, a hook or an
 // unconfirmed call (D-CORE-13); a covered cosign with no presence check is ErrSidecarActPresence, and one on a device
-// that can't read the log to its end ErrMemberRoleBehind, nothing signed.
+// that can't read the log to its end ErrMemberRoleBehind, nothing signed. Nor is anything signed of a change that needs a
+// paid seat where none is free, a *TeamSeatsError.
 func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosignArgs) (*MemberCosign, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -267,6 +275,9 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 	authority := self.authority()
 	if !proposal.MaySign || authority == nil {
 		return nil, ErrMemberProposalSigner
+	}
+	if refusal := self.teamSeatsRefusal(ctx, proposal.Moves); refusal != nil {
+		return nil, &TeamSeatsError{Refusal: refusal}
 	}
 	act, err := self.newAct(args.Origin)
 	if err != nil {
@@ -296,6 +307,10 @@ func (self *Sidecar) CosignMemberProposal(ctx context.Context, args *MemberCosig
 		}
 		if !newest.MaySign {
 			return ErrMemberProposalSigner
+		}
+		// a seat that was free as the person read the change may be taken by now
+		if refusal := self.teamSeatsRefusal(ctx, newest.Moves); refusal != nil {
+			return &TeamSeatsError{Refusal: refusal}
 		}
 		// whether this signature completes it is told by who had signed by now
 		proposal, cosign.Proposal = newest, newest

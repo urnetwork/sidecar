@@ -21,6 +21,8 @@
 //	moved   a role by which alone the member's devices administer a merged repo takes their word for what was moved into
 //	        it along: this device signs for that before the change, which is held as above where nobody could
 //	        (sidecar_moved_again.go)
+//	seats   a role that takes one of the Team's paid seats, where the member's old one took none, needs a free one: the
+//	        plan names the refusal, and the change is not signed (config_member_seats.go)
 //	who     an Owner's or Admin's standing device changes the roles outside the AdminSet. Who is in the AdminSet is the
 //	        Owner's to start (§7.5's table), and any Owner's or Admin's device may cosign it, as every verifier counts them
 //
@@ -90,13 +92,19 @@ type MemberRolePlan struct {
 	AdminThreshold int
 	// The admin inbox and the Team's record where their keys may go with the role, and the repos that would lose what was
 	// moved into them, as PlanMemberRole finds them; nil in a plan read from the log alone, which can't tell.
-	Inboxes    []*InboxKeys
+	Inboxes []*InboxKeys
+	// The refusal of a role that takes a paid seat where the Team has none free, as api counted them for PlanMemberRole;
+	// nil where the change needs none, or api gave no count.
+	Seats      *QuotaRefusal
 	signedType bridge.SignedType
 	statement  proto.Message
 }
 
-// The *InboxKeysError that holds the change, nil when it goes on.
+// The *TeamSeatsError that refuses the change or the *InboxKeysError that holds it, nil when it goes on.
 func (self *MemberRolePlan) Held() error {
+	if self.Seats != nil {
+		return &TeamSeatsError{Refusal: self.Seats}
+	}
 	return inboxKeysHold(self.Inboxes)
 }
 
@@ -319,9 +327,9 @@ func (self *Sidecar) PlanMemberRole(ctx context.Context, memberId Id, role bridg
 	return self.planMemberRole(ctx, memberId, role, true)
 }
 
-// The plan at the newest verified state. lookForKeys has it wait a moment for the keys of the admin inbox and of the
-// Team's record where the member stops reading them, and look at the merged repos the member's devices administer by the
-// role alone.
+// The plan at the newest verified state, with the Team's seats where the new role takes one. lookForKeys has it wait a
+// moment for the keys of the admin inbox and of the Team's record where the member stops reading them, and look at the
+// merged repos the member's devices administer by the role alone, unless the change is refused for want of a seat.
 func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridge.MemberRole, lookForKeys bool) (*MemberRolePlan, error) {
 	state, err := self.memberRevokeState()
 	if err != nil {
@@ -335,7 +343,8 @@ func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridg
 	if err != nil {
 		return nil, err
 	}
-	if !lookForKeys {
+	plan.Seats = self.teamSeatsRefusal(ctx, []MemberRoleMove{plan.move()})
+	if plan.Seats != nil || !lookForKeys {
 		return plan, nil
 	}
 	if inboxes := state.inboxesLosingRoles(identity.SidecarId, plan.move()); len(inboxes) != 0 {
@@ -360,7 +369,8 @@ func (self *MemberRolePlan) move() MemberRoleMove {
 // Signs and posts a member's role change as the person confirmed it, re-planned at the newest verified state. Refused
 // through MCP, a hook or an unconfirmed call (D-CORE-13); a covered act with no presence check is ErrSidecarActPresence,
 // nothing signed, and one that would lose the admin inbox's or the Team record's keys, or what was moved into a repo, is
-// an *InboxKeysError, unless args says to lose them. ErrMemberRoleChanged means the admins changed since what the person
+// an *InboxKeysError, unless args says to lose them. A role that takes a paid seat where none is free is a
+// *TeamSeatsError, whatever args says. ErrMemberRoleChanged means the admins changed since what the person
 // was shown and ErrMemberRoleBehind that this device can't tell, nothing signed, and ErrSidecarActPending that it is
 // signed and its post goes again.
 func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs) (*MemberRoleChange, error) {
@@ -413,7 +423,8 @@ func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs)
 		if newest.signedType != plan.signedType || newest.Signatures != plan.Signatures || !proto.Equal(newest.statement, plan.statement) {
 			return ErrMemberRoleChanged
 		}
-		return nil
+		// a seat that was free as the person read the change may be taken by now
+		return newest.Held()
 	}
 	change := &MemberRoleChange{Plan: plan}
 	if proposal {
