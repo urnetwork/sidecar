@@ -130,8 +130,8 @@ Parentheses hold T1 tests; the rest run in T2 and T3. Inline server paths (contr
       empty in v0) lossy streams; PEER_TIMEOUT; nothing before a verified Hello; ControlId push dropped over p2p, kept
       over h1; team hints to acl_enforcing device clients; long-poll hints within 25 s, the 200 body round-tripping; a
       complete=false reset followed by a dropped tail applies nothing until versions are refetched; receive allocs;
-      witnesses: FS-17, FS-21; the P2P schedule D-PROTO-10 waits on, at
-      M6-out with C3 on and EnablePeerP2p set: a forged ControlId frame over P2P dropped, a same-network pair moving
+      witnesses: FS-17, FS-21; D-PROTO-10's P2P schedule, at
+      M6-out with C3 and EnablePeerP2p on: a forged ControlId frame over P2P dropped, a same-network pair moving
       from relay to P2P and back under a live RPC and stream, its session key unchanged, Hello and HeadCheck holding
       across each move, and bytes on P2P debiting nothing (§20.6); a Community store's holder sequencing its log while
       its devices compare pins as witnesses, a lying holder caught: FS-140 (owner decision 816); paired devices, of
@@ -3291,7 +3291,7 @@ FS-125 §4,6   held with PROTO-M10-05 (owner decision 609): C19's window account
               remote-search pair's contracts being accounted like any peer's, as FS-83 checks;                    at M8-out
               the row keeps its number, and its sweep runs only if the windows return
 FS-126 §6     D-PROTO-10's P2P schedule (owner decision 296), with C3 on and                   I-3,FI-10,  T2+T3  M6-out
-              SidecarProtocolSettings.EnablePeerP2p set: a forged ControlId frame over P2P is  13a,
+              SidecarProtocolSettings.EnablePeerP2p on: a forged ControlId frame over P2P is  13a,
               dropped; a same-network pair moves from relay to P2P and back under a live RPC   D-PROTO-8
               and a live stream, its session key unchanged, Hello and HeadCheck holding
               across each move; and bytes on P2P debit nothing (§20.6)
