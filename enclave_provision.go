@@ -980,8 +980,10 @@ func (self *EnclaveProvisioner) prepareRestart(ctx context.Context, target Encla
 	return attempt, nil
 }
 
-// The network designation follows the standing admission and names
-// the stable enclave id. Replacing a running indexer is a separate act.
+// The network designation follows the standing admission and names the stable enclave id, once: with the first of its
+// computers that is let in, whatever its number, since those before it may have failed. A later one goes on under the
+// designation that stands, and where that was taken back since, nothing names it again without the person's new setup.
+// Replacing another enclave's is a separate act.
 func (self *enclaveAttempt) designate(ctx context.Context) error {
 	device := self.host.device
 	state, err := device.verifiedConfigState()
