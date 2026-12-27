@@ -164,10 +164,10 @@ func testSafetyStoreManifest(t *testing.T, host *testSafetyReleaseHost, platform
 		Runtimes: []*SafetyManifestRuntime{{Platform: platform, Version: "1.22.0", ApiVersion: 22,
 			Library: host.pin(t, "libonnxruntime.test", bytes.Repeat([]byte("runtime "), 4096))}},
 		Models: []*SafetyManifestModel{
-			{Name: SafetyModelPromptGuard22M, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
-				Model: host.pin(t, "Llama-Prompt-Guard-2-22M-ur-int8.onnx", bytes.Repeat([]byte("22m weights "), 8192)), Vocabulary: vocabulary},
-			{Name: SafetyModelPromptGuard86M, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
-				Model: host.pin(t, "Llama-Prompt-Guard-2-86M-ur-int8.onnx", bytes.Repeat([]byte("86m weights "), 16384)), Vocabulary: vocabulary},
+			{Name: SafetyModelGuardSmall, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassPhone}, ThresholdBasisPoints: 2000, Auto: auto,
+				Model: host.pin(t, "prompt-injection-guard-small.onnx", bytes.Repeat([]byte("22m weights "), 8192)), Vocabulary: vocabulary},
+			{Name: SafetyModelGuardBase, Publisher: "Test", License: "MIT", MemoryMinByteCount: 1 << 30, DeviceClasses: []InferDeviceClass{InferDeviceClassLaptop, InferDeviceClassDesktop}, ThresholdBasisPoints: 1800, Auto: auto,
+				Model: host.pin(t, "prompt-injection-guard-base.onnx", bytes.Repeat([]byte("86m weights "), 16384)), Vocabulary: vocabulary},
 		},
 	}
 	data, err := json.Marshal(manifest)
@@ -208,7 +208,7 @@ func newTestSafetyStore(t *testing.T, host *testSafetyReleaseHost, manifest *Saf
 	return store
 }
 
-// A desktop's fetch: the runtime to the engine's safety directory, the 86M, its vocabulary and the table to the
+// A desktop's fetch: the runtime to the engine's safety directory, base, its vocabulary and the table to the
 // models', each reported to its whole size; Ready only after; the set's tokenizer and table parsed; the pins the engine
 // scorer reads.
 func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
@@ -236,7 +236,7 @@ func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
 	if err != nil || !store.Ready() {
 		t.Fatalf("after a fetch: %v", err)
 	}
-	if set.Release != "2026.11.27-test" || set.Model.Name != SafetyModelPromptGuard86M || set.Model.ThresholdBasisPoints != 1800 {
+	if set.Release != "2026.11.27-test" || set.Model.Name != SafetyModelGuardBase || set.Model.ThresholdBasisPoints != 1800 {
 		t.Errorf("the set %+v", set)
 	}
 	if filepath.Dir(set.ModelPath) != filepath.Join(InferModelDirectory(local), "safety") || set.Runtime == nil ||
@@ -272,7 +272,7 @@ func TestSafetyModelStoreFetchesAndVerifies(t *testing.T) {
 	}
 }
 
-// A phone fetches the 22M, its vocabulary and the table, and no runtime, which its app embeds.
+// A phone fetches small, its vocabulary and the table, and no runtime, which its app embeds.
 func TestSafetyModelStoreOnAPhone(t *testing.T) {
 	host := newTestSafetyReleaseHost(t)
 	store := newTestSafetyStore(t, host, testSafetyStoreManifest(t, host, "linux/amd64", true), "ios/arm64", InferDeviceClassPhone, t.TempDir())
@@ -280,7 +280,7 @@ func TestSafetyModelStoreOnAPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	set, err := store.Classifier()
-	if err != nil || set.Model.Name != SafetyModelPromptGuard22M || set.Runtime != nil {
+	if err != nil || set.Model.Name != SafetyModelGuardSmall || set.Runtime != nil {
 		t.Fatalf("a phone's set %+v, %v", set, err)
 	}
 	for _, request := range host.taken() {
@@ -429,12 +429,8 @@ func TestSafetyModelStoreUnavailableWithoutABuild(t *testing.T) {
 	if _, err := excluded.Classifier(); !errors.Is(err, ErrSafetyUnavailable) {
 		t.Errorf("an excluded device's classifier: %v", err)
 	}
-	source, err := SafetyReleaseManifest(DefaultSafetySettings())
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, store := range []*SafetyModelStore{
-		newTestSafetyStore(t, host, source, "ios/arm64", InferDeviceClassPhone, t.TempDir()),
+		newTestSafetyStore(t, host, &SafetyManifest{Version: safetyManifestVersion}, "ios/arm64", InferDeviceClassPhone, t.TempDir()),
 		newTestSafetyStore(t, host, manifest, "windows/amd64", InferDeviceClassDesktop, t.TempDir()),
 	} {
 		if err := store.Fetch(context.Background(), nil); !errors.Is(err, ErrSafetyUnavailable) || !strings.Contains(err.Error(), "pins no classifier") {

@@ -2,10 +2,9 @@
 
 // The release's classifier pins (DESIGN-COMPUTE §27.5's Shipping and Falling back; SAFE-M13-05): safety_manifest.json,
 // embedded in each build of ur and the sdk beside infer_manifest.json, and so signed with the release it ships in, as
-// §6.5's manifest is (DESIGN §4.10's SHA256SUMS; the apps' stores). Its entries are the release pipeline's: URnetwork
-// exports and quantizes each model from Meta's published weights, names it as the Llama 4 Community License asks, and
-// publishes each file with the release's assets (External). A source build carries the format and no entry, so it
-// pins no classifier, and every verdict asks.
+// §6.5's manifest is (DESIGN §4.10's SHA256SUMS; the apps' stores). Every file is its publisher's own, unchanged, but the
+// vocabulary, which tools/safety_files makes from the publisher's tokenizer; the api serves them from config. A manifest
+// without entries pins no classifier, and every verdict asks.
 //
 // What it pins:
 //
@@ -13,10 +12,10 @@
 //   - Unicode's confusables.txt for the release's Unicode version, the normalized view's skeletons (QD-1368);
 //   - ONNX Runtime's C library per desktop platform, with its version and the OrtApi version the binding asks for,
 //     which the ur-engine helper loads (SAFE-M13-03); the apps embed their own reduced runtime and fetch none;
-//   - each model, Llama Prompt Guard 2's 22M or 86M at int8 (Q-SAFE-1, QD-1345): its file, its SentencePiece
-//     vocabulary, the device classes that run it (the 22M on phones, the 86M on laptops and desktops, Macs and
-//     enclaves among them), its calibrated threshold in basis points, and its auto switch, off for a release whose
-//     model has not passed the bench (§18), so its devices ask.
+//   - each model, Horizon Labs' prompt-injection-guard, small or base, both under Apache-2.0: its file, its vocabulary,
+//     the device classes that run it (small on phones, base on laptops and desktops, Macs and enclaves among them), the
+//     memory such a device needs, its calibrated threshold in basis points, and its auto switch, off for a model that has
+//     not passed the bench (§18), so its devices ask.
 //
 // Every file carries its size, its SHA-256 and its chunk index's, by which a device takes it from the api as it takes a
 // local model's (InferModelDownload), and its publisher's https address, which no device asks; a device loads none until
@@ -36,7 +35,7 @@ package sidecar
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,18 +48,25 @@ import (
 //go:embed safety_manifest.json
 var safetyManifestJson []byte
 
+// The chunk index of each file the pins name, as infer_manifest_index holds those of the local models.
+//
+//go:embed safety_manifest_index
+var safetyManifestIndexes embed.FS
+
 // The format's version, which the file's version member carries.
 const safetyManifestVersion = 1
 
-// The models a manifest may name: Llama Prompt Guard 2 as URnetwork's release exports it at int8, "Llama" first in each
-// name, as the license asks of a model made from it.
+// The models a manifest may name.
 const (
-	SafetyModelPromptGuard22M = "Llama-Prompt-Guard-2-22M-ur-int8"
-	SafetyModelPromptGuard86M = "Llama-Prompt-Guard-2-86M-ur-int8"
+	SafetyModelGuardSmall = "prompt-injection-guard-small"
+	SafetyModelGuardBase  = "prompt-injection-guard-base"
 )
 
+// The desktops whose ur runs the classifier in its ur-engine helper: ONNX Runtime is published for each of them.
+var safetyRuntimePlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"}
+
 // The model names a manifest may give.
-var safetyManifestModelNames = []string{SafetyModelPromptGuard22M, SafetyModelPromptGuard86M}
+var safetyManifestModelNames = []string{SafetyModelGuardSmall, SafetyModelGuardBase}
 
 // A release's version, as `ur version` prints it: yyyy.m.d and the build's code.
 var safetyManifestReleasePattern = &lazyRegexp{expression: `^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9A-Za-z][0-9A-Za-z.+-]*$`}
@@ -128,7 +134,7 @@ type SafetyManifestRuntime struct {
 
 // One classifier model.
 type SafetyManifestModel struct {
-	// One of SafetyModelPromptGuard22M and SafetyModelPromptGuard86M.
+	// One of SafetyModelGuardSmall and SafetyModelGuardBase.
 	Name string `json:"name"`
 	// Who made it, and its license by its SPDX name, as the page names them.
 	Publisher string `json:"publisher"`
@@ -141,9 +147,9 @@ type SafetyManifestModel struct {
 	ThresholdBasisPoints int `json:"threshold_basis_points"`
 	// Whether its devices decide automatically at all; off where the model failed the bench.
 	Auto bool `json:"auto"`
-	// The exported model, ONNX at int8.
+	// The model, ONNX.
 	Model *SafetyManifestFile `json:"model"`
-	// Its SentencePiece vocabulary.
+	// Its vocabulary (tools/safety_files).
 	Vocabulary *SafetyManifestFile `json:"vocabulary"`
 }
 
@@ -226,7 +232,7 @@ func (self *SafetyManifest) validate(settings *SafetySettings) error {
 		if runtime == nil {
 			return safetyManifestFault("an empty runtime entry")
 		}
-		if !slices.Contains(inferDesktopPlatforms, runtime.Platform) {
+		if !slices.Contains(safetyRuntimePlatforms, runtime.Platform) {
 			return safetyManifestFault("a runtime for %q, which runs no ur-engine helper", runtime.Platform)
 		}
 		if platforms[runtime.Platform] {

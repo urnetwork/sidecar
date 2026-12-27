@@ -415,8 +415,8 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	if err != nil {
 		return ask(SafetyReasonUnavailable, "%s", err)
 	}
-	if enclave && (scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto || scoring.Set.Model.Name != SafetyModelPromptGuard86M) {
-		return ask(SafetyReasonUnavailable, "the enclave has no enabled 86M model")
+	if enclave && (scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto || scoring.Set.Model.Name != SafetyModelGuardBase) {
+		return ask(SafetyReasonUnavailable, "the enclave has no desktop classifier that is switched on")
 	}
 	verdict.Model, verdict.ModelSha256, verdict.Release = scoring.Set.Model.Name, scoring.Set.ModelSha256, scoring.Set.Release
 	verdict.Threshold = scoring.Set.Model.ThresholdBasisPoints

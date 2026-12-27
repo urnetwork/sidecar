@@ -257,7 +257,7 @@ func (self *SafetyComponent) enclaveVerdict(ctx context.Context, args *ApprovalA
 // model or disabled entry can substitute for the admitted classifier.
 func safetyEnclaveModel(scoring *SafetyScoring, body *protocol.AutoVerdictBody) bool {
 	if scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto ||
-		scoring.Set.Model.Name != SafetyModelPromptGuard86M || body.GetModel() != SafetyModelPromptGuard86M ||
+		scoring.Set.Model.Name != SafetyModelGuardBase || body.GetModel() != SafetyModelGuardBase ||
 		len(body.GetModelSha256()) != sha256.Size || body.GetThreshold() == 0 || body.GetRelease() == "" {
 		return false
 	}

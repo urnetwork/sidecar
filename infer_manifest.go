@@ -60,6 +60,10 @@ var inferManifestIndexes embed.FS
 func inferReleaseModelIndex(fileSha256 string) []byte {
 	data, err := inferManifestIndexes.ReadFile("infer_manifest_index/" + fileSha256 + ".json")
 	if err != nil {
+		// the check's own files (safety_manifest.go)
+		data, err = safetyManifestIndexes.ReadFile("safety_manifest_index/" + fileSha256 + ".json")
+	}
+	if err != nil {
 		return nil
 	}
 	return data

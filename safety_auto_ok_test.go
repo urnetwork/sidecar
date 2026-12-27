@@ -148,7 +148,7 @@ func TestSafetyAutoOkAllowsACleanRequest(t *testing.T) {
 	if verdict.Score != benign || verdict.Threshold != 2000 || verdict.WhereInput != 0 || verdict.RunCount != 1 || verdict.DayCount != 1 {
 		t.Errorf("the score %d of %d at %d, counts %d and %d", verdict.Score, verdict.Threshold, verdict.WhereInput, verdict.RunCount, verdict.DayCount)
 	}
-	if verdict.Model != SafetyModelPromptGuard86M || verdict.ModelSha256 != "86" || verdict.Release != "2026.11.27-test" {
+	if verdict.Model != SafetyModelGuardBase || verdict.ModelSha256 != "86" || verdict.Release != "2026.11.27-test" {
 		t.Errorf("the model %s, %s, %s", verdict.Model, verdict.ModelSha256, verdict.Release)
 	}
 	if len(verdict.Inputs) != 1 || verdict.Payload == nil || verdict.Payload.Score == nil || verdict.Payload.ByteCount != len(env.args.Payload) ||

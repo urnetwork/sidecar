@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The safety classifier in the engine helper (DESIGN-COMPUTE §27.5's desktop row, §6.5; SAFE-M13-03): ONNX Runtime
-// scoring token windows with the release's Prompt Guard 2 export, in the ur-engine helper beside LiteRT-LM, under the
+// scoring token windows with the release's model, in the ur-engine helper beside LiteRT-LM, under the
 // helper's confinement: it holds no key, reads only its engine and model files, and has no network (question
 // compute-plan-safe-engine-binary, QD-1370: the helper's methods, not a second engine process in ur). The daemon's side
 // is SafetyEngineScorer (safety_engine.go).
@@ -47,7 +47,7 @@ const (
 	inferEngineMethodClassifyUnload = "classify_unload"
 )
 
-// The model's tensors, by the names Prompt Guard 2's export gives them.
+// The model's tensors, by the names its publisher gives them.
 const (
 	ortInputIdsName      = "input_ids"
 	ortAttentionMaskName = "attention_mask"

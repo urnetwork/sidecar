@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // SentencePiece's model file, read by sidecar's own code (DESIGN-COMPUTE §27.5's Tokens; SAFE-M13-01): the release
-// pins the classifier's vocabulary, Prompt Guard 2's spm.model, a SentencePiece ModelProto, and the daemon and the sdk
+// pins the classifier's vocabulary, a SentencePiece ModelProto, and the daemon and the sdk
 // turn text into the model's token ids with this reader and safety_tokenizer.go's encoder, so no host holds text logic.
 //
 // What it reads of the ModelProto (sentencepiece_model.proto), through protowire:

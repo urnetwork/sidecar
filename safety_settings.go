@@ -33,10 +33,10 @@ type SafetySettings struct {
 	WindowOverlapTokenCount int
 
 	// §27.5's tokenizer: the release's SentencePiece vocabulary. The largest vocabulary file read, in bytes: 32 MiB,
-	// several times mDeBERTa's 4.3 MB spm.model, which both Prompt Guard 2 models share. A larger one is refused before
+	// several times the 4.2 MB one that both models share. A larger one is refused before
 	// it is parsed. Also the most a vocabulary file in the manifest may be.
 	VocabularyMaxByteCount int
-	// The most pieces a vocabulary may hold: 1,000,000, four times mDeBERTa's 250,101.
+	// The most pieces a vocabulary may hold: 1,000,000, four times mmBERT's 256,000.
 	VocabularyMaxPieceCount int
 	// The longest piece, in bytes: 256, sixteen times SentencePiece's default of 16 characters at their longest, so the
 	// encoder's lattice is bounded by it at every position of the text.
@@ -81,7 +81,7 @@ type SafetySettings struct {
 	// How long an app that runs the check itself keeps the model in memory once nothing is scored: 2 minutes, since a
 	// phone's app that holds hundreds of MB is the first the system ends (safety_bundled.go).
 	BundledIdleTimeout time.Duration
-	// How long loading the runtime and the model into a helper may take: 2 minutes, the 86M at int8, some 300 MB, read
+	// How long loading the runtime and the model into a helper may take: 2 minutes, a model of some hundred MB, read
 	// from a slow disk. Past it the helper is ended and the classification answers unavailable.
 	EngineLoadTimeout time.Duration
 	// The threads one classification may compute with in the helper, ONNX Runtime's intra-op threads: 4, so a window
@@ -94,7 +94,7 @@ type SafetySettings struct {
 	// §27.5's shipping: the classifier's entries in the signed release, safety_manifest.json. The largest manifest
 	// parsed, in bytes: 1 MiB, room for many releases' worth of entries.
 	ManifestMaxByteCount int
-	// The largest model file the manifest may pin, in bytes: 2 GiB, past the 86M at F32 (about 1.1 GB), so a typo cannot
+	// The largest model file the manifest may pin, in bytes: 2 GiB, past the larger model at F32 (about 1.2 GB), so a typo cannot
 	// pin an unbounded download.
 	ModelMaxByteCount int64
 	// The largest runtime library the manifest may pin, in bytes: 512 MiB, many times ONNX Runtime's CPU build.

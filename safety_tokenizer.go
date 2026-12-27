@@ -4,8 +4,9 @@
 // ids with the release's SentencePiece vocabulary (safety_sentencepiece.go), then to the windows the model reads. The
 // daemon and the sdk run it, so a runtime, the engine helper's or an app's, is given ids and holds no text logic.
 //
-// Encode is, for a BPE vocabulary, safety_bpe.go's encoding, and else SentencePiece's unigram encoding as the library runs it (unigram_model.cc's optimized Encode, then
-// SentencePieceProcessor's pieces to ids), which DeBERTa-v2's tokenizer, Prompt Guard 2's, calls:
+// Encode is, for a BPE vocabulary, safety_bpe.go's encoding, and else SentencePiece's unigram encoding as the library
+// runs it (unigram_model.cc's optimized Encode, then SentencePieceProcessor's pieces to ids), which DeBERTa-v2's
+// tokenizer calls:
 //
 //   - the text normalized (SafetyVocabulary.normalize: the character map, the dummy prefix, spaces to U+2581);
 //   - a Viterbi pass over it, one character at a time: every normal or user-defined piece that starts at the character

@@ -173,7 +173,7 @@ func testSafetyDecisionVerdict(args *SafetyAutoArgs, reason SafetyReason) *Safet
 	verdict := &SafetyVerdict{
 		Verdict: SafetyVerdictAllow, Reason: SafetyReasonClean, Rules: []SafetyRule{}, AutoMode: true,
 		Score: 700, Threshold: 2000, WhereInput: 0,
-		Model: SafetyModelPromptGuard86M, ModelSha256: hex.EncodeToString(bytes.Repeat([]byte{0x86}, sha256.Size)), Release: "2026.11.30-test",
+		Model: SafetyModelGuardBase, ModelSha256: hex.EncodeToString(bytes.Repeat([]byte{0x86}, sha256.Size)), Release: "2026.11.30-test",
 		Inputs: []*SafetyInput{{Index: 0, EntryId: &entryId, Pointer: "/content/0", Sha256: sha256.Sum256([]byte("page")), ByteCount: 4,
 			Held: SafetyInputHeldWhole, Score: &SafetyScore{BasisPoints: 700, WindowCount: 1}}},
 		Payload: &SafetyInput{Index: -1, Sha256: sha256.Sum256([]byte(args.Payload)), ByteCount: len(args.Payload),

@@ -108,8 +108,8 @@ func newTestSafetySet(t testing.TB, settings *SafetySettings) *SafetyModelSet {
 	}
 	return &SafetyModelSet{
 		Release:     "2026.11.27-test",
-		Model:       &SafetyManifestModel{Name: SafetyModelPromptGuard86M, ThresholdBasisPoints: 2000, Auto: true},
-		ModelPath:   "/models/safety/Llama-Prompt-Guard-2-86M-ur-int8.onnx",
+		Model:       &SafetyManifestModel{Name: SafetyModelGuardBase, ThresholdBasisPoints: 2000, Auto: true},
+		ModelPath:   "/models/safety/prompt-injection-guard-base.onnx",
 		ModelSha256: "86",
 		Tokenizer:   tokenizer,
 		Confusables: testSafetyConfusables(t),

@@ -19,7 +19,7 @@ func testSafetyVerdictBody(t *testing.T, request *StoredApprovalRequest, verdict
 	t.Helper()
 	body := &protocol.AutoVerdictBody{
 		ApprovalId: request.Request.GetApprovalId(), ActionId: request.Request.GetActionId(),
-		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M,
+		Verdict: verdict, Reason: reason, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase,
 		Payload: &protocol.AutoInput{Sha256: make([]byte, sha256.Size), Size: 23, Score: 90, Held: 1},
 	}
 	for i, how := range held {
@@ -48,7 +48,7 @@ func testSafetyAutoDecision(t *testing.T, request *StoredApprovalRequest, device
 		RequesterSidecarId: request.Request.GetRequesterSidecarId(), AuthPin: &bridge.AuthPin{}, Version: 3,
 		EvidenceSha256: evidence, Auto: true,
 		AutoVerdict: &protocol.AutoVerdict{
-			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelPromptGuard86M, ModelSha256: digest[:],
+			Verdict: 1, Reason: 1, Score: 120, Threshold: 2000, Model: SafetyModelGuardBase, ModelSha256: digest[:],
 			InputsSha256: digest[:], Windows: 2, RunCount: 2, DayCount: 7,
 		},
 	}
@@ -111,7 +111,7 @@ func TestSafetyHistoryNamesTheDeviceNeverThePerson(t *testing.T) {
 		t.Fatalf("the history: complete %t, summary %q, %d items", history.Complete, history.Summary, len(history.Items))
 	}
 	for _, item := range history.Items {
-		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelPromptGuard86M ||
+		if item.Note == nil || item.Note.Text != SafetyAutoDecisionText || item.Note.Model != SafetyModelGuardBase ||
 			item.Note.Reason != "clean" || item.Note.ScoreBasisPoints != 120 || item.Note.ThresholdBasisPoints != 2000 {
 			t.Fatalf("item %s's note %+v", item.ApprovalId, item.Note)
 		}
