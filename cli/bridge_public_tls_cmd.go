@@ -21,6 +21,9 @@
 //	                                          while the name stays up (tls.set_sign_in, BR5), after its own approval.
 //	                                          Run again, it finishes an opening whose answer was lost
 //	    --no-invites                          empties the invite list, so nobody is invited any more
+//	ur bridge public-tls <host>:<port> --domain=<domain>
+//	                                          publishes at a host on a domain of the network's own, and --remove <host>
+//	                                          takes such a host out of the network's zone (bridge_public_tls_own.go)
 //	ur bridge public-tls --new-link <host>    makes the link of a publish under --audience link anew: the one before
 //	                                          ends, with everyone who came by it
 //	ur bridge public-tls --stop <host>        ends the publish and revokes the grant its approval activated
@@ -64,6 +67,8 @@ import (
 // ur bridge public-tls's usage lines, which ur bridge's usage carries.
 var urBridgePublicTlsUsage = []string{
 	"  ur bridge public-tls <publish> [--port=<port>] [--expires=<duration>] [--audience=<audience>] [--alpn=<ids>] [--tcp] [--proxy-protocol] [--sign-in] [--route=<route>]... [--visitors-pay=<mode>] [--invite=<email>]... [--network=<name>]",
+	"  ur bridge public-tls <publish> --domain=<domain> [--cname] [--expires=<duration>] [--audience=<audience>] [--network=<name>]",
+	"  ur bridge public-tls --remove <host> [--network=<name>]",
 	"  ur bridge public-tls --rules <host> [--port=<port>] [--route=<route>]... [--invite=<email>]... [--no-invites] [--network=<name>]",
 	"  ur bridge public-tls --new-link <host> [--port=<port>] [--network=<name>]",
 	"  ur bridge public-tls --stop <host> [--port=<port>] [--network=<name>]",
@@ -331,10 +336,20 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if status, _ := options.Bool("--status"); status {
 		return runUrBridgePublicTlsStatus(ctx, cli, network)
 	}
+	if domain, _ := options.String("--domain"); domain != "" {
+		return runUrBridgePublicTlsOwn(ctx, cli, options, network, domain)
+	}
+	if remove, _ := options.Bool("--remove"); remove {
+		host, _ := options.String("<host>")
+		return runUrBridgePublicTlsRemove(ctx, cli, network, host)
+	}
 	if stop, _ := options.Bool("--stop"); stop {
 		host, _ := options.String("<host>")
 		number, err := parseUrBridgePublicTlsPort(port)
 		if err != nil {
+			return err
+		}
+		if stopped, err := stopUrBridgeOwnPage(ctx, cli, network, host); stopped || err != nil {
 			return err
 		}
 		return runUrBridgePublicTlsStop(ctx, cli, &sidecar.DaemonTlsUnpublishParams{Network: network, Host: host, Port: number})
@@ -523,6 +538,13 @@ func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string
 	}
 	reply := &sidecar.TlsNamePublished{}
 	params := &sidecar.TlsNameKeyParams{Network: network, Key: urBridgePublicTlsName(host, port)}
+	if strings.Contains(host, ".") {
+		if name, err := urBridgeOwnLive(ctx, cli, network, host); err != nil {
+			return err
+		} else if name != nil {
+			params.Key = name.Key
+		}
+	}
 	// it opens nothing that the person's yes to the publish didn't
 	if err := cli.callDaemon(ctx, sidecar.TlsMethodNameLink, params, false, reply); err != nil {
 		return err
@@ -531,7 +553,11 @@ func runUrBridgePublicTlsNewLink(ctx context.Context, cli *urCli, network string
 		return errors.New("the daemon answered no link")
 	}
 	cli.printf("the link before it has ended\n")
-	printUrBridgePublicTlsLink(cli, reply.Name.Link)
+	link := reply.Name.Link
+	if own := reply.Name.Own; own != nil && own.Host == urBridgeOwnName(host) && own.Link != "" {
+		link = own.Link
+	}
+	printUrBridgePublicTlsLink(cli, link)
 	return nil
 }
 
@@ -747,5 +773,5 @@ func runUrBridgePublicTlsStatus(ctx context.Context, cli *urCli, network string)
 	if reply.CtWatchDegraded {
 		cli.printf("CT watch degraded\n")
 	}
-	return nil
+	return printUrBridgeOwnPages(ctx, cli, network)
 }
