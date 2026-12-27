@@ -37,7 +37,12 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]\n" +
 	"  ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
 	"  ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
-	"  ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]\n" +
+	"  ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--no-files] [--network=<net>]\n" +
+	"  ur mail forwarding [--json] [--network=<net>]\n" +
+	"  ur mail forwarding to <address> --of=<source>... [--network=<net>]\n" +
+	"  ur mail forwarding code <code> [--network=<net>]\n" +
+	"  ur mail forwarding change --of=<source>... [--network=<net>]\n" +
+	"  ur mail forwarding off [--network=<net>]\n" +
 	"  ur mail mark <message>... (--read | --unread | --flag | --unflag | --archive | --inbox | --spam | --not-spam) [--network=<net>]\n" +
 	"  ur mail codes [--json] [--network=<net>]\n" +
 	"  ur mail unsubscribe <message> [--network=<net>]\n" +
@@ -70,6 +75,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "send", run: runUrMailSend},
 		{name: "reply", run: runUrMailReply},
 		{name: "forward", run: runUrMailForward},
+		{name: "forwarding", run: runUrMailForwarding},
 		{name: "mark", run: runUrMailMark},
 		{name: "codes", run: runUrMailCodes},
 		{name: "unsubscribe", run: runUrMailUnsubscribe},

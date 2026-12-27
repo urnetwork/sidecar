@@ -74,6 +74,9 @@ type InferEngineProcessArgs struct {
 	Models InferModelFiles
 	// The file that notes a trial which went well, for TryOnce; empty notes none, and each process tries for itself.
 	TriedPath string
+	// The file that keeps how fast this device reads its memory (infer_engine_speed.go); empty keeps none, and each
+	// process measures for itself.
+	SpeedPath string
 	// The release manifest; nil for this build's.
 	Manifest *InferManifest
 	// The device; nil to read it from the OS.
@@ -106,6 +109,7 @@ type InferEngineProcess struct {
 	clock            Clock
 	log              Logger
 	triedPath        string
+	memoryRate       *inferMemoryRate
 
 	// held while TryOnce sees whether a trial is due, never while one runs
 	tryLock sync.Mutex
@@ -181,6 +185,7 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	clock := clockOrReal(args.Clock)
 	return &InferEngineProcess{
 		helperPath:       helperPath,
 		helperArgs:       slices.Clone(args.HelperArgs),
@@ -193,10 +198,11 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 		manifest:         manifest,
 		capabilities:     args.Capabilities,
 		settings:         settings,
-		clock:            clockOrReal(args.Clock),
+		clock:            clock,
 		log:              log,
 		models:           map[string]*inferEngineModelProcess{},
 		triedPath:        args.TriedPath,
+		memoryRate:       newInferMemoryRate(manifest, args.SpeedPath, settings, clock, log),
 	}, nil
 }
 
@@ -219,6 +225,7 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 		if device, err = inferEngineDeviceCapabilities(); err != nil {
 			return nil, err
 		}
+		device.MemoryBytesPerSecond = self.memoryRate.bytesPerSecond()
 	}
 	// the engine's library runs on the CPU alone, so a GPU counts only where the release pins its plugin
 	if engine := self.manifest.Engine(device.Platform); engine == nil || len(engine.GpuPlugins) == 0 {
@@ -229,13 +236,13 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 	return device, nil
 }
 
-// Whether no engine is built for this device's platform.
+// Whether no engine is built for this device's platform, a computer that ur's release has no target for.
 func (self *InferEngineProcess) unbuilt() bool {
 	platform := runtime.GOOS + "/" + runtime.GOARCH
 	if self.capabilities != nil {
 		platform = self.capabilities.Platform
 	}
-	return slices.Contains(inferUnbuiltPlatforms, platform)
+	return !slices.Contains(inferDesktopPlatforms, platform) && !slices.Contains(inferPhonePlatforms, platform)
 }
 
 // Nil where the OS offers what confines a helper and its program is at its place.

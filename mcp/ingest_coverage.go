@@ -186,6 +186,7 @@ func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bo
 	runId := run.runId
 	now := self.clock.Now().UnixMilli()
 	run.dirty = true
+	self.unwatchRunRoot(run)
 	// the range the entry names, before the entry itself extends it
 	firstSeq, lastSeq := state.FirstSeq, state.LastSeq
 	covered := self.appendWithLock(ctx, run, &ingestEntry{

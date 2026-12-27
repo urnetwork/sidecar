@@ -74,7 +74,7 @@ func (self *Sidecar) PlanRoleRights(roleId Id, rights MemberRights, memberIds []
 		return nil, ErrSidecarRightsOff
 	}
 	row := state.roleRights[roleId]
-	statement := &bridge.RoleRights{RoleId: roleId.Bytes(), Rights: uint32(rights), ReplacesAt: row.GetAt()}
+	statement := &bridge.RoleRights{RoleId: roleId.Bytes(), Rights: uint32(rights), ReplacesAt: configRoleRightsRowAt(row)}
 	holderIds := slices.Clone(memberIds)
 	slices.SortFunc(holderIds, Id.Cmp)
 	for _, memberId := range slices.Compact(holderIds) {

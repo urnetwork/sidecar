@@ -250,7 +250,7 @@ func (self *FakeGkmAuthView) OldestRetainedView() sidecar.GkmAuthView {
 
 // Whether pin is on this log's chain, its Genesis at version 0 included, as a verified state answers.
 func (self *FakeGkmAuthView) OnChain(pin *bridge.AuthPin) bool {
-	if pin.GetVersion() == 0 && bytes.Equal(pin.GetChain(), fakeGkmAuthGenesisChain()) {
+	if pin.GetVersion() == 0 && bytes.Equal(pin.GetChain(), self.log.genesisChain) {
 		return true
 	}
 	_, err := self.At(pin)

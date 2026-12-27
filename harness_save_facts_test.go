@@ -49,6 +49,15 @@ func testFactTexts(facts []*ApprovalLine) []string {
 	return texts
 }
 
+// The texts of every sheet that a saver was shown, one entry for each.
+func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
+	texts := make([][]string, 0, len(sheets))
+	for _, facts := range sheets {
+		texts = append(texts, testFactTexts(facts))
+	}
+	return texts
+}
+
 // No kind of save, one of a later version neither, is asked for without a line that says what it does.
 func TestHarnessSaveWithoutFactsAsksNobody(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
@@ -100,7 +109,7 @@ func TestHarnessSaveFactsAreWhatIsWritten(t *testing.T) {
 			continue
 		}
 		if len(saver.facts) != 1 || !slices.Equal(testFactTexts(saver.facts[0]), current.want) {
-			t.Errorf("%s: the sheet says %q, not %q", name, saver.facts, current.want)
+			t.Errorf("%s: the sheet says %q, not %q", name, testSheetTexts(saver.facts), current.want)
 		}
 	}
 	if got := testFactTexts(inferModelsFacts(&InferModelsChange{Default: &model, Alternates: map[string][]string{model: {}}})); !slices.Equal(got,
@@ -151,7 +160,7 @@ func TestHarnessSaveFactsAreOfTheirOwnQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(saver.facts) != 2 || !slices.Equal(testFactTexts(saver.facts[0]), []string{"instructions: first"}) || !slices.Equal(testFactTexts(saver.facts[1]), []string{"instructions: second"}) {
-		t.Errorf("the sheets said %q", saver.facts)
+		t.Errorf("the sheets said %q", testSheetTexts(saver.facts))
 	}
 }
 

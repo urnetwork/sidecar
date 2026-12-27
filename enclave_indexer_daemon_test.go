@@ -103,19 +103,23 @@ func TestEnclaveIndexerBootComponents(t *testing.T) {
 // refuses. The boot installs one for its own life and keeps a host's.
 func TestEnclaveIndexerBootInstallsItsGate(t *testing.T) {
 	world := newTestEnclaveIndexerBoot(t)
-	if _, err := world.running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
-		t.Fatal("the fixture already has a gate", err)
+	own := func() bool {
+		_, stands := world.running.gate().(*enclaveIndexerListenGate)
+		return stands
+	}
+	if own() {
+		t.Fatal("the fixture already has a gate")
 	}
 	indexer, err := world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.running.ApprovalGate(); err != nil {
-		t.Fatal("the indexer's listen would meet no gate", err)
+	if !own() {
+		t.Fatal("the indexer's listen would meet no gate")
 	}
 	indexer.Service.Close()
-	if _, err := world.running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
-		t.Fatal("the gate outlived its role", err)
+	if own() {
+		t.Fatal("the gate outlived its role")
 	}
 	held, remove, err := world.running.InstallApprovalGateIfAbsent(&ApprovalGateSources{States: func() (ApprovalStates, error) { return nil, ErrApprovalNoState }})
 	if err != nil || held == nil {

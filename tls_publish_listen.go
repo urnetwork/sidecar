@@ -7,7 +7,8 @@
 //
 // The name is held as a publish's is, so nothing else here takes it, and it is among the device's publishes, with its
 // audience and end. Closing it ends the registration at once and leaves the grant, under which the same program serves
-// the name again without asking, until the grant ends; UnpublishTls and EndTlsPublishGrant end that too.
+// the name again without asking, until the grant ends; UnpublishTls and EndTlsPublishGrant end that too, and so does the
+// name published for anything else (tls_publish_unopened.go).
 
 package sidecar
 
@@ -62,10 +63,15 @@ func (self *tlsPublisher) publishListen(ctx context.Context, settings *TlsPublis
 	if !reserved {
 		return nil, nil, ErrTlsPublishPublished
 	}
+	before := over
 	var publish *tlsPublish
 	defer func() {
 		self.settle(plan.name, cmp.Or(publish, over))
+		self.opened(plan.name, publish, before)
 	}()
+	if err := self.starting(ctx, plan.name, plan.actionKey(&copied)); err != nil {
+		return nil, nil, err
+	}
 	result, err := self.grant(ctx, plan, serverNames, &copied, &over)
 	if err != nil {
 		return nil, nil, err
@@ -90,12 +96,13 @@ func (self *tlsPublisher) publishListen(ctx context.Context, settings *TlsPublis
 	return &TlsPublishedListener{TlsListener: listener, publisher: self, name: plan.name}, &answer, nil
 }
 
-// Gives a name back, where endpoint is still what holds it.
+// Gives a name back, where endpoint is still what holds it. Its grant stays for the same program alone.
 func (self *tlsPublisher) release(name string, endpoint tlsPublishEndpoint) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if publish := self.publishes[name]; publish != nil && publish.endpoint == endpoint {
 		delete(self.publishes, name)
+		self.rememberWithLock(name, tlsPublishUnopened{key: publish.key, grantId: publish.result.GrantId})
 	}
 }
 

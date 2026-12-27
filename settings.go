@@ -294,6 +294,11 @@ type SidecarAlarmSettings struct {
 	AdmissionNameTimeout time.Duration
 	// How long after a name that didn't come, or is empty, it is asked for again: 1 min.
 	AdmissionNameRetryTimeout time.Duration
+	// How long a read of when a member's browsers last ran stands before a list of the devices has it read again
+	// (identity_worker_use.go): 1 h, since a browser becomes stale over days.
+	WorkerUseReadInterval time.Duration
+	// How long one such read may take: 30 s. The list doesn't wait for it.
+	WorkerUseReadTimeout time.Duration
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
@@ -731,10 +736,6 @@ type SidecarDirectorySettings struct {
 	// evs drops a lease this long after its last renewal, so a phone that held one this long reads its path again:
 	// 7 d (§11.10's renew row).
 	PhoneLeaseExpiry time.Duration
-	// Whether sessions read §16.11's instructions as they are from M10: <tool> is search_agents and a personal
-	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
-	// whose tool is directory_list.
-	SearchInstructions bool
 	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
 	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
 	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
@@ -856,11 +857,6 @@ type SidecarAgentSubkeySettings struct {
 	// A subkey with less than this left is replaced by a new one, under a new certificate, at its next use: 1 day, a
 	// reading, so a run that spans the old one's end never signs with it past its not_after.
 	RenewBefore time.Duration
-	// Whether this sidecar's record seals an entry an agent filed as RecordEntry.version 3, the agent's subkey
-	// signing its body's SHA-256 inside its body (RECORD.md section 5.3's agent key row; D-RECORD-17): false until
-	// M6's rollout sets it. False seals every entry version 1, whose agent is the writer's word; a reader opens 1, 2
-	// and 3 whatever this says.
-	SignRecordEntries bool
 }
 
 // §6.9's keys row (signing_keys.go; owner decision 821; D-TEAM-44): a reader's copy of the signing keys it has used,
@@ -1693,6 +1689,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 
 			AdmissionNameTimeout:      2 * time.Second,
 			AdmissionNameRetryTimeout: 1 * time.Minute,
+			WorkerUseReadInterval:     1 * time.Hour,
+			WorkerUseReadTimeout:      30 * time.Second,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,

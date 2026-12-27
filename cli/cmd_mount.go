@@ -14,6 +14,8 @@
 //	                                                        after the person's yes, files a RepoGrant for reading, or
 //	                                                        with --write for writing too, or an EvsShare for an
 //	                                                        owner-bound kind
+//	ur mount listen [--all | <ip>...]                       shows where git's http and ssh listen, and narrows it to
+//	                                                        addresses at once, after the person's yes (cmd_mount_listen.go)
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
 //	                                                        secret for a host the daemon serves, over its peer-checked
 //	                                                        socket, never a url or an environment variable
@@ -21,8 +23,8 @@
 // A mount's work is the daemon's, through its control methods over the network's evs client, which ur daemon's
 // composition builds once a host makes one per network (CORE's): until then the methods refuse, saying so. A new repo is
 // a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. The
-// add and the share open git's http listener (Daemon.GitHttp) and print where it serves the repo, plaintext on this
-// computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
+// add and the share open git's http listener (Daemon.GitHttp) for a mount of the person's own, never for an agent's
+// (cmd_mount_listen.go), and print where it serves the repo, plaintext on this computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
 // stands: git reaches it as ur:// either way. They open git's ssh listener too (Daemon.GitSsh), for the network's
 // devices whose registered SSH key may use the repo, and print its address and host key once it serves; until a device
 // has such a key the port stays closed, and they say so.
@@ -67,6 +69,7 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--jj] [--network=<network>]",
 			"  ur mount share <dir> <member_id> [--write] [--network=<network>]",
+			"  ur mount listen [--all | <ip>...]",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
 		run:     runUrMount,
@@ -389,7 +392,7 @@ func (self *urMountSshReply) print(cli *urCli) {
 	default:
 		host, whom := "127.0.0.1", "on this computer alone"
 		if self.LanExposed {
-			host, whom = "<this computer's address>", "for the network's devices whose registered SSH key may use the repo"
+			host, whom = "<this computer's address>", "for your network's devices whose registered SSH key may use the repo"
 		}
 		cli.printf("  over ssh it is ssh://ur@%s:%s%s, %s\n", host, self.Port, self.Path, whom)
 		cli.printf("  its ssh host key is %s\n", self.HostKey)
@@ -403,12 +406,16 @@ type urMountShareParams struct {
 	Dir      string `json:"dir"`
 	MemberId string `json:"member_id"`
 	Write    bool   `json:"write,omitempty"`
+	// The repo that the person was asked about, so a directory that another one has by now is refused.
+	RepoId string `json:"repo_id"`
 }
 
 type urMountShareReply struct {
 	RepoId string            `json:"repo_id"`
 	Http   *urMountHttpReply `json:"http,omitempty"`
 	Ssh    *urMountSshReply  `json:"ssh,omitempty"`
+	// Only an agent mounted it, so neither listener serves it.
+	Unserved bool `json:"unserved,omitempty"`
 }
 
 // evs.mount.add's params and reply.
@@ -433,6 +440,10 @@ type urMountAddReply struct {
 	KeepsOwn string            `json:"keeps_own,omitempty"`
 	Http     *urMountHttpReply `json:"http,omitempty"`
 	Ssh      *urMountSshReply  `json:"ssh,omitempty"`
+	// Only an agent mounted it, so neither listener serves it.
+	Unserved bool `json:"unserved,omitempty"`
+	// The other repos that the directory was mounted for until now.
+	Replaced []string `json:"replaced,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -445,20 +456,17 @@ type urMountRepoParams struct {
 
 type urMountRepoReply struct {
 	RepoId string `json:"repo_id,omitempty"`
+	// Only an agent mounted it, and a person asks: they say yes to the repo before it is theirs.
+	AgentsChoice bool `json:"agents_choice,omitempty"`
 }
 
-// The mount that serves dir already, nil for none.
+// The mount that dir has already, by any of the directory's names, nil for none.
 func urMountOf(client *sidecar.EvsClient, dir string) (*sidecar.EvsMounts, *sidecar.EvsLocalRepo, error) {
 	mounts, err := client.Mounts()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, mount := range mounts.List() {
-		if mount.Dir == dir {
-			return mounts, mount, nil
-		}
-	}
-	return mounts, nil, nil
+	return mounts, mounts.MountOf(dir), nil
 }
 
 // evs.git.credential's params and reply: git's credential fields, and Basic's user and password for a mount the daemon's
@@ -505,7 +513,11 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{Dir: params.Dir, AgentLabel: params.Agent})
+				released := []string{}
+				mount, err := mounts.Add(ctx, repoId, &sidecar.EvsMountArgs{
+					Dir: params.Dir, AgentLabel: params.Agent, Person: urMountIsPersons(ctx, call),
+					Released: func(repoId sidecar.Id) { released = append(released, repoId.String()) },
+				})
 				if err != nil {
 					return nil, err
 				}
@@ -521,7 +533,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						return nil, err
 					}
 				}
-				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Address: urMountAddress(client, repoId)}
+				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Address: urMountAddress(client, repoId), Replaced: released}
 				// after the sync, so the store holds what the clone would keep
 				if lending, err := mount.LendStore(ctx, params.Dir); err == nil {
 					reply.Borrows, reply.KeepsOwn = lending.Lent, lending.KeepsOwn
@@ -531,7 +543,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					// the mount works without it
 					reply.KeepsOwn = err.Error()
 				}
-				reply.Http, reply.Ssh = urMountHttp(ctx, target, params.Network, mounts, mount), urMountSsh(target, params.Network, mounts, mount)
+				reply.Http, reply.Ssh, reply.Unserved = urMountServed(ctx, call, target, params.Network, mounts, mount)
 				return reply, nil
 			},
 		},
@@ -558,7 +570,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if mount == nil {
 					return &urMountRepoReply{}, nil
 				}
-				return &urMountRepoReply{RepoId: mount.RepoId.String()}, nil
+				return &urMountRepoReply{RepoId: mount.RepoId.String(), AgentsChoice: !mount.Served() && urMountIsPersons(ctx, call)}, nil
 			},
 		},
 		{
@@ -585,6 +597,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if mount == nil {
 					return nil, fmt.Errorf("no repo is mounted for %s: run ur mount add first", params.Dir)
 				}
+				if params.RepoId != mount.RepoId.String() {
+					return nil, fmt.Errorf("%s is mounted for repo %s now, which nobody was asked about: nothing is shared", params.Dir, mount.RepoId)
+				}
 				statements, err := urConfirmedStatements(ctx, target, params.Network)
 				if err != nil {
 					return nil, err
@@ -596,10 +611,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := client.Repo(mount.RepoId).FiledBy(statements).Share(ctx, subject, role); err != nil {
 					return nil, err
 				}
-				return &urMountShareReply{
-					RepoId: mount.RepoId.String(),
-					Http:   urMountHttp(ctx, target, params.Network, mounts, mount), Ssh: urMountSsh(target, params.Network, mounts, mount),
-				}, nil
+				reply := &urMountShareReply{RepoId: mount.RepoId.String()}
+				reply.Http, reply.Ssh, reply.Unserved = urMountServed(ctx, call, target, params.Network, mounts, mount)
+				return reply, nil
 			},
 		},
 		{
@@ -685,7 +699,8 @@ func urGitCredentialOf(ctx context.Context, client *sidecar.EvsClient, mounts *s
 	if err := mount.AdmitCaller(ctx); err != nil {
 		return nil, err
 	}
-	if served {
+	// one that the listener doesn't serve, an agent's, gets no secret of it: git is told the ur:// address
+	if served && mount.Served() {
 		if mount.HttpPassword() == "" {
 			return &urGitCredentialReply{}, nil
 		}
@@ -702,6 +717,8 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	switch {
+	case urOptionBool(options, "listen"):
+		return runUrMountListen(ctx, cli, options)
 	case urOptionBool(options, "share"):
 		return runUrMountShare(ctx, cli, absolute, options)
 	case urOptionBool(options, "add"):
@@ -743,14 +760,13 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
 		cli.printf("  the daemon keeps it in %s\n", reply.BareDir)
 		cli.printMountHistory(reply)
-		reply.Http.print(cli)
-		reply.Ssh.print(cli)
+		printUrMountServed(cli, absolute, reply.RepoId, reply.Http, reply.Ssh, reply.Unserved)
 		if reply.Address != "" {
 			cli.printf("  %s\n", urMountWays(reply.Address, reply.BareDir))
 		}
 		return nil
 	}
-	return errors.New("ur mount takes add or share")
+	return errors.New("ur mount takes add, share or listen")
 }
 
 // How git on this computer reaches a mounted repo, whatever serves it.
@@ -791,12 +807,16 @@ func (self *urCli) mountAddJj(ctx context.Context, jj *sidecar.EvsJj, params *ur
 	}
 	self.printf("repo %s is mounted for %s\n", reply.RepoId, params.Dir)
 	self.printMountHistory(reply)
+	printUrMountServed(self, params.Dir, reply.RepoId, reply.Http, reply.Ssh, reply.Unserved)
 	self.printJjSetup(result, identity)
 	return nil
 }
 
 // Where the clone's history is, for a person.
 func (self *urCli) printMountHistory(reply *urMountAddReply) {
+	for _, repoId := range reply.Replaced {
+		self.printf("  repo %s, which this directory was mounted for, isn't mounted here any more. It stays in your network\n", repoId)
+	}
 	switch {
 	case reply.Borrows:
 		self.printf("  its pushed history is read from there, so it takes no space twice\n  if you move this folder, run git fetch in it once\n")
@@ -818,7 +838,19 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 	if params.Write {
 		right = "read and write"
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Let %s %s the repo mounted for %s, its history included?", memberId, right, dir))
+	found := &urMountRepoReply{}
+	if err := cli.callDaemon(ctx, urMethodMountFind, &urMountRepoParams{Network: params.Network, Dir: dir}, false, found); err != nil {
+		return err
+	}
+	if found.RepoId == "" {
+		return fmt.Errorf("no repo is mounted for %s: run ur mount add first", dir)
+	}
+	params.RepoId = found.RepoId
+	mounted := "mounted"
+	if found.AgentsChoice {
+		mounted = "which an agent mounted"
+	}
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Let %s %s repo %s, %s for %s, its history included?", memberId, right, found.RepoId, mounted, dir))
 	if err != nil {
 		return err
 	}
@@ -831,13 +863,12 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 		return err
 	}
 	cli.printf("%s may %s repo %s\n", memberId, right, reply.RepoId)
-	reply.Http.print(cli)
-	reply.Ssh.print(cli)
+	printUrMountServed(cli, dir, reply.RepoId, reply.Http, reply.Ssh, reply.Unserved)
 	return nil
 }
 
-// The repo of a mount that names none: the directory's own, or a new one once the person says yes on the terminal, and
-// whether it is new. No id: they said no.
+// The repo of a mount that names none: the directory's own, which the person says yes to on the terminal where only an agent
+// mounted it, or a new one once they say yes to that, and whether it is new. No id: they said no.
 func urMountRepo(ctx context.Context, cli *urCli, network string, dir string, private bool) (repoId string, created bool, err error) {
 	reply := &urMountRepoReply{}
 	if err := cli.callDaemon(ctx, urMethodMountFind, &urMountRepoParams{Network: network, Dir: dir}, false, reply); err != nil {
@@ -846,6 +877,12 @@ func urMountRepo(ctx context.Context, cli *urCli, network string, dir string, pr
 	if reply.RepoId != "" {
 		if private {
 			return "", false, fmt.Errorf("%s is mounted for repo %s already: --private goes with a new one", dir, reply.RepoId)
+		}
+		if reply.AgentsChoice {
+			confirmed, err := confirmOnTty(cli, fmt.Sprintf("An agent mounted repo %s for %s, not you. Mount it there as your own, so git's http and ssh serve it?", reply.RepoId, dir))
+			if err != nil || !confirmed {
+				return "", false, err
+			}
 		}
 		return reply.RepoId, false, nil
 	}

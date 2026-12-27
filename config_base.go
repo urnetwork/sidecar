@@ -572,7 +572,7 @@ func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKe
 	if aclListenersRepoStands(state.aclRows.GetRepos()) && !state.AuthFeatureOn(AuthFeatureListeners) {
 		return nil, fmt.Errorf("rows: %w: listeners repo", ErrAuthFeatureOff)
 	}
-	if len(state.roleRights) != 0 && !state.AuthFeatureOn(AuthFeatureTeamRoles) {
+	if len(state.roleRights)+len(state.roleFollows) != 0 && !state.AuthFeatureOn(AuthFeatureTeamRoles) {
 		return nil, fmt.Errorf("rows: %w: role_rights", ErrAuthFeatureOff)
 	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
@@ -582,6 +582,7 @@ func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKe
 	next.indexersOwned = true
 	next.tagClaimsOwned = true
 	next.roleRightsOwned = state.roleRights != nil
+	next.roleFollowsOwned = state.roleFollows != nil
 	// The builder owns each new index and every row it contains. Empty
 	// indexes have no changed row to count toward the shrink check.
 	next.membersCopied.all = len(state.members) != 0
@@ -794,6 +795,9 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		state.tagClaims[tagId] = row
 	}
 	if err := configLoadRoleRights(state, rows.GetRoleRights()); err != nil {
+		return err
+	}
+	if err := configLoadRoleFollows(state, rows.GetRoleFollows()); err != nil {
 		return err
 	}
 	return configLoadHostedMerges(state, rows.GetHostedMerges())

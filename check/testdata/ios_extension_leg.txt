@@ -91,12 +91,14 @@ bridge_forward_compile.go
 bridge_forward_follow.go
 bridge_forward_heads.go
 bridge_forward_keys.go
+bridge_forward_share.go
 bridge_forward_sign.go
 bridge_ledger.go
 bridge_ledger_fold.go
 bridge_rows.go
 bridge_share_open.go
 bridge_share_seal.go
+bridge_share_signer_use.go
 bridge_statement.go
 bridge_statement_rules.go
 client_key_listing.go
@@ -310,6 +312,7 @@ gkm_verify_credential.go
 gkm_verify_delivery.go
 gkm_verify_rotation.go
 gkm_welcome_watch.go
+gkm_worker_use.go
 gkm_yield.go
 harness_mark.go
 id.go
@@ -351,6 +354,8 @@ identity_revoke_plan.go
 identity_revoke_read.go
 identity_revoke_self.go
 identity_sign.go
+identity_signs_out.go
+identity_worker_use.go
 keys_instance.go
 keys_keychain.go
 keys_keychain_stream.go

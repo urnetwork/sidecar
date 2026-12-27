@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -42,7 +40,7 @@ func (self *testRoleWorld) giveRights(name string, rights sidecar.MemberRights) 
 func (self *testRoleWorld) removal(signer string, name string) *sidecar.MemberRemoval {
 	self.t.Helper()
 	self.world.Settle()
-	removal, err := self.running(signer).PlanMemberRemoval(self.admission.Context(), self.memberIds[name], testRoleAddress(name))
+	removal, err := self.running(signer).PlanMemberRemoval(self.t.Context(), self.memberIds[name], testRoleAddress(name))
 	if err != nil {
 		self.t.Fatalf("%s plans %s's removal: %v", signer, name, err)
 	}
@@ -126,7 +124,7 @@ func TestABrowserRemovesAPersonOnlyWithTheirKey(t *testing.T) {
 	refused := errors.New("the person said no")
 	presence.Refuse(refused)
 	for name, check := range map[string]sidecar.SidecarPresenceCheck{"nobody to ask": nil, "a no": check} {
-		if _, err := owner.RemoveMember(world.admission.Context(), removal, false, check, deny); err == nil || check == nil && !errors.Is(err, sidecar.ErrSidecarActPresence) {
+		if _, err := owner.RemoveMember(world.admission.Context(), removal, check, deny); err == nil || check == nil && !errors.Is(err, sidecar.ErrSidecarActPresence) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if owed := world.owed("owner"); denials != 0 || !world.stands("sam") || len(owed) != 0 {
@@ -136,7 +134,7 @@ func TestABrowserRemovesAPersonOnlyWithTheirKey(t *testing.T) {
 
 	presence.Refuse(nil)
 	asked := presence.AssertCount()
-	revocation, err := owner.RemoveMember(world.admission.Context(), removal, false, check, deny)
+	revocation, err := owner.RemoveMember(world.admission.Context(), removal, check, deny)
 	if err != nil || revocation == nil || revocation.Entry == nil {
 		t.Fatalf("the removal: %+v, %v", revocation, err)
 	}
@@ -178,7 +176,7 @@ func TestWhoRemovesAPersonFromABrowser(t *testing.T) {
 		{signer: "owner", name: "owner", want: sidecar.ErrSidecarApprovalAuthority},
 		{signer: "lin", name: "lin", want: sidecar.ErrSidecarApprovalAuthority},
 	} {
-		removal, err := world.running(test.signer).PlanMemberRemoval(world.admission.Context(), world.memberIds[test.name], testRoleAddress(test.name))
+		removal, err := world.running(test.signer).PlanMemberRemoval(t.Context(), world.memberIds[test.name], testRoleAddress(test.name))
 		if !errors.Is(err, test.want) || (err == nil) != (test.want == nil) || (removal == nil) != (err != nil) {
 			t.Errorf("%s removes %s: %+v, %v, want %v", test.signer, test.name, removal, err, test.want)
 		}
@@ -187,7 +185,7 @@ func TestWhoRemovesAPersonFromABrowser(t *testing.T) {
 	// a role that is taken while the key is asked removes nobody any more
 	removal := world.removal("lin", "sam")
 	world.change("owner", "lin", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	_, err := world.running("lin").RemoveMember(world.admission.Context(), removal, false, nil, func(ctx context.Context, statement []byte) error {
+	_, err := world.running("lin").RemoveMember(world.admission.Context(), removal, nil, func(ctx context.Context, statement []byte) error {
 		t.Error("the server was asked")
 		return nil
 	})
@@ -214,49 +212,11 @@ func TestARemovalThatChangedIsAskedAgain(t *testing.T) {
 
 	world.world.AddHost("sam phone", world.memberIds["sam"], world.owner, testInvited)
 	world.world.Settle()
-	if _, err := owner.RemoveMember(world.admission.Context(), shown, false, nil, never); !errors.Is(err, sidecar.ErrMemberPlanChanged) || !world.stands("sam") {
+	if _, err := owner.RemoveMember(world.admission.Context(), shown, nil, never); !errors.Is(err, sidecar.ErrMemberPlanChanged) || !world.stands("sam") {
 		t.Errorf("after another device: %v", err)
 	}
 	if again := world.removal("owner", "sam"); again.Digest() == shown.Digest() || len(again.Plan.DeviceIds) != 2 {
 		t.Errorf("shown again: %+v", again.Plan)
-	}
-}
-
-// Somebody who alone reads a shared inbox takes its keys along: the question names it, and without a yes to that too the
-// server is asked nothing and nothing is signed.
-func TestABrowsersRemovalIsHeldForAnInboxsKeys(t *testing.T) {
-	world := newTestRoleWorld(t, 0, nil, []string{"sam"})
-	owner, groupId := world.running("owner"), sidecar.NewId()
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.RepoCreate{
-		Header: world.admission.Header(), RepoId: groupId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType_SIGNED_REPO_CREATE)
-	signed, err := world.running("sam").Sign(purpose, bridge.SignedType_SIGNED_REPO_CREATE, body, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.admission.MustLand(world.admission.Marshal(signed))
-
-	removal := world.removal("owner", "sam")
-	if len(removal.Plan.Inboxes) != 1 || removal.Plan.Inboxes[0].RepoId != groupId || removal.Plan.Held() == nil {
-		t.Fatalf("the question names %+v", removal.Plan.Inboxes)
-	}
-	denials := 0
-	deny := func(ctx context.Context, statement []byte) error {
-		denials += 1
-		return nil
-	}
-	if _, err := owner.RemoveMember(world.admission.Context(), removal, false, nil, deny); !errors.Is(err, sidecar.ErrInboxKeysLost) {
-		t.Errorf("without a yes to the loss: %v", err)
-	}
-	if owed := world.owed("owner"); denials != 0 || len(owed) != 0 || !world.stands("sam") {
-		t.Fatalf("held, with %d denials and owed %v", denials, owed)
-	}
-	if revocation, err := owner.RemoveMember(world.admission.Context(), removal, true, nil, deny); err != nil || revocation.Entry == nil || denials != 1 || world.stands("sam") {
-		t.Errorf("with a yes to it: %+v, %v, %d denials", revocation, err, denials)
 	}
 }
 
@@ -266,7 +226,7 @@ func TestAnUnfinishedRemovalIsOwed(t *testing.T) {
 	world := newTestRoleWorld(t, 0, []string{"lin"}, []string{"sam", "tom"})
 	ctx, owner := world.admission.Context(), world.running("owner")
 	errRefused := errors.New("refused")
-	if _, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), false, nil, func(ctx context.Context, statement []byte) error { return errRefused }); !errors.Is(err, errRefused) {
+	if _, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), nil, func(ctx context.Context, statement []byte) error { return errRefused }); !errors.Is(err, errRefused) {
 		t.Errorf("refused: %v", err)
 	}
 	if owed := world.owed("owner"); len(owed) != 0 || !world.stands("sam") {
@@ -274,13 +234,13 @@ func TestAnUnfinishedRemovalIsOwed(t *testing.T) {
 	}
 
 	lost := fmt.Errorf("%w: no answer", sidecar.ErrMemberAnswerUnknown)
-	if _, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), false, nil, func(ctx context.Context, statement []byte) error { return lost }); !errors.Is(err, sidecar.ErrMemberAnswerUnknown) {
+	if _, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), nil, func(ctx context.Context, statement []byte) error { return lost }); !errors.Is(err, sidecar.ErrMemberAnswerUnknown) {
 		t.Errorf("no answer: %v", err)
 	}
 	if owed := world.owed("owner"); !slices.Equal(owed, []string{testRoleAddress("sam")}) || !world.stands("sam") {
 		t.Fatalf("no answer, and owed %v", owed)
 	}
-	if revocation, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), false, nil, func(ctx context.Context, statement []byte) error { return nil }); err != nil || revocation.Entry == nil {
+	if revocation, err := owner.RemoveMember(ctx, world.removal("owner", "sam"), nil, func(ctx context.Context, statement []byte) error { return nil }); err != nil || revocation.Entry == nil {
 		t.Fatalf("again: %+v, %v", revocation, err)
 	}
 	if owed := world.owed("owner"); len(owed) != 0 || world.stands("sam") {
@@ -288,7 +248,7 @@ func TestAnUnfinishedRemovalIsOwed(t *testing.T) {
 	}
 
 	// lin's role goes between the denial and lin's signature
-	_, err := world.running("lin").RemoveMember(ctx, world.removal("lin", "tom"), false, nil, func(ctx context.Context, statement []byte) error {
+	_, err := world.running("lin").RemoveMember(ctx, world.removal("lin", "tom"), nil, func(ctx context.Context, statement []byte) error {
 		world.change("owner", "lin", bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		return nil
 	})
@@ -299,7 +259,7 @@ func TestAnUnfinishedRemovalIsOwed(t *testing.T) {
 		t.Errorf("owed %v", owed)
 	}
 	// and somebody else's signature ends it everywhere
-	if _, err := owner.RemoveMember(ctx, world.removal("owner", "tom"), false, nil, func(ctx context.Context, statement []byte) error { return nil }); err != nil {
+	if _, err := owner.RemoveMember(ctx, world.removal("owner", "tom"), nil, func(ctx context.Context, statement []byte) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if owed := world.owed("lin"); world.stands("tom") || len(owed) != 0 {
@@ -314,7 +274,7 @@ func TestABrowserProposesAnAdminsRemoval(t *testing.T) {
 	if removal.Plan.Signatures != 2 || !removal.Plan.AdminSet {
 		t.Fatalf("the plan: %+v", removal.Plan)
 	}
-	revocation, err := world.running("owner").RemoveMember(world.admission.Context(), removal, false, nil, func(ctx context.Context, statement []byte) error { return nil })
+	revocation, err := world.running("owner").RemoveMember(world.admission.Context(), removal, nil, func(ctx context.Context, statement []byte) error { return nil })
 	if err != nil || len(revocation.ProposalId) == 0 || revocation.Entry != nil {
 		t.Fatalf("%+v, %v", revocation, err)
 	}
@@ -328,10 +288,10 @@ func TestABrowserProposesAnAdminsRemoval(t *testing.T) {
 func TestABrowserRefusesAPersonNobodyLetIn(t *testing.T) {
 	world := newTestRoleWorld(t, 0, nil, []string{"mia"})
 	owner, stranger := world.running("owner"), sidecar.NewId()
-	if _, err := world.running("mia").PlanMemberRemoval(world.admission.Context(), stranger, "new@example.com"); !errors.Is(err, sidecar.ErrSidecarApprovalAuthority) {
+	if _, err := world.running("mia").PlanMemberRemoval(t.Context(), stranger, "new@example.com"); !errors.Is(err, sidecar.ErrSidecarApprovalAuthority) {
 		t.Errorf("a Member: %v", err)
 	}
-	removal, err := owner.PlanMemberRemoval(world.admission.Context(), stranger, "new@example.com")
+	removal, err := owner.PlanMemberRemoval(t.Context(), stranger, "new@example.com")
 	if err != nil || removal.Plan != nil {
 		t.Fatalf("%+v, %v", removal, err)
 	}
@@ -342,11 +302,11 @@ func TestABrowserRefusesAPersonNobodyLetIn(t *testing.T) {
 		denials += 1
 		return world.takes("owner", statement, protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE, "the stranger")
 	}
-	if _, err := owner.RemoveMember(world.admission.Context(), removal, false, nil, deny); !errors.Is(err, sidecar.ErrSidecarActPresence) || denials != 0 {
+	if _, err := owner.RemoveMember(world.admission.Context(), removal, nil, deny); !errors.Is(err, sidecar.ErrSidecarActPresence) || denials != 0 {
 		t.Errorf("without the key: %v, %d denials", err, denials)
 	}
 	asked := presence.AssertCount()
-	revocation, err := owner.RemoveMember(world.admission.Context(), removal, false, check, deny)
+	revocation, err := owner.RemoveMember(world.admission.Context(), removal, check, deny)
 	if err != nil || revocation != nil || denials != 1 || presence.AssertCount()-asked != 1 || world.admission.Tip().GetVersion() != tip {
 		t.Errorf("%+v, %v, %d denials", revocation, err, denials)
 	}

@@ -19,8 +19,9 @@
 //	           Claude Code sets for its session (https://code.claude.com/docs/en/monitoring-usage):
 //	           CLAUDE_CODE_ENABLE_TELEMETRY 1, OTEL_LOGS_EXPORTER otlp, OTEL_EXPORTER_OTLP_PROTOCOL http/json, the
 //	           daemon's listener as OTEL_EXPORTER_OTLP_ENDPOINT and its bearer in OTEL_EXPORTER_OTLP_HEADERS. Its
-//	           api_request events are the model calls; no metrics exporter is named, so none is sent. The variables
-//	           replace a person's own of those names, which the diff shows, and every other env entry stays
+//	           api_request events are the model calls; no metrics exporter is named, so none is sent. An exporter of
+//	           the person's own stays, and none of these is written (harness_telemetry_own.go); every other env entry
+//	           stays
 //
 // The same hooks shape serves Codex's hooks.json (harness_install_codex.go), its events its own and no ask rule.
 //

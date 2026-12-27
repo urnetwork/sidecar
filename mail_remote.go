@@ -235,6 +235,8 @@ type MailRemoteSettings struct {
 	// The most attempts a paired desktop makes at one proved send in its process before it leaves the send's domains
 	// as or/ last holds them: a day of ProverRetryInterval's 5 min.
 	ProverAttemptMaxCount int
+	// The files of a paired device's messages, nil for DefaultMailRemoteFileSettings.
+	Files *MailRemoteFileSettings
 }
 
 // §15.4's values.

@@ -165,6 +165,9 @@ type BridgeComponentSettings struct {
 	// How often the rows of the shares this host serves are fetched again, beside each a compile waits for: 1 h
 	// (DESIGN-DETAILS 12.2.2's ShareTableRefreshInterval).
 	ShareTableRefreshInterval time.Duration
+	// How often a host that serves a share asks whether it still stands (bridge_share_watch.go): 1 min. Non-positive never
+	// asks between two fetches of the rows.
+	ShareWatchInterval time.Duration
 	// The table view's own settings; nil is its defaults.
 	ShareTables *BridgeShareTableViewSettings
 	// ur tun ip auto, refused until §22.9's Browsers check (plan-BRIDGE-small-readings #18): false.
@@ -196,6 +199,7 @@ func DefaultBridgeComponentSettings() *BridgeComponentSettings {
 		PairedReachTimeout:          10 * time.Second,
 		PairedReachRefreshInterval:  30 * time.Second,
 		ShareTableRefreshInterval:   time.Hour,
+		ShareWatchInterval:          time.Minute,
 		AutoAddressEnabled:          false,
 	}
 }
@@ -320,6 +324,9 @@ type BridgeComponent struct {
 	bindingsWake chan struct{}
 	// closed when fetchBindings returns
 	bindingsDone chan struct{}
+	// whether the watch over the shares served runs, the binding fetcher's alone, and the watch itself
+	sharesWatched bool
+	shareWatch    sync.WaitGroup
 	// the rows of the shares this host serves, which the fetcher keeps and a compile reads (BridgeCompileLocal.ShareTables)
 	shareTables *BridgeShareTableView
 	// The Community reach worker and cache, when the daemon provides island pairing.
@@ -782,6 +789,7 @@ func (self *BridgeComponent) Close() {
 	self.modelExitsDone.Wait()
 	<-self.shareMode.done
 	<-self.bindingsDone
+	self.shareWatch.Wait()
 	if self.paired != nil {
 		self.paired.removeEvent()
 		<-self.paired.done
@@ -1613,6 +1621,7 @@ func (self *BridgeComponent) fetchBindings() {
 		}
 		changed = self.bindings.Expire(now) || changed
 		changed = self.refreshShareTables(compiled, now, &sharesRefreshedAt) || changed
+		self.watchShares(compiled)
 		// not at a whole ms, as a binding's is: the pass at this time finds the interval past
 		sharesRefreshAt := sharesRefreshedAt.Add(self.settings.ShareTableRefreshInterval)
 		if bridgeFollowsShares(compiled) && (refreshAt.IsZero() || sharesRefreshAt.Before(refreshAt)) {

@@ -251,6 +251,8 @@ type ConfigState struct {
 	tagClaims map[Id]*bridge.TagClaimRow
 	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
 	roleRights map[Id]*bridge.RoleRightsRow
+	// which roles a RoleLeave may take people out of (config_role_follow.go)
+	roleFollows map[ConfigFollowRole]*bridge.RoleFollowRow
 	// each store given over to the hosted store, by its Genesis, for the network's life (config_hosted_merge.go)
 	hostedMerges map[[sha256.Size]byte]*bridge.HostedMergeRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
@@ -896,6 +898,7 @@ func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	}
 	rows.TagClaims = self.tagClaimRows()
 	rows.RoleRights = self.roleRightsRows()
+	rows.RoleFollows = self.roleFollowRows()
 	rows.HostedMerges = self.hostedMergeRows()
 	return rows
 }
@@ -1043,6 +1046,7 @@ type configStateBuilder struct {
 	indexersOwned    bool
 	tagClaimsOwned   bool
 	roleRightsOwned  bool
+	roleFollowsOwned bool
 	// rows this builder already copied, so a second write changes the copy
 	membersCopied     configCopiedRows[Id]
 	sidecarsCopied    configCopiedRows[Id]
@@ -1079,6 +1083,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
 		roleRights:          state.roleRights,
+		roleFollows:         state.roleFollows,
 		hostedMerges:        state.hostedMerges,
 		bridge:              state.bridge,
 		ring:                state.ring,
@@ -1115,6 +1120,7 @@ func (self *configStateBuilder) snapshot() *ConfigState {
 	self.indexersOwned = false
 	self.tagClaimsOwned = false
 	self.roleRightsOwned = false
+	self.roleFollowsOwned = false
 	self.membersCopied.reset()
 	self.sidecarsCopied.reset()
 	self.delegationsCopied.reset()
@@ -1349,6 +1355,7 @@ func (self *configStateBuilder) takeMaps(from *configStateBuilder) {
 	self.membersOwned, self.sidecarsOwned, self.delegationsOwned, self.keysOwned = from.membersOwned, from.sidecarsOwned, from.delegationsOwned, from.keysOwned
 	self.proposalsOwned, self.indexersOwned, self.tagClaimsOwned = from.proposalsOwned, from.indexersOwned, from.tagClaimsOwned
 	self.roleRightsOwned = from.roleRightsOwned
+	self.roleFollowsOwned = from.roleFollowsOwned
 }
 
 // The built state, which the builder must not change afterward.

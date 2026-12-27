@@ -170,6 +170,9 @@ func (self *urDaemonApiTransport) RoundTrip(request *http.Request) (*http.Respon
 // The file beside the engine's and the models' folders that notes for which ur or app ur-engine's trial went well.
 const urEngineTriedName = "engine-tried"
 
+// The file beside them that keeps how fast this computer reads its memory, which says whether it is too slow for a model.
+const urEngineSpeedName = "engine-speed"
+
 // The instance's local engine and pull over its engine and model files, kept outside stateDirectory in the instance's
 // folder of <ur>/_local (InferDesktopLocalDirectory), which the daemon closes at its end; nil, logged, where they do not
 // build, which leaves every network with no local engine.
@@ -205,6 +208,7 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 		StateDirectory:  stateDirectory,
 		Models:          pull,
 		TriedPath:       filepath.Join(files, urEngineTriedName),
+		SpeedPath:       filepath.Join(files, urEngineSpeedName),
 		Settings:        inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
@@ -933,24 +937,26 @@ func urModelsSetParams(network string, options docopt.Opts) (*sidecar.DaemonMode
 
 // A choice of search engine with what it means: whose the question becomes, and that it's nobody's where the privacy
 // tier of the engine is off, as off names them.
-func urSearchEngineText(engine string, off []string) string {
+func urSearchEngineText(engine string, off map[string]sidecar.ModelTier) string {
 	if engine == "" || engine == sidecar.WebSearchEngineAuto {
-		names := []string{}
+		names, why := []string{}, []string{}
 		for _, one := range sidecar.WebSearchEngines {
-			if !slices.Contains(off, one) {
+			if tier, isOff := off[one]; isOff {
+				why = append(why, sidecar.WebSearchTierOffText(one, tier))
+			} else {
 				names = append(names, sidecar.WebSearchEngineName(one))
 			}
 		}
-		switch len(names) {
-		case 0:
-			return sidecar.WebSearchEngineAuto + " (no web search: the privacy tiers of its engines are off)"
-		case 1:
-			return sidecar.WebSearchEngineAuto + " (" + names[0] + " only: the other's privacy tier is off)"
+		switch {
+		case len(names) == 0:
+			return sidecar.WebSearchEngineAuto + " (no web search: " + strings.Join(why, ", ") + ")"
+		case 0 < len(why):
+			return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + " only: " + strings.Join(why, ", ") + ")"
 		}
 		return sidecar.WebSearchEngineAuto + " (" + strings.Join(names, ", then ") + ")"
 	}
-	if slices.Contains(off, engine) {
-		return engine + " (no web search: " + sidecar.WebSearchEngineName(engine) + "'s privacy tier is off)"
+	if tier, isOff := off[engine]; isOff {
+		return engine + " (no web search: " + sidecar.WebSearchTierOffText(engine, tier) + ")"
 	}
 	return engine + " (" + sidecar.WebSearchEngineName(engine) + " only)"
 }
@@ -1045,8 +1051,10 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	if (params.Residency != nil || params.AddSeller != "") && !now.Placement {
 		return errors.New("the daemon did not report a readable placement policy")
 	}
-	if engine := params.SearchEngine; engine != nil && slices.Contains(now.SearchEnginesOff, *engine) {
-		return fmt.Errorf("searches can't go to %s alone while its privacy tier is off: ur models tiers shows which tier it has and turns it on", sidecar.WebSearchEngineName(*engine))
+	if engine := params.SearchEngine; engine != nil {
+		if tier, isOff := now.SearchEnginesOff[*engine]; isOff {
+			return fmt.Errorf("searches can't go to %s alone: %s. ur models tiers turns it on", sidecar.WebSearchEngineName(*engine), sidecar.WebSearchTierOffText(*engine, tier))
+		}
 	}
 	if params.Egress != nil {
 		if now.NetworkId == (sidecar.Id{}) {

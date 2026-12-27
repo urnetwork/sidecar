@@ -116,7 +116,7 @@ func urComputeTermsOf(ctx context.Context, cli *urCli, options docopt.Opts) (ter
 	if err != nil {
 		return nil, nil, err
 	}
-	body, err := urComputeReadSignedIn(ctx, cli, options, command)
+	body, err := urComputeReadSignedIn(ctx, cli, options, *signInNetworkId, command)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,7 +238,7 @@ func urComputeAcceptTermsSignedIn(ctx context.Context, cli *urCli, options docop
 	if err != nil {
 		return nil, err
 	}
-	body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+	body, err := urComputeActSignedIn(ctx, cli, options, networkId, command, nil)
 	if err != nil {
 		return nil, err
 	}

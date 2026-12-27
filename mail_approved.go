@@ -2,7 +2,8 @@
 
 // Approved recipients (§15.10, §15.7's rcpt/, owner decision 280; I-8, I-9; MAIL-M9-01): a (sending alias, recipient)
 // pair with an approval record in the repo that holds that alias's mail, so mail_send to it is W. mail_send is W only
-// when every non-member recipient has a record and the run is untainted; a tainted run ignores records (mail_send.go).
+// when every non-member recipient has a record and the run is untainted; a tainted run ignores records (mail_send.go), and
+// so does the very mail that the person took back (mail_send_taken_back.go).
 //
 //	record   rcpt/<h>/<name>, <name> the lowercase base32 of SHA-256(alias ‖ 0x00 ‖ recipient), holding
 //	         MailRecipientApproval{alias, recipient, decision, action} (QD-1094): the stored Signed of one

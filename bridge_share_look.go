@@ -31,6 +31,8 @@ type BridgeShareLook struct {
 	SharingNetworkId   Id
 	SharingNetworkName string
 	Targets            []*bridge.BridgeShareTarget
+	// The sharing network's devices whose word on the share counts here, as its sealed table names them.
+	Vouchers           []*bridge.BridgeShareVoucher
 	TargetTableSha256  []byte
 	TargetTableVersion uint64
 	// When the code stops working.
@@ -57,13 +59,10 @@ func (self *BridgeFiler) lookInvite(ctx context.Context, acts *bridgeShareActs, 
 	if len(code) != bridgeShareCodeByteCount {
 		return nil, nil, fmt.Errorf("%w: a code of %d bytes", ErrBridgeFileRefused, len(code))
 	}
-	if err := self.shareStorage(); err != nil {
-		return nil, nil, err
-	}
 	codeHash := sha256.Sum256(code)
 	invite, err := acts.api.LookBridgeShare(ctx, codeHash[:])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the invite was not read: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+		return nil, nil, fmt.Errorf("%w: the invite was not read: %w", ErrBridgeFileRefused, err)
 	}
 	if invite == nil || invite.SharingNetworkId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: the invite is no other network's", ErrBridgeFileRefused)
@@ -79,8 +78,11 @@ func (self *BridgeFiler) lookInvite(ctx context.Context, acts *bridgeShareActs, 
 	if err := openBridgeShareTargets(seal, invite.TargetTable, invite.TargetTableVersion, targets, self.settings.Ledger); err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
+	if err := bridge.CheckShareVouchers(targets.GetVouchers(), nil); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
+	}
 	look := &BridgeShareLook{
-		SharingNetworkId: invite.SharingNetworkId, SharingNetworkName: invite.SharingNetworkName, Targets: targets.GetTargets(),
+		SharingNetworkId: invite.SharingNetworkId, SharingNetworkName: invite.SharingNetworkName, Targets: targets.GetTargets(), Vouchers: targets.GetVouchers(),
 		TargetTableSha256: BridgeShareTableSha256(invite.TargetTable), TargetTableVersion: invite.TargetTableVersion, ExpireTime: invite.ExpireTime,
 	}
 	look.Digest = bridgeShareLookDigest(look)

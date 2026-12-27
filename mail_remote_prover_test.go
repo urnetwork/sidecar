@@ -567,11 +567,10 @@ func TestMailRemoteProverRefusesWhatCannotGo(t *testing.T) {
 	if !slices.Equal(pair.link.calls, []string{MailRemoteCallSendMode}) || len(pair.paired.gate.actions) != 0 {
 		t.Fatalf("neither proving asked %v and reserved %d uses", pair.link.calls, len(pair.paired.gate.actions))
 	}
-	runId := NewId()
 	templated := testMailRemoteProverSend()
-	templated.Uses, templated.Action.RunId = 3, &runId
-	if _, err := device.Send(ctx, templated); !errors.Is(err, ErrMailRemoteSendGated) || len(pair.link.calls) != 1 {
-		t.Fatalf("a template's uses: %v, %v", err, pair.link.calls)
+	templated.Uses = 3
+	if _, err := device.Send(ctx, templated); !errors.Is(err, ErrMailSendInvalid) || len(pair.link.calls) != 1 {
+		t.Fatalf("uses asked by no run: %v, %v", err, pair.link.calls)
 	}
 	pair.link.set(false, true)
 	if _, err := device.Send(ctx, testMailRemoteProverSend()); !errors.Is(err, ErrEvsHolderOffline) || len(pair.paired.gate.actions) != 0 {

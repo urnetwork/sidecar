@@ -98,6 +98,15 @@ type sidecarActHold func(countersignedBytes []byte, presence bool) (*bridge.WebA
 // The context key of an act's hold.
 type sidecarActHoldKey struct{}
 
+// The context key of an act that waits for the storage's device.
+type sidecarActWaitsKey struct{}
+
+// ctx, with every act Run under it kept where the device that holds the network's log is offline, as a revocation is, and
+// posted once it is back: for an act that only takes something away, and whose rest was done already.
+func withSidecarActWaits(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sidecarActWaitsKey{}, true)
+}
+
 // ctx, with every act Run under it held at hold.
 func withSidecarActHold(ctx context.Context, hold sidecarActHold) context.Context {
 	return context.WithValue(ctx, sidecarActHoldKey{}, hold)
@@ -842,7 +851,9 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		self.sidecar.holdSignedVeto(pending.signed)
 	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
+	waits := ctx.Value(sidecarActWaitsKey{}) != nil
 	for index, pending := range signedStatements {
+		pending.waits = waits
 		if err := self.sidecar.keepPendingStatement(pending); err != nil {
 			// no removal is left to go to api for a statement this act did not keep
 			self.takeBackRemovesAtApi(removes, signedStatements[index:])

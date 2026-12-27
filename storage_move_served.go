@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// What our servers know of a network's moves to its hosted storage (owner decision 1322): the device that does the
+// What our servers know of a network's moves to its hosted storage and back home (owner decision 1322): the device that does the
 // moving says how far it is, because nobody can ask a phone whose app is closed, and every other device and ur.io read
 // it from our servers. Counts and sizes alone, no repo's name and no repo's id. A device says nothing before the person
 // agreed to the move.
@@ -34,12 +34,14 @@ const (
 type StorageMoveReport struct {
 	MigrationId Id `json:"migration_id"`
 	// account, unpaid, moving, paused, failed or done.
-	State          string          `json:"state"`
-	WaitsFor       StorageMoveWait `json:"waits_for"`
-	RepoCount      int64           `json:"repo_count"`
-	MovedRepoCount int64           `json:"moved_repo_count"`
-	ByteCount      int64           `json:"byte_count"`
-	MovedByteCount int64           `json:"moved_byte_count"`
+	State    string          `json:"state"`
+	WaitsFor StorageMoveWait `json:"waits_for"`
+	// From our servers to the device, else from the device to them.
+	Home           bool  `json:"home,omitempty"`
+	RepoCount      int64 `json:"repo_count"`
+	MovedRepoCount int64 `json:"moved_repo_count"`
+	ByteCount      int64 `json:"byte_count"`
+	MovedByteCount int64 `json:"moved_byte_count"`
 }
 
 // One move as our servers answer it: the last report, and whose it is.
@@ -137,14 +139,15 @@ type StorageServedDevice struct {
 	ClientId   Id     `json:"client_id"`
 	DeviceName string `json:"device_name,omitempty"`
 	Phone      bool   `json:"phone,omitempty"`
+	Browser    bool   `json:"browser,omitempty"`
 	HeardAtMs  int64  `json:"heard_at"`
 }
 
 // GET /network/storage/move's body.
 type StorageServedMoves struct {
 	Moves []*StorageServedMove `json:"moves"`
-	// Our servers' clock and when they last heard from each device, for an Owner's device alone and only while a device's
-	// storage has still to come. 0 and none where they don't say it.
+	// Our servers' clock and when they last heard from each device, for an Owner's device alone, and only while a device's
+	// storage has still to come or where they were asked (StorageMovesWithDevices). 0 and none where they don't say it.
 	NowMs int64                  `json:"now,omitempty"`
 	Heard []*StorageServedDevice `json:"devices,omitempty"`
 	// A StorageServedLog.
@@ -163,7 +166,7 @@ type StorageServedMoves struct {
 }
 
 // The part that a page shows on a device that has none in the move: the one that asks for something first, then one that
-// goes on; nil for none.
+// goes on, then the last that ended; nil for none.
 func (self *StorageServedMoves) Shown() *StorageServedMove {
 	rank := func(move *StorageServedMove) int {
 		switch {
@@ -178,7 +181,8 @@ func (self *StorageServedMoves) Shown() *StorageServedMove {
 	}
 	var shown *StorageServedMove
 	for _, move := range self.Moves {
-		if move != nil && (shown == nil || rank(move) < rank(shown)) {
+		if move != nil && (shown == nil || rank(move) < rank(shown) ||
+			move.State == string(SidecarMigrationDone) && rank(move) == rank(shown) && shown.HeardAtMs < move.HeardAtMs) {
 			shown = move
 		}
 	}
@@ -211,12 +215,21 @@ const storageServedMovePath = "/network/storage/move"
 
 // The network's moves as our servers have them.
 func (self *SidecarApi) StorageMoves(ctx context.Context) (*StorageServedMoves, error) {
+	return self.storageMoves(ctx, "")
+}
+
+// StorageMoves with when each device was last heard, for a device of the account holder's.
+func (self *SidecarApi) StorageMovesWithDevices(ctx context.Context) (*StorageServedMoves, error) {
+	return self.storageMoves(ctx, "?devices=all")
+}
+
+func (self *SidecarApi) storageMoves(ctx context.Context, query string) (*StorageServedMoves, error) {
 	reply := &StorageServedMoves{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     "GET " + storageServedMovePath,
 		operation: "storage_moves",
 		method:    "GET",
-		url:       self.settings.ApiUrl + storageServedMovePath,
+		url:       self.settings.ApiUrl + storageServedMovePath + query,
 		bearer:    true,
 	}, nil, reply)
 	if err != nil {

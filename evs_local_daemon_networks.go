@@ -1,6 +1,9 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// The hosted networks whose mounts git's two daemon fronts serve (evs_local_http_daemon.go, evs_local_ssh_daemon.go).
+// The hosted networks whose mounts git's two daemon fronts serve (evs_local_http_daemon.go, evs_local_ssh_daemon.go), and
+// which of them: those that a person mounted for a directory themselves (EvsLocalRepo.Served). A port that other computers
+// reach is the person's to open, so an agent's mount opens none, now or as a later daemon loads the records, and is served
+// by none that a person's opened. git on this computer has it by its ur:// address all the same.
 
 package sidecar
 
@@ -50,18 +53,18 @@ func (self *daemonGitNetworks) standing() []daemonGitNetwork {
 	return standing
 }
 
-// The repos of a network's mounts that name a directory: an implicit one has no listener (§11.11).
+// The repos of a network's mounts that the fronts serve: an implicit one has no listener (§11.11).
 func (self *daemonGitNetwork) repoIds() []Id {
 	repoIds := []Id{}
 	for _, mount := range self.mounts.List() {
-		if mount.Dir != "" {
+		if mount.Served() {
 			repoIds = append(repoIds, mount.RepoId)
 		}
 	}
 	return repoIds
 }
 
-// Whether any network's mount names a directory.
+// Whether the fronts have any mount to serve.
 func (self *daemonGitNetworks) anyMount() bool {
 	for _, network := range self.standing() {
 		if 0 < len(network.repoIds()) {
@@ -71,10 +74,10 @@ func (self *daemonGitNetworks) anyMount() bool {
 	return false
 }
 
-// The mount of repoId that names a directory, and its network; false for none.
+// The mount of repoId that the fronts serve, and its network; false for none.
 func (self *daemonGitNetworks) mountOf(repoId Id) (daemonGitNetwork, *EvsLocalRepo, bool) {
 	for _, network := range self.standing() {
-		if mount, ok := network.mounts.Get(repoId); ok && mount.Dir != "" {
+		if mount, ok := network.mounts.Get(repoId); ok && mount.Served() {
 			return network, mount, true
 		}
 	}

@@ -41,12 +41,14 @@ type DaemonMailOnApprovalParams struct {
 // mail.on_approval.send's params.
 type DaemonMailOnApprovalSendParams struct {
 	DaemonMailOnApprovalParams
-	From    string   `json:"from"`
-	To      []string `json:"to,omitempty"`
-	Cc      []string `json:"cc,omitempty"`
-	Bcc     []string `json:"bcc,omitempty"`
-	Subject string   `json:"subject,omitempty"`
-	Text    string   `json:"text,omitempty"`
+	From string `json:"from"`
+	// From is one of the member's categories' addresses (MailSendArgs.Category).
+	Category bool     `json:"category,omitempty"`
+	To       []string `json:"to,omitempty"`
+	Cc       []string `json:"cc,omitempty"`
+	Bcc      []string `json:"bcc,omitempty"`
+	Subject  string   `json:"subject,omitempty"`
+	Text     string   `json:"text,omitempty"`
 	// A reply's thread, and the files attached to the draft draft_id, as mail.send's (DaemonMailDraftParams).
 	InReplyTo    string           `json:"in_reply_to,omitempty"`
 	References   []string         `json:"references,omitempty"`

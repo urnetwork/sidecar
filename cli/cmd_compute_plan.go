@@ -340,7 +340,7 @@ func (self *urComputeSale) signedInInvoice(options docopt.Opts, networkId sideca
 		if err != nil {
 			return nil, err
 		}
-		body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+		body, err := urComputeActSignedIn(ctx, cli, options, networkId, command, nil)
 		if err != nil {
 			return nil, err
 		}
