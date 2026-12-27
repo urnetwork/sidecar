@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // Burner addresses made ahead (§15.9; Q-UI-127). Apple's AutoFill extension runs in a process of its own, where no
 // Sidecar can: it can't draw a label, or write the record that a reader honors. So the app makes a few labels before they
