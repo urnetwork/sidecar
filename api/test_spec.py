@@ -628,6 +628,21 @@ class RoutesTest(unittest.TestCase):
             page["content"]["application/x-protobuf"]["schema"]["$ref"],
         )
 
+    def test_the_enclave_invite_names_one_start_of_one_enclave(self):
+        invite = self.spec["paths"]["/sidecar/enclave-invite"]["post"]
+        self.assertNotIn("x-internal", invite)
+        self.assertEqual([{"BearerAuth": []}], invite["security"])
+        proof, = invite["parameters"]
+        self.assertEqual(("DPoP", "header", True), (proof["name"], proof["in"], proof["required"]))
+        self.assertEqual("#/components/responses/SidecarProofRefused", invite["responses"]["403"]["$ref"])
+        args = self.spec["components"]["schemas"]["SidecarEnclaveInviteArgs"]
+        self.assertFalse(args["additionalProperties"])
+        self.assertEqual({"duration_seconds", "enclave_id", "incarnation"}, set(args["properties"]))
+        self.assertEqual(set(args["properties"]), set(args["required"]))
+        seconds = args["properties"]["duration_seconds"]
+        self.assertEqual((300, 900), (seconds["minimum"], seconds["maximum"]))
+        self.assertEqual(1, args["properties"]["incarnation"]["minimum"])
+
     def test_cloud_invite_only_takes_lifetime(self):
         invite = self.spec["paths"]["/sidecar/cloud-invite"]["post"]
         self.assertNotIn("x-internal", invite)

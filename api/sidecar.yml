@@ -48,9 +48,10 @@ info:
     A sidecar's client JWT (one minted with `strict_exp`, see
     `POST /network/auth-client`) lives 7 days, administers nothing, and
     reaches only the routes the server classifies for sidecars: renewal
-    (`GET /auth/refresh`), client minting (`POST /network/auth-client`) and
-    the member's own VM invite (`POST /sidecar/cloud-invite`), each with
-    a `DPoP` proof of the client's key, removing its own client, key lookup,
+    (`GET /auth/refresh`), client minting (`POST /network/auth-client`), the
+    member's own VM invite (`POST /sidecar/cloud-invite`) and the indexer
+    enclave's (`POST /sidecar/enclave-invite`), each with a `DPoP` proof of
+    the client's key, removing its own client, key lookup,
     `POST /connect/control` and the routes here that take a client JWT. Every
     other route answers it 403 with the plain text "A sidecar token cannot
     call this route." (see `SidecarTokenRefused`) before doing anything, a 403
@@ -308,8 +309,8 @@ paths:
         The caller chooses only the lifetime. The API derives the owner and
         network from the device's membership. The returned key enrolls once,
         without tags or preapproval. It grants no admission. Keep this bearer
-        in memory until it is passed to the VM. A network indexer enclave
-        needs its separate administrator-authorized tagged key.
+        in memory until it is passed to the VM. The network's indexer
+        enclave has a key of its own, from `POST /sidecar/enclave-invite`.
       operationId: sidecarCloudInvite
       security:
         - BearerAuth: []
@@ -341,6 +342,59 @@ paths:
           $ref: "#/components/responses/SidecarProofRefused"
         "503":
           description: Auth keys or authentication unavailable.
+
+  /sidecar/enclave-invite:
+    post:
+      tags:
+        - Devices
+      summary: The enrollment key of the network's indexer enclave
+      description: |
+        An Owner's or Admin's own device asks for the one key with which an
+        enclave that it started joins the network as its indexer (see
+        DESIGN-COMPUTE.md §11.10). The device sends its client JWT
+        (`strict_exp`) and a fresh `DPoP` proof of its newest bound client
+        key.
+
+        A key is made only where the compute service has this start of the
+        enclave on record and the network's signed log admits the enclave as
+        an indexer. Each start gets one key, also when two calls race. The key
+        enrolls once, carries the enclave's tags and isn't preapproved. Keep
+        it in memory until it's passed to the enclave.
+
+        Every refusal but a malformed body is the same 403, "This device
+        cannot invite that enclave.", so a caller learns nothing about which
+        enclaves there are.
+      operationId: sidecarEnclaveInvite
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: DPoP
+          in: header
+          required: true
+          description: Fresh proof binding the bearer and request to this device's current ClientKey.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SidecarEnclaveInviteArgs"
+      responses:
+        "200":
+          description: The key. The response cannot be cached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarEnclaveInviteResult"
+        "400":
+          description: A lifetime out of range, or fields other than the three.
+        "401":
+          description: Missing, expired or invalid credential.
+        "403":
+          $ref: "#/components/responses/SidecarProofRefused"
+        "503":
+          description: Auth keys are unavailable, or the network's log can't be read now.
 
   /sidecar/bind:
     post:
@@ -13725,6 +13779,39 @@ components:
       properties:
         auth_key:
           description: Single-use enrollment secret without a bundle or preapproval.
+          type: string
+
+    SidecarEnclaveInviteArgs:
+      type: object
+      additionalProperties: false
+      required:
+        - duration_seconds
+        - enclave_id
+        - incarnation
+      properties:
+        duration_seconds:
+          description: The key's lifetime in whole seconds.
+          type: integer
+          format: int64
+          minimum: 300
+          maximum: 900
+        enclave_id:
+          type: string
+          format: uuid
+        incarnation:
+          description: Which start of the enclave the key is for, from 1.
+          type: integer
+          format: int64
+          minimum: 1
+
+    SidecarEnclaveInviteResult:
+      type: object
+      additionalProperties: false
+      required:
+        - auth_key
+      properties:
+        auth_key:
+          description: Single-use enrollment secret for that start alone.
           type: string
 
     SidecarBindArgs:
