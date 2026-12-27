@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,6 +164,15 @@ func TestReleaseGoToolchainPinIsThisSource(t *testing.T) {
 	}
 	if !strings.Contains(string(sums), fmt.Sprintf("\ngo-tool.wasm %s\n", pin.ToolSha256)) {
 		t.Errorf("the pack's compiler is %s, and toolchain.sum has another: go run ./cmd/gotoolchainpack -pin", pin.ToolSha256)
+	}
+	released, err := InferReleasedModelFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(released, func(file *InferReleasedModelFile) bool {
+		return file.Sha256 == pin.Sha256 && file.IndexSha256 == pin.IndexSha256 && file.ByteCount == pin.ByteCount
+	}) {
+		t.Error("the api isn't told to hold the pack: infer_manifest_released.json, which gotoolchainpack -pin writes")
 	}
 	bridge, err := GoToolchainBridgeSum(os.DirFS("ur"))
 	if err != nil || bridge != pin.BridgeSum {

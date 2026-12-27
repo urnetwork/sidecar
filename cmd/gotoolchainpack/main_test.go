@@ -7,11 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/goapp"
 )
 
@@ -91,5 +95,41 @@ func TestPackRefusesAnotherFile(t *testing.T) {
 	toolchain["lib/fmt.a"] = &fstest.MapFile{Data: []byte("fmT")}
 	if _, _, err := pack(toolchain); err == nil {
 		t.Error("a file that the list doesn't name is packed")
+	}
+}
+
+// The list of released files gets the pack once and stays a list, and the api's folder has all that its store reads.
+func TestPackIsNamedAndPlaced(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "infer_manifest_released.json")
+	if err := os.WriteFile(path, []byte("[\n  {\"name\":\"a model\"}\n]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pin := &sidecar.GoToolchainPin{GoVersion: "go1.99.1", Sha256: strings.Repeat("a", 64), IndexSha256: strings.Repeat("b", 64), ByteCount: 4}
+	if err := errors.Join(writeReleased(path, pin), writeReleased(path, pin)); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []*sidecar.InferReleasedModelFile{}
+	if err := json.Unmarshal(content, &files); err != nil || len(files) != 2 || files[1].Name != "go-toolchain-go1.99.1.pack" || files[1].Sha256 != pin.Sha256 || files[1].ByteCount != 4 {
+		t.Errorf("the list is %s: %v", content, err)
+	}
+	version := filepath.Join(directory, "1")
+	if err := writeConfig(version, pin, []byte("pack"), []byte("index")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"go-toolchain-go1.99.1.pack": "pack", "go-toolchain-go1.99.1.pack.index.json": "index"} {
+		if content, err := os.ReadFile(filepath.Join(version, name)); err != nil || string(content) != want {
+			t.Errorf("%s is %q: %v", name, content, err)
+		}
+	}
+	if content, err := os.ReadFile(filepath.Join(version, "manifest.json")); err != nil || !strings.Contains(string(content), pin.Sha256) {
+		t.Errorf("the manifest is %s: %v", content, err)
+	}
+	if err := writeConfig(version, pin, nil, nil); err == nil {
+		t.Error("a version that is there was written over")
 	}
 }

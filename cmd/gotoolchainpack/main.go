@@ -2,15 +2,20 @@
 // go_toolchain_pack.go), and what the app holds that download to:
 //
 //	go run ./cmd/gotoolchainpack -toolchain <go-apps> -bridge ur -out <file> -pin .
+//	go run ./cmd/gotoolchainpack -toolchain <go-apps> -bridge ur -out <file> -config <config>/all/models/<version>
 //
 // The toolchain is what `cmd/gotoolchain build` wrote. The pack is a zip whose entries are the files that a phone's app
 // carries in Google Play's version, compressed one by one as sdk's goapp/pack.mjs does and named the same, so that the app
 // reads either the same way. It has no compiler for a desktop and no driver, which is part of the app. The same toolchain
 // gives the same pack on every machine.
 //
-// -pin writes go_toolchain_pack.json and go_toolchain_pack_index.json, which are committed: every app is built with them. A
-// release whose toolchain gives another pack than they say needs them anew first, and the pack goes to the api's model files
-// under its SHA-256 before an app with that pin is out. Without -pin the pack is held to the committed ones.
+// -pin writes go_toolchain_pack.json and go_toolchain_pack_index.json, which are committed: every app is built with them. It
+// also names the pack in infer_manifest_released.json, which the api and `sidecarctl compute models check` hold their files
+// to; take one out there that no release ever had. A release whose toolchain gives another pack than they say needs them
+// anew first. Without -pin the pack is held to the committed ones.
+//
+// -config writes the pack as a version of the model files that the api serves, a new folder: the pack, its index and the
+// manifest.json that names both. It is there before an app with that pin is out.
 
 package main
 
@@ -51,6 +56,7 @@ func run(arguments []string) error {
 	bridgePath := flags.String("bridge", "ur", "the folder of the ur package that the toolchain was built with")
 	outputPath := flags.String("out", "", "the pack's file")
 	pinPath := flags.String("pin", "", "the folder to write the pin and the index to; empty holds the pack to the committed ones")
+	configPath := flags.String("config", "", "a new folder for the pack as the api's config holds it; empty writes none")
 	if err := flags.Parse(arguments); err != nil {
 		return err
 	}
@@ -79,7 +85,7 @@ func run(arguments []string) error {
 		if committed := sidecar.ReleaseGoToolchainPin(); committed == nil || *committed != *pin {
 			return errors.New("this isn't the pack that the apps are built to ask for: write the pin anew with -pin, and commit it")
 		}
-		return nil
+		return writeConfig(*configPath, pin, content, index.Bytes())
 	}
 	pinContent, err := json.MarshalIndent(pin, "", "  ")
 	if err != nil {
@@ -88,6 +94,57 @@ func run(arguments []string) error {
 	return errors.Join(
 		os.WriteFile(filepath.Join(*pinPath, "go_toolchain_pack.json"), append(pinContent, '\n'), 0o644),
 		os.WriteFile(filepath.Join(*pinPath, "go_toolchain_pack_index.json"), index.Bytes(), 0o644),
+		writeReleased(filepath.Join(*pinPath, "infer_manifest_released.json"), pin),
+		writeConfig(*configPath, pin, content, index.Bytes()),
+	)
+}
+
+// The pack's name where it stands among the api's files. The apps ask for it by its SHA-256.
+func packName(pin *sidecar.GoToolchainPin) string {
+	return "go-toolchain-" + pin.GoVersion + ".pack"
+}
+
+// Adds the pack to the files that releases ask for, unless it is there.
+func writeReleased(path string, pin *sidecar.GoToolchainPin) error {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	lines, isWhole := bytes.CutSuffix(content, []byte("}\n]\n"))
+	if !isWhole {
+		return errors.New(path + " isn't a list with an entry on each line")
+	}
+	if bytes.Contains(content, []byte(pin.Sha256)) {
+		return nil
+	}
+	entry, err := json.Marshal(map[string]any{"name": packName(pin), "byte_count": pin.ByteCount, "sha256": pin.Sha256, "index_sha256": pin.IndexSha256})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, slices.Concat(lines, []byte("},\n  "), entry, []byte("\n]\n")), 0o644)
+}
+
+// Writes the pack as a version of the api's model files (server's ComputeModelConfigStore reads it), into a folder that
+// isn't there.
+func writeConfig(directory string, pin *sidecar.GoToolchainPin, content []byte, index []byte) error {
+	if directory == "" {
+		return nil
+	}
+	manifest, err := json.MarshalIndent(map[string]any{
+		// the Go project's, and this repository's for the ur package
+		"license": "BSD-3-Clause AND MPL-2.0",
+		"files":   []any{map[string]any{"name": packName(pin), "bytes": pin.ByteCount, "sha256": pin.Sha256, "index_sha256": pin.IndexSha256}},
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(directory, 0o755); err != nil {
+		return err
+	}
+	return errors.Join(
+		os.WriteFile(filepath.Join(directory, packName(pin)), content, 0o644),
+		os.WriteFile(filepath.Join(directory, packName(pin)+".index.json"), index, 0o644),
+		os.WriteFile(filepath.Join(directory, "manifest.json"), append(manifest, '\n'), 0o644),
 	)
 }
 
