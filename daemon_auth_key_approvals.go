@@ -5,9 +5,12 @@
 // public halves, and what comes back is ids, so neither way carries a secret.
 //
 //	admin.auth_keys.pre_approve.check             whether this device could sign one. Signs nothing
-//	admin.auth_keys.pre_approve                   signs it, under the daemon's own presence prompt: ur's
-//	admin.auth_keys.pre_approve.begin, .finish    the same by §5.8's two calls (daemon_approvals.go), the app's presence
-//	                                              key signing the act's bytes between them
+//	admin.auth_keys.pre_approve                   signs it, after the person's yes at the terminal: ur's
+//	admin.auth_keys.pre_approve.begin, .finish    the same by §5.8's two calls (daemon_approvals.go), after the yes in the
+//	                                              app
+//
+// The log takes a Delegation without a countersignature of presence (configPresenceCovers; D-TEAM-32 leaves out what
+// has a tag), so no unlock is asked here. Both go the way of the acts that need one, and would ask it if the log did.
 
 package sidecar
 

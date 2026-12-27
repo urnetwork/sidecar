@@ -312,11 +312,15 @@ func (self *Sidecar) removeFromPolicyGroups(ctx context.Context, edits []*AclPol
 	case plan.Unchanged || writer == nil || save == nil || plan.Digest == "" || len(plan.People) != 0:
 		return 0, nil
 	}
-	// a save that nobody confirms doesn't turn address moves on for good: a device keeps its address, which gives it nothing,
-	// until a person's next change of a role does (acl_save_address_moves.go)
-	save.settings = nil
+	save.unasked()
 	if _, err := AclSave(ctx, writer, save); err != nil {
 		return 0, err
 	}
 	return len(edits), nil
+}
+
+// Leaves out of a save that nobody confirms what turns address moves on for good: a device keeps its address, which gives it
+// nothing, until a person's next change of a role does (acl_save_address_moves.go).
+func (self *AclSavePlan) unasked() {
+	self.settings = nil
 }

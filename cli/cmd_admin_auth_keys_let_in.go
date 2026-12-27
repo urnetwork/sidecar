@@ -211,17 +211,32 @@ func (self *urCli) urAuthKeysKnown(ctx context.Context, network string, keys []*
 	if err := self.callDaemon(ctx, urMethodAdminDelegations, &urNetworkParams{Network: network}, false, reply); err != nil {
 		return known
 	}
-	for _, item := range reply.Items {
+	known.take(reply.Items, keys)
+	return known
+}
+
+// Puts each statement that still lets devices in to its key. Two that fit one key are of no key that anybody can tell, so
+// both are listed apart: ending that key ends neither by mistake.
+func (self *urAuthKeysKnown) take(items []*urDelegationItem, keys []*urAuthKey) {
+	fits := map[sidecar.Id][]*urDelegationItem{}
+	for _, item := range items {
 		if item == nil || item.ForwardSidecarId != nil || item.GoApp || item.EndedAt != 0 || item.AdmissionsLeft == 0 || item.NotAfter <= time.Now().UnixMilli() {
 			continue
 		}
-		if key := known.keyOf(item, keys); key != nil {
-			known.standing[key.AuthKeyId] = item
+		if key := self.keyOf(item, keys); key != nil {
+			fits[key.AuthKeyId] = append(fits[key.AuthKeyId], item)
 		} else {
-			known.others = append(known.others, item)
+			self.others = append(self.others, item)
 		}
 	}
-	return known
+	for _, key := range keys {
+		switch items := fits[key.AuthKeyId]; {
+		case len(items) == 1:
+			self.standing[key.AuthKeyId] = items[0]
+		default:
+			self.others = append(self.others, items...)
+		}
+	}
 }
 
 // The key that the statement is of: the one whose name says so, else the only one of its tags that ends with it.
