@@ -158,8 +158,12 @@ func TestAYesIsJudgedAgainAfterThePrompt(t *testing.T) {
 	world.unlock.setAnswer(func(ctx context.Context) error {
 		return world.sidecar.DecideApproval(ctx, approvalId, SidecarDecisionDeny, SidecarActConfirmed, nil)
 	})
-	if signed, code := world.decide(t, approvalId, SidecarDecisionApprove); signed || code == "" {
-		t.Errorf("signed %t, %q", signed, code)
+	// the person did unlock: what they read is that the request is no longer open, and not that they refused
+	begin := &DaemonPresenceBeginReply{}
+	rpcErr := world.appCall(t, DaemonMethodApprovalsDecideBegin, &DaemonApprovalsDecideParams{ApprovalId: approvalId, Decision: SidecarDecisionApprove}, begin)
+	if rpcErr == nil || !strings.Contains(rpcErr.Message, ErrSidecarApprovalUnknown.Error()) || strings.Contains(rpcErr.Message, ErrSidecarActPresence.Error()) ||
+		len(world.unlock.shown()) != 1 || len(world.deltaApi.postsSoFar()) != 0 || world.heldCount() != 0 {
+		t.Errorf("%v after %d prompts, with %d statements and %d acts held", rpcErr, len(world.unlock.shown()), len(world.deltaApi.postsSoFar()), world.heldCount())
 	}
 }
 
