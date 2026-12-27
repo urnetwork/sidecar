@@ -52,8 +52,8 @@ const (
 // A connection a revoked device could read: replace it (§25.7's A lost device); RepoId the connection's.
 const SidecarEventConnectionReplace SidecarEventKind = "connection_replace"
 
-// A revoked device could read this plan. Offer replacing the login on all devices.
-const SidecarEventPlanReplace SidecarEventKind = "plan_replace"
+// This device's login to a plan changed: signed in, ended, at its limit or refused. No other device holds one of it.
+const SidecarEventPlanChanged SidecarEventKind = "plan_changed"
 
 // This device's own notes about connections: JSON files in its sealed state, each written whole.
 type connectionNotes struct {
@@ -417,20 +417,6 @@ func (self *connectionLifecycle) listRevoked(ctx context.Context, standing *conn
 		for _, offer := range offers {
 			repoId := offer.RepoId
 			self.emit(SidecarEvent{Kind: SidecarEventConnectionReplace, RepoId: &repoId, SidecarId: &sidecarId})
-		}
-		if self.leave.plans != nil {
-			end, err := self.leave.plans()
-			if err != nil {
-				return err
-			}
-			entries, err := end.ender.store.List(ctx)
-			if err != nil {
-				return err
-			}
-			for _, plan := range PlansToReplace(entries, args) {
-				repoId := plan.RepoId
-				self.emit(SidecarEvent{Kind: SidecarEventPlanReplace, RepoId: &repoId, SidecarId: &sidecarId})
-			}
 		}
 		calendarArgs := &CalendarReplaceArgs{
 			RevokedSidecarId:        &sidecarId,

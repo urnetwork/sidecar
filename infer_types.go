@@ -141,6 +141,8 @@ type InferBudgetRef struct {
 type InferRequest struct {
 	// Set only by the authenticated local gateway, never from caller JSON.
 	gatewayPlan func(string) bool
+	// Whose work it is, stated by the agent that makes the call (plan_work.go), never from caller JSON.
+	planWork *planWork
 	// The same for a person's own key, by the key as it stands.
 	gatewayKey func(entry *ProviderKeyEntry) bool
 	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.

@@ -92,7 +92,7 @@ var computeDisclosureFixedSlugs = map[ComputeDisclosureFamily][]string{
 	ComputeDisclosureFamilySupport:   {"urnetwork"},
 	ComputeDisclosureFamilyHarness:   {"claude", "codex", "grok", "agy", "gemini", "copilot"},
 	ComputeDisclosureFamilyModels:    {"tiers"},
-	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok, PlanIdGoogle},
+	ComputeDisclosureFamilyPlan:      {PlanIdChatGpt, PlanIdGrok},
 	ComputeDisclosureFamilyKey: {ProviderKeyAnthropic, ProviderKeyOpenAi, ProviderKeyGemini, ProviderKeyXai,
 		ProviderKeyOpenRouter, ProviderKeyCustom},
 }

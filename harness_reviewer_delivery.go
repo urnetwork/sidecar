@@ -257,7 +257,7 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	if err != nil {
 		return err
 	}
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	request.affinity = nil
 	request = self.liveCheckRequest(request, expected)
 	if charge, ok := ctx.Value(harnessReviewChargeKey{}).(*harnessReviewCharge); ok {

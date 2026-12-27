@@ -156,7 +156,7 @@ func (self *Harness) affinityRunIdOf(start *harnessAgentStart, parent *harnessPa
 // hold, names the ones it may call (InferRequest.allowedTools). A call to any other is refused by the tool gate
 // whatever the form.
 func (self *harnessAgent) bindRequest(request *InferRequest) {
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	if self.cacheBurst != nil {
 		request.cacheProgramId = self.cacheBurst.key.version
 		request.cacheBurst = self.cacheBurst

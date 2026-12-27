@@ -447,7 +447,8 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 	return request
 }
 
-// A plan's reset time and the available choices, delivered to every view.
+// A plan's reset time, 0 where its company names none, when it is asked again, and the available choices, delivered to every view.
 func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "retryAtMs", limit.RetryAtMs, "wait", limit.Wait,
+		"options", []string{PlanLimitWait, PlanLimitRetry, PlanLimitLocal, PlanLimitPaid})
 }

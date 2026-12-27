@@ -105,6 +105,6 @@ func (self *harnessReviewPlan) current(ctx context.Context, agent *harnessAgent)
 		}
 	}
 	check := &InferRequest{Model: current.Name}
-	agent.run.bindInferRequest(check)
+	agent.bindRun(check)
 	return agent.harness.router.Check(inferCheckWithoutAsking(ctx), check) == nil && ctx.Err() == nil
 }

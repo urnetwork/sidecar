@@ -318,9 +318,6 @@ func (self *inferRouter) baseForModel(ctx context.Context, model string) *InferC
 		return self.local(ctx)
 	}
 	provider, _, _ := strings.Cut(model, "-")
-	if provider == PlanIdGoogle {
-		return self.local(ctx)
-	}
 	keys, _ := self.remotePaths.paths[InferCatalogKindKey].(*providerKeyPath)
 	if ProviderKeySlug(provider) {
 		// the broker is never told that a model of a person's own key is asked for

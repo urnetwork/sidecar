@@ -318,7 +318,7 @@ func (self *Harness) launchModelCheck(ctx context.Context, parent *harnessAgent,
 	}
 	runId, agentId := parent.run.Id(), parent.id
 	request := &InferRequest{Model: model}
-	parent.run.bindInferRequest(request)
+	parent.bindRun(request)
 	ctx = parent.run.schedule.modelContext(ctx, model)
 	err := self.router.Check(ctx, request)
 	inferError := &InferError{}

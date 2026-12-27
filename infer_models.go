@@ -368,7 +368,6 @@ func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter,
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
-	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
 	self.addInferNoModel(ctx, catalog, filter, listing, pull)
 	if filter != nil && filter.Tuned {
