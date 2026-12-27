@@ -11960,7 +11960,7 @@ registry and the Authenticode check.
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api; outside: Linux
 containers.
 
-*In* `user_inst_windows_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11,
+*In* `user_inst_powershell_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11,
 Q-INST-11), §38.14, §18's Getting started row.
 
 <a id="inst-20"></a>
