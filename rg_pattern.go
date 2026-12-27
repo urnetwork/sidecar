@@ -118,6 +118,8 @@ type rgCompiledPatterns struct {
 	crlf bool
 	// What -r replaces with, and nil without it.
 	replacement *rgPatternReplacement
+	// An assertion of the pattern tells the beginning of the text from that of a later line.
+	looksForStart bool
 }
 
 // One scoped Rust-dialect flag set.
@@ -266,7 +268,8 @@ func rgCompiledPatternsOf(args *rgArgs, expression *syntax.Regexp, executable *r
 				}
 			case rgPatternAssert:
 				switch instruction.assertion {
-				case rgAssertBeginText, rgAssertEndText, rgAssertBeginLine, rgAssertEndLine, rgAssertBeginCrLf, rgAssertEndCrLf:
+				case rgAssertBeginText, rgAssertEndText, rgAssertBeginLine, rgAssertEndLine, rgAssertBeginCrLf, rgAssertEndCrLf,
+					rgAssertBeginSwappedLine, rgAssertEndSwappedLine:
 					return true
 				}
 			}
@@ -281,6 +284,9 @@ func rgCompiledPatternsOf(args *rgArgs, expression *syntax.Regexp, executable *r
 		compiled.hasMaxCount = true
 		compiled.maxCount = *args.MaxCount
 	}
+	compiled.looksForStart = slices.ContainsFunc(executable.instructions, func(instruction rgPatternInstruction) bool {
+		return instruction.op == rgPatternAssert && (instruction.assertion == rgAssertBeginText || instruction.assertion == rgAssertBeginSwappedLine)
+	})
 	return compiled
 }
 
@@ -389,6 +395,9 @@ func rgLowerPatternsInto(build *rgPatternBuild, args *rgArgs, foldCase bool) (*r
 		begin, end = rgAssertWordStartHalfUnicode, rgAssertWordEndHalfUnicode
 	case args.LineRegexp && args.Crlf:
 		begin, end = rgAssertBeginCrLf, rgAssertEndCrLf
+	case args.LineRegexp && args.NullData:
+		// a record ends in NUL, and a line in it still at LF
+		begin, end = rgAssertBeginSwappedLine, rgAssertEndSwappedLine
 	case args.LineRegexp:
 		begin, end = rgAssertBeginLine, rgAssertEndLine
 	}
@@ -742,6 +751,9 @@ func (self *rgPatternParser) atom(depth int) (*syntax.Regexp, error) {
 		if self.flags.crlf {
 			return self.build.annotate(rgPatternAnnotation{assertion: rgAssertBeginCrLf}), nil
 		}
+		if self.nullData {
+			return self.build.annotate(rgPatternAnnotation{assertion: rgAssertBeginSwappedLine}), nil
+		}
 		return &syntax.Regexp{Op: syntax.OpBeginLine}, nil
 	case '$':
 		if !self.flags.multiLine {
@@ -750,9 +762,12 @@ func (self *rgPatternParser) atom(depth int) (*syntax.Regexp, error) {
 		if self.flags.crlf {
 			return self.build.annotate(rgPatternAnnotation{assertion: rgAssertEndCrLf}), nil
 		}
+		if self.nullData {
+			return self.build.annotate(rgPatternAnnotation{assertion: rgAssertEndSwappedLine}), nil
+		}
 		return &syntax.Regexp{Op: syntax.OpEndLine}, nil
 	case '*', '+', '?', '{':
-		return nil, self.failure(rgPatternSyntaxError, start, "repetition operator missing expression")
+		return nil, self.syntaxFailure(rgPatternSpan{Start: start, End: start + 1}, nil, "repetition operator missing expression")
 	default:
 		return self.literal(r, start)
 	}
@@ -788,8 +803,12 @@ func (self *rgPatternParser) literal(r rune, start int) (*syntax.Regexp, error) 
 func (self *rgPatternParser) dot() *syntax.Regexp {
 	domain := self.domain()
 	var excluded []rgRuneRange
-	if !self.flags.dotAll || !self.allowLf {
-		excluded = []rgRuneRange{{lo: '\n', hi: '\n'}}
+	if self.nullData && !self.flags.dotAll {
+		// the LF of a record, where NUL stands
+		excluded = append(excluded, rgRuneRange{lo: 0, hi: 0})
+	}
+	if !self.allowLf || !self.flags.dotAll && !self.nullData {
+		excluded = append(excluded, rgRuneRange{lo: '\n', hi: '\n'})
 	}
 	if self.flags.crlf && !self.flags.dotAll {
 		excluded = append(excluded, rgRuneRange{lo: '\r', hi: '\r'})
@@ -822,6 +841,7 @@ func (self *rgPatternParser) group(start int, depth int, wrapped bool) (*syntax.
 	}
 	saved := self.flags
 	capture := 0
+	self.skipSpace()
 	if self.build.captures && !wrapped && !(self.pos < len(self.text) && self.text[self.pos] == '?') {
 		self.build.captureCount += 1
 		capture = self.build.captureCount
@@ -920,32 +940,41 @@ func (self *rgPatternParser) flagGroup(start int) (bool, error) {
 	enable := true
 	var seen uint16
 	var negated bool
+	var dash rgPatternSpan
+	places := map[byte]rgPatternSpan{}
 	for self.pos < len(self.text) {
 		at := self.pos
 		letter := self.text[at]
 		self.pos++
 		switch letter {
 		case ':', ')':
-			if seen == 0 || !enable && !negated {
-				return false, self.failure(rgPatternSyntaxError, start, "empty flag group")
+			if !enable && !negated {
+				return false, self.syntaxFailure(dash, nil, "dangling flag negation operator")
+			}
+			if seen == 0 && letter == ')' {
+				// as an operator with nothing before it
+				return false, self.syntaxFailure(rgPatternSpan{Start: start + 1, End: start + 2}, nil, "repetition operator missing expression")
 			}
 			return letter == ')', nil
 		case '-':
 			if !enable {
-				return false, self.failure(rgPatternSyntaxError, at, "duplicate negation flag")
+				return false, self.syntaxFailure(rgPatternSpan{Start: at, End: at + 1}, &dash, "flag negation operator repeated")
 			}
-			enable = false
+			enable, dash = false, rgPatternSpan{Start: at, End: at + 1}
 			continue
 		}
 		index := strings.IndexByte("imsUuxR", letter)
 		if index < 0 {
-			return false, self.failure(rgPatternSyntaxError, at, "unrecognized flag")
+			_, width := utf8.DecodeRuneInString(self.text[at:])
+			return false, self.syntaxFailure(rgPatternSpan{Start: at, End: at + width}, nil, "unrecognized flag")
 		}
 		flag := uint16(1) << index
 		if seen&flag != 0 {
-			return false, self.failure(rgPatternSyntaxError, at, "duplicate flag")
+			previous := places[letter]
+			return false, self.syntaxFailure(rgPatternSpan{Start: at, End: at + 1}, &previous, "duplicate flag")
 		}
 		seen |= flag
+		places[letter] = rgPatternSpan{Start: at, End: at + 1}
 		negated = negated || !enable
 		switch letter {
 		case 'i':
@@ -1029,19 +1058,20 @@ func (self *rgPatternParser) repeatBounds(start int) (int, int, error) {
 		}
 		count, err := strconv.ParseUint(self.text[begin:self.pos], 10, 32)
 		if err != nil {
-			return 0, false, self.failure(rgPatternSyntaxError, begin, "decimal literal invalid")
+			return 0, false, self.syntaxFailure(rgPatternSpan{Start: begin, End: self.pos}, nil, "decimal literal invalid")
 		}
 		if count > uint64(self.build.settings.MaxInstructionCount) {
 			return 0, false, self.failure(rgPatternLimitError, begin, "compiled regex exceeds the instruction limit")
 		}
 		return int(count), true, nil
 	}
+	const missing = "repetition quantifier expects a valid decimal"
 	low, ok, err := readCount()
 	if err != nil {
 		return 0, 0, err
 	}
 	if !ok {
-		return 0, 0, self.failure(rgPatternSyntaxError, self.pos, "repetition quantifier expects a valid decimal")
+		return 0, 0, self.syntaxFailure(rgPatternSpan{Start: self.pos, End: self.pos}, nil, missing)
 	}
 	high := low
 	self.skipSpace()
@@ -1052,16 +1082,20 @@ func (self *rgPatternParser) repeatBounds(start int) (int, int, error) {
 			return 0, 0, err
 		}
 		if !ok {
+			if self.pos < len(self.text) && self.text[self.pos] != '}' {
+				return 0, 0, self.syntaxFailure(rgPatternSpan{Start: self.pos, End: self.pos}, nil, missing)
+			}
 			high = -1
 		}
 	}
 	self.skipSpace()
 	if self.pos == len(self.text) || self.text[self.pos] != '}' {
-		return 0, 0, self.failure(rgPatternSyntaxError, start, "unclosed counted repetition")
+		return 0, 0, self.syntaxFailure(rgPatternSpan{Start: start, End: self.pos}, nil, "unclosed counted repetition")
 	}
 	self.pos++
 	if high >= 0 && high < low {
-		return 0, 0, self.failure(rgPatternSyntaxError, start, "invalid repetition count range")
+		return 0, 0, self.syntaxFailure(rgPatternSpan{Start: start, End: self.pos}, nil,
+			"invalid repetition count range, the start must be <= the end")
 	}
 	return low, high, nil
 }
@@ -1417,37 +1451,61 @@ func (self *rgPatternParser) classOperator() string {
 // Reads contiguous class atoms and ranges. In its first position a class
 // may take a literal closing bracket, including after a leading negation.
 func (self *rgPatternParser) classUnion(depth int, leadingCloseIsLiteral bool) ([]rgRuneRange, error) {
-	start := self.pos
 	var ranges []rgRuneRange
 	var hasOperand bool
+	if self.skipSpace(); leadingCloseIsLiteral {
+		// each hyphen that opens a class is a literal
+		for self.pos < len(self.text) && self.text[self.pos] == '-' {
+			ranges, hasOperand = append(ranges, rgRuneRange{lo: '-', hi: '-'}), true
+			self.pos++
+			self.skipSpace()
+		}
+	}
 	for {
 		self.skipSpace()
 		atClose := self.pos < len(self.text) && self.text[self.pos] == ']'
 		if self.pos == len(self.text) || atClose && (!leadingCloseIsLiteral || hasOperand) || self.classOperator() != "" {
-			if !hasOperand && self.pos != len(self.text) {
-				return nil, self.failure(rgPatternSyntaxError, start, "empty character class operand")
-			}
+			// a side of an operator may be empty
 			return rgNormalizeRanges(ranges), nil
 		}
+		lowerStart := self.pos
+		nested := self.text[lowerStart] == '['
 		item, err := self.classAtom(depth)
 		if err != nil {
 			return nil, err
 		}
+		lowerEnd := self.pos
 		hasOperand = true
 		self.skipSpace()
-		if self.pos+1 < len(self.text) && self.text[self.pos] == '-' && self.classOperator() == "" {
+		// after a class in the class a hyphen begins no range
+		if !nested && self.pos+1 < len(self.text) && self.text[self.pos] == '-' && self.classOperator() == "" {
 			dash := self.pos
 			self.pos++
 			self.skipSpace()
 			if self.pos == len(self.text) || self.text[self.pos] == ']' {
 				self.pos = dash
 			} else {
-				upper, err := self.classAtom(depth)
+				upperStart := self.pos
+				var upper rgPatternAtomValue
+				if self.text[upperStart] == '[' {
+					// no class begins here
+					self.pos++
+					upper, err = self.classLiteral(upperStart, '[')
+				} else {
+					upper, err = self.classAtom(depth)
+				}
 				if err != nil {
 					return nil, err
 				}
-				if !item.isLiteral || !upper.isLiteral || upper.literal < item.literal {
-					return nil, self.failure(rgPatternSyntaxError, dash, "invalid character class range")
+				const notLiteral = "invalid range boundary, must be a literal"
+				switch {
+				case !item.isLiteral:
+					return nil, self.syntaxFailure(rgPatternSpan{Start: lowerStart, End: lowerEnd}, nil, notLiteral)
+				case !upper.isLiteral:
+					return nil, self.syntaxFailure(rgPatternSpan{Start: upperStart, End: self.pos}, nil, notLiteral)
+				case upper.literal < item.literal:
+					return nil, self.syntaxFailure(rgPatternSpan{Start: lowerStart, End: self.pos}, nil,
+						"invalid character class range, the start must be <= the end")
 				}
 				item.ranges, err = self.foldRanges(rgIntersectRanges(self.domain(), []rgRuneRange{{lo: item.literal, hi: upper.literal}}))
 				if err != nil {
@@ -1489,8 +1547,9 @@ func (self *rgPatternParser) classAtom(depth int) (rgPatternAtomValue, error) {
 		return value, nil
 	case '[':
 		if self.pos < len(self.text) && self.text[self.pos] == ':' {
-			ranges, err := self.posixClass(start)
-			return rgPatternAtomValue{ranges: ranges}, err
+			if ranges, named, err := self.posixClass(); named {
+				return rgPatternAtomValue{ranges: ranges}, err
+			}
 		}
 		ranges, err := self.characterClass(start, depth+1)
 		return rgPatternAtomValue{ranges: ranges}, err
@@ -1508,15 +1567,14 @@ func (self *rgPatternParser) classLiteral(start int, r rune) (rgPatternAtomValue
 	return rgPatternAtomValue{literal: r, isLiteral: true}, nil
 }
 
-// Reads the ASCII/POSIX class names carried inside bracket expressions.
-func (self *rgPatternParser) posixClass(start int) ([]rgRuneRange, error) {
-	self.pos++
-	end := strings.Index(self.text[self.pos:], ":]")
+// Reads the ASCII/POSIX class names carried inside bracket expressions; false, with nothing read, where none stands
+// here, so that the bracket opens a class of its own.
+func (self *rgPatternParser) posixClass() ([]rgRuneRange, bool, error) {
+	end := strings.Index(self.text[self.pos+1:], ":]")
 	if end < 0 {
-		return nil, self.failure(rgPatternSyntaxError, start, "unclosed ASCII character class")
+		return nil, false, nil
 	}
-	name := self.text[self.pos : self.pos+end]
-	self.pos += end + 2
+	name := self.text[self.pos+1 : self.pos+1+end]
 	name, negate := strings.CutPrefix(name, "^")
 	alpha := []rgRuneRange{{lo: 'A', hi: 'Z'}, {lo: 'a', hi: 'z'}}
 	digits := []rgRuneRange{{lo: '0', hi: '9'}}
@@ -1551,13 +1609,14 @@ func (self *rgPatternParser) posixClass(start int) ([]rgRuneRange, error) {
 	case "xdigit":
 		ranges = []rgRuneRange{{lo: '0', hi: '9'}, {lo: 'A', hi: 'F'}, {lo: 'a', hi: 'f'}}
 	default:
-		return nil, self.failure(rgPatternSyntaxError, start, "unrecognized ASCII character class")
+		return nil, false, nil
 	}
+	self.pos += len(":") + end + len(":]")
 	ranges, err := self.foldRanges(ranges)
 	if err == nil && negate {
 		ranges = rgSubtractRanges(self.domain(), ranges)
 	}
-	return ranges, err
+	return ranges, true, err
 }
 
 // Reads Unicode/ASCII shorthand classes and cases their positive operands before negation.
@@ -1617,7 +1676,8 @@ func (self *rgPatternParser) escape(start int, inClass bool) (rgPatternAtomValue
 		return rgPatternAtomValue{ranges: ranges}, err
 	case 'A', 'z', 'b', 'B', '<', '>':
 		if inClass {
-			return rgPatternAtomValue{}, self.failure(rgPatternSyntaxError, start, "assertion is not allowed in a character class")
+			return rgPatternAtomValue{}, self.syntaxFailure(rgPatternSpan{Start: start, End: self.pos}, nil,
+				"invalid escape sequence found in character class")
 		}
 		assertion, err := self.escapeAssertion(start, letter)
 		return rgPatternAtomValue{assertion: assertion}, err
@@ -1668,9 +1728,14 @@ func (self *rgPatternParser) escapeAssertion(start int, letter rune) (rgPatternA
 		kind = rgAssertWordUnicode
 		if self.pos+1 < len(self.text) && self.text[self.pos] == '{' &&
 			'a' <= self.text[self.pos+1] && self.text[self.pos+1] <= 'z' {
-			end := strings.IndexByte(self.text[self.pos:], '}')
-			if end < 0 {
-				return rgAssertNone, self.failure(rgPatternSyntaxError, start, "unclosed word boundary")
+			end := 1
+			for self.pos+end < len(self.text) && ('a' <= self.text[self.pos+end] && self.text[self.pos+end] <= 'z' ||
+				'A' <= self.text[self.pos+end] && self.text[self.pos+end] <= 'Z' || self.text[self.pos+end] == '-') {
+				end++
+			}
+			if self.pos+end == len(self.text) || self.text[self.pos+end] != '}' {
+				return rgAssertNone, self.syntaxFailure(rgPatternSpan{Start: self.pos, End: self.pos + end}, nil,
+					"special word boundary assertion is either unclosed or contains an invalid character")
 			}
 			switch self.text[self.pos+1 : self.pos+end] {
 			case "start":
@@ -1682,7 +1747,8 @@ func (self *rgPatternParser) escapeAssertion(start int, letter rune) (rgPatternA
 			case "end-half":
 				kind = rgAssertWordEndHalfUnicode
 			default:
-				return rgAssertNone, self.failure(rgPatternSyntaxError, start, "unrecognized word boundary")
+				return rgAssertNone, self.syntaxFailure(rgPatternSpan{Start: self.pos + 1, End: self.pos + end}, nil,
+					"unrecognized special word boundary assertion, valid choices are: start, end, start-half or end-half")
 			}
 			self.pos += end + 1
 		}
@@ -1704,24 +1770,36 @@ func (self *rgPatternParser) hexEscape(start int, letter rune) (rune, error) {
 		count = 8
 	}
 	begin := self.pos
-	end := begin + count
-	next := end
+	end := begin
 	braced := begin < len(self.text) && self.text[begin] == '{'
 	if braced {
 		begin++
-		closing := strings.IndexByte(self.text[begin:], '}')
-		if closing < 0 {
-			return 0, self.failure(rgPatternSyntaxError, start, "unclosed hexadecimal escape")
-		}
-		end = begin + closing
-		next = end + 1
+		end = begin
 	}
-	if len(self.text) < end || begin == end {
-		return 0, self.failure(rgPatternSyntaxError, start, "incomplete hexadecimal escape")
+	for braced || end-begin < count {
+		if end == len(self.text) {
+			return 0, self.syntaxFailure(rgPatternSpan{Start: end, End: end}, nil,
+				"incomplete escape sequence, reached end of pattern prematurely")
+		}
+		if braced && self.text[end] == '}' {
+			break
+		}
+		if strings.IndexByte("0123456789abcdefABCDEF", self.text[end]) < 0 {
+			_, width := utf8.DecodeRuneInString(self.text[end:])
+			return 0, self.syntaxFailure(rgPatternSpan{Start: end, End: end + width}, nil, "invalid hexadecimal digit")
+		}
+		end++
+	}
+	next := end
+	if braced {
+		next++
+	}
+	if begin == end {
+		return 0, self.syntaxFailure(rgPatternSpan{Start: begin - 1, End: next}, nil, "hexadecimal literal empty")
 	}
 	value, err := strconv.ParseUint(self.text[begin:end], 16, 32)
 	if err != nil || value > unicode.MaxRune || !utf8.ValidRune(rune(value)) {
-		return 0, self.failure(rgPatternSyntaxError, start, "hexadecimal escape is not a Unicode scalar value")
+		return 0, self.syntaxFailure(rgPatternSpan{Start: begin, End: end}, nil, "hexadecimal literal is not a Unicode scalar value")
 	}
 	self.pos = next
 	if !self.flags.unicode && letter == 'x' && !braced && 0x7f < value {
@@ -1735,7 +1813,7 @@ func (self *rgPatternParser) propertyEscape(start int, negate bool) ([]rgRuneRan
 	const incomplete = "incomplete escape sequence, reached end of pattern prematurely"
 	self.skipSpace()
 	if self.pos == len(self.text) {
-		return nil, self.failure(rgPatternSyntaxError, start, incomplete)
+		return nil, self.syntaxFailure(rgPatternSpan{Start: self.pos, End: self.pos}, nil, incomplete)
 	}
 	var name strings.Builder
 	if self.text[self.pos] == '{' {
@@ -1743,7 +1821,7 @@ func (self *rgPatternParser) propertyEscape(start int, negate bool) ([]rgRuneRan
 		for {
 			self.skipSpace()
 			if self.pos == len(self.text) {
-				return nil, self.failure(rgPatternSyntaxError, start, incomplete)
+				return nil, self.syntaxFailure(rgPatternSpan{Start: self.pos, End: self.pos}, nil, incomplete)
 			}
 			r, width := utf8.DecodeRuneInString(self.text[self.pos:])
 			self.pos += width
@@ -1892,6 +1970,24 @@ func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatter
 		span, found, err := matches.take(ctx)
 		if err != nil {
 			return limited, err
+		}
+		if trimmed := line.text.End - end; !found && trimmed == len("\r\n") {
+			// The reference looks for the line with its CR LF still there, so an empty match between the two selects it.
+			// It is none of the line's own matches, which are looked for without them.
+			ends := rgPatternMatches{machine: machine, text: text[line.text.Start:line.text.End], next: end - line.text.Start, prevEnd: -1}
+			empty, between, err := ends.take(ctx)
+			if err != nil {
+				return limited, err
+			}
+			if between = between && empty.Start <= end+1-line.text.Start; between && !self.invertMatch {
+				count++
+				limited = self.hasMaxCount && count == self.maxCount
+				if !visitHit(rgPatternHit{LineNumber: line.number, Text: line.text, StartsSelection: true}) {
+					return limited, nil
+				}
+				continue
+			}
+			found = between
 		}
 		if found == self.invertMatch {
 			if visitNonselectedLine != nil && !visitNonselectedLine(line) {
