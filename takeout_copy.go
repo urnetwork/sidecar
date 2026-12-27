@@ -151,7 +151,7 @@ func (self *Takeout) Begin(ctx context.Context, args *TakeoutArgs) error {
 	copied := &TakeoutCopy{
 		CopyId: NewId(), PlaceId: args.Place.Id, PlaceName: args.Place.Name, FolderName: folderName, Logins: args.Logins, BegunMillis: begun.UnixMilli(),
 	}
-	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+	return self.beginAt(args.Place, func(ctx context.Context, running *takeoutRunning) error {
 		folder := &takeoutFolder{folder: args.Place.Folder, name: folderName}
 		if err := self.dropJournal(func(run int) bool { return true }); err != nil {
 			return self.ended(err)
@@ -187,7 +187,7 @@ func (self *Takeout) GoOn(ctx context.Context, args *TakeoutArgs) error {
 	if args.Place == nil || args.Place.Folder == nil {
 		return &TakeoutError{Problem: TakeoutProblemFolderGone}
 	}
-	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+	return self.beginAt(args.Place, func(ctx context.Context, running *takeoutRunning) error {
 		folder := &takeoutFolder{folder: args.Place.Folder, name: state.Copy.FolderName}
 		if err := self.checkUnfinished(folder, state, args.Place.Id == state.Copy.PlaceId); err != nil {
 			return self.ended(err)
@@ -199,6 +199,19 @@ func (self *Takeout) GoOn(ctx context.Context, args *TakeoutArgs) error {
 			return self.ended(err)
 		}
 		return self.ended(self.copyAll(ctx, running, args.Place, folder))
+	})
+}
+
+// Begins what copies into place, whose folder hears of the cancel and of the end (TakeoutFolderEnder).
+func (self *Takeout) beginAt(place *TakeoutPlace, work func(ctx context.Context, running *takeoutRunning) error) error {
+	ender, ok := place.Folder.(TakeoutFolderEnder)
+	if !ok {
+		return self.begin(true, work)
+	}
+	return self.begin(true, func(ctx context.Context, running *takeoutRunning) error {
+		defer ender.EndCopy()
+		defer context.AfterFunc(ctx, ender.CancelCopy)()
+		return work(ctx, running)
 	})
 }
 
