@@ -302,6 +302,10 @@ type enclaveTestLeader struct {
 	answer *bufio.Scanner
 }
 
+// Every stand-in for a container's first process starts here: made on a thread that a private command's setup then ends, it
+// would end with it, as the daemon's own would.
+var enclaveTestStarter enclaveContainerStarter
+
 func startEnclaveTestLeader(t *testing.T, cgroupPath string) *enclaveTestLeader {
 	t.Helper()
 	cmd := exec.Command(enclaveTestExecutable(t))
@@ -324,7 +328,7 @@ func startEnclaveTestLeader(t *testing.T, cgroupPath string) *enclaveTestLeader 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := enclaveTestStarter.start(cmd.Start); err != nil {
 		t.Fatal(err)
 	}
 	leader := &enclaveTestLeader{cmd: cmd, stdin: stdin, answer: bufio.NewScanner(stdout)}

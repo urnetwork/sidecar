@@ -14,15 +14,17 @@
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
 //	ur compute refund <lot>                   a Stripe lot's unspent part (§9.12), confirmed on /dev/tty; an Owner's or a
 //	                                          Billing admin's, which the server holds the caller to
-//	ur compute budget [ls]                    the device's budgets and its agents', and what is left of each here
+//	ur compute budget [ls]                    the device's budgets, its agents' and its programs' grants', and what is left
+//	                                          of each here (C§16.4)
 //	ur compute budget raise …                 kind 21 for an agent's or a gateway grant's budget (§16.3), filed and
 //	                                          waited on until a person decides on an approval-capable device
 //	ur compute spend [--by=<dim>]             §9.13's spend view: each service's total since the first charge and its
 //	                                          recent UTC days, by provider, model, enclave or member, or by agent for
 //	                                          the recent days alone
 //
-// Where the network keeps its own storage, buy, plan, charges, statement, spend and refund ask the person to sign in for
-// the one command (cmd_compute_person.go).
+// On Community, and on a Pro network whose log is on its own devices, charges, statement, spend, buy, plan <tier>, redeem
+// and refund take the owner's own sign-in, allowed for that one command in the browser, or with --device on another one
+// (cmd_compute_sign_in.go).
 //
 // One command, compute, whose usage is its subcommands', each registered through registerUrComputeSubcommand from its
 // own file at init, so BAL-M13-03 adds terms in a file of its own. A refusal the server answers with a code prints the
@@ -37,9 +39,11 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +65,10 @@ type urComputeSettings struct {
 	ApprovalPollInterval time.Duration
 	// How long it waits in all before it gives up, leaving the approval for a later run: 10 min, as ur bridge's.
 	ApprovalWaitTimeout time.Duration
+	// How often, and for how long in all, a read that api cannot answer yet is asked again at the time its answer names: 5
+	// times within 5 s, where an api that has just started names 1 s. An answer that names a longer wait is said as it is.
+	ReadRetryCount int
+	ReadRetryTime  time.Duration
 	// The longest promotion code taken: 32 characters, ComputeLedgerSettings' PromoCodeMaxCharacterCount.
 	PromoCodeMaxCharacterCount int
 	// The most decimal places an amount in dollars takes: 2, to the cent.
@@ -72,6 +80,8 @@ func defaultUrComputeSettings() *urComputeSettings {
 	return &urComputeSettings{PaygoUrl: "https://ur.io/app/account/compute",
 		ApprovalPollInterval:       2 * time.Second,
 		ApprovalWaitTimeout:        10 * time.Minute,
+		ReadRetryCount:             5,
+		ReadRetryTime:              5 * time.Second,
 		PromoCodeMaxCharacterCount: 32,
 		UsdDecimalPlaceCount:       2,
 	}
@@ -140,14 +150,14 @@ func init() {
 	registerUrCommand(urComputeCommand)
 	for _, subcommand := range []*urComputeSubcommand{
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
-		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--network=<net>]\n" +
-			"  ur compute buy --tier=<tier> [--network=<net>]", run: runUrComputeBuy},
-		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]", run: runUrComputePlan},
+		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--device] [--network=<net>]\n" +
+			"  ur compute buy --tier=<tier> [--device] [--network=<net>]", run: runUrComputeBuy},
+		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--device] [--network=<net>]", run: runUrComputePlan},
 		{words: []string{"paygo"}, usage: "  ur compute paygo [--json] [--network=<net>]", run: runUrComputePaygo},
-		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
-		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--network=<net>]", run: runUrComputeCharges},
-		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--network=<net>]", run: runUrComputeStatement},
-		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--network=<net>]", run: runUrComputeRefund},
+		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--device] [--network=<net>]", run: runUrComputeRedeem},
+		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--device] [--network=<net>]", run: runUrComputeCharges},
+		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--device] [--network=<net>]", run: runUrComputeStatement},
+		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--device] [--network=<net>]", run: runUrComputeRefund},
 		{words: []string{"budget"}, usage: "  ur compute budget [ls] [--json] [--network=<net>]", run: runUrComputeBudget},
 		{
 			words: []string{"budget", "raise"},
@@ -155,7 +165,7 @@ func init() {
 				"  ur compute budget raise --grant=<grant> (--day=<usd> | --month=<usd> | --run=<usd>) [--network=<net>]",
 			run: runUrComputeBudgetRaise,
 		},
-		{words: []string{"spend"}, usage: "  ur compute spend [--by=<dim>] [--json] [--network=<net>]", run: runUrComputeSpend},
+		{words: []string{"spend"}, usage: "  ur compute spend [--by=<dim>] [--json] [--device] [--network=<net>]", run: runUrComputeSpend},
 	} {
 		registerUrComputeSubcommand(subcommand)
 	}
@@ -218,6 +228,14 @@ func urComputeRefusalFix(code string) string {
 		return "the server didn't understand the request: look at what you typed"
 	case "internal":
 		return "the server failed: try again later"
+	case "plan_changed":
+		return "the plan's price, or the plan it replaces, changed since you confirmed: nothing was charged; run it again and read it"
+	case "monthly_on":
+		return "the network is on this plan already, or another member pays for its plan and changes it: nothing was charged"
+	case "plan_paid":
+		return "a plan was just paid for on another page, so nothing more was charged; look at it with ur compute"
+	case "card_declined":
+		return "the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again"
 	case "sales_closed":
 		return "Credit isn't on sale right now."
 	case "plans_closed":
@@ -246,8 +264,37 @@ func urComputeRefusalFix(code string) string {
 	return ""
 }
 
-// Calls a compute method and decodes its reply into result, a refusal with a code becoming a *urComputeRefusalError.
+// The compute methods that only read: asked twice they change no more than asked once.
+var urComputeReadMethods = []string{
+	sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeCharges,
+	sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend, sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeOverruns,
+	sidecar.DaemonMethodComputeTerms,
+}
+
+// Calls a compute method and decodes its reply into result, a refusal with a code becoming a *urComputeRefusalError. A read
+// that api cannot answer yet, as while it loads who may see it, is asked again at the time api names (ReadRetryTime).
 func callUrCompute(ctx context.Context, cli *urCli, method string, params any, confirmed bool, result any) error {
+	settings := urComputeCommandSettings
+	waited := time.Duration(0)
+	for asked := 0; ; asked += 1 {
+		err := askUrCompute(ctx, cli, method, params, confirmed, result)
+		refusal, refused := err.(*urComputeRefusalError)
+		if !refused || refusal.code != "unavailable" || refusal.retryAfterMs == 0 || !slices.Contains(urComputeReadMethods, method) {
+			return err
+		}
+		wait := time.Duration(refusal.retryAfterMs) * time.Millisecond
+		if settings.ReadRetryCount <= asked || settings.ReadRetryTime < waited+wait {
+			return err
+		}
+		waited += wait
+		if err := urComputeWait(ctx, wait); err != nil {
+			return err
+		}
+	}
+}
+
+// One call of a compute method (callUrCompute).
+func askUrCompute(ctx context.Context, cli *urCli, method string, params any, confirmed bool, result any) error {
 	raw := json.RawMessage{}
 	if err := cli.callDaemon(ctx, method, params, confirmed, &raw); err != nil {
 		return err
@@ -299,10 +346,11 @@ func parseUrComputeUsd(text string) (int64, error) {
 	return nanoUsd, nil
 }
 
-// A count of credits, a positive whole number.
+// A count of credits, a whole number. Whether credits are sold in that amount is the caller's to say, so an amount such
+// as $0 is refused with the steps and the most a purchase takes.
 func parseUrComputeCredits(text string) (int64, error) {
 	credits, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || credits <= 0 {
+	if err != nil {
 		return 0, fmt.Errorf("%q is no count of credits", text)
 	}
 	return credits, nil
@@ -323,10 +371,7 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, balance); err != nil {
 		return err
 	}
-	if deadline := balance.StorageDeleteTime; deadline != nil &&
-		(balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline)) {
-		balance.StorageDeleteTime = nil
-	}
+	balance.StorageDeleteTime = urComputeStorageDeleteTime(balance)
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
@@ -359,13 +404,26 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 			cli.printf("Enclave %s  %s credits reserved through %s\n", row.EnclaveId, urComputeCredits(row.LeftNanoUsd), time.UnixMilli(row.PeriodEndMs).UTC().Format("Jan 2, 2006"))
 		}
 	}
+	if 0 < len(balance.MonthsDue) {
+		names := urComputeEnclaveNames(ctx, cli, urOptionString(options, "--network"))
+		for _, month := range balance.MonthsDue {
+			name := names[month.EnclaveId]
+			if name == "" {
+				name = "Enclave " + month.EnclaveId.String()
+			}
+			cli.printf("%s's next month needs %s. Add compute to keep it reserved.\n", name, sidecar.ComputeMoneyText(month.NeedNanoUsd))
+		}
+	}
 	switch {
 	case balance.BuysSignedIn && balance.SalesOpen:
 		cli.printf("buy        open, and asks you to sign in: ur compute buy <usd>\n")
-	case !balance.MayBuy && !balance.BuysSignedIn:
+	case !balance.MayBuy && !balance.BuysSignedIn && !balance.OwnerSignIn:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
 	case !balance.SalesOpen:
 		cli.printf("buy        closed: %s\n", urComputeRefusalFix("sales_closed"))
+	case !balance.MayBuy:
+		// api cannot tell the device for its owner's, and takes the owner's own sign-in (D-CACL-9)
+		cli.printf("buy        open to this network's owner, who signs in for it: ur compute buy <usd>\n")
 	default:
 		cli.printf("buy        open to this person: ur compute buy <usd>\n")
 	}
@@ -375,18 +433,55 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if balance.IndexerDaysLeft != nil {
 		cli.printf("indexer    %d days of reserve and grace left\n", *balance.IndexerDaysLeft)
 	}
-	if deadline := balance.StorageDeleteTime; deadline != nil {
-		cli.printf("storage    Hosted files are read-only and due for deletion on %s.\n", deadline.UTC().Format(time.RFC3339))
-		if balance.SalesOpen {
-			cli.printf("           Add credits or move your files to local islands with ur storage migrate.\n")
-		} else {
-			cli.printf("           Move your files to local islands with ur storage migrate.\n")
+	for i, line := range urComputeStorageDeleteLines(balance) {
+		label := ""
+		if i == 0 {
+			label = "storage"
 		}
+		cli.printf("%-10s %s\n", label, line)
 	}
 	if !balance.UpdateTime.IsZero() {
 		cli.printf("as of      %s, the last settlement\n", balance.UpdateTime.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// The day a suspended network's hosted files are deleted, for a person who may do something about it and while it is
+// ahead; nil for none (QD-1998).
+func urComputeStorageDeleteTime(balance *sidecar.ComputeBalance) *time.Time {
+	deadline := balance.StorageDeleteTime
+	if deadline == nil || balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline) {
+		return nil
+	}
+	return deadline
+}
+
+// What a suspension does to the hosted files, by when, and the way out of it; none where no such day stands.
+func urComputeStorageDeleteLines(balance *sidecar.ComputeBalance) []string {
+	deadline := urComputeStorageDeleteTime(balance)
+	if deadline == nil {
+		return nil
+	}
+	way := "Move your files to local islands with ur storage migrate."
+	if balance.SalesOpen {
+		way = "Add credits or move your files to local islands with ur storage migrate."
+	}
+	return []string{fmt.Sprintf("Hosted files are read-only and due for deletion on %s.", deadline.UTC().Format(time.RFC3339)), way}
+}
+
+// The names this person gave their enclaves. Another member's enclave, or a list that does not read, keeps its id.
+func urComputeEnclaveNames(ctx context.Context, cli *urCli, network string) map[sidecar.Id]string {
+	names := map[sidecar.Id]string{}
+	cards := &urEnclaveSummaryReply{}
+	if err := cli.callDaemon(ctx, urEnclaveSummaryMethod, &urEnclaveSummaryParams{Network: network}, false, cards); err != nil {
+		return names
+	}
+	for _, card := range cards.Cards {
+		if card != nil {
+			names[card.EnclaveId] = sidecar.HarnessSanitizeLine(card.Name)
+		}
+	}
+	return names
 }
 
 // Credits in §48.7's $5 steps, or a compute tier, through Checkout: the url printed and opened. Credits off the steps
@@ -397,7 +492,7 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if word := urOptionString(options, "--tier"); word != "" {
 		// Older scripts use buy --tier. Keep the same store and role
 		// checks as the plan command on every subscription.
-		return runUrComputePlan(ctx, cli, docopt.Opts{"<tier>": word, "--network": network})
+		return runUrComputePlan(ctx, cli, docopt.Opts{"<tier>": word, "--network": network, "--device": options["--device"]})
 	}
 	credits, err := parseUrComputeCredits(urOptionString(options, "<usd>"))
 	if err != nil {
@@ -419,8 +514,11 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err
 	}
+	var signInNetworkId *sidecar.Id
 	if !balance.MayBuy && !balance.BuysSignedIn {
-		return &urComputeRefusalError{code: "may_not_buy"}
+		if signInNetworkId, err = urComputeSignInNetwork(ctx, cli, options, &urComputeRefusalError{code: "may_not_buy"}); err != nil {
+			return err
+		}
 	}
 	if !balance.SalesOpen {
 		return &urComputeRefusalError{code: "sales_closed"}
@@ -433,6 +531,12 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	sale := &urComputeSale{network: network, plans: plans, balance: balance, args: args, asset: urOptionString(options, "--crypto")}
 	if may, err := sale.mayOpen(ctx, cli); !may {
 		return err
+	}
+	if signInNetworkId != nil {
+		if sale.asset != "" {
+			return urComputeBuyInvoice(ctx, cli, sale, sale.signedInInvoice(options, *signInNetworkId))
+		}
+		return urComputeCheckout(ctx, cli, sale, nil, sale.signedInCheckout(options, *signInNetworkId))
 	}
 	if !balance.MayBuy {
 		return runUrComputeSaleAsPerson(ctx, cli, sale, func(person *urComputePerson) error {
@@ -463,6 +567,30 @@ func (self *urComputeSale) deviceCheckout(ctx context.Context, cli *urCli, revie
 	return checkout, nil
 }
 
+// The sale's checkout where api takes the owner's own sign-in for this one command (cmd_compute_sign_in.go).
+func (self *urComputeSale) signedInCheckout(options docopt.Opts, networkId sidecar.Id) urComputeCheckoutAsk {
+	return func(ctx context.Context, cli *urCli, review *sidecar.ComputeTierReview) (*sidecar.ComputeCheckout, error) {
+		makeCommand := func() (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeCreditsCommand(networkId, self.args.Credits)
+		}
+		if self.args.Tier != 0 {
+			makeCommand = func() (*sidecar.AdminCommand, error) { return sidecar.ComputeTierCommand(review) }
+		}
+		command, err := makeCommand()
+		if err != nil {
+			return nil, err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, networkId, command, nil)
+		if lost := (*urComputeActLostError)(nil); self.args.Tier != 0 && errors.As(err, &lost) {
+			return nil, urComputePlanAnswerLost(lost.err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return sidecar.ReadComputeCheckout(body, self.args.Tier)
+	}
+}
+
 // Open one card checkout, kept until it is paid or expires, or report an in-place tier change.
 func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, review *sidecar.ComputeTierReview, ask urComputeCheckoutAsk) error {
 	checkout, err := ask(ctx, cli, review)
@@ -470,7 +598,20 @@ func urComputeCheckout(ctx context.Context, cli *urCli, sale *urComputeSale, rev
 		return err
 	}
 	if checkout.Changed {
+		line := ""
+		if review != nil {
+			line = review.RenewalLine()
+		}
+		if line != "" {
+			cli.printf("changed    %s\n", line)
+			return nil
+		}
 		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", sale.args.Tier.Name())
+		if review != nil {
+			if line := review.RenewsAgainLine(); line != "" {
+				cli.printf("renews     %s\n", line)
+			}
+		}
 		return nil
 	}
 	// kept before it opens: ur may be ended while the browser starts
@@ -515,8 +656,22 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return errors.New("not confirmed: nothing was redeemed")
 	}
 	redemption := &sidecar.ComputeRedemption{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRedeem, &sidecar.DaemonComputeRedeemParams{Network: urOptionString(options, "--network"), Code: code}, true, redemption); err != nil {
-		return err
+	if refused := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRedeem, &sidecar.DaemonComputeRedeemParams{Network: urOptionString(options, "--network"), Code: code}, true, redemption); refused != nil {
+		networkId, err := urComputeSignInNetwork(ctx, cli, options, refused)
+		if err != nil {
+			return err
+		}
+		command, opening, err := sidecar.ComputeRedeemCommand(*networkId, code, rand.Reader)
+		if err != nil {
+			return err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, *networkId, command, http.Header{sidecar.ComputePromoOpeningHeader: []string{opening}})
+		if err != nil {
+			return err
+		}
+		if redemption, err = sidecar.ReadComputeRedemption(body); err != nil {
+			return err
+		}
 	}
 	cli.printf("redeemed   %s of promotional credit, lot %s\n", sidecar.ComputeMoneyText(redemption.CreditNanoUsd), redemption.LotId)
 	cli.printf("lapses     %s; it pays for inference and enclaves, never web search\n", redemption.ExpireTime.UTC().Format(time.RFC3339))
@@ -525,11 +680,12 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 
 // A page of charges, each named on the device.
 func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	view := &sidecar.ComputeChargesView{}
 	params := &sidecar.DaemonComputeChargesParams{Network: urOptionString(options, "--network"), Cursor: urOptionString(options, "--cursor")}
-	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeCharges, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeChargesView, error) {
-		return client.Charges(ctx, params.Cursor)
-	})
-	if err != nil {
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeCharges, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeChargesCommand(networkId, params.Cursor)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -541,15 +697,10 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("  model %s, provider %s, member %s, agent %s, sidecar %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Provider),
 			urComputeName(row.Names.Member), urComputeName(row.Names.Agent), urComputeName(row.Names.Sidecar))
 		// a direct call's amount is the provider's whole charge, URnetwork covering nothing (Q-BAL-16 by the owner,
-		// QD-1678): the part of it past the call's budget reservation is said under it (QD-1713)
-		if 0 < charge.OverrunNanoUsd {
-			cli.printf("  includes %s charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
-			printUrComputeBindingBudget(cli, charge.BindingBudget, row.Names.Agent, charge.OverrunNanoUsd)
-			declared := charge.DeclaredId
-			if declared == "" {
-				declared = charge.CatalogId
-			}
-			cli.printf("  %s reserved for %s, served %s, declared %s\n", sidecar.ComputeMoneyText(charge.AmountNanoUsd-charge.OverrunNanoUsd), urComputeName(row.Names.Agent), charge.CatalogId, declared)
+		// QD-1678): which budget it ran past, and the model that served in place of the one declared, are said under it
+		// (§44.4, §44.8)
+		if note := row.DirectCharge(); note != nil {
+			cli.printf("  %s\n", note.Text())
 		}
 	}
 	if view.NextCursor != "" {
@@ -560,11 +711,12 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 
 // A UTC month's statement and its lots.
 func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	view := &sidecar.ComputeStatementView{}
 	params := &sidecar.DaemonComputeStatementParams{Network: urOptionString(options, "--network"), Month: urOptionString(options, "--month")}
-	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeStatement, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeStatementView, error) {
-		return client.Statement(ctx, params.Month)
-	})
-	if err != nil {
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeStatement, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeStatementCommand(networkId, params.Month)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -579,6 +731,10 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		cli.printf("%s\n", line)
 		cli.printf("  model %s, member %s, agent %s, enclave %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Member),
 			urComputeName(row.Names.Agent), urComputeName(row.Names.Enclave))
+		if row.Row.Kind == sidecar.ComputeChargeKindInference {
+			// as ur compute spend shows them (DESIGN-COMPUTE §50.11, D-CACHE-16)
+			cli.printf("    Cache writes  %d tokens\n", row.Row.Units.CacheWriteTokens)
+		}
 	}
 	for _, lot := range view.Lots {
 		line := fmt.Sprintf("lot %s  %s through %s, %s, %s left", lot.LotId, urComputeLotKindText(lot.Kind), lot.Market, sidecar.ComputeMoneyText(lot.AmountNanoUsd), sidecar.ComputeMoneyText(lot.RemainingNanoUsd))
@@ -590,6 +746,15 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		}
 		if 0 < lot.RefundableNanoUsd && lot.RefundUntil != nil {
 			line += fmt.Sprintf(", %s refundable until %s", sidecar.ComputeMoneyText(lot.RefundableNanoUsd), lot.RefundUntil.UTC().Format("2006-01-02 15:04 UTC"))
+		}
+		cli.printf("%s\n", line)
+	}
+	for _, month := range view.Reserves {
+		day := func(millis int64) string { return time.UnixMilli(millis).UTC().Format(time.DateOnly) }
+		line := fmt.Sprintf("month reserved %s to %s  enclave %s, %s, %s used", day(month.Reserve.PeriodStartMs), day(month.Reserve.PeriodEndMs),
+			urComputeName(month.Enclave), sidecar.ComputeMoneyText(month.Reserve.AmountNanoUsd), sidecar.ComputeMoneyText(month.Reserve.DrawnNanoUsd))
+		if 0 < month.Reserve.ReturnedNanoUsd {
+			line += fmt.Sprintf(", %s returned", sidecar.ComputeMoneyText(month.Reserve.ReturnedNanoUsd))
 		}
 		cli.printf("%s\n", line)
 	}
@@ -639,14 +804,20 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return errors.New("not confirmed: nothing was refunded")
 	}
 	refund := &sidecar.ComputeRefund{}
-	params := &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, params, true, refund); err != nil {
-		err = runUrComputeRefusedAsPerson(ctx, cli, err, []string{"role_required"}, params.Network, urComputeRefundSignInWhy, func(client *sidecar.ComputePersonClient) error {
-			var refundErr error
-			refund, refundErr = client.Refund(ctx, lotId)
-			return refundErr
-		})
+	if refused := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}, true, refund); refused != nil {
+		networkId, err := urComputeSignInNetwork(ctx, cli, options, refused)
 		if err != nil {
+			return err
+		}
+		command, err := sidecar.ComputeRefundCommand(*networkId, lotId)
+		if err != nil {
+			return err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, *networkId, command, nil)
+		if err != nil {
+			return err
+		}
+		if refund, err = sidecar.ReadComputeRefund(body, lotId); err != nil {
 			return err
 		}
 	}
@@ -654,20 +825,27 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 	return nil
 }
 
-// The device's budgets now, or one agent's, named by its id or its label here.
-func urComputeBudgets(ctx context.Context, cli *urCli, network string, agent string) ([]*sidecar.ComputeBudgetView, error) {
-	reply := &sidecar.DaemonComputeBudgetsReply{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBudgets, &sidecar.DaemonComputeBudgetsParams{Network: network, Agent: agent}, false, reply); err != nil {
+// The device's budgets now (§16.4), each agent's and each program's grant's with them; with agent, an id or a label here,
+// that agent's.
+func urComputeBudgets(ctx context.Context, cli *urCli, network string, agent string) ([]*sidecar.ComputeBudgetRow, error) {
+	budgets := []*sidecar.ComputeBudgetRow{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBudgets, &sidecar.DaemonComputeBudgetsParams{Network: network, Agent: agent}, false, &budgets); err != nil {
 		return nil, err
 	}
-	return reply.Budgets, nil
+	return budgets, nil
 }
 
 // What a budget counts, in a person's words.
-func urComputeBudgetSubject(budget *sidecar.ComputeBudgetView) string {
+func urComputeBudgetSubject(budget *sidecar.ComputeBudgetRow) string {
+	name := ""
+	if budget.Name != "" {
+		name = " (" + sidecar.HarnessSanitizeLine(budget.Name) + ")"
+	}
 	switch budget.Subject {
 	case sidecar.ComputeBudgetNameAgent:
-		return "agent " + budget.SubjectId.String()
+		return "agent " + budget.SubjectId.String() + name
+	case sidecar.ComputeBudgetNameGrant:
+		return "grant " + budget.SubjectId.String() + name
 	case sidecar.ComputeBudgetNameDevice:
 		return "this device, outside its agents"
 	case sidecar.ComputeBudgetNameCeiling:
@@ -696,8 +874,8 @@ func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) er
 		if budget.LeftNanoUsd != nil {
 			line += ", " + sidecar.ComputeMoneyText(*budget.LeftNanoUsd) + " left"
 		}
-		if budget.RaisedUntilMillis != 0 {
-			line += ", raised until " + time.UnixMilli(budget.RaisedUntilMillis).UTC().Format(time.RFC3339)
+		if budget.RaisedUntilMs != 0 {
+			line += ", raised until " + time.UnixMilli(budget.RaisedUntilMs).UTC().Format(time.RFC3339)
 		}
 		cli.printf("%s\n", line)
 	}
@@ -708,9 +886,17 @@ func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) er
 func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	args := &sidecar.ComputeBudgetRaiseArgs{}
-	if urOptionString(options, "--grant") != "" {
-		// no grant holds a budget of its own on this device, so there is none to raise from
-		return errors.New("a program's grant spends its agent's budget: raise that with ur compute budget raise <agent>. Nothing was asked")
+	subject, agent := sidecar.ComputeBudgetNameAgent, urOptionString(options, "<agent>")
+	// nil for an agent named by its label, whose id the device's answer gives
+	var subjectId *sidecar.Id
+	if grant := urOptionString(options, "--grant"); grant != "" {
+		grantId, err := sidecar.ParseId(grant)
+		if err != nil {
+			return errors.New("--grant takes the id of a program's grant, as ur compute budget lists it. Nothing was asked")
+		}
+		subject, subjectId, args.GrantId = sidecar.ComputeBudgetNameGrant, &grantId, &grantId
+	} else if agentId, err := sidecar.ParseId(agent); err == nil {
+		subjectId = &agentId
 	}
 	for _, period := range []string{"day", "month", "run"} {
 		if amount := urOptionString(options, "--"+period); amount != "" {
@@ -723,22 +909,28 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		}
 	}
 	// the current amount, which the approver sees beside the new one, from the device's budgets
-	budgets, err := urComputeBudgets(ctx, cli, network, urOptionString(options, "<agent>"))
+	budgets, err := urComputeBudgets(ctx, cli, network, agent)
 	if err != nil {
 		return fmt.Errorf("%w. Nothing was asked", err)
 	}
+	found := false
 	for _, budget := range budgets {
-		if budget.Subject == sidecar.ComputeBudgetNameAgent && budget.Period == args.Period && (args.AgentId == nil || budget.CapNanoUsd < args.CurrentNanoUsd) {
-			// the tightest, where the network's own rules set several: the one that holds the agent now
+		if budget.Subject != subject || budget.Period != args.Period || subjectId != nil && budget.SubjectId != *subjectId ||
+			found && args.CurrentNanoUsd <= budget.CapNanoUsd {
+			continue
+		}
+		// the tightest, where the network's own rules set several: the one that holds the agent now
+		found, args.CurrentNanoUsd = true, budget.CapNanoUsd
+		if args.GrantId == nil {
 			agentId := budget.SubjectId
-			args.AgentId, args.CurrentNanoUsd = &agentId, budget.CapNanoUsd
+			args.AgentId = &agentId
 		}
 	}
-	if args.AgentId == nil {
-		return fmt.Errorf("this device holds no budget of that agent for a %s. Nothing was asked", args.Period)
+	if !found {
+		return fmt.Errorf("this device holds no budget of that %s for a %s. Nothing was asked", subject, args.Period)
 	}
 	if args.AmountNanoUsd <= args.CurrentNanoUsd {
-		return fmt.Errorf("the agent's budget for a %s is %s already: ask for more than that. Nothing was asked", args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd))
+		return fmt.Errorf("the %s's budget for a %s is %s already: ask for more than that. Nothing was asked", subject, args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd))
 	}
 	params := &sidecar.DaemonComputeBudgetRaiseParams{Network: network, ComputeBudgetRaiseArgs: *args}
 	settings := urComputeCommandSettings
@@ -750,7 +942,7 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 			return err
 		}
 		if result.Outcome == sidecar.ComputeBudgetRaiseDone {
-			cli.printf("raised     the agent's %s budget from %s to %s\n", args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
+			cli.printf("raised     the %s's %s budget from %s to %s\n", subject, args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
 			return nil
 		}
 		if result.Outcome == sidecar.ComputeBudgetRaiseUncertain {
@@ -759,6 +951,8 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
+		// the polls ask about this approval, so a denial ends the command instead of asking the person again
+		params.ApprovalId = result.ApprovalId
 		if !prompted {
 			if err := askUrApproval(ctx, cli, *result.ApprovalId); err != nil {
 				return err
@@ -781,11 +975,12 @@ func runUrComputeSpend(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err != nil {
 		return fmt.Errorf("--by is provider, model, enclave, member or agent")
 	}
+	view := &sidecar.ComputeSpendView{}
 	params := &sidecar.DaemonComputeSpendParams{Network: urOptionString(options, "--network"), By: string(by)}
-	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeSpend, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeSpendView, error) {
-		return client.Spend(ctx, by)
-	})
-	if err != nil {
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeSpend, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeSpendCommand(networkId, by)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -855,11 +1050,12 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
 			if view.By == sidecar.ComputeSpendByModel && row.Row.Total != nil && line.Kind == sidecar.ComputeChargeKindInference {
-				units := row.Row.Total.Units
+				// the share is the window's (§50.13), the writes the total's, as the statement's are the month's
+				units := row.Row.WindowUnits()
 				if share := units.CacheUseBasisPoints(); share != nil {
-					cli.printf("    Cached %d.%02d%% (%d of %d input tokens)\n", *share/100, *share%100, units.CachedTokens, units.InputTokens)
+					cli.printf("    Cached %d.%02d%% (%d of %d input tokens) in the %d days\n", *share/100, *share%100, units.CachedTokens, units.InputTokens, dayCount)
 				}
-				cli.printf("    Cache writes  %d tokens\n", units.CacheWriteTokens)
+				cli.printf("    Cache writes  %d tokens\n", row.Row.Total.Units.CacheWriteTokens)
 			}
 		}
 	}

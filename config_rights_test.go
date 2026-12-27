@@ -18,7 +18,7 @@ import (
 // A RoleRights at the tip, written against the role's row as it stands.
 func (self *testConfigNet) roleRights(roleId Id, rights MemberRights, memberIds ...Id) *bridge.RoleRights {
 	body := &bridge.RoleRights{
-		Header: self.header(), RoleId: roleId.Bytes(), Rights: uint32(rights), ReplacesAt: self.log.State().roleRights[roleId].GetAt(),
+		Header: self.header(), RoleId: roleId.Bytes(), Rights: uint32(rights), ReplacesAt: configRoleRightsRowAt(self.log.State().roleRights[roleId]),
 	}
 	slices.SortFunc(memberIds, Id.Cmp)
 	for _, memberId := range memberIds {

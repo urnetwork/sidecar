@@ -498,7 +498,7 @@ func (self *repoFoldersView) rules(set *AclPrefixRuleSet) []*RepoFolderRule {
 		}
 		paths[subject] = append(paths[subject], path)
 	})
-	admins := aclPrefixStandingAdmins(self.repo)
+	admins := aclRepoStandingAdmins(self.repo)
 	rules := []*RepoFolderRule{}
 	for _, subject := range subjects {
 		rule := &RepoFolderRule{RepoFolderWho: self.who(subject)}

@@ -82,6 +82,111 @@ func TestRemoteSearchExpiresAfterItsCachedLegFinishes(t *testing.T) {
 	}
 }
 
+// §11.14's auth row: an indexer whose fresh Hello lacks bit 0 raises one alarm and is skipped, each search meanwhile
+// saying it was not reached; after the skip it is asked again, with no change of its admission, since it may have been
+// updated or only been starting. One that still lacks the bit is skipped again, unalarmed; one that answered since and
+// lacks it later alarms.
+func TestAnIndexerWithoutBitZeroIsAskedAgainAfterItsSkip(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	nas := team.danaNas.sidecarId
+	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, testSearchRemoteDocs("vault ", 900, 800)...)
+	calls := 0
+	lacks := func(when string, alarmCount int) {
+		t.Helper()
+		fixture.transport.failWith(nas, errSearchRemoteNotServed)
+		calls += 1
+		// the search that asked it, and one inside the skip, which does not
+		for _, search := range []string{"the first search", "a search inside the skip"} {
+			page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+			if page.progress.Remote != SearchRemoteStateFallback || page.progress.FallbackReason != SearchFallbackUnreachable {
+				t.Fatalf("%s, %s: remote %q, reason %q", when, search, page.progress.Remote, page.progress.FallbackReason)
+			}
+			if count := len(fixture.transport.callsNow()); count != calls {
+				t.Fatalf("%s, %s: %d calls, wanted %d", when, search, count, calls)
+			}
+		}
+		if alarms := fixture.alarms(SidecarEventHeadAlarm); len(alarms) != alarmCount || alarms[0].HeadAlarm != SidecarHeadAlarmUnverified {
+			t.Fatalf("%s: the alarms %+v", when, alarms)
+		}
+		fixture.clock.advance(fixture.settings.RemoteSkipTimeout)
+	}
+	lacks("at first", 1)
+	lacks("restarted without an update", 1)
+	fixture.transport.failWith(nas, nil)
+	calls += 1
+	page := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	if page.progress.Remote != SearchRemoteStateAnswered || page.progress.FallbackReason != "" || len(page.hits) != 2 {
+		t.Fatalf("the updated indexer: %+v, %d hits", page.progress, len(page.hits))
+	}
+	// it served since: that it no longer does is news
+	lacks("no longer serving", 2)
+}
+
+// A search that falls back where an indexer could have answered says why, also where it asked none: DESIGN-DETAILS
+// 7.2.4 keeps none for a repo no indexer is eligible for.
+func TestAFallbackThatAskedNoIndexerSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keep func(t *testing.T, fixture *testSearchRemoteAsker, nas Id)
+		want string
+	}{
+		{name: "no client generation attached", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.client.setTransport(nil)
+		}, want: SearchFallbackOffline},
+		{name: "a failed identity binding, long after", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.transport.failWith(nas, errSearchRemoteAuth)
+			testSearchRemoteNext(t, fixture.search(t, fixture.team.danaVault))
+			fixture.transport.failWith(nas, nil)
+			fixture.clock.advance(time.Hour)
+		}, want: SearchFallbackUnreachable},
+		{name: "distrusted", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			if err := fixture.world.state.SetDistrustUntil(nas, fixture.clock.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: SearchFallbackUnreachable},
+		{name: "the repo refused a moment ago", keep: func(t *testing.T, fixture *testSearchRemoteAsker, nas Id) {
+			fixture.client.stateLock.Lock()
+			defer fixture.client.stateLock.Unlock()
+			fixture.client.healthWithLock(nas).refusedUntil[fixture.team.danaVault] = fixture.clock.Now().Add(time.Minute)
+		}, want: SearchFallbackRefused},
+	} {
+		team := newTestConfigSearchTeam(t)
+		fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+		fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, testSearchRemoteDocs("vault ", 900)...)
+		c.keep(t, fixture, team.danaNas.sidecarId)
+		before := len(fixture.transport.callsNow())
+		// the first repo is one no indexer reads, whose none may not hide the vault's reason
+		progress := testSearchRemoteNext(t, fixture.search(t, NewId(), team.danaVault)).progress
+		if progress.Remote != SearchRemoteStateFallback || progress.FallbackReason != c.want {
+			t.Errorf("%s: remote %q, reason %q, wanted %q", c.name, progress.Remote, progress.FallbackReason, c.want)
+		}
+		if count := len(fixture.transport.callsNow()); count != before {
+			t.Errorf("%s: it asked the indexer %d times", c.name, count-before)
+		}
+	}
+}
+
+// In mode own another member's indexer is none this device may ask, so a repo only that one could answer has no remote
+// state and the reason none.
+func TestModeOwnCountsNoOtherMembersIndexer(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	net := team.net
+	net.mustPost(team.danaNas, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(team.danaNas, protocol.IndexerScope_INDEXER_SCOPE_MEMBER, true))
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	fixture.serve(t, net.owner)
+	if err := fixture.world.state.SetMode(SearchRemoteOwn); err != nil {
+		t.Fatal(err)
+	}
+	progress := testSearchRemoteNext(t, fixture.search(t, team.teamRepo)).progress
+	if progress.Remote != "" || progress.FallbackReason != SearchFallbackNone {
+		t.Errorf("remote %q, reason %q", progress.Remote, progress.FallbackReason)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != 0 {
+		t.Errorf("mode own made %d calls", len(calls))
+	}
+}
+
 // QD-707: the first two own indexers are asked at once, with no pair kept warm or named before (owner decision 609),
 // both requests built from one reading and sent before either reply comes, and the first page 0 to serve the vault
 // wins it.
@@ -729,5 +834,105 @@ func TestRemoteRequesterDropsAnExpiredGranteeWithoutAnotherConfigEntry(t *testin
 	}
 	if after := state.searchIndexersAt(team.danaPhone.sidecarId, team.teamRepo, testConfigSearchServices, row.GetNotAfter()); slices.Contains(after, team.agent.sidecarId) {
 		t.Fatal("the expired device was still a search recipient")
+	}
+}
+
+// A notice names the person whose indexer it asks about by the email the config holds of them, and a member it holds
+// none of by the id alone.
+func TestAnIndexersMemberIsNamed(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	const email = "owner@people.example"
+	named := Id{}
+	fixture.client.args.MemberName = func(memberId Id) string {
+		if named == (Id{}) {
+			named = memberId
+		}
+		return map[Id]string{named: email}[memberId]
+	}
+	count := 0
+	for _, indexer := range fixture.client.Indexers() {
+		if indexer.MemberId == nil {
+			t.Fatalf("the indexer %s names no member", indexer.SidecarId)
+		}
+		if want := map[bool]string{true: email}[*indexer.MemberId == named]; indexer.Member != want {
+			t.Errorf("the member %s is named %q, wanted %q", *indexer.MemberId, indexer.Member, want)
+		}
+		count += 1
+	}
+	if count < 2 || named == (Id{}) {
+		t.Fatalf("the phone lists %d indexers and names the member %s", count, named)
+	}
+}
+
+// An indexer counts every page, and one past RemoteRequesterRate costs the whole indexer for RemoteSkipTimeout. So a
+// later page counts like a first one and waits for the rate, and a new search past the rate goes on without the indexer
+// and says it is busy (DESIGN-DETAILS 7.2.3).
+func TestALaterPageWaitsForTheRequesterRate(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	docs := []*testSearchRemoteDoc{}
+	for i := range 50 {
+		docs = append(docs, &testSearchRemoteDoc{label: string(rune(0x3b00 + i)), timeMs: int64(9000 - i), version: 1, matches: true, textHeld: true})
+	}
+	server := fixture.serve(t, team.danaNas)
+	server.corpus.serveText(team.danaVault, 5, docs...)
+	rate := fixture.settings.RemoteRequesterRate
+	perRequest := rate.Interval / time.Duration(rate.Count)
+	var last *SearchStream
+	for range rate.Burst {
+		last = fixture.search(t, team.danaVault)
+		testSearchRemoteNext(t, last)
+	}
+	page := testSearchRemoteNextLater(last)
+	// each page's deadline stays pending beside the wait
+	fixture.clock.awaitPending(t, rate.Burst+1)
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst {
+		t.Fatalf("%d calls inside a burst of %d", len(calls), rate.Burst)
+	}
+	// the indexer counts by a clock of its own, and refuses a page that comes sooner
+	server.clock.advance(perRequest)
+	fixture.clock.advance(perRequest)
+	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.Remote != SearchRemoteStateAnswered {
+		t.Errorf("the page that waited has %d hits: %+v, %v", len(got.hits), got.progress, got.err)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 || calls[rate.Burst].request.GetPage() != 1 {
+		t.Errorf("%d calls once the rate allows one more", len(calls))
+	}
+	got := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	if got.progress.Remote != SearchRemoteStateFallback || got.progress.FallbackReason != SearchFallbackBusy {
+		t.Errorf("a new search past the rate shows %+v", got.progress)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 {
+		t.Errorf("a new search past the rate made it %d calls", len(calls))
+	}
+}
+
+// The indexer counts a request when it arrives, which this device knows only to be before the answer: the time a request
+// was on its way brings back none of the rate, or the next request could come too soon for the indexer.
+func TestTheRequesterRateRefillsFromTheAnswer(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5,
+		&testSearchRemoteDoc{label: "plan", timeMs: 9000, version: 1, matches: true, textHeld: true})
+	rate := fixture.settings.RemoteRequesterRate
+	perRequest := rate.Interval / time.Duration(rate.Count)
+	for range rate.Burst - 1 {
+		testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	}
+	release := fixture.transport.hold(team.danaNas.sidecarId)
+	defer release()
+	page := testSearchRemoteNextLater(fixture.search(t, team.danaVault))
+	fixture.transport.awaitCalls(t, rate.Burst)
+	fixture.clock.advance(perRequest)
+	release()
+	if got := <-page; got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got := testSearchRemoteNext(t, fixture.search(t, team.danaVault)); got.progress.FallbackReason != SearchFallbackBusy {
+		t.Errorf("a search right after a slow answer shows %+v", got.progress)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst {
+		t.Errorf("%d calls inside a burst of %d", len(calls), rate.Burst)
 	}
 }

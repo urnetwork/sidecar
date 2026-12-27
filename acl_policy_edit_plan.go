@@ -114,6 +114,9 @@ type AclPolicyEditPlan struct {
 	ProgramsShare string `json:"programs_share,omitempty"`
 	// the config head that the change goes onto, and who saved its policy
 	ConfigVersion uint64 `json:"config_version"`
+	// what the save does to the addresses of the Team's devices, where it changes a role: whether they move with their
+	// roles, "ready" where this save turns that on for good, and which devices move by it and reconnect then
+	AddressMoves *TeamAddressMovesAnswer `json:"address_moves,omitempty"`
 	// what of that head the save leaves out, its signers or pushers not ones who may change it, and what others may change
 	// and pushed, which the save publishes with its own (AclSavePlan)
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
@@ -259,7 +262,11 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 	case source == nil:
 		return nil, nil, nil, ErrAclPolicyEditNoDocument
 	default:
-		if edited, err = ApplyAclPolicyEdits(source, editing.Edits); err != nil {
+		held, err := self.roleRangeHeld(ctx, editing.Edits)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if edited, err = applyAclPolicyEdits(source, editing.Edits, held); err != nil {
 			return nil, nil, nil, err
 		}
 		plan.Conflicts, plan.Refusals = edited.Conflicts, append(edited.Refusals, aclPolicyEditRoleRights(state, editing.Edits)...)
@@ -305,7 +312,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 		return nil, nil, nil, ErrAclSaveStale
 	}
 	plan.PreviewOnly, plan.LeftOut, plan.Pending, plan.ConfigVersion = save.PreviewOnly, save.LeftOut, save.Pending, save.ref.Version
-	plan.RepoCount, plan.ProgramsShare = len(save.Preview.Readers), save.Preview.ProgramsShare
+	plan.RepoCount, plan.ProgramsShare, plan.AddressMoves = len(save.Preview.Readers), save.Preview.ProgramsShare, save.AddressMoves.Answer()
 	for _, resolution := range save.Preview.Resolutions {
 		if resolution.Kind == "user" {
 			plan.People = append(plan.People, &AclPolicyEditPerson{Email: resolution.Text, MemberId: resolution.Id,

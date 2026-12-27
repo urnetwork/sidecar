@@ -366,6 +366,30 @@ func TestStorageTasksCloseEndsTheirRuns(t *testing.T) {
 	}
 }
 
+// A store that closes ends its context before its tasks: the run that was cut off is no failure, and says nothing.
+func TestStorageTasksLogNoRunTheirContextEnded(t *testing.T) {
+	log := &storageTestLogger{Logger: sidecar.NewNoopLogger()}
+	settings := sidecar.DefaultStorageTasksSettings()
+	settings.Log = log
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tasks := sidecar.NewStorageTasks(ctx, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), settings)
+	job := newStorageTasksJob()
+	tasks.Register("job", job.function)
+	if err := tasks.Schedule(context.Background(), &sidecar.TaskRequest{Name: "job", OnceKey: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	storageTestReceive(t, job.started)
+	cancel()
+	if err := storageTestReceive(t, job.ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the run ended with %v", err)
+	}
+	tasks.CloseAndWait()
+	if lines := log.errorLines(); len(lines) != 0 {
+		t.Fatalf("a closing store's run logged %q", lines)
+	}
+}
+
 func TestStorageTasksRefuseRequestsPastTheirBound(t *testing.T) {
 	settings := sidecar.DefaultStorageTasksSettings()
 	settings.RequestOverheadByteCount = 100

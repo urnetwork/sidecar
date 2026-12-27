@@ -522,6 +522,12 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	if refusal := spendVerifyDecision(decision, state); refusal != nil {
 		return refusal
 	}
+	return checkApprovalCancelBy(cancel, decision.Decision.GetApprovalId(), recordIdOf(decision.Decision.GetApproverMemberId()), state)
+}
+
+// That cancel cancels approvalId and an approval-capable device of approver at P signs it with its identity key. nil, or
+// a *SpendRefusal.
+func checkApprovalCancelBy(cancel *bridge.Signed, approvalId []byte, approver Id, state SpendState) error {
 	if cancel.GetType() != uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL) {
 		return spendRefuse(SpendRefusalCancel, fmt.Errorf("a Signed of type %#x", cancel.GetType()))
 	}
@@ -529,10 +535,9 @@ func CheckApprovalCancel(cancel *bridge.Signed, decision *StoredApprovalDecision
 	if err := proto.Unmarshal(cancel.GetBody(), body); err != nil || len(body.ProtoReflect().GetUnknown()) != 0 {
 		return spendRefuse(SpendRefusalCancel, errors.New("a cancel that does not parse"))
 	}
-	if !bytes.Equal(body.GetApprovalId(), decision.Decision.GetApprovalId()) {
+	if !bytes.Equal(body.GetApprovalId(), approvalId) {
 		return spendRefuse(SpendRefusalCancel, errors.New("a cancel of another approval"))
 	}
-	approver := recordIdOf(decision.Decision.GetApproverMemberId())
 	signerId, err := IdFromBytes(cancel.GetSignerId())
 	if err != nil || len(cancel.GetKeyId()) != 0 {
 		// a presence key's signature alone, among others, cancels nothing (D-MCP-43)
@@ -729,6 +734,23 @@ func NewSpendCheck(settings *SpendSettings) *SpendCheck {
 		settings = DefaultSpendSettings()
 	}
 	return &SpendCheck{settings: settings}
+}
+
+// A copy of settings, nil for the defaults, whose log runs §16.6's spend check on the default settings where settings
+// name no check: what every verifier that is no follower's builds its log with, so a person's approval activates its
+// grant at a network's own store, and in what is read back from it, as it does at api. The given settings stay as they
+// are.
+func ConfigLogSettingsWithSpendCheck(settings *ConfigLogSettings) *ConfigLogSettings {
+	if settings == nil {
+		settings = DefaultConfigLogSettings()
+	}
+	checked := *settings
+	if checked.AclSpendCheck == nil {
+		checked.AclSpendCheck = NewSpendCheck(nil)
+		// another check than the settings these are a copy of
+		checked.copiedFrom = nil
+	}
+	return &checked
 }
 
 // §16.6's check on S(n-1) at the entry's time. A state over any view but a ConfigState holds no keys, so it refuses.

@@ -7,8 +7,9 @@
 //	          step as it will run, the daemons, the release notes' link; then one question on /dev/tty, No by default
 //	cut off   what an update cut off before left, .incoming's files, a release folder above the one in use and the
 //	          link's temporary twin, removed first, each named
-//	copy      sudo: the archive into <lib>/.incoming/; ur reads that copy, which only root can change, and checks its
-//	          SHA-256, its size and its entries again, so nothing of the person's can swap it after the first check
+//	copy      sudo: the archive into <lib>/.incoming/, a link put in its place as a link, never what it names
+//	          (urUpdateCopySteps); ur reads that copy, which only root can change, and checks its SHA-256, its size and
+//	          its entries again, so nothing of the person's can swap it after the first check
 //	unpack    sudo: into a new folder, <lib>/<version>/
 //	switch    sudo: a new link beside the old, <bin>/.ur.new, then one rename over <bin>/ur, so every program that
 //	          starts ur gets the old release or the new, never neither
@@ -19,8 +20,11 @@
 //	          question; the floor stays, so the next ur update offers the newer release again
 //
 // A step that fails before the switch changes nothing in use, and its folder and copy are removed. Every root step is
-// a plain system command, install, tar, ln, mv or rm, shown in the preview as it will run; ur itself never runs as
-// root. Without a terminal, --yes goes on only where `sudo -n true` passes, and each step then runs as `sudo -n`.
+// a plain system command, install, cp, chmod, tar, ln, mv or rm, shown in the preview as it will run; ur itself never
+// runs as root. Without a terminal, --yes goes on only where `sudo -n true` passes, and each step then runs as `sudo -n`.
+// The steps stand on the release in use when ur looked: where another update or a rollback ended while the person was
+// asked, nothing is done (stillInstalled). A Ctrl-C stops the steps before the switch and the self-test, never what puts
+// things back.
 
 package cli
 
@@ -57,6 +61,40 @@ func urUpdateOwnStep(line string, check func() error) *urUpdateStep {
 	return &urUpdateStep{own: line, check: check}
 }
 
+// The steps that copy from, the person's own download of name, to to in a folder root owns. A process of the person's
+// can put a link there after the first check, and root would copy whatever the link names, for everyone to read:
+// `cp -P` copies such a link as a link, and the copy is opened to readers once ur has seen that it is a plain file.
+func urUpdateCopySteps(from string, to string, name string) []*urUpdateStep {
+	return []*urUpdateStep{
+		urUpdateSudoStep("cp", "-P", from, to),
+		urUpdateOwnStep(fmt.Sprintf("checks that %s is a plain file, not a link", to), func() error {
+			info, err := os.Lstat(to)
+			if err != nil {
+				return fmt.Errorf("refused: the copy of %s in root's folder: %w", name, err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("refused: the copy of %s in root's folder is not a plain file, so something changed it after the first check", name)
+			}
+			return nil
+		}),
+		urUpdateSudoStep("chmod", "0644", to),
+	}
+}
+
+// Of steps that each remove their last word, those whose file or folder is there, and none where no step of this run's
+// ended: a Ctrl-C at sudo's first question for a password has made nothing, whatever an update cut off before it left
+// there, and sudo is not run to remove nothing, which would ask for the password again. What was left goes first in the
+// next ur update.
+func urUpdateRemovals(endedCount int, steps ...*urUpdateStep) []*urUpdateStep {
+	if endedCount == 0 {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(steps), func(step *urUpdateStep) bool {
+		_, err := os.Lstat(step.argv[len(step.argv)-1])
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
 // argv as a person would type it, each word quoted where the shell would need it.
 func urUpdateQuote(argv []string) string {
 	words := []string{}
@@ -80,10 +118,16 @@ func urUpdateStepLine(sudo []string, step *urUpdateStep) string {
 
 // Runs steps in order under sudo, stopping at the first that fails.
 func (self *urUpdater) runSteps(ctx context.Context, sudo []string, steps []*urUpdateStep) error {
-	for _, step := range steps {
+	_, err := self.runCountedSteps(ctx, sudo, steps)
+	return err
+}
+
+// runSteps, with how many of the steps ended well.
+func (self *urUpdater) runCountedSteps(ctx context.Context, sudo []string, steps []*urUpdateStep) (int, error) {
+	for i, step := range steps {
 		if step.check != nil {
 			if err := step.check(); err != nil {
-				return err
+				return i, err
 			}
 			continue
 		}
@@ -93,10 +137,10 @@ func (self *urUpdater) runSteps(ctx context.Context, sudo []string, steps []*urU
 			if detail != "" {
 				detail = ": " + detail
 			}
-			return fmt.Errorf("%s failed: %w%s", urUpdateQuote(argv), err, detail)
+			return i, fmt.Errorf("%s failed: %w%s", urUpdateQuote(argv), err, detail)
 		}
 	}
-	return nil
+	return len(steps), nil
 }
 
 // Asks the person, after the preview: with a terminal, question on it, No by default; with --yes, yes, and with no
@@ -314,12 +358,14 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 	second := urUpdateOwnStep(fmt.Sprintf("checks %s again: its SHA-256, its size and its entries", incoming), func() error {
 		return urUpdateCheckArchive(incoming, archive, sum, size, self.settings.ArchiveEntryCount)
 	})
-	before := append(slices.Clone(leftovers),
-		urUpdateSudoStep("install", "-d", "-m", "0755", filepath.Join(lib, ".incoming")),
-		urUpdateSudoStep("install", "-m", "0644", cached, incoming),
-		second,
-		urUpdateSudoStep("install", "-d", "-m", "0755", folder),
-		urUpdateSudoStep("tar", "-xzf", incoming, "-C", folder, "--no-same-owner"),
+	before := slices.Concat(leftovers,
+		[]*urUpdateStep{urUpdateSudoStep("install", "-d", "-m", "0755", filepath.Join(lib, ".incoming"))},
+		urUpdateCopySteps(cached, incoming, archive),
+		[]*urUpdateStep{
+			second,
+			urUpdateSudoStep("install", "-d", "-m", "0755", folder),
+			urUpdateSudoStep("tar", "-xzf", incoming, "-C", folder, "--no-same-owner"),
+		},
 	)
 	switchSteps := []*urUpdateStep{
 		urUpdateSudoStep("ln", "-sfn", filepath.Join(folder, "ur"), twin),
@@ -389,26 +435,43 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 		return err
 	}
 
-	if err := self.runSteps(ctx, sudo, before); err != nil {
+	if err := self.stillInstalled(install); err != nil {
+		return err
+	}
+	if _, names, err := self.scriptLeftovers(install); err != nil || !slices.Equal(names, leftoverNames) {
+		return fmt.Errorf("another update of ur began in %s while ur was asking, so nothing was done: run ur update again", lib)
+	}
+
+	// what puts things back runs to its end once the person has pressed Ctrl-C too, and so does the rename, which is
+	// done or not by then
+	standing := context.WithoutCancel(ctx)
+	endedCount, err := self.runCountedSteps(ctx, sudo, before)
+	if err != nil {
 		// nothing in use changed: the new folder and the copy go
-		if undoErr := self.runSteps(ctx, sudo, undo); undoErr != nil {
+		if undoErr := self.runSteps(standing, sudo, urUpdateRemovals(endedCount, undo...)); undoErr != nil {
 			return fmt.Errorf("%w; nothing in use changed, and cleaning up failed too, which the next ur update does first: %w", err, undoErr)
 		}
 		return fmt.Errorf("%w; nothing in use changed", err)
 	}
-	if err := self.runSteps(ctx, sudo, switchSteps); err != nil {
-		// a failed ln leaves the link; a failed mv leaves the old link in place too
-		self.runSteps(ctx, sudo, undo)
+	if err := self.runSteps(standing, sudo, switchSteps); err != nil {
+		// a failed ln or mv leaves the old link in place; an mv that a signal ended may have moved it, and the folder it
+		// names then stays until the link is back
+		if self.stillInstalled(install) != nil {
+			if backErr := self.runSteps(standing, sudo, back); backErr != nil {
+				return fmt.Errorf("%w, and going back to %s failed too: %w", err, install.current, backErr)
+			}
+		}
+		self.runSteps(standing, sudo, urUpdateRemovals(endedCount, undo...))
 		return fmt.Errorf("%w; ur is still %s", err, install.current)
 	}
 	if err := self.selfTestThrough(ctx, link, version); err != nil {
-		if backErr := self.runSteps(ctx, sudo, back); backErr != nil {
+		if backErr := self.runSteps(standing, sudo, back); backErr != nil {
 			return fmt.Errorf("ur %s failed its self-test (%w), and going back to %s failed too: %w", version, err, install.current, backErr)
 		}
-		self.runSteps(ctx, sudo, undo)
+		self.runSteps(standing, sudo, urUpdateRemovals(endedCount, undo...))
 		return fmt.Errorf("ur %s failed its self-test (%w), so ur went back to %s at once", version, err, install.current)
 	}
-	if err := self.runSteps(ctx, sudo, clean); err != nil {
+	if err := self.runSteps(standing, sudo, clean); err != nil {
 		self.cli.printf("ur is %s now; cleaning the older releases failed, and the next ur update does it first: %s\n", version, err)
 		return nil
 	}
@@ -471,22 +534,24 @@ func (self *urUpdater) rollback(ctx context.Context, install *urUpdateInstall, y
 	if err != nil {
 		return err
 	}
+	kept := func(version string) bool {
+		info, err := os.Lstat(filepath.Join(self.settings.ScriptLibDirectory, version, "ur"))
+		return err == nil && info.Mode().IsRegular()
+	}
 	previous := ""
 	for _, version := range versions {
-		if version.compare(current) < 0 {
-			executable := filepath.Join(self.settings.ScriptLibDirectory, version.text, "ur")
-			if info, err := os.Lstat(executable); err == nil && info.Mode().IsRegular() {
-				previous = version.text
-				break
-			}
+		if version.compare(current) < 0 && kept(version.text) {
+			previous = version.text
+			break
 		}
 	}
 	if previous == "" {
 		return fmt.Errorf("no release before %s is kept in %s to go back to", install.current, self.settings.ScriptLibDirectory)
 	}
 	twin := filepath.Join(self.settings.ScriptBinDirectory, ".ur.new")
+	target := filepath.Join(self.settings.ScriptLibDirectory, previous, "ur")
 	steps := []*urUpdateStep{
-		urUpdateSudoStep("ln", "-sfn", filepath.Join(self.settings.ScriptLibDirectory, previous, "ur"), twin),
+		urUpdateSudoStep("ln", "-sfn", target, twin),
 		urUpdateSudoStep("mv", "-f", twin, install.link),
 	}
 	self.cli.printf("Roll ur %s back to %s\n", install.current, previous)
@@ -501,7 +566,17 @@ func (self *urUpdater) rollback(ctx context.Context, install *urUpdateInstall, y
 	if err != nil || !approved {
 		return err
 	}
+	if err := self.stillInstalled(install); err != nil {
+		return err
+	}
+	if !kept(previous) {
+		return fmt.Errorf("ur %s is no longer kept in %s, so nothing was done", previous, self.settings.ScriptLibDirectory)
+	}
 	if err := self.runSteps(ctx, sudo, steps); err != nil {
+		if named, linkErr := os.Readlink(install.link); linkErr == nil && named == target {
+			// a Ctrl-C ended the rename's step once the rename was done
+			return fmt.Errorf("%w; ur is %s all the same", err, previous)
+		}
 		return fmt.Errorf("%w; ur is still %s", err, install.current)
 	}
 	self.cli.printf("ur is %s again.\n", previous)

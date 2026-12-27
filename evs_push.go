@@ -14,7 +14,8 @@
 //	retry    one push id names one statement, retried one attempt at a time, the same bytes, until 200, 409 or 412:
 //	         a 429 and a 503, an unknown outcome among them, and no answer at all, the lb's 502 or 504 among them
 //	         (QD-758), go again after retry_after_ms (TIME_AHEAD's 429 included, unchanged), so a dropped answer's
-//	         retry returns the original version (FS-1)
+//	         retry returns the original version (FS-1), and a refusal of the push id that such a retry meets ends the
+//	         send with no answer too, so the push is built again or handed back as after a first send (I-EVS-3)
 //	rebuild  a new push id, sealed afresh from a fresh read, never a second statement under one push id: 409
 //	         SEGMENT_STALE, SEGMENT_GONE, SLOT_STALE, BASE_STALE and TIME_STALE, and 412 GATE_CLOSED (EnsureWritable
 //	         again, so the next seal is to the next generation)
@@ -62,6 +63,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -138,6 +140,10 @@ type evsPushAttempt struct {
 	beforeSeal func(*protocol.EvsPushRequest) error
 	// A confirmed file write's local check before each signed request, including a retry.
 	beforeSend func() error
+	// how often a guarded file write's request was handed to the store
+	sends atomic.Int64
+	// evs refused the push itself, which ends every send of it (evsRefusalEndsSends): set once sendPush returned
+	refused bool
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
 	leaseLock sync.Mutex
 	leaseAt   time.Time
@@ -243,6 +249,8 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		return nil, err
 	}
 	segmentIdReceipts := map[string]*protocol.EvsUploadReceipt{}
+	// what the parts' records hold of them, which the builder leaves room for (evs_statement.go's buildParts)
+	pushPlan.ReceiptByteCounts = map[string]int{}
 	attempt := &evsPushAttempt{pushId: pushId, refMode: plan.RefMode, baseVersion: plan.BaseVersion, refId: plan.RefId, scope: plan.scope}
 	if attempt.scope == "" {
 		attempt.scope = evsScopeWrite
@@ -257,6 +265,7 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 		})
 		attempt.receipts = append(attempt.receipts, segment.Receipt)
 		segmentIdReceipts[string(segment.Id[:])] = segment.Receipt
+		pushPlan.ReceiptByteCounts[string(segment.Id[:])] = proto.Size(segment.Receipt)
 	}
 	// a slot-keyed write's new slots, the same ones on every attempt of one seal
 	for _, slot := range sealed.Slots {
@@ -338,7 +347,13 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 	}
 	attempt.built = built
 	if guard != nil {
-		attempt.beforeSend = func() error { return guard.beforeSend(built.Statement) }
+		attempt.beforeSend = func() error {
+			if err := guard.beforeSend(built.Statement); err != nil {
+				return err
+			}
+			attempt.sends.Add(1)
+			return nil
+		}
 	}
 	if len(built.Parts) == 0 {
 		attempt.staged = EvsEncodeStaged(allStaged)
@@ -363,18 +378,7 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			return nil, err
 		}
 		attempt.partStaged = append(attempt.partStaged, EvsEncodeStaged(partSegments))
-		receipts := []*protocol.EvsUploadReceipt{}
-		named := map[string]bool{}
-		for _, change := range checked.Changes {
-			for _, segmentId := range evsEntrySegmentIds(change.EntryVersion) {
-				if receipt := segmentIdReceipts[segmentId]; receipt != nil && !named[segmentId] {
-					named[segmentId] = true
-					partNamed[segmentId] = true
-					receipts = append(receipts, receipt)
-				}
-			}
-		}
-		attempt.partReceipts = append(attempt.partReceipts, receipts)
+		attempt.partReceipts = append(attempt.partReceipts, evsPartReceipts(checked.Changes, segmentIdReceipts, partNamed))
 	}
 	if 0 < len(attempt.partReceipts) {
 		// a segment no entry names, a git-mode push's history segment, rides the first part's receipts, which the seal
@@ -392,22 +396,21 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 	return attempt, nil
 }
 
-// The segment ids an entry version's chain names.
-func evsEntrySegmentIds(entryBytes []byte) []string {
-	if entryBytes == nil {
-		return nil
-	}
-	entry := &protocol.EvsEntryVersion{}
-	if err := proto.Unmarshal(entryBytes, entry); err != nil {
-		return nil
-	}
-	segmentIds := []string{}
-	for _, locator := range entry.GetChain() {
-		if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT {
-			segmentIds = append(segmentIds, string(locator.GetId()))
+// The receipts of the new segments a part's changes name, each once, in the changes' order, as buildParts counted
+// them, each marked in partNamed.
+func evsPartReceipts(changes []*EvsCheckedChange, segmentIdReceipts map[string]*protocol.EvsUploadReceipt, partNamed map[string]bool) []*protocol.EvsUploadReceipt {
+	receipts := []*protocol.EvsUploadReceipt{}
+	named := map[string]bool{}
+	for _, change := range changes {
+		for _, segmentId := range evsEntrySegmentIds(change.EntryVersion) {
+			if receipt := segmentIdReceipts[segmentId]; receipt != nil && !named[segmentId] {
+				named[segmentId] = true
+				partNamed[segmentId] = true
+				receipts = append(receipts, receipt)
+			}
 		}
 	}
-	return segmentIds
+	return receipts
 }
 
 // The change a sealed path makes under pushId: its entry version rendered for this push, or a removal.
@@ -503,35 +506,76 @@ func (self *EvsRepo) postPushBody(
 	selected, bound := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
 	queued := false
 	if bound {
-		_, queued = self.client.cacheHolderOf(selected.endpoint)
+		queued = self.client.queuesAt(selected.endpoint)
 	}
 	unsettled := false
-	err := self.client.retryRefusingNothing(ctx, func() error {
+	// a holder at its cap or its disk's reserve is no wait: the caller hears it at once, as an upload's does
+	err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err != nil && queued {
-			if refusal, ok := EvsErrorOf(err); ok && refusal.Recorded && !refusal.OutcomeUnknown &&
-				refusal.PushId != nil && *refusal.PushId == pushId {
+			if evsRefusalSettlesPush(err, pushId) || scope != evsScopeDeposit && evsRefusalEndsSends(err, pushId) {
 				unsettled = false
 			} else if evsPushMayHaveCommitted(err) {
 				unsettled = true
 			}
 		}
 		return err
-	})
+	}, (*EvsError).noWindowLocalCapacity)
 	if err != nil {
 		if unsettled {
 			return nil, &evsUnsettledPushError{cause: err}
+		}
+		if queued && (errors.Is(err, ErrEvsHolderOffline) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, errEvsQueueStoreChanged)) {
+			return nil, &evsUnsentPushError{cause: err}
 		}
 		return nil, err
 	}
 	return reply, nil
 }
 
+// Whether err is a refusal of pushId that ends each earlier send of it too, so the push committed nowhere and never will
+// (I-EVS-3): one evs recorded, or TIME_STALE. evs looks for the push in its ref's log before it judges its time, and no
+// send of a statement whose time has passed is taken later.
+func evsRefusalSettlesPush(err error, pushId Id) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && !refusal.OutcomeUnknown && refusal.PushId != nil && *refusal.PushId == pushId &&
+		(refusal.Recorded || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE)
+}
+
+// Whether err is evs's refusal of pushId itself, which ends each earlier send of it too, the one whose answer was lost
+// among them (I-EVS-3): evs looks for the push in its ref's log before it refuses it, and the head settles that refusal
+// for good or records it before this answer, which says recorded only from the second time on. A code that refuses nothing
+// ends none. Nor does what evs says of a repo between two stores, whose statement goes on to the next holder.
+// A depositor reads no history, and holds a lost deposit to evsRefusalSettlesPush alone.
+func evsRefusalEndsSends(err error, pushId Id) bool {
+	refusal, ok := EvsErrorOf(err)
+	if !ok || refusal.OutcomeUnknown || refusal.PushId == nil || *refusal.PushId != pushId || EvsRefusalRefusesNothing(refusal.Code) ||
+		evsQueueStoreCutover(err) || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING {
+		return false
+	}
+	_, known := EvsRefusalStatus(refusal.Code)
+	return known
+}
+
+// Whether err says that nothing of the attempt landed or will: evs refused the one request it went out in, or its push id
+// for good. An earlier request with no answer may land after another one of the same push was refused.
+func (self *evsPushAttempt) refusedWhole(err error) bool {
+	if evsRefusalSettlesPush(err, self.pushId) {
+		return true
+	}
+	_, refused := EvsErrorOf(err)
+	return refused && self.sends.Load() == 1 && !evsPushMayHaveCommitted(err)
+}
+
 // Whether a push that failed with err may still have committed at the holder.
 func evsPushMayHaveCommitted(err error) bool {
 	if refusal, ok := EvsErrorOf(err); ok {
 		return refusal.OutcomeUnknown || (refusal.Status >= http.StatusInternalServerError && !refusal.RefusesNothing())
+	}
+	if offline, away := EvsHolderOfflineOf(err); away && !errors.Is(err, errEvsQueueFirst) {
+		// a revocation that goes first may be what the holder left unanswered, and this push was not sent then
+		return offline.Unanswered
 	}
 	// These failures are returned before a write can reach the holder.
 	return !(errors.Is(err, errEvsNoServiceToken) || errors.Is(err, ErrEvsUnauthorized) ||
@@ -627,13 +671,18 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		reply, err := self.sendPush(ctx, attempt)
 		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
 		attempt.built.Close()
+		guard.ended(attempt, err)
+		attempt.refused = evsRefusalEndsSends(err, pushId)
 		exact := sealed.Plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) != 0
 		if exact && err == nil && (reply.GetVersion() == 0 || reply.GetVersion()-1 != sealed.Plan.BaseVersion) {
 			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)
 		}
 		if err == nil {
-			self.client.epochs.noteCommitted(self.repoId, sealed.Plan.RefId, reply.GetVersion())
+			self.client.epochs.noteCommittedPlan(self.repoId, sealed.Plan, reply.GetVersion(), self.client.settings.OwnChangeCount)
 			self.client.gateOpened(evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId})
+			for _, committed := range sealed.Plan.committed {
+				committed(reply.GetVersion())
+			}
 		}
 		if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED) && evsCreatesSharedRef(sealed.Plan) {
 			self.client.followClosedGate(ctx, evsRefKey{repoId: self.repoId, refId: sealed.Plan.RefId},

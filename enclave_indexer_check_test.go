@@ -45,14 +45,18 @@ func testEnclaveIndexerAnswer(t *testing.T, change func(args *EnclaveBootstrapAr
 func TestTheNetworksIndexerAnswersAsItself(t *testing.T) {
 	formats := DefaultEnclaveFormatSettings()
 	result, identity, args := testEnclaveIndexerAnswer(t, nil)
-	provider, err := enclaveIndexerAnswerOf(result, args.NetworkId, args.EnclaveId, identity, formats)
-	if err != nil || provider != EnclaveProviderCathedral {
-		t.Fatalf("its own answer: %q, %v", provider, err)
+	hash := bridge.SigningKeyHash(identity)
+	row := &bridge.SidecarRow{IdentityKeySha256: hash[:]}
+	if bootstrap, err := enclaveIndexerAnswered(result, row, identity, args.NetworkId, args.EnclaveId, formats); err != nil || bootstrap == nil {
+		t.Fatalf("its own answer: %v, %v", bootstrap, err)
+	}
+	if !enclaveIndexerChecks(EnclaveProviderCathedral) || enclaveIndexerChecks(EnclaveProviderGcp) || enclaveIndexerChecks(EnclaveProviderAws) || enclaveIndexerChecks("") {
+		t.Error("where a reader can be looked at")
 	}
 	refused := func(what string, result *protocol.EnclaveEvidenceResult, identity []byte) {
 		t.Helper()
-		if provider, err := enclaveIndexerAnswerOf(result, args.NetworkId, args.EnclaveId, identity, formats); provider != "" || !errors.Is(err, ErrEnclaveIndexerGrant) {
-			t.Errorf("%s: %q, %v", what, provider, err)
+		if bootstrap, err := enclaveIndexerAnswered(result, row, identity, args.NetworkId, args.EnclaveId, formats); bootstrap != nil || !errors.Is(err, ErrEnclaveIndexerGrant) {
+			t.Errorf("%s: %v, %v", what, bootstrap, err)
 		}
 	}
 	for what, change := range map[string]func(*EnclaveBootstrapArgs){
@@ -71,6 +75,7 @@ func TestTheNetworksIndexerAnswersAsItself(t *testing.T) {
 		"no answer":            func(result *protocol.EnclaveEvidenceResult) { result.Answer = nil },
 		"an agents' readiness": func(result *protocol.EnclaveEvidenceResult) { result.HarnessServing = true },
 		"evidence beside keys": func(result *protocol.EnclaveEvidenceResult) { result.Answer.Evidence = []byte{1} },
+		"no search":            func(result *protocol.EnclaveEvidenceResult) { result.SearchUp = false },
 	} {
 		other := proto.Clone(result).(*protocol.EnclaveEvidenceResult)
 		change(other)

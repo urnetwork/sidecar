@@ -69,12 +69,31 @@ func parseImportSource(input string) (*importSource, error) {
 	return source, nil
 }
 
+// The source by the shortest name that is still whole: GitHub's `owner/repo`, any other's address.
+func (self *importSource) label() string {
+	if repository, ok := strings.CutPrefix(self.address, "https://github.com/"); ok {
+		return strings.TrimSuffix(strings.Trim(repository, "/"), ".git")
+	}
+	return self.address
+}
+
 // Information held only during detection or an enclave's fetch step.
 type importCheckout struct {
 	tree   importTree
 	digest ProgramSha256
 	commit string
 	hosts  map[string]string
+	// Why a site's skill, by its SKILL.md's path, is never placed.
+	refused map[string]string
+}
+
+// The refusal of this device's own way out, or nil: no exit opened, or its network has none yet. Such a read says nothing
+// of the source, so nobody is told that its files are wrong or have changed.
+func importUnreached(err error) error {
+	if refusal := (*SidecarEgressError)(nil); errors.As(err, &refusal) {
+		return refusal
+	}
+	return nil
 }
 
 // Fails closed on a mismatched source, even when the same branch has a new, valid head.
@@ -82,7 +101,7 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 	if reader == nil || source == nil {
 		return nil, ErrProgramImportTree
 	}
-	result := &importCheckout{hosts: map[string]string{source.host: "source"}}
+	result := &importCheckout{hosts: map[string]string{source.host: "source"}, refused: map[string]string{}}
 	var err error
 	switch source.kind {
 	case "git":
@@ -90,10 +109,19 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 		if pin == "" {
 			result.commit, err = reader.ResolvePublicRef(ctx, source.address, source.ref)
 		}
+		if errors.Is(err, ErrProgramImportPrivate) {
+			return nil, ErrProgramImportPrivate
+		}
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || !importCommit(result.commit) {
 			return nil, ErrProgramImportTree
 		}
 		data, root, host, err := reader.PublicArchive(ctx, source.address, result.commit, self.CompressedMaxByteCount)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || !importPublicHost(host, false) {
 			return nil, ErrProgramImportTree
 		}
@@ -110,6 +138,9 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 			address = "https://" + source.host + "/.well-known/agent-skills/index.json"
 		}
 		data, err := reader.PublicResource(ctx, address, self.CompressedMaxByteCount)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || int64(len(data)) > self.CompressedMaxByteCount {
 			if source.kind == "site" {
 				return nil, ErrProgramImportSite
@@ -123,7 +154,7 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 		if source.kind == "archive" {
 			result.tree, err = self.readImportTree(data, "")
 		} else {
-			result.tree, err = self.readImportIndex(ctx, reader, address, data, result.hosts)
+			result.tree, err = self.readImportIndex(ctx, reader, address, data, result)
 		}
 		if err != nil {
 			return nil, err
@@ -139,12 +170,16 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 }
 
 var (
+	// The host shows this repository to no reader without a sign-in. A host answers the same for one that isn't there.
+	ErrProgramImportPrivate = errors.New("Only public repos for now")
 	// A site needs a nonempty digest-bearing index.
 	ErrProgramImportSite = errors.New("No skills found at this address.")
 	// A previously reviewed source is no longer the same pinned pack.
 	ErrProgramImportChanged = errors.New("The files at this commit changed since you reviewed them.")
 	// A shared reference never substitutes the current head for what the sender chose.
 	ErrProgramImportShared = errors.New("The files at this commit don't match what was shared.")
+	// The person said no to an import or an update, so the enclave was never asked for.
+	ErrProgramImportDeclined = errors.New("This import was declined, so nothing was imported.")
 )
 
 // Public site entries all use the same path and name checks as a checkout.
@@ -157,8 +192,9 @@ type importIndex struct {
 }
 
 // Pins the index and checks each referenced skill before it contributes to the tree.
-// The limits apply to the entire site, not independently to every request.
-func (self *ProgramSettings) readImportIndex(ctx context.Context, reader ProgramImportReader, address string, data []byte, hosts map[string]string) (importTree, error) {
+// The limits apply to the entire site, not independently to every request. The hosts read and the skills the site names
+// otherwise than their own files do are kept on checkout.
+func (self *ProgramSettings) readImportIndex(ctx context.Context, reader ProgramImportReader, address string, data []byte, checkout *importCheckout) (importTree, error) {
 	base, err := url.Parse(address)
 	var index importIndex
 	if err != nil {
@@ -184,10 +220,13 @@ func (self *ProgramSettings) readImportIndex(ctx context.Context, reader Program
 		if _, err := importSourceUrl(target.String()); err != nil {
 			return nil, ErrProgramImportSite
 		}
-		if _, ok := hosts[target.Host]; !ok {
-			hosts[target.Host] = "indexed skill"
+		if _, ok := checkout.hosts[target.Host]; !ok {
+			checkout.hosts[target.Host] = "indexed skill"
 		}
 		payload, err := reader.PublicResource(ctx, target.String(), limit)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		limit -= int64(len(payload))
 		if err != nil || limit < 0 || sha256.Sum256(payload) != expected {
 			return nil, fmt.Errorf("%w: %s", ErrProgramImportTree, entry.Name)
@@ -202,8 +241,12 @@ func (self *ProgramSettings) readImportIndex(ctx context.Context, reader Program
 				return nil, err
 			}
 		}
-		if name, err := importDeclaredSkill(tree["SKILL.md"].data); err != nil || name != entry.Name {
+		name, err := importDeclaredSkill(tree["SKILL.md"].data)
+		if err != nil && !errors.Is(err, errImportSkillName) {
 			return nil, ErrProgramImportTree
+		}
+		if err == nil && name != entry.Name {
+			checkout.refused["skills/"+entry.Name+"/SKILL.md"] = "Refused: the site lists this skill as " + entry.Name + ", and its own file names it " + name + "."
 		}
 		for file, contents := range tree {
 			if file != "SKILL.md" && strings.EqualFold(path.Base(file), "SKILL.md") {

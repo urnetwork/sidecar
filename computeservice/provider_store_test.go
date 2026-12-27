@@ -294,6 +294,44 @@ func TestComputeProviderStoreRefusesBeforeWriting(t *testing.T) {
 	}
 }
 
+// From the day it is asked for, a pass of a provider with anonymous holders names its written commitment on its hosts'
+// places, at its own gate as at each re-check. A failure needs none, and neither does a provider that serves no TEE.
+func TestComputeProviderGateAsksForThePlacesCommitment(t *testing.T) {
+	asked := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		id         ComputeProviderId
+		gate       string
+		at         time.Time
+		asked      time.Time
+		failed     bool
+		commitment string
+		refused    bool
+	}{
+		{id: ComputeProviderIdChutes, gate: ComputeProviderGateAny, at: asked},
+		{id: ComputeProviderIdChutes, gate: ComputeProviderGateAny, at: asked.Add(-time.Millisecond), asked: asked},
+		{id: ComputeProviderIdChutes, gate: ComputeProviderGateAny, at: asked, asked: asked, refused: true},
+		{id: ComputeProviderIdChutes, gate: ComputeProviderGateAny, at: asked, asked: asked, commitment: "letter-7"},
+		{id: ComputeProviderIdChutes, gate: ComputeProviderGateAny, at: asked, asked: asked, failed: true},
+		{id: ComputeProviderIdHippius, gate: "G-PROV-hippius", at: asked, asked: asked, refused: true},
+		{id: ComputeProviderIdLium, gate: "G-PROV-lium", at: asked, asked: asked, refused: true},
+		{id: ComputeProviderIdCathedral, gate: "G-PROV-cathedral", at: asked, asked: asked, refused: true},
+		{id: ComputeProviderIdEngy, gate: ComputeProviderGateAny, at: asked, asked: asked},
+	} {
+		db := &recordingComputeDb{}
+		settings := DefaultComputeProviderSettings()
+		settings.PlacesCommitmentTime = c.asked
+		_, err := NewComputeProviderStore(db, settings).RecordGate(context.Background(), c.id, &ComputeProviderGateResult{
+			Gate: c.gate, Passed: !c.failed, By: "rota-a", PlacesCommitment: c.commitment,
+		}, c.at)
+		if refused := errors.Is(err, ErrComputeProviderPlacesCommitment); refused != c.refused {
+			t.Errorf("%+v: %v", c, err)
+		}
+		if sent := 0 < len(db.recorded()); sent == c.refused {
+			t.Errorf("%+v: a statement was sent %t", c, sent)
+		}
+	}
+}
+
 // A row whose code, slug or kind disagree with this build's table names no provider, so Statuses leaves it out.
 func TestComputeProviderRowMustAgreeWithTheTable(t *testing.T) {
 	cases := []struct {

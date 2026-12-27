@@ -145,6 +145,9 @@ type searchMaskArgs struct {
 	local searchLocalNewestFunc
 	// §16.8's searchable_days as a time: entries before it are masked. 0 masks none.
 	searchableSinceSeconds uint64
+	// Whether this device already knows the path to have changed or gone since version, from reads past the index (a
+	// host's own state, never a fetch); nil where it knows of nothing newer.
+	newer func(path string, version uint64) bool
 	// The device's prefix judge over the repo, one a search (searchPrefixJudgeOf); nil where the repo's rows hold no
 	// rule set, which asks nothing and masks nothing more.
 	prefix searchPrefixJudgeFunc
@@ -250,6 +253,10 @@ func (self *searchMask) judge(candidate *searchMaskCandidate) (searchMaskVerdict
 		if record.version == candidate.version && record.tombstone {
 			return searchMaskSuperseded, nil
 		}
+	}
+	// the device read past the index and saw this document changed or gone: not shown, and read not yet searchable
+	if self.args.newer != nil && candidate.row.flags&indexRowInexact == 0 && self.args.newer(candidate.row.locator, candidate.version) {
+		return searchMaskUnknown, nil
 	}
 
 	if self.args.companion {

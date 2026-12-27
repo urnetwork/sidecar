@@ -90,6 +90,9 @@ type DaemonTlsPublishStatus struct {
 	ClientCertificateFile string `json:"client_certificate_file,omitempty"`
 	// The target answered the probe.
 	Serving bool `json:"serving"`
+	// tls.status's: how many visitors' sessions were served without the post-quantum key exchange, their software
+	// lacking it, since the publish began (§13.7). A count alone, with nothing of a visitor.
+	OlderTlsSessionCount uint64 `json:"older_tls_session_count,omitempty"`
 }
 
 // tls.sign_in_state's params.
@@ -111,6 +114,7 @@ func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus
 		Passthrough:           result.Passthrough,
 		ClientCertificateFile: result.ClientCertificateFile,
 		Serving:               result.Serving,
+		OlderTlsSessionCount:  result.OlderTlsSessionCount,
 	}
 	if !result.Expires.IsZero() {
 		status.ExpiresMs = result.Expires.UnixMilli()

@@ -80,3 +80,28 @@ func TestComputeHintComponentHoldsThePushTopic(t *testing.T) {
 		t.Errorf("a generation without push: held %t, %v", other.pushHeld(), err)
 	}
 }
+
+// The balance moved while the device was away, and the push client applied the page that says so before the client's
+// part of the generation attached: the client is told as it attaches, and asks for a read.
+func TestComputeHintComponentHearsWhatMovedBeforeIt(t *testing.T) {
+	for _, moved := range []bool{true, false} {
+		client := newTestComputeClient(t, newTestComputeHost(t, testComputeApi(nil)), nil)
+		topics := []string{}
+		if moved {
+			topics = append(topics, PushTopicCompute)
+		}
+		fixture := newTestAppliedPush(t, topics...)
+		if err := (&computeHintComponent{client: client}).Attach(&SidecarEnv{Ctx: t.Context(), Subprotocol: fixture.subprotocol}); err != nil {
+			t.Fatal(err)
+		}
+		asked := false
+		select {
+		case <-client.asks:
+			asked = true
+		default:
+		}
+		if asked != moved {
+			t.Errorf("a page before the component that names the topic %t asked for a read %t", moved, asked)
+		}
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -222,8 +223,8 @@ func newRefusingTestHostProber() *urHostProber {
 	}
 }
 
-// A list naming the fixture hosts, each of the four required, the platform, and one optional, pinning pins for
-// every host when given.
+// A list naming the fixture hosts, the two required, the hosted store's two, the platform, and one optional, pinning
+// pins for every host when given.
 func testHostList(t *testing.T, pins ...string) *sidecar.SidecarHostList {
 	t.Helper()
 	pinned := ""
@@ -240,8 +241,8 @@ func testHostList(t *testing.T, pins ...string) *sidecar.SidecarHostList {
 	data := `{"version": 1, "hosts": [` + strings.Join([]string{
 		entry("api.statustest.example", "api", "required"),
 		entry("auth.statustest.example", "auth", "required"),
-		entry("evs.statustest.example", "evs", "required"),
-		entry("gkm.statustest.example", "gkm", "required"),
+		entry("evs.statustest.example", "evs", "hosted-store"),
+		entry("gkm.statustest.example", "gkm", "hosted-store"),
 		entry("connect.statustest.example", "platform", "streams"),
 		entry("statustest.example", "", "optional"),
 	}, ", ") + `]}`
@@ -380,7 +381,7 @@ func TestRungThreeHasNoStreams(t *testing.T) {
 	}
 	printUrHostReport(cli, report)
 	text := output.String()
-	if !strings.Contains(text, "rung 3, HTTPS only: evs, records and the long-poll; no streams, sockets or mail send") ||
+	if !strings.Contains(text, "rung 3, HTTPS only: evs, records and the long-poll; no streams, sockets or mail send, so no Community store") ||
 		strings.Contains(text, "everything") {
 		t.Errorf("status:\n%s", text)
 	}
@@ -395,7 +396,7 @@ func TestNoRungWithoutARequiredHost(t *testing.T) {
 	world := newTestHostWorld(t, realCa)
 	list := testHostList(t, realCa.spkiDigest())
 	for _, entry := range list.Hosts {
-		if entry.Host != "gkm.statustest.example" {
+		if entry.Host != "auth.statustest.example" {
 			world.serve(entry.Host, realCa)
 		}
 	}
@@ -404,6 +405,36 @@ func TestNoRungWithoutARequiredHost(t *testing.T) {
 	printUrHostReport(cli, report)
 	if report.Rung != urHostRungNone || !strings.Contains(output.String(), "none: a required host is out of reach") {
 		t.Errorf("rung %d:\n%s", report.Rung, output.String())
+	}
+}
+
+// The hosted store's hosts out of reach leave a Community network whole, its store being a device of its own reached over
+// a stream, so the rung stands and the words say who lacks what (owner decision 816). Without the platform host too no
+// store is in reach, and that is no rung.
+func TestRungWithoutTheHostedStore(t *testing.T) {
+	realCa := newTestHostCa(t, "synthetic real issuer")
+	list := testHostList(t, realCa.spkiDigest())
+	for _, without := range []struct {
+		hosts []string
+		rung  int
+		words string
+	}{
+		{[]string{"evs.statustest.example"}, urHostRungDirect, "rung 1, wss direct: everything but the hosted store, which a Pro or Team network needs and a Community network's own store does not"},
+		{[]string{"gkm.statustest.example"}, urHostRungDirect, "everything but the hosted store"},
+		{[]string{"evs.statustest.example", "connect.statustest.example"}, urHostRungNone, "none: a required host is out of reach"},
+	} {
+		world := newTestHostWorld(t, realCa)
+		for _, entry := range list.Hosts {
+			if !slices.Contains(without.hosts, entry.Host) {
+				world.serve(entry.Host, realCa)
+			}
+		}
+		cli, output := newTestStatusCli(t, "", world, list)
+		report := cli.reportHosts(context.Background(), list)
+		printUrHostReport(cli, report)
+		if report.Rung != without.rung || !strings.Contains(output.String(), without.words) {
+			t.Errorf("without %v, rung %d:\n%s", without.hosts, report.Rung, output.String())
+		}
 	}
 }
 

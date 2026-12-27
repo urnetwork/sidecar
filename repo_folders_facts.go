@@ -80,7 +80,7 @@ func (self *Sidecar) addFolderRulesFacts(facts *harnessSaveFacts, view *TeamAcce
 			(!repoFolderIsRole(before, set, subject) || repoFolderSamePeople(before, set, subject)) {
 			return
 		}
-		if named && everywhereAfter && slices.Contains(aclPrefixStandingAdmins(state.Repo(repoId)), subject) {
+		if named && everywhereAfter && slices.Contains(aclRepoStandingAdmins(state.Repo(repoId)), subject) {
 			// the filer's own line for an admin's device
 			return
 		}

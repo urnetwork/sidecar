@@ -24,11 +24,11 @@ type testUrEvsRulesTarget struct {
 	err error
 }
 
-func (self *testUrEvsRulesTarget) evsClient() (*sidecar.EvsClient, error) {
+func (self *testUrEvsRulesTarget) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	return nil, self.err
 }
 
-func (self *testUrEvsRulesTarget) prefixRulesSidecar() (*sidecar.Sidecar, error) {
+func (self *testUrEvsRulesTarget) prefixRulesSidecar(network string) (*sidecar.Sidecar, error) {
 	return nil, self.err
 }
 

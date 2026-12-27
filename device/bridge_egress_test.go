@@ -336,6 +336,31 @@ func TestBridgeEgressRuleSixRoutesAServedPrefix(t *testing.T) {
 		"192.168.60.9:80", egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureRouteId(2)))
 }
 
+// Rule 6 beside a route that drains (§17.8's disposition): a new flow takes the route in force. An exposed /32 the log
+// gave to a second shared device while the first one's route drains dials the second device, never the first; a prefix
+// filed again while its old route drains passes under the new route's tag, which the old one's end does not close. With
+// the draining route alone it admits as before.
+func TestBridgeEgressRuleSixTakesTheRouteInForceOverADrainingOne(t *testing.T) {
+	fixture := egressTestFixture()
+	since, until := int64(egressTestTimeMs-1000), int64(egressTestTimeMs+egressTestHourMs)
+	fixture.Served = []sidecartest.BridgeRulesFixtureServed{
+		{Route: 1, Prefix: "192.168.50.0/24", DrainingSince: since, DrainUntil: until},
+		{Route: 2, Prefix: "192.168.60.5/32", Exposed: "100.80.200.9/32", DrainingSince: since, DrainUntil: until},
+		{Route: 4, Prefix: "192.168.60.6/32", Exposed: "100.80.200.9/32"},
+		{Route: 5, Prefix: "192.168.50.0/24"},
+	}
+	exposed := egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, "100.80.200.9:443")
+	served := egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, "192.168.50.9:443")
+	test := newEgressTest(t, device.BridgePolicyProfileHost, device.PostureEnforcingDocument, fixture)
+	test.expectMap("the exposed address, two routes", exposed, "192.168.60.6:443", egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureRouteId(4)))
+	test.expectPass("the served prefix, two routes", served, egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureRouteId(5)))
+
+	fixture.Served = fixture.Served[:2]
+	draining := newEgressTest(t, device.BridgePolicyProfileHost, device.PostureEnforcingDocument, fixture)
+	draining.expectMap("the exposed address, the draining route alone", exposed, "192.168.60.5:443", egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureRouteId(2)))
+	draining.expectPass("the served prefix, the draining route alone", served, egressTestTag(egressTestUntagged, sidecartest.BridgeFixtureRouteId(1)))
+}
+
 // Rule 7: public unicast passes with AllowExit through a host that serves an exit; a subject with no exit row, or a
 // host that serves none, is denied.
 func TestBridgeEgressRuleSevenExitsOnlyByRule(t *testing.T) {

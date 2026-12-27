@@ -89,8 +89,6 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
-	// The deletion of an enclave that was never let into the network, which no request is filed for (dropUnplaced).
-	HarnessSaveEnclaveDelete HarnessSave = "enclave_delete"
 	// A repository that the Team sees from then on, by its name (confirmRepoShown).
 	HarnessSaveTeamRepository HarnessSave = "team_repository"
 	// Whether the Team's members may use provider keys of their own (SetMemberProviderKeys).

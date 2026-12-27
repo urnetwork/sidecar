@@ -233,11 +233,11 @@ func defaultBuildLegs() []*buildLeg {
 	}
 }
 
-// Lists every leg at once, so a rule that reads them all waits for the slowest rather than the sum.
-// Each is still listed once; a failure comes back through closure.
+// Lists every leg at once, the registry probe's beside them, so a rule that reads them all waits for the
+// slowest rather than the sum. Each is still listed once; a failure comes back through closure.
 func (self *repository) listAllLegs() {
 	waitGroup := sync.WaitGroup{}
-	for _, leg := range self.legs {
+	for _, leg := range append(slices.Clone(self.legs), hostRegistryLeg()) {
 		waitGroup.Go(func() {
 			self.closureOnce(leg)
 		})

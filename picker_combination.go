@@ -69,6 +69,30 @@ func (self PickerModel) changed(setup PickerSetup) bool {
 		(self.Parser != "" && self.Parser != setup.Parser)
 }
 
+// Who changed the model's serving, as a person knows them. A release is what changes a local model.
+func (self PickerModel) changedBy() string {
+	switch {
+	case self.Route == "local":
+		return "a release"
+	case self.Route == "plan" && self.Provider == "chatgpt":
+		return "OpenAI"
+	case self.Route == "plan" && self.Provider == "grok":
+		return "xAI"
+	}
+	return inferProviderWord(self.Provider)
+}
+
+// A provider's name as it writes it, for a line a person reads: its slug but for SayGM's and Chutes'.
+func inferProviderWord(slug string) string {
+	switch slug {
+	case "saygm":
+		return "SayGM"
+	case "chutes":
+		return "Chutes"
+	}
+	return slug
+}
+
 // Exclude managed harnesses and attached sessions.
 func (self PickerModel) eligible() bool {
 	switch self.Route {

@@ -11,11 +11,12 @@
 //	         client and its other windows stay refused. An answer that does not confirm admin_refused, strict_exp and
 //	         the mark, or that names a no-egress claim, is refused, so until api's mint lands every window fails here,
 //	         closed, rather than at every contract
+//	discover through the Sidecar's api too, without its token, which api refuses there (api_exit_locations.go). The public
+//	         route then answers with the exits that are for everybody, as a speed search: a plan's quality pool is for a
+//	         caller the route knows
 //	choose   ProviderSpec{BestAvailable} less the excluded exits and the sidecar's own client, or the one exit a caller
 //	         pins by its provider client id (ProviderSpec.ClientId); no identity is parked for reuse, so each window
-//	         client is a fresh child. The search carries no token: §7.4 keeps a sidecar's off every provider route, and
-//	         without one the public route answers with the exits that are for everybody, as a speed search: a plan's
-//	         quality pool is for a caller the route knows
+//	         client is a fresh child
 //	window   a fixed window of one, post-quantum Required sessions (I-3), direct mode off, and a local NAT whose dials
 //	         all fail, so no packet of the window ever leaves from the device's own stack, whatever route a policy
 //	         override or port 25's rule would give it (IC-7)
@@ -147,6 +148,18 @@ func (self *sidecarEgressCredentials) RemoveNetworkClient(ctx context.Context, a
 	return &connect.RemoveNetworkClientResult{}, nil
 }
 
+// connect's discovery for an egress window, through the Sidecar's api (the file header's discover row).
+type sidecarEgressDiscovery struct {
+	api *SidecarApi
+}
+
+var _ connect.NetworkProviderDiscovery = (*sidecarEgressDiscovery)(nil)
+
+// See connect.NetworkProviderDiscovery. The token connect holds for the window is never presented.
+func (self *sidecarEgressDiscovery) FindProviders2(ctx context.Context, _ string, args *connect.FindProviders2Args) (*connect.FindProviders2Result, error) {
+	return self.api.findEgressProviders(ctx, args)
+}
+
 // The provider specs a link's generator asks for: the pinned exit alone, or the best available.
 func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.ProviderSpec {
 	if args != nil && args.ClientId != nil {
@@ -179,42 +192,17 @@ func sidecarEgressExcludes(args *SidecarEgressLinkArgs, sourceClientId connect.I
 	return excludes
 }
 
-// The generator settings a link mints under: connect's defaults with the egress credentials, no identity parked for
-// reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
+// The generator settings a link mints under: connect's defaults with the egress credentials and discovery, no identity
+// parked for reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
 // (ServicePlatformTransportSettingsGenerator).
 func sidecarEgressGeneratorSettings(api *SidecarApi, serviceKeyExchange *ServiceKeyExchangeSettings) *connect.ApiMultiClientGeneratorSettings {
 	settings := connect.DefaultApiMultiClientGeneratorSettings()
 	settings.ClientCredentials = &sidecarEgressCredentials{api: api}
+	settings.ProviderDiscovery = &sidecarEgressDiscovery{api: api}
 	settings.ReuseFixedDestinationIdentities = false
 	settings.DiscoveryIdentityParkMaxCount = 0
 	settings.PlatformTransportSettingsGenerator = ServicePlatformTransportSettingsGenerator(serviceKeyExchange)
 	return settings
-}
-
-// The generator settings of a link that chooses its exit or takes a pinned one: the search goes by sidecarEgressDiscovery.
-func sidecarEgressLinkGeneratorSettings(generation *sidecarEgressGeneration) *connect.ApiMultiClientGeneratorSettings {
-	settings := sidecarEgressGeneratorSettings(generation.api, generation.serviceKeyExchange)
-	settings.ProviderDiscovery = &sidecarEgressDiscovery{
-		apiUrl: generation.apiUrl,
-		post: func(ctx context.Context, requestUrl string, body []byte, byJwt string) ([]byte, error) {
-			return connect.HttpPostWithStrategyRaw(ctx, generation.strategy, requestUrl, body, byJwt)
-		},
-	}
-	return settings
-}
-
-// connect's search for exits without the sidecar's token (the file header's choose row).
-type sidecarEgressDiscovery struct {
-	apiUrl string
-	post   connect.HttpPostRawFunction
-}
-
-var _ connect.NetworkProviderDiscovery = (*sidecarEgressDiscovery)(nil)
-
-// See connect.NetworkProviderDiscovery. The generator's token is left out.
-func (self *sidecarEgressDiscovery) FindProviders2(ctx context.Context, _ string, args *connect.FindProviders2Args) (*connect.FindProviders2Result, error) {
-	return connect.HttpPostWithRawFunction(ctx, self.post, self.apiUrl+"/network/find-providers2", args, "", &connect.FindProviders2Result{},
-		connect.NewNoopApiCallback[*connect.FindProviders2Result]())
 }
 
 // The multi client settings a link runs on (the file header's window row): connect's defaults for every timing, with a
@@ -246,7 +234,7 @@ func sidecarEgressMultiClientSettings(log Logger) *connect.MultiClientSettings {
 			return nil, errSidecarEgressNoLocalRoute
 		},
 	}
-	settings.Log = connectLogger(log)
+	settings.Log = sidecarEgressWindowLog(log)
 	return settings
 }
 
@@ -289,11 +277,12 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 		func() *connect.ClientSettings {
 			return connect.NewOperatorClientSettings(nil, generation.apiUrl, generation.strategy)
 		},
-		sidecarEgressLinkGeneratorSettings(generation),
+		sidecarEgressGeneratorSettings(generation.api, generation.serviceKeyExchange),
 	)
 	multiClient := connect.NewRemoteUserNatMultiClient(linkCtx, generator, receive, connectprotocol.ProvideMode_Public,
 		sidecarEgressMultiClientSettings(self.log))
 	link := &sidecarEgressConnectLink{
+		ctx:         linkCtx,
 		source:      connect.SourceId(sourceClientId),
 		multiClient: multiClient,
 		cancel:      cancel,
@@ -316,6 +305,8 @@ type sidecarEgressExitState struct {
 
 // One auto link: a multi client of one window client.
 type sidecarEgressConnectLink struct {
+	// ends with the link's Close and with the generation it was minted under
+	ctx           context.Context
 	source        connect.TransferPath
 	multiClient   *connect.RemoteUserNatMultiClient
 	cancel        context.CancelFunc
@@ -366,6 +357,11 @@ func (self *sidecarEgressConnectLink) SendPacket(source connect.TransferPath, pr
 func (self *sidecarEgressConnectLink) Exit() (Id, string, bool, <-chan struct{}) {
 	state, changed := self.exit.Get()
 	return state.clientId, state.country, state.known, changed
+}
+
+// Closed once the link has ended: by its Close, or with the client generation it was minted under.
+func (self *sidecarEgressConnectLink) Done() <-chan struct{} {
+	return self.ctx.Done()
 }
 
 // See SidecarEgressLink: the multi client, joined, and its generator with it.

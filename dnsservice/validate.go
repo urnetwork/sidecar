@@ -172,6 +172,8 @@ func (self *DnsUserRecordContext) userOwnerForm(owner string) (dnsUserOwnerForm,
 			return fmt.Errorf("host %q is not a lowercase LDH label", host)
 		case sidecar.ProgramShareLabelReserved(host):
 			return errors.New("the programs- prefix is reserved for program shares")
+		case sidecar.AssistantLabelReserved(host):
+			return errors.New("the assistant- prefix is reserved for the computers that serve assistants")
 		case slices.Contains(dnsUserRefusedHostLabels, host):
 			return fmt.Errorf("%s is a system owner", host)
 		case slices.Contains(self.ScopeLabels, host):
@@ -282,6 +284,29 @@ func dnsTxtText(record *dns.TXT) (string, error) {
 		text.Write(partBytes)
 	}
 	return text.String(), nil
+}
+
+// The bytes of text sets hold together, as the caps on TXT count them. A record that does not parse is an error.
+func DnsTxtByteCount(sets ...DnsRecordSet) (int, error) {
+	byteCount := 0
+	for index := range sets {
+		records, err := sets[index].Records()
+		if err != nil {
+			return 0, err
+		}
+		for _, record := range records {
+			txt, ok := record.(*dns.TXT)
+			if !ok {
+				return 0, fmt.Errorf("%s %s is no TXT record", sets[index].Owner, dnsTypeText(sets[index].Type))
+			}
+			text, err := dnsTxtText(txt)
+			if err != nil {
+				return 0, err
+			}
+			byteCount += len(text)
+		}
+	}
+	return byteCount, nil
 }
 
 // Holds set, a network's own RRset, to §12.7's user table (see the file header): its owner and type,

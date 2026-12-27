@@ -2,8 +2,8 @@
 
 // The first CLI device runs §7.9's bootstrap from its config follower. A sealed draft retains the
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
-// with the first head's files a retry cannot draw again: the network's first bridge block, a Team's
-// starter, whose atom and rule ids are random, and the settings, whose authorization features are those
+// with the first head's files a retry cannot draw again: the network's first bridge block, its first
+// socket-name key, a Team's starter, whose atom and rule ids are random, and the settings, whose authorization features are those
 // of the build that sealed the push: base 1 is compiled from the sealed head, whatever an update adds. It
 // keeps each statement the bootstrap signed too, the Genesis and base 1 among them: the identity key's
 // double signature is hedged (§6.9; owner decision 821), so a retry that signed the same body again would
@@ -41,6 +41,9 @@ import (
 // Whether this build can start a network (StartNetwork).
 const sidecarBootstraps = true
 
+// The draft of an island this device begins of its own (storage_leave.go), beside sidecarFirstConfigDraftName.
+const sidecarOwnIslandDraftName = "own_island_draft"
+
 // How far the kept push's time may be from now while the log holds no start: half of what evs takes, so that a push
 // signed again has the other half to land in.
 const sidecarFirstPushAge = 5 * time.Minute
@@ -51,6 +54,8 @@ const sidecarFirstPushEarlierCount = 4
 
 // Each owner's candidate stays private to its sidecar. Its first push includes randomized sealed payload bytes.
 type sidecarFirstConfigDraft struct {
+	// the secret it is kept as
+	name          string
 	RepoId        Id
 	OwnerMemberId Id
 	SidecarId     Id
@@ -285,7 +290,7 @@ func (self *sidecarFirstConfigDraft) keep(secrets SidecarSecrets) error {
 	if err != nil {
 		return err
 	}
-	return secrets.Put(sidecarFirstConfigDraftName, record)
+	return secrets.Put(self.name, record)
 }
 
 // Completes an existing winning draft's repo and first head even if a prior process published base 1.
@@ -296,9 +301,13 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	identity := source.identity
 	networkId := identity.NetworkId
 	secrets := source.secrets
-	clearDraft := func() error { return secrets.Delete(sidecarFirstConfigDraftName) }
-	draft := &sidecarFirstConfigDraft{}
-	record, err := secrets.Get(sidecarFirstConfigDraftName)
+	draftName := sidecarFirstConfigDraftName
+	if source.keepAnchor != nil {
+		draftName = sidecarOwnIslandDraftName
+	}
+	clearDraft := func() error { return secrets.Delete(draftName) }
+	draft := &sidecarFirstConfigDraft{name: draftName}
+	record, err := secrets.Get(draftName)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(record, draft); err != nil || draft.RepoId == (Id{}) ||
@@ -354,7 +363,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 		if ownerErr != nil {
 			return ownerErr
 		}
-		draft = &sidecarFirstConfigDraft{RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
+		draft = &sidecarFirstConfigDraft{name: draftName, RepoId: NewEvsRepoId(), OwnerMemberId: memberId, Team: team,
 			SidecarId: identity.SidecarId, TimeMillis: self.clock.Now().UnixMilli()}
 		if err := draft.keep(secrets); err != nil {
 			return err
@@ -432,6 +441,11 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	if err != nil {
 		return fmt.Errorf("the first configuration is pending: %w", err)
 	}
+	if source.keepAnchor != nil && !result.Won {
+		// no other device writes to a store in this device's own directory
+		return ErrSidecarAnchorMismatch
+	}
+	source.head = result.Pin
 	return self.trustFirstUseGenesis(source, result.SignedGenesis, clearDraft)
 }
 

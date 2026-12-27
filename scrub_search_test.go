@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // Synthetic signed-reader fixtures. No network, enrollment or file updates.
 package sidecar
@@ -216,7 +216,7 @@ func TestScrubFileWarnings(t *testing.T) {
 	entry := &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindToolCall)}}, Body: testScrubEncode(t, &protocol.ToolCallBody{ToolName: "read", Links: []*protocol.FileLink{link}})}
 	err := preview.scanHistory(t.Context(), protected, list.Settings(), func(context.Context, int, int) ([]*RecordReadEntry, int, error) {
 		return []*RecordReadEntry{entry}, 1, nil
-	})
+	}, nil)
 	if err != nil || len(preview.fileNames) != 1 || !preview.fileNames[owner] || preview.PlaceCount != 1 {
 		t.Fatalf("file preview %v", err)
 	}
@@ -239,6 +239,33 @@ func TestScrubFileWarnings(t *testing.T) {
 	}
 }
 
+// A file's own name warns though no history ever linked it, where the person may read it. A repo that does not answer
+// is left out.
+func TestScrubFileNamesWarnUnlinked(t *testing.T) {
+	list := newTestRedactionList(t, nil, 58)
+	linked, named, hidden, index, away := NewId(), NewId(), NewId(), NewId(), NewId()
+	repo := func(id Id, names ...string) *FileFindRepo {
+		return &FileFindRepo{Remote: EvsRepoRemote{Url: (&GitRemoteUrl{Network: "acme", RepoId: id}).String()}, Allow: func(name string) bool { return id != hidden || name == "" },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				if id == away {
+					return nil, ErrEvsNoConfig
+				}
+				files := []*FileName{}
+				for _, name := range names {
+					files = append(files, &FileName{Path: name, Kind: "file"})
+				}
+				return &FileNames{RepoId: id, Files: files}, nil
+			}}
+	}
+	preview := &RedactionPreview{fileNames: map[Id]bool{linked: true}}
+	preview.scanFileNames(t.Context(), []byte("orchard-7f3a9c"), list.Settings(), []*FileFindRepo{
+		repo(named, "notes.md", "keys/orchard-7f3a9c.txt"), repo(hidden, "orchard-7f3a9c.txt"), repo(index, ".ur-index/orchard-7f3a9c"), repo(away), repo(NewId(), "orchard.txt"),
+	})
+	if len(preview.fileNames) != 2 || !preview.fileNames[linked] || !preview.fileNames[named] {
+		t.Fatalf("the preview warns of %v", preview.fileNames)
+	}
+}
+
 // Even a valid outer signature cannot reintroduce an old file identity,
 // an original hash or a substituted root in the replacement.
 func TestScrubRootReplacement(t *testing.T) {
@@ -258,7 +285,7 @@ func TestScrubRootReplacement(t *testing.T) {
 	check := &scrubRecordCheck{vault: vault, previous: prior, history: scrubHistory{RedactionList: list}, replacementSource: RecordSourceApprover}
 	next := &protocol.RecordHeader{Source: uint32(RecordSourceApprover), EntryId: NewId().Bytes()}
 	projected := proto.Clone(original).(*protocol.SessionEntryBody)
-	if !check.history.projectRoot(projected) || SessionNodeCheck(projected, nil) != nil ||
+	if check.history.rewriteNode(projected) != nil || SessionNodeCheck(projected, nil) != nil ||
 		bytes.Equal(projected.ItemSha256, original.ItemSha256) || bytes.Equal(projected.ChainSha256, original.ChainSha256) ||
 		len(projected.Links) != 1 || bytes.Contains(projected.Item, []byte("orchard")) {
 		t.Fatal("root rewrite is not self-consistent")
@@ -340,5 +367,24 @@ func TestScrubSearchSharedVaultBeforePersonalVault(t *testing.T) {
 		if personal := view(id, net.timeMs); personal == nil || !personal.unavailable {
 			t.Error("a personal vault escaped a missing history list")
 		}
+	}
+}
+
+// A preview names the repos whose files' names hold the value, which are general repos: the record's own view of the
+// policy answers for record logs, and said that nobody reads them.
+func TestScrubPreviewAsksThePolicyOfAFileRepo(t *testing.T) {
+	net := newTestConfigNet(t)
+	expires := net.timeMs + testConfigHourMs
+	repoId, reader := net.repoWithReader("scrub preview files", expires)
+	_, stranger := net.consentedMember("stranger")
+	vaultId := testConfigId("scrub preview vault")
+	net.mustPost(stranger, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	at := func(ms int64) RecordAuthView { return newConfigRecordAuth(net.log.State(), time.UnixMilli(ms)) }
+	if now := at(net.timeMs); !scrubReadsFiles(now, repoId, reader.sidecarId) || now.Reads(repoId, reader.sidecarId) {
+		t.Error("the reader of a repo is not warned of its files' names")
+	}
+	if scrubReadsFiles(at(net.timeMs), repoId, stranger.sidecarId) || scrubReadsFiles(at(expires), repoId, reader.sidecarId) ||
+		scrubReadsFiles(at(net.timeMs), vaultId, stranger.sidecarId) || scrubReadsFiles(RecordAuthUnavailable{}, repoId, reader.sidecarId) {
+		t.Error("a preview would name a repo its person can't read, or a vault")
 	}
 }

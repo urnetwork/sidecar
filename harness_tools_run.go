@@ -13,10 +13,10 @@
 // HarnessSettings.ToolRefusalByteCount bytes naming the valid choices. Each call admitted runs through
 // harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and an untrusted result's
 // taint before it returns. A built-in tool's keep: false details are held in memory only: the event carries them, the
-// journal never does (§24.9). A call past HarnessSettings.ToolCallSlowAfter calls the turn hooks' ToolCallSlow. The
-// native status hook also tracks when each call waits on an approval, so a slow timer does not turn Waiting back into
-// Working. On a phone no call starts while the app is in the background: the batch pauses at the call boundary, and
-// Resume runs what is left.
+// journal never does (§24.9). An ordinary read's details past what a session entry holds go the same way. A call past
+// HarnessSettings.ToolCallSlowAfter calls the turn hooks' ToolCallSlow. The native status hook also tracks when each
+// call waits on an approval, so a slow timer does not turn Waiting back into Working. On a phone no call starts while
+// the app is in the background: the batch pauses at the call boundary, and Resume runs what is left.
 
 package sidecar
 
@@ -41,8 +41,14 @@ type harnessCallResult struct {
 	resumeError error
 	readback    harnessReadback
 	writtenPath string
+	// The file a refused write or edit would have left unparseable, empty for any other result, and the digest of the one
+	// that stands there instead, empty for none.
+	unparsedPath string
+	unparsedOver string
 	// Typed invocation that produced the completed result, absent on a job receipt.
 	executed *HarnessPiToolCall
+	// A command of the bash tool's started, though the call failed or was stopped after that.
+	commandStarted bool
 	// A command's actual built-in for retention, redaction and billing.
 	commandTool string
 	toolCall    *HarnessPiToolCall
@@ -58,6 +64,8 @@ type harnessCallResult struct {
 	durationMs *int64
 	// whether the tool is built into sidecar, whose keep: false the record honors (§24.9)
 	builtIn bool
+	// why the call never reached its tool, HarnessRefusedCallTool or HarnessRefusedCallArguments, empty where it did
+	refused string
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
 	searchStub []byte
 	// Live notices from this Harness's own Calendar Add.
@@ -80,6 +88,13 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	}
 	harnessStampResultOf(message, self.resultOf)
 	return message
+}
+
+// Whether err refused the entry of an ordinary read for its size, which its details are part of. The model reads the
+// text alone, so the entry can go without them. Any other result's details may be a receipt the run reads back.
+func (self *harnessCallResult) detailsPastCap(err error) bool {
+	var past *sessionItemCapError
+	return self.readResult && self.keep && 0 < len(self.details) && errors.As(err, &past)
 }
 
 // The payload a tool_execution_end carries.
@@ -114,6 +129,16 @@ func (self *harnessAgent) toolActivity(call *HarnessCall, activity harnessToolAc
 	})
 }
 
+// A built-in the Harness itself calls for an agent whose set does not declare it, such as the git that saves a weak
+// child's branch. No model call's context carries one.
+type harnessOwnTool struct {
+	tool HarnessTool
+	spec *HarnessToolSpec
+}
+
+// The context key of a *harnessOwnTool.
+type harnessOwnToolKey struct{}
+
 // Runs one call: the tool found in the agent's set, the call built, the hooks told if it runs long.
 func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolCall *HarnessPiToolCall, args []byte, job *harnessJob) *harnessCallResult {
 	result := &harnessCallResult{toolCall: toolCall, keep: true}
@@ -123,6 +148,9 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		return result
 	}
 	tool, spec, ok := self.toolSet.tool(toolCall.Name)
+	if own, given := ctx.Value(harnessOwnToolKey{}).(*harnessOwnTool); !ok && given && own.spec.Name == toolCall.Name {
+		tool, spec, ok = own.tool, own.spec, true
+	}
 	if !ok {
 		result.text = fmt.Sprintf("Tool %s not found", toolCall.Name)
 		result.isError = true
@@ -209,10 +237,12 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 		result.isReceipt = true
 		return result
 	}
+	result.commandStarted = call.commandStarted.Load()
 	if err != nil {
 		result.text = err.Error()
 		result.details = harnessNeedDetailsOf(err)
 		result.isError = true
+		result.noteUnparsed(err)
 		return result
 	}
 	result.taintJob = ran.taintJob
@@ -283,7 +313,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harnessToolAdmission, call *HarnessPiToolCall) *harnessCallResult {
 	limit := self.harness.settings.ToolRefusalByteCount
 	if self.run != nil && self.run.schedule != nil && !slices.Contains(self.spec.Tools, call.Name) {
-		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true}
+		return &harnessCallResult{toolCall: call, text: "This tool is outside the approved schedule.", keep: true, isError: true, refused: HarnessRefusedCallTool}
 	}
 	_, spec, allowed := self.toolSet.tool(call.Name)
 	if admission != nil && allowed {
@@ -292,11 +322,11 @@ func (self *harnessAgent) modelToolRefusal(ctx context.Context, admission *harne
 			if issue == "" {
 				return nil
 			}
-			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn}
+			return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, builtIn: spec.BuiltIn, refused: HarnessRefusedCallArguments}
 		}
 	}
 	issue := self.modelToolChoices(ctx, admission, call.Name)
-	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true}
+	return &harnessCallResult{toolCall: call, text: harnessBoundToolRefusal(issue, limit), keep: true, isError: true, refused: HarnessRefusedCallTool}
 }
 
 // Names only tools from the registry and the current offered set. Weak can suggest loading a known tool when
@@ -346,21 +376,21 @@ func (self *harnessAgent) batchTurnWide(toolCalls []*HarnessPiToolCall, refusals
 }
 
 // The keys of each call the batch admitted, nil for a refused call, which touches nothing.
-func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
+func (self *harnessAgent) batchKeys(ctx context.Context, toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
 	keys := make([][]HarnessToolKey, len(toolCalls))
 	for index, toolCall := range toolCalls {
 		if refusals[index] != nil {
 			continue
 		}
-		tool, _, ok := self.toolSet.tool(toolCall.Name)
+		tool, spec, ok := self.toolSet.tool(toolCall.Name)
 		if !ok {
 			continue
 		}
 		args, _, err := harnessJobArguments(toolCall)
 		if err == nil {
-			keys[index] = harnessCallKeys(tool, args)
+			keys[index] = self.commandKeys(ctx, tool, spec, args)
 		} else {
-			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
+			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true, refused: HarnessRefusedCallArguments}
 		}
 	}
 	return keys
@@ -370,7 +400,7 @@ func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*
 // one item at a time so a phone can pause at each item boundary.
 func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 	for _, held := range keys {
-		if len(held) != 1 || held[0].Kind != string(harnessKeyEvery) || !held[0].Writes {
+		if !slices.ContainsFunc(held, func(key HarnessToolKey) bool { return key.Kind == string(harnessKeyEvery) && key.Writes }) {
 			return false
 		}
 	}
@@ -380,7 +410,7 @@ func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 // Even a serial turn shares keys with an action resuming after approval.
 // A nil result means the key came free while the app was in the background.
 func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
-	claim := self.workspaceRef.keyQueue.reserve(keys, call.Id)
+	claim := self.workspaceRef.keyQueue.reserveCall(self.id, keys, call.Id)
 	release := func() { self.workspaceRef.keyQueue.release(claim) }
 	if err := claim.acquire(ctx, self); err != nil {
 		release()
@@ -390,7 +420,7 @@ func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiTool
 		release()
 		return nil
 	}
-	return self.runClaimedCall(ctx, self.run, call, release)
+	return self.runClaimedCall(harnessKeyClaimContext(ctx, claim), self.run, call, release)
 }
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. A pause keeps both
@@ -406,6 +436,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	if message.StopReason() == HarnessPiStopLength {
 		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
+	settleEarlyReads(message.earlyReads, false)
 	for _, read := range message.earlyReads {
 		read.routeJob(nil, harnessEarlyAccepted)
 	}
@@ -427,7 +458,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			// the recovered question was admitted before its record was written
 			continue
 		}
-		results[index] = self.modelToolRefusal(ctx, admission, toolCall)
+		if results[index] = self.modelToolRefusal(ctx, admission, toolCall); results[index] == nil {
+			results[index] = self.template.refuse(toolCall)
+		}
 	}
 	meterFor := func(index int) func() *HarnessTurnMeter {
 		if index == len(toolCalls)-1 {
@@ -443,7 +476,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			result.durationMs), result.toolCall, result.commandTool))
 	}
 	early := message.earlyReads
-	keys := self.batchKeys(toolCalls, results)
+	keys := self.batchKeys(ctx, toolCalls, results)
 	// Only a parallel batch can have several starts outstanding.
 	if len(announced) <= 1 && (questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys)) {
 		pauseAt := func(i int, started []*harnessCallResult) error {
@@ -550,7 +583,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		if i < len(early) || i < len(announced) && announced[i] != nil {
 			continue
 		}
-		claim := self.workspaceRef.keyQueue.reserve(keys[i], toolCall.Id)
+		claim := self.workspaceRef.keyQueue.reserveCall(self.id, keys[i], toolCall.Id)
 		group.Go(func() {
 			release := func() { self.workspaceRef.keyQueue.release(claim) }
 			if err := claim.acquire(ctx, self); err != nil {
@@ -562,7 +595,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 					release()
 					return
 				}
-				results[i] = self.runClaimedCall(ctx, self.run, toolCall, release)
+				settle := self.workspaceRef.keyQueue.releaseShown(claim)
+				defer settle()
+				results[i] = self.runClaimedCall(harnessKeyClaimContext(ctx, claim), self.run, toolCall, settle)
 			} else {
 				release()
 			}
@@ -633,20 +668,37 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		meter = settleMeter()
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
-	journaled := result.message(timestampMs, true)
-	journaled.readResult = result.readResult
-	if meter != nil {
-		journaled.object.set(harnessTurnMeterMember, meter)
-	}
 	// a result past the model's cap keeps its whole text, and the member names the view the turn sends
 	// (harness_tool_result.go)
-	if cut := self.resultCapOf(ctx, result); cut != nil {
-		journaled.object.set(harnessResultCapMember, cut)
+	cut := self.resultCapOf(ctx, result)
+	if cut != nil {
+		// the check of a model call reads the view alone, which would show a value's beginning where it is cut
+		if checked := self.run.checkedText(result.text); checked != result.text {
+			result.text = checked
+			cut = self.resultCapOf(ctx, result)
+		}
 	}
+	messageOf := func(withDetails bool) *HarnessPiMessage {
+		message := result.message(timestampMs, withDetails)
+		message.readResult = result.readResult
+		if meter != nil {
+			message.object.set(harnessTurnMeterMember, meter)
+		}
+		if cut != nil {
+			message.object.set(harnessResultCapMember, cut)
+		}
+		if result.refused != "" {
+			message.object.set(harnessRefusedCallMember, result.refused)
+		}
+		if result.commandTool != "" {
+			message.object.set("commandTool", result.commandTool)
+		}
+		return message
+	}
+	shown := messageOf(true)
 	tool := &HarnessJournalTool{files: result.files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if result.commandTool != "" {
 		tool.Name = result.commandTool
-		journaled.object.set("commandTool", result.commandTool)
 	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
@@ -654,7 +706,10 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	// The synchronous writer consumes this result once. Discard the
 	// reference even if the journal refused the node.
 	result.files = nil
-	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	entry, err := self.journalMessageOf(ctx, shown, result.untrusted, "tool "+result.toolCall.Name, tool)
+	if result.detailsPastCap(err) {
+		entry, err = self.journalMessageOf(ctx, messageOf(false), result.untrusted, "tool "+result.toolCall.Name, tool)
+	}
 	tool.files.discard()
 	if err != nil {
 		return nil, err
@@ -662,7 +717,6 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	self.recordOutcome(result)
 	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
-	shown := journaled
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
@@ -687,6 +741,13 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
 func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+	settleEarlyReads(early, true)
+	defer func() {
+		// where the journal fails, the reads after the one it failed at are let go all the same
+		for _, read := range early {
+			read.routeJob(nil, harnessEarlyCut)
+		}
+	}()
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
 		if i < len(early) {

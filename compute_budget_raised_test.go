@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -43,8 +44,25 @@ func testBudgetRaised(t *testing.T, agentId Id, period ComputeBudgetPeriod, amou
 	return world, request
 }
 
+// agentId's raises in force at now, as the approval ledger of world's device holds them.
+func testBudgetRaisesKept(t *testing.T, world *testApprovalWorld, agentId Id, now time.Time) []*ComputeBudgetRaise {
+	t.Helper()
+	raises, err := world.gate.args.Ledger.budgetRaises(NewId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testBudgetRaisesInForce(raises, agentId, now)
+}
+
+// The raises of agentId's budgets among raises that stand at now.
+func testBudgetRaisesInForce(raises []*ComputeBudgetRaise, agentId Id, now time.Time) []*ComputeBudgetRaise {
+	return slices.DeleteFunc(raises, func(raise *ComputeBudgetRaise) bool {
+		return raise.Name != ComputeBudgetNameAgent || raise.SubjectId != agentId || !now.Before(raise.NotAfter)
+	})
+}
+
 // Only the broker's answer lifts a budget here: not the request, not the person's yes before the raise reached the
-// broker, and not past its expiry, for another agent, or with an answer to something else. A restart keeps it.
+// broker, and not past its day or its expiry, for another agent, or with an answer to something else. A restart keeps it.
 func TestComputeBudgetRaiseIsTheBrokersAnswer(t *testing.T) {
 	agentId := NewId()
 	amount := testBudgetUsd(12)
@@ -52,18 +70,20 @@ func TestComputeBudgetRaiseIsTheBrokersAnswer(t *testing.T) {
 	none := func(world *testApprovalWorld, approvalId Id) {
 		t.Helper()
 		now = world.clock.Now()
-		if raises := world.gate.computeBudgetRaises(agentId, now); len(raises) != 0 {
+		if raises := testBudgetRaisesKept(t, world, agentId, now); len(raises) != 0 {
 			t.Fatalf("raised before the broker did: %+v", raises[0])
 		}
 	}
 	expire = time.Now().Add(100 * 365 * 24 * time.Hour).Truncate(time.Millisecond)
 	world, request := testBudgetRaised(t, agentId, ComputeBudgetPeriodDay, amount, expire, none)
 	world.open()
-	raises := world.gate.computeBudgetRaises(agentId, now)
+	raises := testBudgetRaisesKept(t, world, agentId, now)
 	if len(raises) != 1 {
 		t.Fatalf("%d raises after a restart", len(raises))
 	}
-	if raise := raises[0]; raise.Name != ComputeBudgetNameAgent || raise.SubjectId != agentId || raise.Period != ComputeBudgetPeriodDay || raise.CapNanoUsd != amount || !raise.NotAfter.Equal(expire) {
+	// a day's raise ends with the day the broker took it in, though its answer runs longer
+	_, dayEndsMs := budgetLedgerWindow(&ComputeBudget{Period: ComputeBudgetPeriodDay}, now)
+	if raise := raises[0]; raise.Name != ComputeBudgetNameAgent || raise.SubjectId != agentId || raise.Period != ComputeBudgetPeriodDay || raise.CapNanoUsd != amount || raise.NotAfter.UnixMilli() != dayEndsMs || raise.ApprovalId != request.ApprovalId() {
 		t.Errorf("raised %+v", raise)
 	}
 	budgets := ComputeBudgetsFor(&ComputeBudgetCall{SidecarId: NewId(), MemberId: NewId(), AgentId: &agentId, Raises: raises}, nil, now)
@@ -73,10 +93,10 @@ func TestComputeBudgetRaiseIsTheBrokersAnswer(t *testing.T) {
 			t.Errorf("the agent's %s budget is %d, not %d", budget.Period, budget.CapNanoUsd, want)
 		}
 	}
-	if len(world.gate.computeBudgetRaises(NewId(), now)) != 0 {
+	if len(testBudgetRaisesKept(t, world, NewId(), now)) != 0 {
 		t.Error("another agent's budget rose")
 	}
-	if len(world.gate.computeBudgetRaises(agentId, expire)) != 0 {
+	if len(testBudgetRaisesKept(t, world, agentId, expire)) != 0 {
 		t.Error("the raise stands past its expiry")
 	}
 	for name, change := range map[string]func(state *ApprovalLedgerState){
@@ -96,11 +116,11 @@ func TestComputeBudgetRaiseIsTheBrokersAnswer(t *testing.T) {
 		"a cancel": func(state *ApprovalLedgerState) { state.Cancel = &ApprovalCancelRow{Millis: now.UnixMilli()} },
 	} {
 		state := world.state(request.ApprovalId())
-		if len(computeBudgetRaisesOf(state, agentId, now)) != 1 {
+		if len(testBudgetRaisesInForce(approvalBudgetRaises(state, NewId()), agentId, now)) != 1 {
 			t.Fatal("the untouched approval raises nothing")
 		}
 		change(state)
-		if raises := computeBudgetRaisesOf(state, agentId, now); len(raises) != 0 {
+		if raises := testBudgetRaisesInForce(approvalBudgetRaises(state, NewId()), agentId, now); len(raises) != 0 {
 			t.Errorf("%s raised to %d", name, raises[0].CapNanoUsd)
 		}
 	}
@@ -125,7 +145,7 @@ func TestATakenBackRaiseLiftsNoLimit(t *testing.T) {
 	expire := time.Now().Add(100 * 365 * 24 * time.Hour).Truncate(time.Millisecond)
 	world, request := testBudgetRaised(t, agentId, ComputeBudgetPeriodMonth, testBudgetUsd(12), expire, func(world *testApprovalWorld, approvalId Id) {})
 	approvalId := request.ApprovalId()
-	if raises := world.gate.computeBudgetRaises(agentId, world.clock.Now()); len(raises) != 1 {
+	if raises := testBudgetRaisesKept(t, world, agentId, world.clock.Now()); len(raises) != 1 {
 		t.Fatalf("%d raises before the take back", len(raises))
 	}
 	cancel, err := proto.Marshal(world.signedCancel(world.spend.phone, approvalId))
@@ -141,7 +161,7 @@ func TestATakenBackRaiseLiftsNoLimit(t *testing.T) {
 	if err := world.inbox.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if raises := world.gate.computeBudgetRaises(agentId, world.clock.Now()); len(raises) != 0 {
+	if raises := testBudgetRaisesKept(t, world, agentId, world.clock.Now()); len(raises) != 0 {
 		t.Errorf("the limit is still lifted after the take back: %+v", raises[0])
 	}
 }

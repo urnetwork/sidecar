@@ -25,7 +25,10 @@
 //
 // A file the manifest holds or the plan staged counts as had, except a record the cache kept before it kept those
 // keys (SearchCacheFile.KeysKept false): a reader could not reopen it after the round, so it is fetched again, in the
-// same order, and its new copy replaces the staged one. Which records lack keys is cache state, never a query (FI-23).
+// same order, and its new copy replaces the staged one. So is a record whose copy the cache lost since, evicted by its
+// bounds, which tell the sync nothing, or dropped as it failed its checks: "search more" fetches each of the two sets
+// again, and every other round the buckets' alone, where the cache has room for them, never an all that was evicted,
+// which is then on demand (§18.4's caps row). Which records those are is cache state, never a query (FI-23).
 //
 // The plan is written after each read, so a round killed between reads resumes with what it staged.
 //
@@ -130,6 +133,26 @@ func searchFetchOrder(manifest *SearchManifest, plan *SearchSyncPlan, lacking ma
 	return wanted
 }
 
+// The all shards plan wants that the round holds and can read, manifest's and staged ones, in fetch order.
+func searchAllHere(manifest *SearchManifest, plan *SearchSyncPlan, lacking map[SearchVersionFile]bool, companion bool) []*SearchManifestFile {
+	_, all := searchPlanSets(plan, companion)
+	numbers := map[*SearchManifestFile]uint32{}
+	files := []*SearchManifestFile{}
+	for _, wanted := range all {
+		file := searchHad(manifest, plan, wanted)
+		if file == nil || file.State != SearchManifestHeld || lacking[SearchVersionFile{Path: file.Path, Version: file.Version}] {
+			continue
+		}
+		parsed, _ := indexParsePath(file.Path, companion)
+		numbers[file] = parsed.shardNumber
+		files = append(files, file)
+	}
+	slices.SortFunc(files, func(a *SearchManifestFile, b *SearchManifestFile) int {
+		return cmp.Compare(numbers[b], numbers[a])
+	})
+	return files
+}
+
 // Cuts files into reads of at most the engine's paths and bytes; a file past the bytes alone goes in a read of its own.
 func (self *SearchSync) fetchBatches(files []*SearchSyncWanted) [][]*SearchSyncWanted {
 	batches := [][]*SearchSyncWanted{}
@@ -149,35 +172,126 @@ func (self *SearchSync) fetchBatches(files []*SearchSyncWanted) [][]*SearchSyncW
 	return batches
 }
 
-// The ref's records the cache keeps without the keys that reopen them after their round, kept before it kept those
-// (QD-838), by path and version.
-func (self *SearchSync) lackingKeys(ref *searchSyncRef) (map[SearchVersionFile]bool, error) {
+// The records of a ref that count as had and cannot be read, by path and version: kept without the keys that reopen
+// them after their round, before the cache kept those (QD-838), or wanted by plan and no longer kept (the file header).
+func (self *SearchSync) lackingRecords(ref *searchSyncRef, manifest *SearchManifest, plan *SearchSyncPlan, more bool) (map[SearchVersionFile]bool, error) {
 	held, err := self.args.cache.Ref(ref.args.repoId, ref.args.refId)
 	if err != nil {
 		return nil, err
 	}
 	lacking := map[SearchVersionFile]bool{}
-	if held == nil {
-		return lacking, nil
+	kept := map[SearchVersionFile]bool{}
+	if held != nil {
+		for _, file := range held.Files {
+			key := SearchVersionFile{Path: file.Key.Path, Version: file.Key.Version}
+			kept[key] = true
+			if file.Kind == searchCacheKindRecord && !file.KeysKept {
+				lacking[key] = true
+			}
+		}
 	}
-	for _, file := range held.Files {
-		if file.Kind == searchCacheKindRecord && !file.KeysKept {
-			lacking[SearchVersionFile{Path: file.Key.Path, Version: file.Key.Version}] = true
+	had := map[SearchVersionFile]bool{}
+	files := plan.Staged
+	if manifest != nil {
+		files = slices.Concat(manifest.Files, plan.Staged)
+	}
+	for _, file := range files {
+		if file.State == SearchManifestHeld {
+			had[SearchVersionFile{Path: file.Path, Version: file.Version}] = true
+		}
+	}
+	lost := []SearchVersionFile{}
+	lostByteCount := int64(0)
+	for _, wanted := range plan.Wanted {
+		key := SearchVersionFile{Path: wanted.Path, Version: wanted.Version}
+		if !had[key] || kept[key] || wanted.Partition.All && !more {
+			continue
+		}
+		parsed, ok := indexParsePath(wanted.Path, ref.args.companion)
+		if !ok {
+			continue
+		}
+		switch parsed.kind {
+		case indexPathBucketShard, indexPathSlot, indexPathLargeEntry, indexPathAllShard:
+			lost = append(lost, key)
+			lostByteCount += wanted.ByteCount
+		default:
+			// a small file is read from the manifest, which holds its content
+		}
+	}
+	if more || self.args.cache.hasRoomFor(lostByteCount) {
+		for _, key := range lost {
+			lacking[key] = true
 		}
 	}
 	return lacking, nil
+}
+
+// The bytes this device would keep of its network's all with the ref's kept whole: the ref's shards as its newest listing
+// has them, and what the cache keeps of every other ref's (§18.4's caps row).
+func (self *SearchSync) allByteCount(repoId Id, refId Id) (int64, error) {
+	listing := func() []*SearchSyncWanted {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		ref := self.refs[[2]Id{repoId, refId}]
+		switch {
+		case ref == nil:
+			return nil
+		case ref.plan != nil:
+			return ref.plan.Wanted
+		case ref.manifest != nil:
+			return ref.manifest.Listing
+		}
+		return nil
+	}()
+	byteCount, err := self.args.cache.allByteCountBut(repoId, refId)
+	if err != nil {
+		return 0, err
+	}
+	for _, wanted := range listing {
+		if wanted.Partition.All {
+			byteCount += wanted.ByteCount
+		}
+	}
+	return byteCount, nil
+}
+
+// The bytes of all the cache keeps of the network now, less the ref's shards that replaced lists newer versions of.
+func (self *SearchSync) allKeptByteCount(repoId Id, refId Id, replaced []*SearchSyncWanted) (int64, error) {
+	byteCount, err := self.args.cache.allByteCountBut(repoId, refId)
+	if err != nil {
+		return 0, err
+	}
+	held, err := self.args.cache.Ref(repoId, refId)
+	if err != nil || held == nil {
+		return byteCount, err
+	}
+	paths := map[string]bool{}
+	for _, wanted := range replaced {
+		paths[wanted.Path] = true
+	}
+	for _, file := range held.Files {
+		if file.Partition.All && !paths[file.Key.Path] {
+			byteCount += file.ByteCount
+		}
+	}
+	return byteCount, nil
 }
 
 // Step 4 over the latest set, or the all set: true where a read answered collected. Over the all set in a round that is
 // not "search more"'s (more), the ref's keepAll is asked again before each read, and once it no longer keeps all the
 // fetch ends before that read with errSearchSyncAllEnded, what landed staged in the plan (QD-1026).
 func (self *SearchSync) fetch(ctx context.Context, ref *searchSyncRef, manifest *SearchManifest, plan *SearchSyncPlan, latest bool, more bool) (bool, error) {
-	lacking, err := self.lackingKeys(ref)
+	lacking, err := self.lackingRecords(ref, manifest, plan, more)
 	if err != nil {
 		return false, err
 	}
 	files := searchFetchOrder(manifest, plan, lacking, ref.args.companion, latest)
 	if run := ref.moreRun; run != nil && !latest {
+		// what the device holds already is searched with what it lacks
+		if err := run.here(ctx, searchAllHere(manifest, plan, lacking, ref.args.companion)); err != nil {
+			return false, err
+		}
 		// a call that goes on from a partial one fetches on from the first shard it has not searched, never restarting
 		files = slices.DeleteFunc(files, run.searchedBefore)
 	}
@@ -352,7 +466,7 @@ func (self *SearchSync) stage(ctx context.Context, ref *searchSyncRef, plan *Sea
 		return nil, err
 	}
 	if parsed.kind == indexPathErasureSet {
-		if !ref.args.mayErase(wanted.Signer, wanted.SignedTimeMs) {
+		if !wanted.Cut && !ref.args.mayErase(wanted.Signer, wanted.SignedTimeMs) {
 			return bad()
 		}
 		// Readers already holding a page must observe a verified cut even if the rest of this round fails.

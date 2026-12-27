@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The fake's synthetic token.
@@ -317,6 +318,28 @@ func TestUrcliLoginRefusals(t *testing.T) {
 	}
 }
 
+// A Team invite link whose bearer's secret and whose client-only part a test can look for.
+func newTestUrTeamInvite(t *testing.T) (link string, bearer string, fragment string) {
+	t.Helper()
+	encoding := base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+	inviteId, inviterId := sidecar.NewId(), sidecar.NewId()
+	bearer = "ur-invite-" + encoding.EncodeToString(inviteId.Bytes()) + "-" + encoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	key, err := bridge.SigningKeyFromSeed(bytes.Repeat([]byte{3}, bridge.SigningSeedByteCount))
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := sidecar.NewMemberInviteFragment(bytes.Repeat([]byte{1}, 32), &bridge.AuthPin{Version: 2, Chain: bytes.Repeat([]byte{2}, 32)}, inviterId, key.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err = sidecar.FormatMemberInvite(bearer, made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, fragment, _ = strings.Cut(link, "#")
+	return link, bearer, fragment
+}
+
 // ur login's command is v0's: POST /network/auth-keys, 300 s, one use, nothing else.
 func TestUrcliLoginCommandIsV0s(t *testing.T) {
 	command, err := urcliLoginCommand()
@@ -332,5 +355,25 @@ func TestUrcliLoginCommandIsV0s(t *testing.T) {
 	}
 	if urcliLoginEntry == nil {
 		t.Fatal("ur login has no ur-cli")
+	}
+}
+
+// ur-cli talks to the host list's own ports: a list whose api or auth host is not at 443 gives an origin with the port,
+// the one the daemon has, and one at 443 gives none, as the issuer names itself (INST-14).
+func TestUrcliEnvTakesTheHostListsPorts(t *testing.T) {
+	list := &sidecar.SidecarHostList{Hosts: []sidecar.SidecarHostListEntry{
+		{Host: "api.ports.example", Tcp: 10443, Service: sidecar.SidecarHostServiceApi},
+		{Host: "auth.ports.example", Tcp: 443, Service: sidecar.SidecarHostServiceAuth},
+	}}
+	cli := &urCli{stderr: &bytes.Buffer{}, hostList: func() (*sidecar.SidecarHostList, error) { return list, nil }}
+	for _, want := range [][2]string{{"https://api.ports.example:10443", "https://auth.ports.example"}, {"https://api.ports.example", "https://auth.ports.example:10443"}} {
+		env, err := newUrcliEnv(cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.apiOrigin != want[0] || env.issuer != want[1] {
+			t.Errorf("the api is %q and the issuer %q, want %q", env.apiOrigin, env.issuer, want)
+		}
+		list.Hosts[0].Tcp, list.Hosts[1].Tcp = list.Hosts[1].Tcp, list.Hosts[0].Tcp
 	}
 }

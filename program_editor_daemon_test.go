@@ -73,3 +73,59 @@ func TestProgramEditorDaemon(t *testing.T) {
 		t.Fatal("stale decision had an effect")
 	}
 }
+
+// The editor's model works for as long as the proposal takes, however little any other request to the daemon may, since a
+// proposal cut off spent its review and its model's work. It stops with the caller who asked for it.
+func TestProgramEditorProposalOutlastsTheRequestTimeout(t *testing.T) {
+	world := newTestProgramEditor(t)
+	daemon := newDispatchTestDaemon(t)
+	clock := newPresenceActTestClock()
+	daemon.clock = clock
+	timeout := daemon.settings.Local.RequestTimeout
+	for _, method := range NewDaemonProgramExportMethods(&DaemonProgramExportArgs{Export: func(context.Context, *DaemonCall, string) (*ProgramExport, error) {
+		return world.controller, nil
+	}}) {
+		if err := daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	propose := func(done chan struct{}) *daemonRpcResponse {
+		args := world.review(t)
+		params, err := json.Marshal(&DaemonProgramEditorParams{Program: args.ProgramId.String(), Goal: args.Goal, AllowHistory: args.AllowHistory, EditorReview: args.EditorReview})
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := `{"jsonrpc":"2.0","id":1,"method":"` + DaemonMethodProgramPropose + `","ur_confirmed":true,"params":` + string(params) + `}`
+		session := &daemonSession{hello: &DaemonHello{UrLocal: 1, Mode: DaemonModeControl, Version: "synthetic-version"}, done: done}
+		return daemon.dispatch([]byte(line), session, daemon.runBounded)
+	}
+
+	edit := world.controller.runEditor
+	world.controller.runEditor = func(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools) error {
+		clock.advance(2 * timeout)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return edit(ctx, review, tools)
+	}
+	world.router.script(harnessToolsCall([3]string{"read", "program_manifest", "{}"}),
+		harnessToolsCall([3]string{"choose", "program_propose", `{"name":"Report","description":"Summarize","entry":"alpha","agents":[{"name":"alpha","instructions":"Summarize the query."}],"edges":[],"inputs":["query"],"citations":[]}`}))
+	response := propose(nil)
+	if response.Error != nil {
+		t.Fatalf("a proposal whose model worked for %s: %+v", 2*timeout, response.Error)
+	}
+	preview := &ProgramEditorPreview{}
+	if err := json.Unmarshal(response.Result, preview); err != nil || preview.Proposal == "" || preview.Name != "Report" {
+		t.Fatalf("the proposal reads %s, %v", response.Result, err)
+	}
+
+	done := make(chan struct{})
+	world.controller.runEditor = func(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools) error {
+		close(done)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if response := propose(done); response.Error == nil {
+		t.Fatalf("a proposal whose caller left answered %s", response.Result)
+	}
+}

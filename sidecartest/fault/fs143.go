@@ -10,8 +10,9 @@
 //	kills    a GCP indexer's create, the device killed at each of §11.7's steps, cloud.create.invite to .admit and,
 //	         after the person's approval, .designate: each rerun, on a device whose memory the kill dropped, resumes
 //	         from the stack record, finds the stack by its label and makes no second VM or disk. The kill between the
-//	         invite and the create loses the invite with the device's memory, and the rerun mints the stack's one
-//	         replacement (reading: an invite no VM ever held counts as the one replaced). The VM enrolls once, a second
+//	         invite and the create loses the invite with the device's memory, and the rerun mints another, for the VM
+//	         it then makes: two invites minted, and the record counts the VM's own alone, since one no VM ever held
+//	         lets none lapse and takes no replacement (DESIGN-COMPUTE 11.7). The VM enrolls once, a second
 //	         enrollment with its invite is refused, the person's approval admits it, and the rerun designates it, which
 //	         the log holds as a network indexer
 //	answers  an AWS indexer's create with the cloud's answers lost: a lost find is tried again, and a lost create
@@ -44,6 +45,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -69,6 +71,13 @@ type fsCloudWorld struct {
 
 func newFsCloudWorld() *fsCloudWorld {
 	return &fsCloudWorld{stacks: map[string]sidecar.Id{}, asked: map[sidecar.Id]bool{}}
+}
+
+// Every stack the steps named.
+func (self *fsCloudWorld) names() map[string]sidecar.Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return maps.Clone(self.stacks)
 }
 
 // The stack a step named name, and whether one did.
@@ -325,8 +334,11 @@ func Fs143Wizard(net *Net) *Schedule {
 				return fmt.Errorf("GCP holds %d stacks after the kills, a's metadata took %+v", len(stacks), stack)
 			}
 			record := world.world.Stacks().Record(stack.Resources.StackId)
-			if record.InviteCount != 2 {
-				return fmt.Errorf("a's record minted %d invites, not the first and its one replacement", record.InviteCount)
+			if record.InviteCount != 1 {
+				return fmt.Errorf("a's record counts %d invites for its VM, not the one the VM was made with", record.InviteCount)
+			}
+			if minted := len(world.world.Invites()); minted != 2 {
+				return fmt.Errorf("the device minted %d invites, not the one the kill lost and the VM's own", minted)
 			}
 			if took := world.world.Adapter(sidecar.CloudGcp).Took("create"); took != 1 {
 				return fmt.Errorf("GCP took %d creates", took)

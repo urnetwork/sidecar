@@ -459,17 +459,19 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	if err := self.turn(ctx, call); err != nil {
 		return nil, err
 	}
-	fetchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var timedOut atomic.Bool
-	stop := ClockAfterFuncAt(self.clock, call.Began.Add(self.settings.FetchTimeout), func() {
-		timedOut.Store(true)
-		cancel()
+	wait := &HarnessWait{Row: "K-68", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the page at " + target.Hostname(), Deadline: call.Began.Add(self.settings.FetchTimeout)}
+	return waitForWork(ctx, self.clock, wait, func(fetchCtx context.Context) (*FetchedPage, error) {
+		return self.getWithin(fetchCtx, ctx, rawUrl, target, open, owned)
 	})
-	defer stop()
-	session, err := open(fetchCtx)
+}
+
+// The fetch within ctx, which ends at the fetch's time cap or with its caller's own.
+func (self *FetchClient) getWithin(ctx context.Context, callerCtx context.Context, rawUrl string, target *url.URL, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
+	timedOut := func() bool { return ctx.Err() != nil && callerCtx.Err() == nil }
+	session, err := open(ctx)
 	if err != nil {
-		if timedOut.Load() && ctx.Err() == nil {
+		if timedOut() {
 			return nil, fetchRefusal(FetchCodeTimeout, err, "the session did not open within %s", self.settings.FetchTimeout)
 		}
 		if _, limited := deviceLimitErrorOf(err); limited {
@@ -480,10 +482,10 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	if session == nil {
 		return nil, fetchRefusal(FetchCodeUnreachable, nil, "no session to fetch through")
 	}
-	state := &fetchState{session: session, owned: owned, language: self.AcceptLanguage(), timedOut: timedOut.Load}
+	state := &fetchState{session: session, owned: owned, language: self.AcceptLanguage(), timedOut: timedOut}
 	release := state.holdSession()
 	defer release()
-	page, err := self.fetchPage(fetchCtx, ctx, target, state)
+	page, err := self.fetchPage(ctx, callerCtx, target, state)
 	if err != nil {
 		if state.sent {
 			err = fetchSentRefusal(err)

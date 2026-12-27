@@ -271,8 +271,9 @@ func (self *MailIndexWriter) plan(ctx context.Context, directory string, month M
 		// listed, then removed: create it again, which a racing writer's creation turns into a conflict
 		return &mailStoreWrite{Path: path, Content: mailSegmentAppend(nil, record)}, false, nil
 	}
-	if errors.Is(err, ErrMailStoreTooLarge) {
-		// past the bound, which no writer makes: closed, as one that does not parse is, so it holds back no mail
+	if mailStoreUnopened(err) {
+		// past the bound, which no writer makes, or bytes that do not open: closed, as one that does not parse is, so
+		// it holds back no mail
 		return &mailStoreWrite{Path: MailIndexPath(month, n+1), Content: mailSegmentAppend(nil, record)}, false, nil
 	}
 	if err != nil {

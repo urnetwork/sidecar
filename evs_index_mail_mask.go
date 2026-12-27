@@ -24,6 +24,7 @@ type indexMailMask struct {
 	asked    bool
 	codes    []*mailSignInMaskedCode
 	classify *indexMailCodes
+	brings   bool
 	first    bool
 	carry    int
 	longLink bool
@@ -34,17 +35,20 @@ func (self *MailSignInSettings) indexMailMaskContext() int {
 	return 2 * (self.CodeAfterByteCount + self.CodeBeforeByteCount)
 }
 
-// Extractor 2 (QD-2067) learns the first code of the body and any opening code cued by the subject.
-// Only these two short strings pass from classification to indexing. The header code comes from the header itself.
+// Extractor 2 (QD-2067) learns the first code of the body, any opening code cued by the subject, and the one that a
+// subject says its message brings, however far it stands from a code word (mailCodeBrought).
+// Only these short strings pass from classification to indexing. The header code comes from the header itself.
 type indexMailCodes struct {
 	body    string
 	opening string
+	brought string
 }
 
 // During classification the MIME text goes only to the rolling code finder. No postings are emitted.
 func indexMailCodeProbe(subject []byte, settings *IndexFormatSettings, codes *indexMailCodes) *indexMailMask {
 	probe := newIndexMailMask(subject, settings)
 	probe.classify = codes
+	probe.brings = mailSignInRules.says(string(subject), mailSignInRules.CodeSubjectWords)
 	probe.first = true
 	return probe
 }
@@ -54,6 +58,7 @@ func (self *indexMailMask) remember(subject []byte, codes *indexMailCodes) {
 	self.rememberCode(MailExtractOneTimeCode(string(subject), ""))
 	self.rememberCode(codes.body)
 	self.rememberCode(codes.opening)
+	self.rememberCode(codes.brought)
 }
 
 // A retained entry may additionally know a code from outside the locally available snippet.
@@ -126,14 +131,19 @@ func (self *indexMailMask) consume(end int, final bool) {
 		self.output.Write(self.mask(end, final))
 		return
 	}
+	raw, start := self.pending, self.start
 	if self.first {
 		self.first = false
-		if self.start > 0 {
-			self.classify.opening = indexMailFirstCode(self.pending, self.start, end)
+		if start > 0 {
+			self.classify.opening = indexMailFirstCode(raw, start, end)
 		}
-		self.classify.body = indexMailFirstCode(self.pending[self.start:], 0, end-self.start)
-	} else if self.classify.body == "" {
-		self.classify.body = indexMailFirstCode(self.pending, self.start, end)
+		raw, start, end = raw[start:], 0, end-start
+	}
+	if self.classify.body == "" {
+		self.classify.body = indexMailFirstCode(raw, start, end)
+	}
+	if self.brings && self.classify.brought == "" {
+		self.classify.brought = indexMailBroughtCode(raw, start, end)
 	}
 }
 
@@ -150,6 +160,21 @@ func indexMailFirstCode(raw []byte, start int, end int) string {
 			if start <= candidate.start && candidate.start < end && mailSignInRules.mailCodeAccepted(lower, words, candidate) {
 				return strings.Clone(candidate.code)
 			}
+		}
+	}
+	return ""
+}
+
+// The first run with a code's shape that no rule refuses, as mailCodeBrought finds it in the whole text.
+func indexMailBroughtCode(raw []byte, start int, end int) string {
+	if !bytes.ContainsAny(raw, "0123456789") {
+		return ""
+	}
+	text := indexMailCodeText(raw)
+	lower := mailCodeLower(text)
+	for _, candidate := range mailCodeCandidates(text) {
+		if start <= candidate.start && candidate.start < end && !mailCodeRefused(lower, candidate) {
+			return strings.Clone(candidate.code)
 		}
 	}
 	return ""

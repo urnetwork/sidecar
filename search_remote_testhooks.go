@@ -314,8 +314,6 @@ type SearchTestRemoteTransport interface {
 	// *SubprotocolError for an envelope Error, ErrSearchTestRemoteTimeout for no reply by the deadline, and
 	// ErrSearchTestRemoteAuth for an indexer whose identity binding or bit 0 did not hold.
 	Call(ctx context.Context, indexerId Id, body []byte) ([]byte, error)
-	// Whether a Hello with the indexer stands, and whether it showed bit 0.
-	Peer(indexerId Id) (servesSearch bool, standing bool)
 	// Whether a Hello with the indexer verified after at and stands.
 	SeenSince(indexerId Id, at time.Time) bool
 	// The first-choice own indexer the dispatcher's foreground round counts; the zero Id none.
@@ -372,11 +370,6 @@ func (self *searchTestRemoteTransport) Call(ctx context.Context, indexerId Id, b
 		return nil, errSearchRemotePermission
 	}
 	return self.inner.Call(ctx, indexerId, body)
-}
-
-// See searchRemoteTransport: the test transport's.
-func (self *searchTestRemoteTransport) Peer(indexerId Id) (bool, bool) {
-	return self.inner.Peer(indexerId)
 }
 
 // See searchRemoteTransport: the test transport's.

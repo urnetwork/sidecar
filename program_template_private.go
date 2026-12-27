@@ -21,6 +21,8 @@ type ProgramTemplateReadScope struct {
 	ScheduleId    Id
 	Repository    string
 	ReleaseSha256 string
+	// The rule whose report is asked for, "" for the one that asks something of the person, else the newest.
+	Rule string
 }
 
 // The host reads the private checks without starting a model or a new run.
@@ -62,6 +64,8 @@ type ProgramTemplateReportEvidence struct {
 	Report  *ProgramTemplateEvalReport
 	Removal *ProgramTemplatePullStatus
 	Drafts  []ProgramTemplateDraftEvidence
+	// The newest report of every rule, as the schedule's record names them.
+	Reports []ProgramTemplateEvalRef
 	// A skill's other files, which every arm with the skill had, and the harness that ran.
 	Files map[string]string
 	Form  SkillTranscriptForm
@@ -130,6 +134,7 @@ func (self *ProgramStore) checkTemplateRead(ctx context.Context, scope ProgramTe
 	if err != nil {
 		return err
 	}
+	after.Rule = scope.Rule
 	if after != scope {
 		return ErrProgramVersionConflict
 	}
@@ -157,7 +162,7 @@ func (self *ProgramTemplateReportEvidence) snapshot(scope ProgramTemplateReadSco
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	plan := &templateEvalPlan{preview: self.Preview, tasks: slices.Clone(self.Tasks), arms: slices.Clone(self.Arms), files: maps.Clone(self.Files), form: self.Form}
-	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal, dropped: self.DroppedDrafts}
+	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal, dropped: self.DroppedDrafts, reports: slices.Clone(self.Reports)}
 	if teach := self.Teach; teach != nil {
 		detail.teach = &templateTeachResult{state: teach.State, source: slices.Clone(teach.Source), paths: slices.Clone(teach.Paths), pull: teach.Pull}
 	}

@@ -40,6 +40,9 @@ type WebSearchSettings struct {
 	AttemptMaxCount int
 	// How often a lost answer from the broker is asked again with the same request id, attempt and sealed bytes: twice.
 	BrokerRetryCount int
+	// How long the broker's word that it takes this device's searches stands before a search asks again: 5 minutes. A
+	// refusal is never kept, so a clause accepted a moment ago is found by the next search.
+	AdmissionCheckRetention time.Duration
 
 	// The gateway's answer to a paid search (§21.5): within 30 s of the paid retry leaving, else the outcome is
 	// timeout, and at most 2 MiB, else provider_error.
@@ -158,10 +161,11 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 		WindowAfter:        120 * time.Second,
 		WindowSkew:         2 * time.Minute,
 
-		NonceByteCount:     32,
-		RequestIdByteCount: 16,
-		AttemptMaxCount:    3,
-		BrokerRetryCount:   2,
+		NonceByteCount:          32,
+		RequestIdByteCount:      16,
+		AttemptMaxCount:         3,
+		BrokerRetryCount:        2,
+		AdmissionCheckRetention: 5 * time.Minute,
 
 		AnswerTimeout:         30 * time.Second,
 		AnswerMaxByteCount:    2 * 1024 * 1024,

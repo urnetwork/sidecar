@@ -105,8 +105,7 @@ func GkmGateCheck(view GkmAuthView, repoId Id, auth *bridge.AuthPin, generationT
 	case errors.Is(standing, ErrGkmAuthOffChain):
 		return fmt.Errorf("%w: %w", ErrGkmGateClosed, ErrGkmAuthOffChain)
 	case errors.Is(standing, ErrGkmAuthAhead):
-		return fmt.Errorf("%w: the generation's pin %d is above the state's %d", ErrGkmAuthAhead,
-			auth.GetVersion(), view.Pin().GetVersion())
+		return gkmPinAhead(auth.GetVersion(), "the generation's pin %d is above the state's %d", auth.GetVersion(), view.Pin().GetVersion())
 	}
 	if shrinkAt := repo.GetHoldersShrunkAt(); auth.GetVersion() < shrinkAt {
 		return fmt.Errorf("%w: the generation's pin %d is below holders_shrunk_at %d", ErrGkmGateClosed,

@@ -9,6 +9,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -62,7 +63,12 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	if err := approvals.reader.Sync(ctx, log); err != nil {
 		return nil, err
 	}
-	entry, _, ok := approvals.requestEntry(log, id)
+	// another writer of the vault may have filed a request under the same id: the member's own is the one it asks about
+	entry, _, ok := approvals.requestEntryWhere(log, id, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+		requester := request.GetRequesterSidecarId()
+		member, memberOk := auth.Member(recordIdOf(requester))
+		return memberOk && member == owner && entry.Header != nil && bytes.Equal(entry.Header.Header.GetWriterSidecarId(), requester)
+	})
 	if !ok || entry == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
@@ -88,11 +94,8 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	}
 	// A later cancellation still counts. Look only in the same synced,
 	// verified vault that supplied the approval and the decision.
-	for _, answer := range approvals.answers(log) {
-		if answered, ok := recordAnswerApprovalId(answer); ok && answered == id &&
-			(answer.Kind() == RecordKindApprovalCancel || answer.Right != RecordEntryRightJudged) {
-			return nil, ErrProgramScheduleRefused
-		}
+	if programScheduleCancelled(auth, request, approvals.answers(log)) {
+		return nil, ErrProgramScheduleRefused
 	}
 	if protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE ||
 		!decision.Binds(request) || !bytes.Equal(decision.Decision.GetRequesterSidecarId(), requester[:]) {
@@ -116,4 +119,16 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	return &programScheduleApproval{action: bytes.Clone(request.Action.Bytes), member: owner, channel: protocol.ApprovalChannel(decision.Decision.GetChannel())}, ctx.Err()
+}
+
+// Whether entries, the log of request, hold what ends its schedule: a cancel
+// of it by a member who may give one, or an answer whose writer's right was
+// not judged (recordAnswerStops). A sidecar that deposits in the vault can
+// file a cancel in another's name, and that ends no schedule.
+func programScheduleCancelled(auth RecordAuthView, request *StoredApprovalRequest, entries []*RecordReadEntry) bool {
+	return slices.ContainsFunc(entries, func(answer *RecordReadEntry) bool {
+		answered, ok := recordAnswerApprovalId(answer)
+		return ok && answered == request.ApprovalId() && (answer.Kind() == RecordKindApprovalCancel || answer.Right != RecordEntryRightJudged) &&
+			recordAnswerStops(auth, request, answer)
+	})
 }

@@ -33,6 +33,58 @@ func templateCheckName(check ProgramTemplateCheck) string {
 	return strings.Join(parts, "/")
 }
 
+// The check a finding counts for. golangci-lint runs many linters in one
+// command, and each is a check people mark, pause and resume by itself: three
+// poor gocritic findings must never silence errcheck. Any other tool is one check.
+func templateFindingCheck(check ProgramTemplateCheck, finding string) string {
+	name := templateCheckName(check)
+	if check.Reader != "golangci" {
+		return name
+	}
+	var issue struct{ FromLinter string }
+	if json.Unmarshal([]byte(finding), &issue) != nil || issue.FromLinter == check.Tool || !templateLinterName().MatchString(issue.FromLinter) {
+		return name
+	}
+	return name + "/" + issue.FromLinter
+}
+
+// The linter a rule names within check, or "" for the check itself and for any
+// other check's rule.
+func templateCheckLinter(check ProgramTemplateCheck, rule string) string {
+	linter, found := strings.CutPrefix(rule, templateCheckName(check)+"/")
+	if !found || check.Reader != "golangci" || linter == check.Tool || !templateLinterName().MatchString(linter) {
+		return ""
+	}
+	return linter
+}
+
+// The report without what paused checks found, and those findings by themselves.
+func (self *templateMachineReport) withoutPaused(check ProgramTemplateCheck, paused map[string]bool) (*templateMachineReport, *templateMachineReport) {
+	active, held := &templateMachineReport{tests: self.tests, skips: self.skips}, &templateMachineReport{}
+	for _, finding := range self.findings {
+		if paused[templateCheckName(check)] || paused[templateFindingCheck(check, finding)] {
+			held.findings = append(held.findings, finding)
+		} else {
+			active.findings = append(active.findings, finding)
+		}
+	}
+	return active, held
+}
+
+// The digest a rule's window is bound to, "" for a rule the template lacks. A
+// linter has its command's, since one configuration file selects them all.
+func templateRuleRevision(template *ProgramTemplate, revisions map[string]string, rule string) string {
+	if revision := revisions[rule]; revision != "" {
+		return revision
+	}
+	for _, check := range template.Checks {
+		if templateCheckLinter(check, rule) != "" {
+			return revisions[templateCheckName(check)]
+		}
+	}
+	return ""
+}
+
 // Bind the rule to its actual arguments and the configuration supplied with
 // that rule. A change to another rule, the trigger or budget preserves marks.
 func templateCheckRevisions(template *ProgramTemplate) (map[string]string, error) {
@@ -70,7 +122,7 @@ func (self *templateHealthRecord) encode(template *ProgramTemplate, limit int) (
 		return nil, nil
 	}
 	revisions, err := templateCheckRevisions(template)
-	if err != nil || len(self.Rules) == 0 || len(self.Rules) > len(revisions) {
+	if err != nil || len(self.Rules) == 0 {
 		return nil, ErrProgramInvalid
 	}
 	if self.Observed != nil && !self.Observed.valid() {
@@ -79,7 +131,7 @@ func (self *templateHealthRecord) encode(template *ProgramTemplate, limit int) (
 	seen := map[Id]bool{}
 	previous := ""
 	for _, rule := range self.Rules {
-		if rule.validate() != nil || len(rule.Findings) == 0 || rule.Rule <= previous || revisions[rule.Rule] != rule.Revision {
+		if rule.validate() != nil || len(rule.Findings) == 0 || rule.Rule <= previous || templateRuleRevision(template, revisions, rule.Rule) != rule.Revision {
 			return nil, ErrProgramInvalid
 		}
 		previous = rule.Rule
@@ -137,7 +189,7 @@ func (self *templateHealthRecord) carry(before, after *ProgramTemplate, verified
 		return nil, err
 	}
 	copyOf.Rules = slices.DeleteFunc(copyOf.Rules, func(rule templateRuleHealth) bool {
-		return rule.Revision != next[rule.Rule]
+		return rule.Revision != templateRuleRevision(after, next, rule.Rule)
 	})
 	if len(copyOf.Rules) == 0 {
 		return nil, nil

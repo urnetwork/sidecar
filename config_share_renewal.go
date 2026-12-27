@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -90,6 +91,8 @@ func configCheckShareRenewal(state *ConfigState, signerId Id, renewal *bridge.Co
 	switch {
 	case !bytes.Equal(after.shareKeySha256, before.shareKeySha256):
 		return fmt.Errorf("%w: another ShareKey certified it", ErrConfigShareRenewal)
+	case !slices.EqualFunc(after.vouchers, before.vouchers, func(a *bridge.BridgeShareVoucher, b *bridge.BridgeShareVoucher) bool { return proto.Equal(a, b) }):
+		return fmt.Errorf("%w: the devices whose word on it counts changed", ErrConfigShareRenewal)
 	case after.generation < before.generation:
 		return fmt.Errorf("%w: a signer of generation %d after one of %d", ErrConfigShareRenewal, after.generation, before.generation)
 	case bytes.Equal(after.signerPublicKey, before.signerPublicKey):
@@ -114,6 +117,8 @@ type configShareSignerTerms struct {
 	shareKeySha256  []byte
 	generation      uint64
 	signerPublicKey []byte
+	// whose word on the share the network takes
+	vouchers []*bridge.BridgeShareVoucher
 }
 
 // The terms of the share's signer in head, whose cert verifies under the ShareKey it carries: which ShareKey is the
@@ -140,7 +145,8 @@ func configShareSignerTermsOf(head *ConfigHead, shareId Id) (*configShareSignerT
 	}); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigShareRenewal, err)
 	}
-	return &configShareSignerTerms{shareKeySha256: signed.GetKeyId(), generation: cert.GetConfigGeneration(), signerPublicKey: cert.GetSignerPublicKey()}, nil
+	return &configShareSignerTerms{shareKeySha256: signed.GetKeyId(), generation: cert.GetConfigGeneration(), signerPublicKey: cert.GetSignerPublicKey(),
+		vouchers: file.GetVouchers()}, nil
 }
 
 // The device that filed the share's aliases, as the head's ledger holds those in force, the zero id for none or for more

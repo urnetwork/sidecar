@@ -5,15 +5,10 @@
 //
 //	register  makeCredential: a non-resident ES256 credential under a random user id, client data a webauthn.create;
 //	          the authenticator data must carry UP, UV and the attested credential, its rp id hash ur.io's; the key's
-//	          COSE point becomes a SEC 1 one (QD-445). The handle's attestation is KeyRegister.attestation's map
-//	          (QD-730): the JSON this client hashed as clientDataJSON, beside the attestation object the
-//	          authenticator answered, its fmt, its statement and its authenticator data as given (QD-885), where the
-//	          format is one §16.6 names: packed, tpm, android-key or apple. The registering device's check then
-//	          refuses a statement that does not verify and labels one that does, asserted until a release pins its
-//	          root and attested from then on with no second registration, so the key's model and its vendor's
-//	          attestation certificate ride in the registration. An authenticator that answered fmt none, or a
-//	          format §16.6 does not name, whose statement no check here reads, gets what a WebAuthn client asked
-//	          for none conveyance gives: a fmt none object, the statement dropped and the aaguid zeroed
+//	          COSE point becomes a SEC 1 one (QD-445). An authenticator answers an attestation
+//	          statement unasked, so this client keeps only what WebAuthn's none conveyance does: the statement, its
+//	          vendor's certificate and the aaguid, which name the key's model, are left unread and go nowhere (owner
+//	          decision 608)
 //	assert    getAssertion over the credential, client data a webauthn.get of the message (presence.go), UP and UV
 //	          asked and checked; each device tried in turn, one that holds no such credential passed over
 //	key_id    the first 16 bytes of SHA-256 of the credential id, which may pass KeyRegister's 64 bytes, so the provider
@@ -34,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -73,15 +69,9 @@ const (
 	// authenticator data's layout: the aaguid follows the rp id hash, the flags and the counter
 	urFidoAaguidOffset    = 32 + 1 + 4
 	urFidoAaguidByteCount = 16
-	// WebAuthn's attestation statement format for no statement
-	urFidoFormatNone = "none"
 	// the file of key_ids' credential ids under <state>/presence
 	urFidoCredentialsName = "fido.json"
 )
-
-// The attestation statement formats §16.6 names beside none, whose statement the root's VerifyPresenceAttestation reads:
-// a makeCredential's answer in one of them is carried as the authenticator gave it.
-var urFidoStatementFormats = []string{"packed", "tpm", "android-key", "apple"}
 
 var (
 	// The authenticator answered other than CTAP2's ok, or answered in a form CTAP2 does not have.
@@ -377,6 +367,7 @@ func (self *urFidoProvider) register(ctx context.Context) (*sidecar.PresenceKeyH
 	if err != nil {
 		return nil, err
 	}
+	// members 1 and 3, the attestation's format and its statement, are not read (the file header)
 	authenticatorData, ok := answer[int64(2)].([]byte)
 	if !ok {
 		return nil, fmt.Errorf("%w: no authenticator data", errUrFido)
@@ -385,73 +376,15 @@ func (self *urFidoProvider) register(ctx context.Context) (*sidecar.PresenceKeyH
 	if err != nil {
 		return nil, err
 	}
-	// CTAP2's attestation object members: 1 fmt, 2 authData, 3 attStmt
-	attestation, err := urFidoAttestation(answer[int64(1)], answer[int64(3)], authenticatorData, clientData)
-	if err != nil {
-		return nil, err
-	}
 	keyId, err := self.credentials.keep(credentialId)
 	if err != nil {
 		return nil, err
 	}
 	return &sidecar.PresenceKeyHandle{
-		KeyId:       keyId,
-		Alg:         bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
-		PublicKey:   publicKey,
-		Attestation: attestation,
+		KeyId:     keyId,
+		Alg:       bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256,
+		PublicKey: publicKey,
 	}, nil
-}
-
-// KeyRegister.attestation for a makeCredential's answer, whose authenticator data urFidoAttestedCredential has read,
-// and the client data whose hash it was asked under (QD-730, QD-885): the root's map of that JSON and the attestation
-// object the authenticator answered, its format, its statement and its authenticator data unchanged, where the format
-// is one of urFidoStatementFormats. The object is written in canonical CBOR, which is what CTAP2 has the authenticator
-// answer in, and no statement signs its own encoding. fmt none, and a format §16.6 does not name, give
-// urFidoNoneAttestation's object. A named format whose answer has no statement map, or a statement with a value CBOR's
-// canonical form here does not write, is an error: nothing registers, rather than a statement the authenticator gave
-// being dropped unsaid.
-func urFidoAttestation(format any, statement any, authenticatorData []byte, clientData []byte) ([]byte, error) {
-	formatName, ok := format.(string)
-	if !ok {
-		return nil, fmt.Errorf("%w: no attestation format", errUrFido)
-	}
-	if !slices.Contains(urFidoStatementFormats, formatName) {
-		return urFidoNoneAttestation(authenticatorData, clientData)
-	}
-	if _, ok := statement.(map[any]any); !ok {
-		return nil, fmt.Errorf("%w: a %s attestation with no statement", errUrFido, formatName)
-	}
-	canonicalStatement, err := urCborCanonical(statement)
-	if err != nil {
-		return nil, fmt.Errorf("%w: a %s statement: %w", errUrFido, formatName, err)
-	}
-	attestationObject, err := urCborAppend(nil, urCborMap{
-		{Key: "fmt", Value: formatName},
-		{Key: "attStmt", Value: canonicalStatement},
-		{Key: "authData", Value: authenticatorData},
-	})
-	if err != nil {
-		return nil, err
-	}
-	return sidecar.EncodePresenceAttestation(attestationObject, clientData), nil
-}
-
-// KeyRegister.attestation with no statement, for an authenticator that gave none the root's check reads: the root's map
-// of the client data and a fmt none attestation object. The object holds the authenticator data with its aaguid zeroed
-// and an empty statement, what WebAuthn's none conveyance leaves of an attestation (WebAuthn §5.1.3), so the key's
-// model does not ride in a registration that carries no statement to check it by.
-func urFidoNoneAttestation(authenticatorData []byte, clientData []byte) ([]byte, error) {
-	anonymous := bytes.Clone(authenticatorData)
-	clear(anonymous[urFidoAaguidOffset : urFidoAaguidOffset+urFidoAaguidByteCount])
-	attestationObject, err := urCborAppend(nil, urCborMap{
-		{Key: "fmt", Value: urFidoFormatNone},
-		{Key: "attStmt", Value: urCborMap{}},
-		{Key: "authData", Value: anonymous},
-	})
-	if err != nil {
-		return nil, err
-	}
-	return sidecar.EncodePresenceAttestation(attestationObject, clientData), nil
 }
 
 // Whether the credentials file names keyId.
@@ -555,6 +488,26 @@ func urFidoAttestedCredential(authenticatorData []byte, settings *urFidoSettings
 	return credential.credentialId, credential.publicKey, nil
 }
 
+// The names of the nodes Linux lists under classDirectory whose descriptor is FIDO's. A kernel with no hidraw driver, as
+// in a container or a small virtual machine, has no such directory: that host holds no key, which is no failure to read.
+func urFidoNodeNames(classDirectory string) ([]string, error) {
+	entries, err := os.ReadDir(classDirectory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		descriptor, err := os.ReadFile(filepath.Join(classDirectory, entry.Name(), "device", "report_descriptor"))
+		if err == nil && urFidoReportDescriptor(descriptor) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
 // Whether a HID report descriptor declares FIDO's usage page, 0xF1D0, as Usage Page (long) does.
 func urFidoReportDescriptor(descriptor []byte) bool {
 	return bytes.Contains(descriptor, []byte{0x06, 0xd0, 0xf1})
@@ -647,37 +600,6 @@ func urCborAppend(out []byte, value any) ([]byte, error) {
 			out = append(append(out, pair.key...), pair.value...)
 		}
 		return out, nil
-	}
-	return nil, fmt.Errorf("no CBOR form for %T", value)
-}
-
-// What urCborRead read, as a value urCborAppend writes: each map a urCborMap, which it sorts into canonical order, each
-// array's elements likewise, and integers, booleans, byte and text strings as they are. Null, which urCborRead reads
-// as nil, has no form urCborAppend writes and is an error.
-func urCborCanonical(value any) (any, error) {
-	switch typed := value.(type) {
-	case int64, bool, []byte, string:
-		return typed, nil
-	case []any:
-		elements := make([]any, 0, len(typed))
-		for _, element := range typed {
-			canonical, err := urCborCanonical(element)
-			if err != nil {
-				return nil, err
-			}
-			elements = append(elements, canonical)
-		}
-		return elements, nil
-	case map[any]any:
-		pairs := make(urCborMap, 0, len(typed))
-		for key, element := range typed {
-			canonical, err := urCborCanonical(element)
-			if err != nil {
-				return nil, err
-			}
-			pairs = append(pairs, urCborPair{Key: key, Value: canonical})
-		}
-		return pairs, nil
 	}
 	return nil, fmt.Errorf("no CBOR form for %T", value)
 }

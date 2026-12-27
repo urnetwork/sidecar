@@ -3,10 +3,12 @@
 package sidecar
 
 // The desktop legs of the Harness's affinity tests (harness_cache_affinity_test.go): a child's head in the bytes the
-// Chat Completions half sends, through the Sidecar's router and the session journal, and the daemon's model switch.
+// Chat Completions half sends, through the Sidecar's router and the session journal, and the daemon's model switch and
+// compaction.
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"testing"
 )
@@ -101,5 +103,57 @@ func TestHarnessDaemonModelSwitchShowsItsCostFirst(t *testing.T) {
 	}
 	if pending := agent.(*harnessAgent).pendingModel; pending != "chutes-kimi-3-high" {
 		t.Fatalf("the confirmed switch left %q pending", pending)
+	}
+}
+
+// harness.compact (DESIGN-UI Q-UI-37): the person's alone, and at any time the agent is idle. The next call carries the
+// summary, with the focus the person gave it, in place of the turns it stands for.
+func TestHarnessDaemonCompactIsThePersonsOwn(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "compacted"})
+	router.script(harnessTextCall("The first total is 7."), harnessTextCall("SUMMARY-OF-THE-TOTALS"), harnessTextCall("The second total is 9."))
+	harnessPromptIdle(t, agent, "Give me the first total.")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	params := &HarnessCompactParams{Agent: agent.Id().String(), Instructions: "Keep the totals."}
+	for _, caller := range []*testHarnessCaller{{pid: 200, confirmed: true}, {pid: 4242}} {
+		if err := caller.call(methods[HarnessDaemonMethodCompact], params, nil); err != ErrHarnessPersonOnly {
+			t.Fatalf("a compaction from %+v: %v", caller, err)
+		}
+	}
+	if made := len(router.made()); made != 1 {
+		t.Fatalf("a refused compaction made a model call: %d", made)
+	}
+	person := &testHarnessCaller{pid: 4242, confirmed: true}
+	if err := person.call(methods[HarnessDaemonMethodCompact], params, nil); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "Give me the second total.")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	if len(requests) != 3 {
+		t.Fatalf("a prompt, a compaction and a prompt made %d model calls", len(requests))
+	}
+	for i, want := range []struct {
+		call   int
+		text   string
+		stands bool
+	}{
+		{call: 1, text: "Keep the totals.", stands: true},
+		{call: 2, text: "SUMMARY-OF-THE-TOTALS", stands: true},
+		{call: 2, text: "The first total is 7."},
+	} {
+		encoded, err := json.Marshal(requests[want.call].Messages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(encoded, []byte(want.text)) != want.stands {
+			t.Fatalf("check %d: call %d holds %q is not %t: %s", i+1, want.call+1, want.text, want.stands, encoded)
+		}
 	}
 }

@@ -37,7 +37,7 @@ type SearchScopeRepo struct {
 	RepoId     Id
 	Kind       protocol.RepoKind
 	GroupInbox bool
-	// This sidecar reads it: a repo it does not read is never listed.
+	// This sidecar reads it: a repo it does not read is never listed, but a ConsentPending one.
 	Readable bool
 	// Whether this verified host view still stands when a page or hit reference is opened.
 	valid func() bool
@@ -92,6 +92,14 @@ type SearchScopeRef struct {
 	Unbuilt  bool
 	// An admin's settings were not reached yet, so the index counts as off.
 	SettingsUnread bool
+	// This host holds the ref's documents themselves, whole as of its last read (a record stream): a search of the repo
+	// itself scans them, and its index, at best as new, is a wider search's.
+	heldWhole bool
+	// The version of this content ref that its shared index covers.
+	indexedThrough uint64
+	// A git-mode ref: its own versions, its hints' and this device's pushes among them, count past what ur/index covers
+	// of it, as a file-mode ref's do past its index.
+	git bool
 	// A previously verified local pin must still match when a result page or hit is used.
 	valid func() bool
 }
@@ -102,6 +110,14 @@ func (self *SearchScopeRef) indexId() Id {
 		return self.indexRef
 	}
 	return self.RefId
+}
+
+// The version of the ref through which the index held at pin answers for it.
+func (self *SearchScopeRef) coveredVersion(pin SearchSyncPin) uint64 {
+	if self.git {
+		return self.indexedThrough
+	}
+	return pin.Version
 }
 
 // What a search's scope is read from. Safe for concurrent use.
@@ -143,8 +159,8 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 		if request.allowRepo != nil && !request.allowRepo(repo.RepoId) {
 			continue
 		}
-		if !repo.Readable && !repo.DepositOnly {
-			// a repo this sidecar cannot read is never listed
+		if !repo.Readable && !repo.DepositOnly && !repo.ConsentPending {
+			// a repo this sidecar cannot read is never listed, but its own member's while it waits for consent
 			continue
 		}
 		if _, ok := named[repo.RepoId]; breadth == SearchBreadthRepo && !ok {
@@ -160,11 +176,11 @@ func searchResolveScope(repos []*SearchScopeRepo, request *SearchRequest) ([]*se
 			continue
 		}
 		switch {
-		case !repo.Readable:
-			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
-			continue
 		case repo.ConsentPending:
 			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedConsentPending})
+			continue
+		case !repo.Readable:
+			excluded = append(excluded, SearchExclusion{RepoId: repo.RepoId, Reason: SearchExcludedDepositOnly})
 			continue
 		}
 		if repo.receiptSkipped {

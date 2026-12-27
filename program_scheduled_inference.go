@@ -27,7 +27,7 @@ func (self *programScheduledRun) currentInference(ctx context.Context) bool {
 		start.Version.EntryId != self.version || start.Approval.Schedule.ProgramId != self.program ||
 		start.Approval.Schedule.ScheduleId != self.schedule || start.Approval.Schedule.RunnerSidecarId != self.runnerId ||
 		start.Approval.Schedule.ManifestSha256 != self.manifest || start.Approval.RunBudget.Amount < self.runNanoUsd ||
-		start.Approval.MonthBudget.Amount < self.monthNanoUsd || len(start.Approval.Agents) != len(self.models) {
+		start.Approval.MonthBudget.Amount < self.monthNanoUsd || !self.namesAgents(start.Approval.Agents) {
 		return false
 	}
 	for _, agent := range start.Approval.Agents {
@@ -36,7 +36,7 @@ func (self *programScheduledRun) currentInference(ctx context.Context) bool {
 		}
 	}
 	current := start.origin()
-	return maps.Equal(current.models, self.models) && maps.Equal(current.disclosures, self.disclosures) && maps.Equal(current.reviewers, self.reviewers)
+	return maps.Equal(current.models, self.models) && maps.Equal(current.fallbacks, self.fallbacks) && maps.Equal(current.disclosures, self.disclosures) && maps.Equal(current.reviewers, self.reviewers)
 }
 
 // A preflight may check a declared child before creating it. An actual
@@ -103,7 +103,7 @@ func (self *programScheduledRun) coversInference(ctx context.Context, call *Infe
 			if role.owner != nil {
 				return role.matches(self, agent) && (checkOnly || request.ToolChoice == "none")
 			}
-			return checkOnly || self.models[agent.spec.Name] == model
+			return checkOnly || self.covers(agent.spec.Name, model)
 		}
 	}
 	return false

@@ -101,7 +101,7 @@ func runUrBurnerPassword(ctx context.Context, cli *urCli, options docopt.Opts) e
 	if reply.Refused != "" {
 		return &urExitError{code: urExitFailed, err: errors.New("nothing was shown: " + urUnlockRefusalWords(reply))}
 	}
-	shown := urTerminalText(reply.Value)
+	shown := urTerminalBytes(reply.Value)
 	defer clear(shown)
 	_, err = tty.Write(shown)
 	return err
@@ -169,7 +169,7 @@ func urOwnScope(ctx context.Context, cli *urCli, network string) (*sidecar.Membe
 
 // value as the terminal shows it, on lines of its own: a control character in it, which could drive the terminal, is
 // shown as its code. The caller clears it.
-func urTerminalText(value []byte) []byte {
+func urTerminalBytes(value []byte) []byte {
 	text := make([]byte, 0, 6*len(value)+1)
 	for _, r := range string(value) {
 		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {

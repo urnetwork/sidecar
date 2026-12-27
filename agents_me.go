@@ -60,7 +60,7 @@ func (self *AgentsClient) RegisterMe(ctx context.Context, args *AgentRegisterMeA
 			return nil, err
 		}
 	}
-	if err := self.ensureAgentsRepo(ctx, place); err != nil {
+	if err := self.ensureAgentsRepo(ctx, place, nil); err != nil {
 		return nil, err
 	}
 	registration := &AgentMeRegistration{Name: name, MemberId: place.memberId, AgentsRepoId: place.agentsRepoId}

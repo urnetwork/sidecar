@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sort"
@@ -110,6 +111,8 @@ type testConfigClientStore struct {
 	files     map[string][]byte
 	// how many of the next commits fail, as a full disk does
 	failCommitCount int
+	// the file that does not open, as while the keychain is locked
+	lockedName string
 }
 
 func newTestConfigClientStore() *testConfigClientStore {
@@ -119,6 +122,9 @@ func newTestConfigClientStore() *testConfigClientStore {
 func (self *testConfigClientStore) Open(name string) (io.ReadCloser, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if name == self.lockedName {
+		return nil, ErrSidecarStoreLocked
+	}
 	data, found := self.files[name]
 	if !found {
 		return nil, ErrSidecarStoreAbsent
@@ -206,7 +212,9 @@ type testConfigProjection struct {
 	pageCount     int
 	retainedFrom  uint64
 	withheldFrom  uint64
-	reads         int
+	// an older holder, which names no tip on a page with no entry
+	tipUnnamed bool
+	reads      int
 }
 
 func newTestConfigProjection(net *testConfigNet) *testConfigProjection {
@@ -240,6 +248,45 @@ func (self *testConfigProjection) readCount() int {
 	return self.reads
 }
 
+// The newest position served, 0 for none.
+func (self *testConfigProjection) newestWithLock() uint64 {
+	newest := uint64(len(self.entries))
+	if self.withheldFrom != 0 {
+		newest = min(newest, self.withheldFrom-1)
+	}
+	return newest
+}
+
+// The pin of the entry at n, nil for 0.
+func (self *testConfigProjection) pinWithLock(n uint64) (*bridge.AuthPin, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(self.entries[n-1], entry); err != nil {
+		return nil, err
+	}
+	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+	if err != nil {
+		return nil, err
+	}
+	return &bridge.AuthPin{Version: n, Chain: chain[:]}, nil
+}
+
+// Serves nothing from n on, 0 for all of it, as a holder whose log ends at n-1.
+func (self *testConfigProjection) endBefore(n uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withheldFrom = n
+}
+
+// Serves all of the log from n on and nothing before it, in one step, as api does once its retention point is n.
+func (self *testConfigProjection) retainFrom(n uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.retainedFrom, self.withheldFrom = n, 0
+}
+
 func (self *testConfigProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -247,6 +294,17 @@ func (self *testConfigProjection) ReadConfigProjection(ctx context.Context, afte
 	projection := &ConfigProjection{}
 	if after == 0 {
 		projection.SignedGenesis = bytes.Clone(self.signedGenesis)
+	}
+	if newest := self.newestWithLock(); newest <= after {
+		// nothing past after: the tip alone, below after where the log ends there, as a holder names it
+		tip, err := self.pinWithLock(newest)
+		if err != nil {
+			return nil, err
+		}
+		if !self.tipUnnamed {
+			projection.Tip = tip
+		}
+		return projection, nil
 	}
 	for n := max(after+1, self.retainedFrom); n <= uint64(len(self.entries)); n += 1 {
 		if self.withheldFrom != 0 && self.withheldFrom <= n {
@@ -289,6 +347,8 @@ type testConfigHeadReader struct {
 	// the policy of every head folded through policyFrom or later, 0 for none
 	policy     []byte
 	policyFrom uint64
+	// the store is away, so no head reads
+	away bool
 }
 
 func newTestConfigHeadReader(net *testConfigNet) *testConfigHeadReader {
@@ -310,6 +370,9 @@ func (self *testConfigHeadReader) publish(net *testConfigNet) {
 func (self *testConfigHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.away {
+		return nil, ErrConfigHeadUnavailable
+	}
 	if self.forged != nil {
 		return self.forged, nil
 	}
@@ -450,12 +513,18 @@ func (self *testConfigClientWorld) publish() {
 // A client on the world, closed at the test's end.
 func (self *testConfigClientWorld) client(settings *ConfigClientSettings) *ConfigClient {
 	self.t.Helper()
+	return self.clientWith(settings, func(args *ConfigClientArgs) {})
+}
+
+// The same with the arguments configure changes.
+func (self *testConfigClientWorld) clientWith(settings *ConfigClientSettings, configure func(args *ConfigClientArgs)) *ConfigClient {
+	self.t.Helper()
 	if settings == nil {
 		settings = DefaultConfigClientSettings()
 	}
 	settings.LogSettings = testConfigLogSettings()
 	settings.Log = NewNoopLogger()
-	client, err := NewConfigClient(context.Background(), &ConfigClientArgs{
+	args := &ConfigClientArgs{
 		NetworkId:    self.net.networkId,
 		GenesisChain: bridge.GenesisChain(self.net.signedGenesis),
 		Projection:   self.projection,
@@ -474,7 +543,9 @@ func (self *testConfigClientWorld) client(settings *ConfigClientSettings) *Confi
 		},
 		Clock:    self.clock,
 		Settings: settings,
-	})
+	}
+	configure(args)
+	client, err := NewConfigClient(context.Background(), args)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -727,8 +798,160 @@ func TestConfigClientRestartResumesWithNoLowerPin(t *testing.T) {
 	}
 }
 
+// A log that went on in another store is kept where a restart there reads it, with no new entry to bring it there: the
+// restart stands at the pin this device had, and none lands below it.
+func TestConfigClientKeepsItsLogBesideTheStoreItMovedTo(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	for _, label := range []string{"a", "b"} {
+		net.admitMember(net.owner, testConfigId(label), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	net.fold(net.owner, net.n, 2)
+	net.admitMember(net.owner, testConfigId("c"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	desktop := DefaultConfigClientSettings()
+	desktop.RetainFullTail = true
+	client := world.client(desktop)
+	pin := world.caughtUp(client).Pin()
+
+	before, after := world.store, newTestConfigClientStore()
+	client.keepIn(after)
+	if err := client.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	world.projection.stateLock.Lock()
+	world.projection.withheldFrom = 1
+	world.projection.stateLock.Unlock()
+	world.store = after
+	restarted := world.client(desktop)
+	if got := restarted.Pin(); !proto.Equal(got, pin) {
+		t.Fatalf("the restart at the store the log moved to stands at %v, not %v", got, pin)
+	}
+	restarted.Close()
+	// with nothing kept and the heads away it stands nowhere, and says what stopped it
+	world.store = newTestConfigClientStore()
+	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.withheldFrom = 0
+	}()
+	func() {
+		world.heads.stateLock.Lock()
+		defer world.heads.stateLock.Unlock()
+		world.heads.away = true
+	}()
+	fresh := world.client(desktop)
+	if err := fresh.CatchUp(t.Context()); err == nil || fresh.State() != nil || fresh.FollowError() == nil {
+		t.Fatalf("a client with nothing kept: %v, then %v", err, fresh.FollowError())
+	}
+	fresh.Close()
+	genesisChain := bridge.GenesisChain(net.signedGenesis)
+	if configClientKeepsLogOf(before, genesisChain) || !configClientKeepsLogOf(after, genesisChain) {
+		t.Fatal("the log is kept beside the store it left, and not beside the one it moved to alone")
+	}
+	if configClientKeepsLogOf(after, sha256.Sum256([]byte("another log"))) {
+		t.Fatal("a kept log reads as another Genesis's")
+	}
+}
+
+// A device whose store is away when it starts stands on the log it kept (§7.9's retain row): its log still begins at
+// entry 1 after several bases, whose older heads it cannot read and whose oldest rows it no longer keeps, and its
+// newest base's head is the one it verified before. The store back, it follows on from there. So does a phone, whose
+// holder sleeps while its app is opened again, on the rows its bytes have room for.
+func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
+	for _, kind := range []struct {
+		baseCount int
+		phone     bool
+	}{{baseCount: 1}, {baseCount: 2}, {baseCount: 3}, {baseCount: 1, phone: true}, {baseCount: 2, phone: true}, {baseCount: 3, phone: true}} {
+		baseCount := kind.baseCount
+		world := newTestConfigClientWorld(t)
+		net := world.net
+		for i := range baseCount {
+			net.admitMember(net.owner, testConfigId(fmt.Sprintf("before base %d", i)), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+			net.fold(net.owner, net.n, uint64(i)+2)
+		}
+		net.admitMember(net.owner, testConfigId("tail"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		world.publish()
+		settings := DefaultConfigClientSettings()
+		settings.RetainFullTail = !kind.phone
+		client := world.client(settings)
+		kept := world.caughtUp(client)
+		client.Close()
+
+		away := func(isAway bool) {
+			world.heads.stateLock.Lock()
+			defer world.heads.stateLock.Unlock()
+			world.heads.away = isAway
+		}
+		away(true)
+		restarted := world.client(settings)
+		state := restarted.State()
+		if state == nil {
+			t.Fatalf("%d bases, a phone %t: a device with its store away stands on nothing", baseCount, kind.phone)
+		}
+		testConfigStatesEqual(t, state, kept)
+		away(false)
+		net.admitMember(net.owner, testConfigId("after"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		net.fold(net.owner, net.n, uint64(baseCount)+2)
+		world.publish()
+		restarted.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+		testConfigStatesEqual(t, world.caughtUp(restarted), net.log.State())
+		restarted.Close()
+	}
+}
+
+// The entries a phone keeps may begin past the statement that admitted a device, whose key the rows then name by hash
+// alone (§6.9's keys row; D-TEAM-44): the kept log holds the keys its entries were signed with, so a restart with the
+// store away judges that device's statement as before.
+func TestConfigClientRestartKeepsTheKeysOfItsEntriesSigners(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	device := net.device("a device admitted below the kept entries", net.ownerMemberId)
+	net.admitDevice(net.owner, device, 0)
+	net.fold(net.owner, net.n, 2)
+	net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, testRowsKeysRepoCreate(net, "its repo"))
+	world.publish()
+
+	settings := DefaultConfigClientSettings()
+	// room for the newest base and the repo's statement, and not for the admission before them
+	settings.RetainedEntryByteCount = -1
+	for _, entry := range net.entries[len(net.entries)-3:] {
+		settings.RetainedEntryByteCount += len(entry)
+	}
+	ownKeys := func(args *ConfigClientArgs) {
+		logSettings := *args.Settings.LogSettings
+		logSettings.SigningKeys = nil
+		args.Settings.LogSettings = &logSettings
+	}
+	client := world.clientWith(settings, ownKeys)
+	kept := world.caughtUp(client)
+	client.Close()
+	document := world.store.document(t)
+	if len(document.Entries) != 2 || len(document.Rows) == 0 || !slices.ContainsFunc(document.SigningKeys, func(publicKey []byte) bool {
+		return bytes.Equal(publicKey, device.publicKey())
+	}) {
+		t.Fatalf("the phone kept %d entries, %d rows and %d keys", len(document.Entries), len(document.Rows), len(document.SigningKeys))
+	}
+
+	func() {
+		world.heads.stateLock.Lock()
+		defer world.heads.stateLock.Unlock()
+		world.heads.away = true
+	}()
+	state := world.clientWith(settings, ownKeys).State()
+	if state == nil {
+		t.Fatal("a phone with its store away stands on nothing")
+	}
+	if !proto.Equal(state.Pin(), kept.Pin()) || kept.Repo(testConfigId("its repo")) == nil || state.Repo(testConfigId("its repo")) == nil {
+		t.Fatalf("the restart stands at %v with the device's repo %v, and before it at %v with %v",
+			state.Pin(), state.Repo(testConfigId("its repo")), kept.Pin(), kept.Repo(testConfigId("its repo")))
+	}
+}
+
 // §7.9's retain row: a phone keeps its newest entries by bytes, never by count (an entry is about 3.6 KB with double
-// signatures; owner decision 821), 1 MiB by default, a desktop every entry from the retention point and its bases' rows.
+// signatures; owner decision 821), 1 MiB by default, and the rows of its bases that fit in as many, a desktop every entry
+// from the retention point and its bases' rows.
 func TestConfigClientRetentionBounds(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
@@ -765,10 +988,17 @@ func TestConfigClientRetentionBounds(t *testing.T) {
 			byteCount += len(entry)
 		}
 		kept := len(document.Entries)
+		rows := all.Rows
+		if budget < len(rows[0]) {
+			rows = nil
+		}
+		if !slices.EqualFunc(document.Rows, rows, bytes.Equal) {
+			t.Errorf("budget %d: a phone kept %d rows, want %d of %d bytes", budget, len(document.Rows), len(rows), len(all.Rows[0]))
+		}
 		// the newest entries, within the budget, and the next older one would pass it
-		if kept == 0 || budget < byteCount || len(document.Rows) != 0 || !slices.EqualFunc(document.Entries, all.Entries[len(all.Entries)-kept:], bytes.Equal) ||
+		if kept == 0 || budget < byteCount || !slices.EqualFunc(document.Entries, all.Entries[len(all.Entries)-kept:], bytes.Equal) ||
 			(kept < len(all.Entries) && byteCount+len(all.Entries[len(all.Entries)-kept-1]) <= budget) {
-			t.Errorf("budget %d: a phone kept %d entries, %d bytes, %d rows", budget, kept, byteCount, len(document.Rows))
+			t.Errorf("budget %d: a phone kept %d entries, %d bytes", budget, kept, byteCount)
 		}
 		if budget < allByteCount && kept == len(all.Entries) || allByteCount <= budget && kept != len(all.Entries) {
 			t.Errorf("budget %d of %d: a phone kept %d entries of %d", budget, allByteCount, kept, len(all.Entries))
@@ -951,6 +1181,42 @@ func TestConfigClientForkAlarmsAndStops(t *testing.T) {
 	}
 }
 
+// §6.4's alarms row, each standing fork once: another history's page is refused at every read, and alarmed and said in
+// the device's log at the first. The same history again once the log went on is off another pin, and a fork of its own.
+func TestConfigClientAlarmsAStandingForkOnce(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	net.admitMember(net.owner, testConfigId("a"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	lines := &testLineLogger{}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) { args.Settings.LogSettings.Log = lines })
+	world.caughtUp(client)
+
+	forked := newTestConfigNet(t)
+	for _, member := range []string{"other", "next", "third"} {
+		forked.admitMember(forked.owner, testConfigId(member), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+	defer cancel()
+	refused := func(alarmCount int) {
+		t.Helper()
+		world.projection.publish(forked)
+		for range 3 {
+			if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigRunRefused) {
+				t.Fatalf("another history: %v", err)
+			}
+		}
+		if raised, said := world.headAlarms(SidecarHeadAlarmFork), strings.Count(lines.text(), "run refused at"); raised != alarmCount || said != alarmCount {
+			t.Fatalf("%d alarms and %d lines, want %d of each", raised, said, alarmCount)
+		}
+	}
+	refused(1)
+	net.admitMember(net.owner, testConfigId("b"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	world.caughtUp(client)
+	refused(2)
+}
+
 // The authority over a client answers from its verified state: admissions, a member's devices, consent, an open
 // proposal, the settings, and the first retained entry at or after a loss time.
 func TestConfigAuthorityAnswersFromTheState(t *testing.T) {
@@ -999,5 +1265,82 @@ func TestConfigAuthorityAnswersFromTheState(t *testing.T) {
 	}
 	if !proto.Equal(authority.Pin(), net.log.Pin()) {
 		t.Error("the pin")
+	}
+}
+
+// A head whose key came at an entry the key client was not handed yet: withheld as evs_config_head.go withholds it.
+type testConfigPinnedHeads struct {
+	next ConfigHeadReader
+	gkm  *testConfigGkm
+	// the entry the key of every head past readable is pinned to
+	pin      uint64
+	readable uint64
+	// how many reads were withheld
+	withheldCount int
+}
+
+// Withholds a head that is not readable yet until the key client holds the key at the pin, and counts that.
+func (self *testConfigPinnedHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if self.readable < configVersion && self.gkm.newest() < self.pin {
+		self.withheldCount += 1
+		return nil, fmt.Errorf("%w: the head's files: %w: pin %d", ErrConfigHeadUnavailable, ErrGkmAuthAhead, self.pin)
+	}
+	return self.next.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// The newest position the client was handed, 0 before the first.
+func (self *testConfigGkm) newest() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.positions) == 0 {
+		return 0
+	}
+	return self.positions[len(self.positions)-1]
+}
+
+// One CatchUp takes a page that holds a removal and the base whose head is sealed under the key the removal brought. One
+// whose key is pinned past everything api serves still answers that it waits, having read the head once more for the
+// entries the page brought and no more.
+func TestConfigClientCatchesUpThroughAKeyItsOwnPageBrought(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		pinPast       uint64
+		withheldCount int
+		waits         bool
+	}{
+		{name: "pinned to the removal", pinPast: 1, withheldCount: 1},
+		{name: "pinned past the log", pinPast: 3, withheldCount: 2, waits: true},
+	} {
+		world := newTestConfigClientWorld(t)
+		net := world.net
+		member, _ := net.consentedMember("m")
+		net.fold(net.owner, net.n, 2)
+		world.publish()
+		heads := &testConfigPinnedHeads{next: world.heads, gkm: world.gkm, readable: 2, pin: net.n + c.pinPast}
+		client := world.clientWith(nil, func(args *ConfigClientArgs) { args.Heads = heads })
+		ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+		defer cancel()
+		if err := client.CatchUp(ctx); err != nil {
+			t.Fatalf("%s: the start: %v", c.name, err)
+		}
+		held := net.n
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: member.Bytes()})
+		net.fold(net.owner, net.n, 3)
+		if net.n != held+2 {
+			t.Fatalf("%s: the removal and its base are %d entries", c.name, net.n-held)
+		}
+		world.publish()
+
+		err := client.CatchUp(ctx)
+		if c.waits != errors.Is(err, ErrGkmAuthAhead) || !c.waits && err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		want := net.n
+		if c.waits {
+			want = held + 1
+		}
+		if position := client.State().Pin().GetVersion(); position != want || heads.withheldCount != c.withheldCount {
+			t.Fatalf("%s: caught up to %d of %d, the head withheld %d times", c.name, position, want, heads.withheldCount)
+		}
 	}
 }

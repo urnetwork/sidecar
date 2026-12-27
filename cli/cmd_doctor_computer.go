@@ -3,13 +3,17 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // A shell argument printed for the person. The doctor never invokes these privileged commands.
@@ -36,7 +40,7 @@ func (self *urDoctor) link(target os.FileInfo, name string) urDoctorFinding {
 	}
 	directory, err := os.Stat(filepath.Dir(path))
 	if err != nil || !urDoctorOwned(directory) {
-		return urDoctorFailure(message + ". Run sudo ln -sfn " + urDoctorQuote(self.executable) + " " + urDoctorQuote(path))
+		return urDoctorSudo(message, "ln -sfn "+urDoctorQuote(self.executable)+" "+urDoctorQuote(path))
 	}
 	return urDoctorFinding{message: message, failure: true, preview: "Point " + path + " at " + self.executable, apply: func(ctx context.Context) error {
 		current, err := os.Lstat(path)
@@ -57,6 +61,56 @@ func (self *urDoctor) link(target os.FileInfo, name string) urDoctorFinding {
 		}
 		return os.Rename(temporary, path)
 	}}
+}
+
+// A Windows release holds git's helpers as copies of ur.exe, and winget links each by its own alias (§4.10). One that
+// is gone, or was left from another release, is told, and the person installs the release whole.
+func (self *urDoctor) helperCopy(target os.FileInfo, name string) urDoctorFinding {
+	name += ".exe"
+	path := filepath.Join(filepath.Dir(self.executable), name)
+	actual, err := os.Stat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return urDoctorFailure(name + " is missing beside ur.exe, and git runs it by that name. Reinstall ur.")
+	case err != nil || !actual.Mode().IsRegular():
+		return urDoctorFailure("Cannot read " + path + ". Reinstall ur.")
+	case os.SameFile(actual, target):
+		return urDoctorFinding{message: name + " names this ur"}
+	}
+	same := actual.Size() == target.Size()
+	if same {
+		if same, err = urDoctorSameContent(path, self.executable); err != nil {
+			return urDoctorFailure("Cannot read " + path + ". Reinstall ur.")
+		}
+	}
+	if !same {
+		return urDoctorFailure(name + " is not a copy of this ur. Check " + path + " and reinstall ur.")
+	}
+	return urDoctorFinding{message: name + " is a copy of this ur"}
+}
+
+// Whether two files hold the same bytes, read by their digests, since a release's program is large.
+func urDoctorSameContent(paths ...string) (bool, error) {
+	digests := map[[sha256.Size]byte]bool{}
+	for _, path := range paths {
+		digest, err := func() ([sha256.Size]byte, error) {
+			file, err := os.Open(path)
+			if err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			defer file.Close()
+			hash := sha256.New()
+			if _, err := io.Copy(hash, file); err != nil {
+				return [sha256.Size]byte{}, err
+			}
+			return [sha256.Size]byte(hash.Sum(nil)), nil
+		}()
+		if err != nil {
+			return false, err
+		}
+		digests[digest] = true
+	}
+	return len(digests) == 1, nil
 }
 
 // Match PATH precedence, installed copies and the package directory. Only links beside this ur are editable.
@@ -83,16 +137,19 @@ func (self *urDoctor) binary(ctx context.Context) []urDoctorFinding {
 		}
 	}
 	command := "ur"
-	if u.host.goos != "windows" {
-		for _, name := range []string{"git-remote-ur", "git-credential-ur"} {
-			found = append(found, self.link(target, name))
-		}
-	} else {
+	helper := self.link
+	if u.host.goos == "windows" {
 		command = "ur.exe"
+		helper = self.helperCopy
+	}
+	for _, name := range []string{"git-remote-ur", "git-credential-ur"} {
+		found = append(found, helper(target, name))
 	}
 	dirs := filepath.SplitList(self.cli.getenv("PATH"))
 	dirs = append(dirs, u.settings.ScriptBinDirectory, filepath.Dir(u.settings.PackageBinPath))
 	copies := []string{}
+	places := []string{}
+	removals := []string{}
 	firstMatches := true
 	seen := []os.FileInfo{}
 	for _, dir := range dirs {
@@ -108,17 +165,86 @@ func (self *urDoctor) binary(ctx context.Context) []urDoctorFinding {
 			firstMatches = os.SameFile(info, target)
 		}
 		seen = append(seen, info)
+		places = append(places, path)
+		source := ""
 		if path == u.settings.PackageBinPath {
-			path += " (package)"
+			source = " (package)"
 		} else if dir == u.settings.ScriptBinDirectory {
-			path += " (script)"
+			source = " (script)"
 		}
-		copies = append(copies, path)
+		copies = append(copies, path+source)
+		if !os.SameFile(info, target) {
+			removals = append(removals, self.removal(ctx, path, source))
+		}
 	}
 	if len(copies) > 1 || !firstMatches {
-		found = append(found, urDoctorFailure("Check PATH: "+strings.Join(copies, ", ")+". The unit and harnesses should name "+self.executable+". Remove an extra package with its manager or inspect uninstall.sh --dry-run."))
+		words := "This computer has one ur, and it isn't this one: "
+		if len(copies) > 1 {
+			words = fmt.Sprintf("%d ur on this computer: ", len(copies))
+		}
+		words += strings.Join(copies, ", ") + ". " + self.named(places)
+		if !firstMatches {
+			words += " Your shell finds " + places[0] + " first, not " + self.executable + "."
+		}
+		found = append(found, urDoctorFailure(strings.TrimSpace(words+" "+strings.Join(removals, " "))))
 	}
 	return found
+}
+
+// How the person takes away an extra ur: by the manager that owns it, or by install.sh's own way back. Doctor removes
+// no binary and no package.
+func (self *urDoctor) removal(ctx context.Context, path string, source string) string {
+	u := self.updater
+	if source == " (script)" {
+		return "To keep the other, see what uninstall.sh --dry-run removes of " + path + "."
+	}
+	owner, err := u.packageOwner(ctx, path)
+	if err != nil || owner == nil {
+		return "Check where " + path + " came from before you remove it."
+	}
+	if !u.urnetworkPackage(owner) {
+		return path + " belongs to the package " + owner.name + ", which isn't URnetwork's."
+	}
+	return "To remove " + path + ", run sudo " + urUpdateQuote(u.packageRemoval(owner)) + "."
+}
+
+// Which ur each instance's unit and harnesses name, so the person keeps that one.
+func (self *urDoctor) named(places []string) string {
+	users := map[string][]string{}
+	add := func(place string, user string) {
+		if slices.Contains(places, place) && !slices.Contains(users[place], user) {
+			users[place] = append(users[place], user)
+		}
+	}
+	for _, name := range self.instances() {
+		if plan, err := unitPlanFor(self.env.standing(name, self.executable), name, self.executable, 0); err == nil && plan.path != "" {
+			if data, err := urReleaseReadBounded(plan.path, self.cli.ingest.HarnessConfigByteCount); err == nil {
+				add(urDoctorUnitExecutable(data), "the unit")
+			}
+		}
+		if state, err := self.cli.stateDirectory(name); err == nil {
+			seals, _, _ := mcp.ReadHarnessSeals(state, self.cli.ingest.HarnessConfigByteCount)
+			for _, seal := range seals {
+				add(seal.UrPath, seal.Harness)
+			}
+		}
+	}
+	lines := []string{}
+	for _, place := range places {
+		if len(users[place]) == 0 {
+			continue
+		}
+		verb := " names "
+		if len(users[place]) > 1 {
+			verb = " name "
+		}
+		text := strings.Join(users[place], " and ")
+		lines = append(lines, strings.ToUpper(text[:1])+text[1:]+verb+place+".")
+	}
+	if len(lines) == 0 {
+		return "No unit or harness names one of them."
+	}
+	return strings.Join(lines, " ")
 }
 
 // Only read the daily preference here. Unknown update fields belong to the updater.
@@ -163,8 +289,13 @@ func (self *urDoctor) updates(ctx context.Context) []urDoctorFinding {
 		}
 		disabled = disabled || off
 	}
-	if !disabled && !state.CheckedAt.IsZero() && now.Sub(state.CheckedAt) > self.settings.updateAge {
-		found = append(found, urDoctorFailure(fmt.Sprintf("Updates: the last good check was %d days ago. Run ur update --check.", int(now.Sub(state.CheckedAt).Hours()/24))))
+	// a check that fails, as each one does while ur.io is out of reach, is no good check, however recent it is
+	if !disabled && !state.CheckedAt.IsZero() {
+		if state.GoodAt.IsZero() {
+			found = append(found, urDoctorFailure("Updates: no check has passed yet. Run ur update --check."))
+		} else if age := now.Sub(state.GoodAt); age > self.settings.updateAge {
+			found = append(found, urDoctorFailure(fmt.Sprintf("Updates: the last good check was %d days ago. Run ur update --check.", int(age.Hours()/24))))
+		}
 	}
 	clock := u.releaseClock(ctx, state.Signed)
 	if !state.Expires.IsZero() && !clock.now.Before(state.Expires) {
@@ -182,7 +313,9 @@ func (self *urDoctor) updates(ctx context.Context) []urDoctorFinding {
 			}
 			for _, step := range steps {
 				if len(step.argv) == 3 && step.argv[0] == "rm" {
-					found = append(found, urDoctorFailure("An update was cut off. Verify no updater is running, then run sudo rm "+step.argv[1]+" "+urDoctorQuote(step.argv[2])+" and ur update --check."))
+					finding := urDoctorFailure("An update was cut off. Verify no updater is running, then run sudo rm " + step.argv[1] + " " + urDoctorQuote(step.argv[2]) + " and ur update --check.")
+					finding.command = "rm " + step.argv[1] + " " + urDoctorQuote(step.argv[2])
+					found = append(found, finding)
 				}
 			}
 		}
@@ -218,6 +351,9 @@ func urDoctorHostFailures(report *urHostReport) []urDoctorFinding {
 			findings = append(findings, urDoctorFailure("Cannot reach "+probe.Entry.Host+". Check the network or proxy."))
 		} else if probe.Chain == urHostChainIntercepted {
 			findings = append(findings, urDoctorFailure("Connection to "+probe.Entry.Host+" intercepted. Check the proxy."))
+		} else if !probe.Verified {
+			// an interception shows by this alone at a host the table pins no issuer for
+			findings = append(findings, urDoctorFailure("The certificate of "+probe.Entry.Host+" is not trusted here: something may open the connection. Check the proxy."))
 		}
 	}
 	return findings

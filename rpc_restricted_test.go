@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Turns restricted sessions on at each side, before any traffic reaches it, answering the switch, which a
@@ -231,6 +232,54 @@ func TestRestrictedRefusesCallsAndOpensOffItsList(t *testing.T) {
 		t.Fatalf("an opted-in target: %v", err)
 	}
 	incoming := testAwait(t, open, "the opted-in accept")
+	if incoming.Peer == nil || !incoming.Peer.Restricted {
+		t.Errorf("incoming peer %+v", incoming.Peer)
+	}
+	stream.Close()
+	incoming.Stream.Close()
+}
+
+// A peer let go while its session stood still reaches the pre-admission target: b's gate closed under a Hello that a's
+// own view keeps standing, so a's open runs a fresh one and holds a restricted session. An open of any other target
+// stays refused, with no Hello of its own.
+func TestRestrictedReachesTheStoreOfAPeerThatLetItGo(t *testing.T) {
+	_, authority, a, b := newTestRestrictedPair(t, true)
+	authority.admit(a.sidecarId, a.identitySeed, nil)
+	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	if peer, ok := b.subprotocol.PeerIdentity(Id(a.clientId)); !ok || peer.Restricted {
+		t.Fatalf("b's view of a while it admits it: %+v", peer)
+	}
+	open := make(chan *StreamIncoming, 4)
+	const openTarget = "examplenet:evs/store"
+	if _, err := b.subprotocol.Listen(openTarget, func(ctx context.Context, incoming *StreamIncoming) error {
+		open <- incoming
+		return nil
+	}, StreamListenOptions{AcceptsRestricted: true}); err != nil {
+		t.Fatal(err)
+	}
+	authority.edit(a.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = 1 })
+	if b.subprotocol.peerAdmissionStands(a.clientId) {
+		t.Fatal("b's gate stays open for a peer its state let go")
+	}
+	serial := a.subprotocol.standingHelloSerial(b.clientId)
+	if serial == 0 {
+		t.Fatal("a's own Hello ended, so nothing is left to test")
+	}
+	_, err := a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: testStreamTarget})
+	var reject *StreamRejectError
+	if !errors.As(err, &reject) || reject.Code != protocol.StreamRejectCode_SR_INVALID {
+		t.Fatalf("an open of another target: %v", err)
+	}
+	if now := a.subprotocol.standingHelloSerial(b.clientId); now != serial {
+		t.Errorf("an open of another target ran a Hello: %d, %d before", now, serial)
+	}
+	stream, err := a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: openTarget, Restricted: true})
+	if err != nil {
+		t.Fatalf("the store of the peer that let it go: %v", err)
+	}
+	incoming := testAwait(t, open, "the store's accept")
 	if incoming.Peer == nil || !incoming.Peer.Restricted {
 		t.Errorf("incoming peer %+v", incoming.Peer)
 	}

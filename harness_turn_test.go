@@ -143,6 +143,50 @@ func TestHarnessLengthStopFailsToolCalls(t *testing.T) {
 	}
 }
 
+// A provider that says a token limit cut its answer is believed far below the maximum the catalog names: the calls of the
+// cut response run nothing, and a cut final answer is continued rather than taken for the run's end.
+func TestHarnessLengthStopTheProviderNames(t *testing.T) {
+	ran := false
+	tools := map[string]*HarnessToolSpec{"write_it": harnessLoopTool("write_it", "", HarnessToolTierWrite,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			ran = true
+			return &HarnessToolResult{Text: "wrote", Trust: HarnessToolTrusted}, nil
+		})}
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, tools, nil)
+	called, cut := harnessToolsCall([3]string{"call_1", "write_it", `{}`}), harnessTextCall("half an")
+	for _, scripted := range []*harnessScriptedCall{called, cut} {
+		for _, event := range scripted.events {
+			if event.Kind == InferEventUsage {
+				event.Usage.outputCut = true
+			}
+		}
+	}
+	router.script(called, cut, harnessTextCall("answer"))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	agent.Prompt(context.Background(), "write", nil)
+	stops := []string{}
+	failed := 0
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		if event.Type != HarnessEventMessageEnd {
+			continue
+		}
+		message := event.Message()
+		switch message.Role() {
+		case HarnessPiRoleAssistant:
+			stops = append(stops, message.StopReason())
+		case HarnessPiRoleToolResult:
+			if message.IsError() && strings.Contains(message.Text(), "output token limit") {
+				failed += 1
+			}
+		}
+	}
+	if ran || failed != 1 || !slices.Equal(stops, []string{HarnessPiStopLength, HarnessPiStopLength, HarnessPiStopStop}) {
+		t.Fatalf("the tool ran %v, %d calls failed, the responses stopped %v", ran, failed, stops)
+	}
+}
+
 // A prompt's calls all read one prompt count, steered or not; a follow-up taken up once no work remains is another
 // prompt, and so is the person's next.
 func TestHarnessRunPromptCount(t *testing.T) {
@@ -574,8 +618,11 @@ func waitHarnessTurnStop(t *testing.T, agent HarnessAgent, log *harnessEventLog,
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if reason := harnessStopReason(events[len(events)-1]); reason != expected {
-		t.Fatalf("stop reason %q, want %q", reason, expected)
+	settled := events[len(events)-1]
+	if reason := harnessStopReason(settled); reason != expected {
+		var message string
+		settled.Decode("errorMessage", &message)
+		t.Fatalf("stop reason %q %q, want %q", reason, message, expected)
 	}
 	return events
 }
@@ -613,6 +660,47 @@ func assertHarnessResumedToolTurn(t *testing.T, journal *harnessTestJournal, age
 	results := harnessJournaledToolCallIds(journal, agent.Run().Id())
 	if turns != 1 || agent.Run().PromptCount() != 1 || !slices.Equal(starts, expected) || !slices.Equal(results, expected) {
 		t.Fatalf("resumed %d turns, %d prompts, tool starts %v and results %v", turns, agent.Run().PromptCount(), starts, results)
+	}
+}
+
+// A model without a TEE gets its label right after its message starts, with no result; for a TEE's model the verified
+// result alone says it, so a message the seller proved nothing for shows no label of its own.
+func TestHarnessMessageCarriesItsLabelWithoutATee(t *testing.T) {
+	for _, test := range []struct {
+		label ComputeLabel
+		want  []string
+	}{
+		{label: ComputeLabelNone, want: []string{"none"}},
+		{label: ComputeLabelAp, want: []string{}},
+		{label: ComputeLabelA1, want: []string{}},
+	} {
+		router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", test.label, InferEffortHigh))
+		world := newHarnessTestWorld(t, router, nil, nil)
+		router.script(harnessTextCall("Noted."))
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(t.Context(), "Note this.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		labels := []string{}
+		for i, event := range events {
+			if event.Type != HarnessEventAttestation {
+				continue
+			}
+			label, model := "", ""
+			event.Decode("label", &label)
+			event.Decode("model", &model)
+			before := events[i-1]
+			if model != harnessTestModel || event.Field("result") != nil || before.Type != HarnessEventMessageStart ||
+				before.Message().Role() != HarnessPiRoleAssistant {
+				t.Fatalf("%s: the label event %v for %q follows %s", test.label, event.FieldNames(), model, before.Type)
+			}
+			labels = append(labels, label)
+		}
+		if !slices.Equal(labels, test.want) {
+			t.Fatalf("%s: the message's labels are %q", test.label, labels)
+		}
 	}
 }
 

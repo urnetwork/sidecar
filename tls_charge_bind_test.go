@@ -1130,6 +1130,53 @@ func TestTlsChargeBindFenceWithholdsAnEarlierBind(t *testing.T) {
 	}
 }
 
+// BR5's Off cutover as a publisher does it, the grant first and the fence after it (QD-1868): a visitor whose request
+// waits on a bind meanwhile reads on with the site paying, under ask and under required, and is not turned away with a
+// 503 because the publish they were checked under is another. One the new publish does not let in stays out.
+func TestTlsChargeBindGrantChangesWhileARequestWaits(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		from     protocol.AclVisitorPays
+		audience protocol.AclAudience
+		status   int
+	}{
+		{name: "ask to off", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, status: http.StatusOK},
+		{name: "required to off", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED, audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS, status: http.StatusOK},
+		{name: "to the members alone", from: protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK, audience: protocol.AclAudience_ACL_AUDIENCE_MEMBERS, status: http.StatusUnauthorized},
+	} {
+		edge := newTlsChargeTestEdge(t, protocol.TlsChargeBindStatus_TLS_CHARGE_BIND_STATUS_BOUND)
+		fixture := newTlsChargeTestFixture(t, test.from, edge)
+		session := fixture.sealChargeSession(t, tlsChargeTestGrant, time.Hour)
+		client := fixture.httpClient(tlsAlpnHttp11)
+		release := edge.holdBinds()
+		request := tlsAudienceTestRequest(t, "/a", session, false)
+		statuses := make(chan int, 1)
+		go func() {
+			response, err := client.Do(request)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+			statuses <- response.StatusCode
+		}()
+		fixture.clock.waitArmed(t, tlsChargeTestBindTimeout, 2)
+		fixture.policy.setGrant(test.audience, protocol.AclAppMode_ACL_APP_MODE_HTTP, nil)
+		fixture.front.FenceChargeBinds()
+		release()
+		if status := tlsChargeTestAwait(t, statuses); status != test.status {
+			t.Fatalf("%s: a request waiting on its bind answered %d, not %d", test.name, status, test.status)
+		}
+		if test.status != http.StatusOK {
+			continue
+		}
+		if charge := tlsAudienceTestTokenClaims(t, fixture.backend.nextRequest(t).header.Get("Authorization"))["charge"]; charge != tlsVisitorTokenChargeNone {
+			t.Errorf("%s: a request waiting on its bind passed with charge %v", test.name, charge)
+		}
+	}
+}
+
 // Every edge-login request states the endpoint's visitors-pay mode as ur_visitor_pays, ask or required, and leaves it
 // out for off (QD-1712), and a first sign-in carries no prompt.
 func TestTlsChargeBindLoginStatesVisitorsPay(t *testing.T) {

@@ -5,6 +5,16 @@ package sidecar
 
 import "golang.org/x/sys/windows"
 
+// Windows doesn't say which thread is the process's first.
+func harnessMainThread() bool { return false }
+
+// Windows ends background mode only on the thread that is in it, so no
+// thread is named here.
+func harnessCurrentThread() uintptr { return 0 }
+
+// Lifts nothing: only the lowered thread itself could end its background mode.
+func harnessLiftThread(thread uintptr) func() { return nil }
+
 // THREAD_MODE_BACKGROUND_BEGIN takes a pseudo-handle to the calling
 // thread. Explicitly select BELOW_NORMAL or IDLE for its CPU requests.
 func harnessInstallPriority(priority harnessWorkPriority) {

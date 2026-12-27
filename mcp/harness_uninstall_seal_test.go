@@ -72,6 +72,44 @@ func TestUninstallSealedDefault(t *testing.T) {
 	}
 }
 
+// A newer ur installs over its own gateway default. What the first install replaced is still what a removal restores.
+func TestUninstallSealedDefaultAfterUpgrade(t *testing.T) {
+	codex, claude := testHarnessGateway(), testClaudeGatewayTemplate().gateway
+	codex.Default, claude.Default = true, true
+	for _, row := range []struct {
+		harness  string
+		gateway  *HarnessGateway
+		path     string
+		settings string
+	}{
+		{harness: codexHookHarness, gateway: codex, path: ".codex/config.toml", settings: "# keep\nmodel = \"other\"\n"},
+		{harness: claudeHookHarness, gateway: claude, path: ".claude/settings.json", settings: "{\n  \"apiKeyHelper\": \"mine\",\n  \"theme\": \"dark\"\n}\n"},
+	} {
+		args := testHarnessArgs(row.harness, t.TempDir(), t.TempDir())
+		args.Gateway = row.gateway
+		if err := harnessWriteFile(filepath.Join(args.Home, row.path), []byte(row.settings), 0o600, true); err != nil {
+			t.Fatal(err)
+		}
+		original := testAgyTree(t, args.Home)
+		// Claude Code's overlay is replaced only by the ur that sealed it, so its install changes by its record's form
+		testInstallHarness(t, args)
+		upgraded := *args
+		if row.harness == claudeHookHarness {
+			upgraded.RecordRequired = true
+		} else {
+			upgraded.UrPath = "/opt/newer/ur"
+		}
+		testInstallHarness(t, &upgraded)
+		plan := testSealRemoval(t, &upgraded)
+		if err := plan.Write(); err != nil || !plan.GatewayRemoved {
+			t.Fatalf("%s: remove the upgraded install: %v", row.harness, err)
+		}
+		if changed := testAgyChangedPaths(original, testAgyTree(t, args.Home)); 0 < len(changed) {
+			t.Errorf("%s: not restored, %v:\n%s", row.harness, changed, testGatewayRead(t, filepath.Join(args.Home, row.path)))
+		}
+	}
+}
+
 // Neither the new record nor the removal preview may contain a bearer.
 func TestUninstallSealedTelemetry(t *testing.T) {
 	pair := testTelemetryPair(testTelemetryPort, "synthetic removal fixture")

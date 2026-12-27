@@ -6,8 +6,9 @@
 // entry hash, so a reader that replays a ref goes on past it by the drop alone:
 //
 //	version  the change's base + 1, as H3 takes a withheld entry's (evs_drop_verify.go). A creation's is not signed but
-//	         inside the entry: it is taken as the push's base version + 1, the least it can be. Every version of a
-//	         path below a DROP is below that DROP's through_version, so the least lists as the real one does
+//	         inside the entry: it is taken as the push's base version + 1, the least it can be (evsElidedVersion).
+//	         Every version of a path below a DROP is below that DROP's through_version, so the least lists as the real
+//	         one does
 //	listed   a DROP of the same ref, committed after the change, whose lineage holds the change's epoch and token path
 //	proof    the caller's: that the DROP is executed, that its signer might sign it, and that its lists are exactly the
 //	         history replayed (EvsCheckDropExact), which counts the withheld version by its signed entry hash
@@ -24,14 +25,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The version an elided change of push wrote at its path: see the file header.
-func (self *EvsCheckedChange) elidedVersion(push *protocol.EvsPush) uint64 {
-	if base := self.Change.GetBaseEntryVersion(); base != 0 {
-		return base + 1
-	}
-	return push.GetBaseVersion() + 1
-}
-
 // Whether an entry version's chain holds an inline record, so that evs withholds the entry once a drop takes it.
 func evsEntryHoldsInline(entry *protocol.EvsEntryVersion) bool {
 	return slices.ContainsFunc(entry.GetChain(), func(locator *protocol.EvsLocator) bool {
@@ -40,7 +33,7 @@ func evsEntryHoldsInline(entry *protocol.EvsEntryVersion) bool {
 }
 
 // Whether the DROP committed at dropVersion lists the elided change of the push committed at version.
-func (self *EvsDropLists) listsElided(push *protocol.EvsPush, version uint64, change *EvsCheckedChange, dropVersion uint64) bool {
-	_, listed := self.Lists(max(1, push.GetPathEpoch()), change.TokenPath, change.elidedVersion(push), false)
+func (self *EvsDropLists) listsElided(statement *EvsStatement, version uint64, change *EvsCheckedChange, dropVersion uint64) bool {
+	_, listed := self.Lists(max(1, statement.Push.GetPathEpoch()), change.TokenPath, evsElidedVersion(statement, change), false)
 	return listed && version < dropVersion
 }

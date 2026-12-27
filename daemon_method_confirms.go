@@ -45,6 +45,10 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
+		"admin.auth_keys.names", "admin.network", "bridge.forwarding.changes",
+		"compute.mismatches", "connections.leave.plan", "enclave.kept",
+		"enclave.kept_by_indexer", "evs.mount.find", "evs.mount.listen", "evs.names", "id.admin", "login.admission", "record.vault.wants",
+		"status.lfs_prune", "storage.join_status",
 		"acl.log", "acl.test", "admin.agents.plan", "admin.delegations.list",
 		"admin.directory.show", "admin.mail.disable_plan", "admin.members.owed", "admin.members.plan", "admin.scopes.show",
 		"admin.settings.show",
@@ -90,7 +94,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",
 		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
 		"status.infer", "status.listeners", "status.path_epoch", "status.prefix", "status.settings", "status.shared_blocks",
-		"status.telemetry", "storage.kept", "storage.kept.contents", "storage.look_for_team",
+		"status.telemetry", "storage.kept", "storage.kept.contents", "storage.look_for_team", "storage.look_home",
 		"storage.migrations", "storage.pairings", "storage.restore.status", "storage.status",
 		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
@@ -100,6 +104,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"tune.models", "tune.status", "update.caller",
 	},
 	daemonNeedsNoYesAgents: {
+		"files.rg_sparse",
 		"agents.send", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",
 		"evs.lfs.upload", "evs.lfs.window", "evs.mount.add", "evs.versioning", "fetch", "files.find", "files.rg",
 		"gateway.key", "gateway.run_token", "gateway.token", "git.run", "goapps.build", "goapps.build.cancel",
@@ -114,10 +119,14 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"runs.stop", "ssh.run_command", "support.agent_report", "support.agent_send", "threads.ack", "web_search",
 	},
 	daemonNeedsNoYesPersonAlone: {
-		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
+		"acl.show", "admin.settings.tags", "approvals.file", "bridge.forwarding.community", "daemon.end",
+		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review", "mail.search",
+		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
+		"support.auto_preview",
+		"acl.push.plan", "acl.source", "approvals.standing", "assistants.status", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
 		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "evs.folders", "evs.folders.names", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
-		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
+		"id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
@@ -127,7 +136,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"provider_key.usage", "record.log.refused", "record.log.refused.open", "settings.review", "status.versionless",
 		"storage.conflicts", "storage.conflicts.save", "takeout.measure", "takeout.status", "team.access",
 		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
-		"team.agents.page", "team.agents.use", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
+		"team.agents.page", "team.agents.use", "team.directory", "team.directory.follow.plan", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan",
 		"tls.name_choices",
 		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts

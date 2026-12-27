@@ -114,7 +114,7 @@ func testHarnessReviewScheduledWait(t *testing.T, name string) {
 	}
 	if keep {
 		// The check may settle with a concurrent result waiting to wake it.
-		if err := agent.deliverLater(runCtx, "a queued message"); err != nil {
+		if err := agent.deliverLater(runCtx, "a queued message", false); err != nil {
 			t.Fatal(err)
 		}
 	}

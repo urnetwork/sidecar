@@ -98,6 +98,120 @@ func TestPushClientTakesTheResidentsFrames(t *testing.T) {
 	}
 }
 
+// A burst of hints may fill the push's queue while the first of them is being taken. The resident counts the ones that
+// found no place as delivered, and the last leaves no gap in seq, so the client asks for the versions, which show them.
+func TestPushFrameItsQueueHasNoPlaceForIsAskedFor(t *testing.T) {
+	fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.PeerQueueMessageCount = 1 })
+	fetches := make(chan struct{}, 16)
+	asked := false
+	client, err := newPushClient(t.Context(), &PushClientEnv{
+		Subprotocol: fixture.subprotocol,
+		Store:       newTestPushStore(),
+		Clock:       newTestEnvelopeClock(),
+		Log:         NewNoopLogger(),
+	}, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+		fetches <- struct{}{}
+		page := &protocol.PushReset{Epoch: 1, Complete: true}
+		if asked {
+			page.Epoch, page.Versions = 2, []*protocol.TopicVersion{
+				{Topic: PushTopicTeam, Version: 3}, {Topic: PushTopicSock, Version: 5}, {Topic: PushTopicMail, Version: 7},
+			}
+		}
+		asked = true
+		return &protocol.PollResponse{Reset_: page}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	testAwait(t, fetches, "the first resync")
+
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	defer close(release)
+	mail := make(chan PushNotice, 4)
+	for topic, callback := range map[string]PushNoticeFunction{
+		PushTopicTeam: func(notice PushNotice) {
+			held <- struct{}{}
+			<-release
+		},
+		PushTopicMail: func(notice PushNotice) { mail <- notice },
+	} {
+		remove, err := client.Subscribe(topic, callback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer remove()
+	}
+	hint := func(seq uint64, topic string, version uint64) {
+		fixture.receive(connect.ControlId, testPushFrame(t, protocol.MessageType_PUSH_HINT, &protocol.PushHint{
+			Seq: seq, Topic: topic, Version: version,
+		}), connect.Peer{TransportType: connect.TransportTypeH1})
+	}
+	hint(1, PushTopicTeam, 3)
+	testAwait(t, held, "the first hint's subscriber")
+	hint(2, PushTopicSock, 5)
+	if count := fixture.subprotocol.Stats().QueueFullCount; count != 0 {
+		t.Fatalf("%d frames dropped with a place free", count)
+	}
+	hint(3, PushTopicMail, 7)
+	if count := fixture.subprotocol.Stats().QueueFullCount; count != 1 {
+		t.Fatalf("%d frames dropped, not the burst's last", count)
+	}
+	if notice := testAwait(t, mail, "the dropped hint's topic"); notice.Version != 7 || !notice.Resync {
+		t.Errorf("notice %+v", notice)
+	}
+}
+
+// The end of a reset says that the client has a new resident, which its key's listing is read for once: said too where the
+// queue has no place for the reset, or it does not read, and never for a hint.
+func TestPushResetItsQueueHasNoPlaceForIsAResidentsStart(t *testing.T) {
+	fixture := newTestSubprotocol(t, func(env *SubprotocolEnv) { env.Settings.PeerQueueMessageCount = 1 })
+	fetches, started := make(chan struct{}, 16), make(chan struct{}, 16)
+	client, err := newPushClient(t.Context(), &PushClientEnv{
+		Subprotocol:     fixture.subprotocol,
+		Store:           newTestPushStore(),
+		Clock:           newTestEnvelopeClock(),
+		Log:             NewNoopLogger(),
+		ResidentStarted: func() { started <- struct{}{} },
+	}, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
+		fetches <- struct{}{}
+		return &protocol.PollResponse{Reset_: &protocol.PushReset{Epoch: 1, Complete: true}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	testAwait(t, fetches, "the first resync")
+
+	held, release := make(chan struct{}, 1), make(chan struct{})
+	defer close(release)
+	remove, err := client.Subscribe(PushTopicTeam, func(notice PushNotice) {
+		select {
+		case held <- struct{}{}:
+		default:
+		}
+		<-release
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	receive := func(messageType protocol.MessageType, body proto.Message) {
+		fixture.receive(connect.ControlId, testPushFrame(t, messageType, body), connect.Peer{TransportType: connect.TransportTypeH1})
+	}
+	receive(protocol.MessageType_PUSH_HINT, &protocol.PushHint{Seq: 1, Topic: PushTopicTeam, Version: 3})
+	testAwait(t, held, "the first hint's subscriber")
+	receive(protocol.MessageType_PUSH_HINT, &protocol.PushHint{Seq: 2, Topic: PushTopicSock, Version: 5})
+	receive(protocol.MessageType_PUSH_HINT, &protocol.PushHint{Seq: 3, Topic: PushTopicMail, Version: 7})
+	if count := fixture.subprotocol.Stats().QueueFullCount; count != 1 || len(started) != 0 {
+		t.Fatalf("%d frames dropped, %d residents' starts told for a hint", count, len(started))
+	}
+	receive(protocol.MessageType_PUSH_RESET, &protocol.PushReset{Epoch: 2, Complete: true})
+	if count := fixture.subprotocol.Stats().QueueFullCount; count != 2 || len(started) != 1 {
+		t.Errorf("%d frames dropped, a resident's start told %d times for its reset", count, len(started))
+	}
+}
+
 // A running Sidecar's generation carries a PushClient: a core hint from its resident reaches the core,
 // which counts it as the bare resync it is at M1.
 func TestCoreHintReachesTheSidecarThroughThePush(t *testing.T) {

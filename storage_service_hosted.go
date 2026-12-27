@@ -117,6 +117,31 @@ func (self *StorageService) TakeBackLog(ctx context.Context, migrationId Id) err
 	return nil
 }
 
+// Writes the store's log as from, the zero id for api, gave it back (ConfigSequencer.TakeRunBack): it goes on here.
+func (self *StorageService) TakeRunBack(ctx context.Context, run *ConfigAdoptedRun, from Id) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.TakeRunBack(ctx, self.networkId, run, from); err != nil {
+		return err
+	}
+	self.logAtHosted.Store(false)
+	self.logTicks.Start()
+	return nil
+}
+
+// Lets the store's log go on at the tip it stopped at, where the store it was to go to refused it
+// (ConfigSequencer.ContinueMoved).
+func (self *StorageService) ContinueLog(ctx context.Context) error {
+	self.logAtHostedLock.Lock()
+	defer self.logAtHostedLock.Unlock()
+	if err := self.sequencer.ContinueMoved(ctx, self.networkId); err != nil {
+		return err
+	}
+	self.logAtHosted.Store(false)
+	self.logTicks.Start()
+	return nil
+}
+
 // Reads on where the log went (ConfigSequencer.FollowHosted) and has the store's gate judge by it. Before the hosted
 // store has the log, the store judges by its own tip, which nobody appends past.
 func (self *StorageService) FollowHostedLog(ctx context.Context, args *ConfigLogFollowArgs) error {

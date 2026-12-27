@@ -14,9 +14,8 @@
 //	          evsCompletionKeyAgain), after the ERASEs before it went again; where the ref gives none, there is
 //	          nothing to complete and it is skipped
 //
-// This file holds no key and no ledger. Incomplete: the ERASEs a device holds are the ones it read of a repo's erasure
-// ref before the restore (EvsRepo.ReadErasures), which each eraser keeps by its own rule (record_erase.go,
-// mail_erase.go); no component yet keeps them across a restore or calls Reapply at an import's end on every device.
+// This file holds no key and no ledger. Each device keeps the ERASEs it committed or read, and calls Reapply with those
+// past the export as it meets a repo an import brought back (evs_erase_kept.go).
 
 package sidecar
 

@@ -239,7 +239,7 @@ func (self *evsOldVersionsWalk) apply(ctx context.Context, statement *EvsVerifie
 	// a directory's rows come before what is below it. A name once learned stays: its token names nothing else
 	for _, change := range payload.Changes {
 		names, named := self.names[string(change.TokenPath.Bytes())]
-		if !named || change.Elided() {
+		if !named || change.Elided {
 			continue
 		}
 		if !change.WritesEntry() {

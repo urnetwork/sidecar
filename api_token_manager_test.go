@@ -446,6 +446,34 @@ func TestRestoreRequiredRebindsNotUnenrolls(t *testing.T) {
 	}
 }
 
+// An api that answers restore_required again after a restore is asked once more after the jitter and not before, so a
+// restore that never takes hold asks it no faster than an outage does.
+func TestRepeatedRestoreRequiredWaits(t *testing.T) {
+	fixture := newTokenTestFixture(t, testInitialJwt(), func(request *http.Request, body []byte) (*http.Response, error) {
+		return syntheticResponse(request, 200, `{"error":{"message":"Re-register.","code":"restore_required"}}`, nil), nil
+	})
+	fixture.start(t, 1, nil)
+	fixture.clock.awaitArmed(t, 1)
+	fixture.manager.requestRefresh()
+	for wait := 1; wait <= 3; wait += 1 {
+		// the first wait comes after two refreshes, each later one after one more
+		if timeout := fixture.clock.awaitArmed(t, 1+wait); timeout != time.Minute {
+			t.Fatalf("wait %d is %s, want the jitter's minute", wait, timeout)
+		}
+		if refreshes := fixture.refreshCount(); refreshes != 1+wait {
+			t.Fatalf("%d refreshes before wait %d, want %d", refreshes, wait, 1+wait)
+		}
+		fixture.clock.Advance(time.Minute)
+	}
+	func() {
+		fixture.stateLock.Lock()
+		defer fixture.stateLock.Unlock()
+		if len(fixture.refused) != 0 || len(fixture.installed) != 0 {
+			t.Fatalf("refused %v, installed %d", fixture.refused, len(fixture.installed))
+		}
+	}()
+}
+
 // restore_required's steps on a Sidecar: the newest binding goes to POST /sidecar/bind again, then each component's
 // registrations.
 func TestRestoreRegistrationsRepostsTheBinding(t *testing.T) {

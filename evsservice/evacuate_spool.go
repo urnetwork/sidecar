@@ -1,38 +1,25 @@
 // A run's scratch: bytes appended, and read back by offset until the run ends. Evacuation keeps the records it moves
 // here (evacuate_resolve.go), and an epoch's copy its moves and its path map (epoch_copy_index.go,
 // path_map_read_scratch.go). It holds nothing that isn't in the store too, so a run that is cut off loses nothing with it.
-//
-// It is a file in the host's TemporaryDirectory, gone as it is closed (evacuate_spool_disk.go). A browser's Worker has no
-// files: there it is memory (evacuate_spool_memory.go), so also a store whose disk is full can still free some.
+// Its bytes are in a spool file, gone as it is closed (spool_file.go).
 
 package evsservice
 
-import "io"
-
 // See the file header.
 type evacuateSpool struct {
-	file      spoolFile
+	file spoolFile
+	// where the file was made
+	place     spoolPlace
 	byteCount int64
 }
 
-// What a spool's bytes are in. Not safe for concurrent use.
-type spoolFile interface {
-	io.ReaderAt
-	io.WriterAt
-	// Makes it byteCount long, what is new reading as zeros.
-	Truncate(byteCount int64) error
-	// Ends it, with everything it holds.
-	Close() error
-}
-
-// A new spool: in directory where spools are files. Empty: the system's temporary directory, but on Android, which has
-// none for an app (ErrSpoolDirectory).
-func newEvacuateSpool(directory string) (*evacuateSpool, error) {
-	file, err := openSpoolFile(directory)
+// A new spool in place.
+func newEvacuateSpool(place spoolPlace) (*evacuateSpool, error) {
+	file, err := openSpoolFile(place)
 	if err != nil {
 		return nil, err
 	}
-	return &evacuateSpool{file: file}, nil
+	return &evacuateSpool{file: file, place: place}, nil
 }
 
 // Appends recordBytes and gives where they start.

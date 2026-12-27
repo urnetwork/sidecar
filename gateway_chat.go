@@ -15,6 +15,8 @@
 //	          whole before it (IC-19); then data: [DONE]. A failure after the stream began is an error chunk, then
 //	          [DONE]; a `: ping` every KeepaliveInterval
 //	whole     one chat.completion: the message, its tool calls and its usage
+//	finish    finish_reason is length for an answer cut at its output limit, whatever tools it calls, since a call's
+//	          arguments may be cut too; else tool_calls where the model called any, else stop
 //
 // Safe for concurrent use.
 
@@ -39,6 +41,7 @@ const (
 	gatewayChatObjectCompletion = "chat.completion"
 	gatewayChatFinishStop       = "stop"
 	gatewayChatFinishToolCalls  = "tool_calls"
+	gatewayChatFinishLength     = "length"
 	gatewayChatDone             = "[DONE]"
 	gatewayChatRoleTool         = "tool"
 	gatewayChatRoleFunction     = "function"
@@ -505,8 +508,11 @@ func (self *gatewayChatProducer) message() gatewayJsonObject {
 	return message
 }
 
-// The finish reason: tool_calls where the model called any.
+// The finish reason: length where the output limit cut the answer, else tool_calls where the model called any.
 func (self *gatewayChatProducer) finishReason() string {
+	if self.used.CutByLength(self.run.prepared.maxOutput) {
+		return gatewayChatFinishLength
+	}
 	if 0 < len(self.toolCalls) {
 		return gatewayChatFinishToolCalls
 	}

@@ -446,13 +446,33 @@ func (self *Sidecar) signProvenance(agentId Id, purpose string, message []byte, 
 // The signature would be unusable at the carrying statement's selected time.
 var errAgentProvenanceTime = errors.New("the agent certificate does not cover the write time")
 
+// What ends with an agent's registration, called once AgentRevoke left its tombstone. The owning files register theirs
+// during package initialization, each to return promptly.
+var sidecarAgentRevokeListeners = []func(sidecar *Sidecar){}
+
+// Adds a listener for the registrations that AgentRevoke ends.
+func registerSidecarAgentRevokeListener(listener func(sidecar *Sidecar)) {
+	sidecarAgentRevokeListeners = append(sidecarAgentRevokeListeners, listener)
+}
+
 // QD-232's AgentRevoke: deletes the agent's subkey from keychain.ur, leaving a tombstone, so this daemon signs nothing
-// more for agentId and never mints it another subkey. An agent with no subkey yet gets the tombstone all the same.
-// What it signed before stays checkable by its certificate until not_after.
+// more for agentId and never mints it another subkey, and has its card retire (§20.5). An agent with no subkey yet gets
+// the tombstone all the same. What it signed before stays checkable by its certificate until not_after.
 func (self *Sidecar) AgentRevoke(agentId Id) error {
 	if agentId == (Id{}) {
 		return ErrAgentSubkeyArgs
 	}
+	if err := self.putAgentTombstone(agentId); err != nil {
+		return err
+	}
+	for _, listener := range sidecarAgentRevokeListeners {
+		listener(self)
+	}
+	return nil
+}
+
+// AgentRevoke's tombstone, in place of the agent's subkey.
+func (self *Sidecar) putAgentTombstone(agentId Id) error {
 	self.agentSubkeyLock.Lock()
 	defer self.agentSubkeyLock.Unlock()
 	secrets, _, err := self.agentSubkeySecrets()
@@ -514,6 +534,17 @@ func sidecarAgentRevoked(secrets SidecarSecrets, agentId Id) (bool, error) {
 	}
 	clear(record.seed)
 	return record.revoked, nil
+}
+
+// sidecarAgentRevoked's answer for this sidecar's own keychain.ur, taking turns with AgentRevoke.
+func (self *Sidecar) agentRevoked(agentId Id) (bool, error) {
+	self.agentSubkeyLock.Lock()
+	defer self.agentSubkeyLock.Unlock()
+	secrets, _, err := self.agentSubkeySecrets()
+	if err != nil {
+		return false, err
+	}
+	return sidecarAgentRevoked(secrets, agentId)
 }
 
 // The label's agent_id in this sidecar (§5.5, owner decision 470): the one its registration in keychain.ur names, or a

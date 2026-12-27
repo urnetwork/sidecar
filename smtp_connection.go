@@ -210,6 +210,8 @@ type SmtpConnectionResult struct {
 	// sender read differ, so the stream was reset before any client record, which Z4 would have failed and the edge
 	// cut (§14.7). A hold, never a failure: the sender reads the set again after EnvelopeRetryTimeout.
 	EnvelopeRefused bool
+	// The selector the preamble declared and the message is signed under; empty when none was pinned.
+	DkimSelector string
 	// What OK issued.
 	SendId []byte
 	MxHost string
@@ -298,11 +300,6 @@ func (self *smtpConnection) Run(ctx context.Context, args *smtpConnectionArgs) *
 			return result
 		}
 	}
-	byteCount, err := args.Wire.ByteCount(args.Mode)
-	if err != nil {
-		result.Err = err
-		return result
-	}
 	// the selector the preamble declares, held past any rotation until the send ends
 	selector, err := self.dkim.Current(ctx, args.Wire.HeaderFromDomain())
 	if err != nil {
@@ -310,13 +307,21 @@ func (self *smtpConnection) Run(ctx context.Context, args *smtpConnectionArgs) *
 		return result
 	}
 	defer selector.Release()
+	// the name the domain answers, which both signatures carry and Z5 proves against the preamble's: <sel>.ur under a
+	// custom domain's delegation, so the message's length is counted under it too
+	result.DkimSelector = selector.DkimSelector()
+	byteCount, err := args.Wire.SignedByteCount(args.Mode, result.DkimSelector)
+	if err != nil {
+		result.Err = err
+		return result
+	}
 	preamble := &protocol.SmtpPreamble{
 		Version:          SmtpPreambleVersion,
 		RecipientDomain:  args.RecipientDomain,
 		RecipientCount:   uint32(len(args.RecipientLocals)),
 		MessageId:        args.Wire.MessageId(),
 		HeaderFromDomain: args.Wire.HeaderFromDomain(),
-		DkimSelector:     selector.Selector,
+		DkimSelector:     result.DkimSelector,
 		MessageByteCount: byteCount,
 		RetryOfSendId:    args.RetryOfSendId,
 		Flags:            args.Flags,

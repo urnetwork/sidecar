@@ -17,6 +17,8 @@
 //     net.ErrClosed. A second Close fails as a net.Conn's does.
 //   - Reset sends StreamReset with its code, and both ends' Reads and Writes then return a
 //     *StreamResetError, as they do when the peer resets: §20.6's quota reset is RST_QUOTA through it.
+//     A peer that restarted and holds the stream no more takes nothing back that it had sent whole: Reads
+//     then go on to io.EOF, and Writes alone return its reset.
 //   - Deadlines are net.Conn's: absolute, on the dispatcher's clock, os.ErrDeadlineExceeded once passed,
 //     and the stream survives them, so clearing one lets I/O go on. A Write that has handed its frames
 //     to connect sends them whatever its deadline, since a byte sent cannot be taken back.
@@ -113,6 +115,8 @@ type SubprotocolStream struct {
 	// its open went on, set before the stream is in its table, and the epoch a Hello proved it at, which moves, under
 	// stateLock, only to one a later Hello proved. Unset for an edge.
 	session subprotocolSession
+	// StreamOpenRequest.EndsWithSession, an opener's
+	endsWithSession bool
 	// the frames that came at an epoch no Hello has proved yet, under stateLock
 	hold streamSessionHold
 	// what StreamOpen carried: an acceptor's from the opener, an opener's its own
@@ -228,11 +232,15 @@ func (self *SubprotocolStream) endedWithLock() bool {
 	return self.closed || self.state.phase == streamPhaseDone
 }
 
-// Waits for changed, which a deadline's wait closes as it fires, or for the dispatcher's end.
+// Waits for changed, which a deadline's wait closes as it fires, or for the end of the dispatcher's context, which ends
+// the stream as its Close does (closeStreams). The context can end well before the Close, as a generation's does, and
+// changed with the stream as it was would have the call look again without a pause until the Close came: in a browser's
+// page, whose one thread goes to another goroutine only when this one waits, it never would.
 func (self *SubprotocolStream) wait(changed chan struct{}) {
 	select {
 	case <-changed:
 	case <-self.subprotocol.ctx.Done():
+		self.endLocal(protocol.StreamResetCode_RST_CANCELLED)
 	}
 }
 
@@ -279,6 +287,8 @@ func (self *SubprotocolStream) Read(b []byte) (int, error) {
 				// an opener before its answer, an acceptor before its accept: nothing to read yet
 			default:
 				frames, n, err = state.read(b)
+				// whatever the read took: the state has moved its window, and gives each once
+				self.queueWindowWithLock(frames.window)
 				if d := self.delivery; n > 0 && d != nil && d.response != nil {
 					d.response.observe(b[:n])
 				}
@@ -286,7 +296,6 @@ func (self *SubprotocolStream) Read(b []byte) (int, error) {
 					err = streamEndError(err, true)
 				}
 				if 0 < n || err != nil {
-					self.queueWindowWithLock(frames.window)
 					if state.phase == streamPhaseDone {
 						self.notifyWithLock()
 					}
@@ -324,6 +333,10 @@ func (self *SubprotocolStream) Write(b []byte) (int, error) {
 			defer self.stateLock.Unlock()
 			state := self.state
 			switch {
+			case state.sendErr != nil:
+				// the peer holds the stream no more, and what it had sent may still be here to read
+				err = streamEndError(state.sendErr, false)
+				return
 			case state.phase == streamPhaseDone:
 				err = streamEndError(state.err, false)
 				return

@@ -17,11 +17,13 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -45,6 +47,40 @@ type testTipMovedHeads struct {
 	reads int
 	// runs before the save's read numbered read, from 1; nil runs none
 	beforeRead func(ctx context.Context, read int)
+	// the save's pushes so far
+	commits int
+	// runs before the save's push numbered commit, from 1, which its error refuses unsent; nil runs none
+	beforeCommit func(ctx context.Context, commit int) error
+}
+
+// Runs what must land first, before a save's push of the head and no other.
+func (self *testTipMovedHeads) CommitConfigHead(ctx context.Context, push *sidecar.ConfigHeadPush) error {
+	if ctx.Value(testTipMovedSaveKey{}) != nil {
+		commit, beforeCommit := func() (int, func(context.Context, int) error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.commits += 1
+			return self.commits, self.beforeCommit
+		}()
+		if beforeCommit != nil {
+			if err := beforeCommit(ctx, commit); err != nil {
+				return err
+			}
+		}
+	}
+	return self.FakeConfigHeadRef.CommitConfigHead(ctx, push)
+}
+
+// The save's pushes so far.
+func (self *testTipMovedHeads) commitCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.commits
+}
+
+// evs's 412 GATE_CLOSED, its answer to a push whose pin or generation does not cover a shrink evs holds.
+func testGateClosedRefusal() error {
+	return &sidecar.EvsError{Status: http.StatusPreconditionFailed, Code: protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED}
 }
 
 func (self *testTipMovedHeads) CurrentConfigHead(ctx context.Context) (*sidecar.ConfigHead, uint64, [sha256.Size]byte, error) {
@@ -178,6 +214,77 @@ func TestAStatementLandingWhileASaveIsPlannedLandsTheSaveOnTheNewTip(t *testing.
 	}
 	if !bytes.Equal(head.File(sidecar.ConfigHeadPolicyPath), testTipMovedPolicy) {
 		t.Error("the base's head lacks the save's policy")
+	}
+}
+
+// A save whose push evs refuses at its closed gate, a statement having landed that the writer's client had not applied,
+// catches up and plans again (§11.8's rebuild row; TestE2eChurnLoad): the edit is made again on the head, which the
+// refused push left as it was, one head lands, and the base stands past the statement. Before this change the save
+// failed with evs's 412.
+func TestASaveWhosePushMeetsAClosedGateLandsOnTheNewTip(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	heads := world.tipMovedHeads()
+	var late *bridge.AuthPin
+	heads.beforeCommit = func(ctx context.Context, commit int) error {
+		if commit != 1 {
+			return nil
+		}
+		var err error
+		if late, err = world.admitMember("late"); err != nil {
+			t.Errorf("admitting: %v", err)
+		}
+		return testGateClosedRefusal()
+	}
+	writer := world.tipMovedWriter(client, heads, nil, nil)
+	versionBefore := world.heads.Version()
+	edits := 0
+	pin, err := writer.SaveHead(testTipMovedSaveContext(world.ctx), testTipMovedEdit(&edits))
+	if err != nil {
+		t.Fatalf("the save: %v", err)
+	}
+	if commits := heads.commitCount(); commits != 2 || edits != 2 {
+		t.Fatalf("the save pushed %d times and made its edit %d times", commits, edits)
+	}
+	if late == nil || pin.GetVersion() <= late.GetVersion() {
+		t.Fatalf("the base landed at %d, the statement at %d", pin.GetVersion(), late.GetVersion())
+	}
+	base := world.caughtUp(client).Base()
+	if version := world.heads.Version(); version != versionBefore+1 || base.GetConfigVersion() != version {
+		t.Fatalf("the ref at %d, %d before the save, the base naming %d", version, versionBefore, base.GetConfigVersion())
+	}
+}
+
+// A gate that stays closed ends the save past PublishAttemptCount pushes with evs's refusal still named, no head and
+// no base landed.
+func TestASaveWhoseGateStaysClosedGivesUpNamingTheRefusal(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	heads := world.tipMovedHeads()
+	heads.beforeCommit = func(ctx context.Context, commit int) error {
+		return testGateClosedRefusal()
+	}
+	writer := world.tipMovedWriter(client, heads, nil, func(settings *sidecar.ConfigWriterSettings) {
+		settings.PublishAttemptCount = 3
+	})
+	versionBefore := world.heads.Version()
+	edits := 0
+	_, err := writer.SaveHead(testTipMovedSaveContext(world.ctx), testTipMovedEdit(&edits))
+	if !errors.Is(err, sidecar.ErrConfigWriterGaveUp) || !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED) {
+		t.Fatalf("a save whose gate stayed closed: %v", err)
+	}
+	if commits := heads.commitCount(); commits != 3 {
+		t.Fatalf("the save pushed %d times", commits)
+	}
+	if version := world.heads.Version(); version != versionBefore {
+		t.Fatalf("the ref at %d, %d before the save", version, versionBefore)
+	}
+	if base := world.caughtUp(client).Base(); base.GetVersion() != 1 {
+		t.Fatalf("a base at %d", base.GetVersion())
 	}
 }
 

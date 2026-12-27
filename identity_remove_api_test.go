@@ -679,7 +679,7 @@ func TestARevocationWhosePostWasLostGoesAgainOnItsOwn(t *testing.T) {
 	world, _ := newRemoveTestWorld(t, false)
 	clock := newRemoveTestClock(world.clock)
 	world.sidecar.clock = clock
-	world.sidecar.settings.StatementRetryInterval = removeTestRetryInterval
+	world.sidecar.settings.PendingStatementRetryInterval = removeTestRetryInterval
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	world.sidecar.ctx, world.sidecar.cancel = ctx, cancel
@@ -747,4 +747,16 @@ func removeTestAloneStatement(t *testing.T, world *revokeTestWorld) []byte {
 		t.Fatal(err)
 	}
 	return signed
+}
+
+// Settings that leave the removal's times out take the defaults' own, so the two never differ.
+func TestRemovalTimesLeftOutAreTheDefaults(t *testing.T) {
+	defaults := DefaultSidecarSettings()
+	left := &SidecarSettings{}
+	if left.pendingRemoveRetryInterval() != defaults.PendingRemoveRetryInterval || defaults.PendingRemoveRetryInterval <= 0 {
+		t.Errorf("a pending removal goes again after %s, by default %s", left.pendingRemoveRetryInterval(), defaults.PendingRemoveRetryInterval)
+	}
+	if left.replacedRemoveTimeout() != defaults.ReplacedRemoveTimeout || defaults.ReplacedRemoveTimeout <= 0 {
+		t.Errorf("a replaced client's removal has %s, by default %s", left.replacedRemoveTimeout(), defaults.ReplacedRemoveTimeout)
+	}
 }

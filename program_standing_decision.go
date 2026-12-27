@@ -127,13 +127,32 @@ func (self *programScheduleView) openScheduledRuns(ctx context.Context, runs map
 // The local run and agent have exactly one signed, observed session root
 // naming this program and schedule. A missing or unreadable root is not
 // evidence, even if a current program with the same name is visible.
+// A root this writer signed that the store did not take yet, as one that is
+// read-only until it is paid for does not, is read from the writer's journal.
+// Another entry since the schedules were read says nothing about the root,
+// so it is told apart (errProgramScheduleMoved): the caller reads both anew.
 func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, program, schedule Id) error {
-	proved := false
+	proved, moved := false, false
 	err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
-		if log == nil || !log.complete || log.searchRevision != self.catalog.revision {
+		if log == nil {
+			return
+		}
+		// a view is taken of a whole log only, so one with entries unread is one that a later sync has begun to read
+		if moved = !log.complete || log.searchRevision != self.catalog.revision; moved {
 			return
 		}
 		found := false
+		// One entry of the run: its only one with no parent is the root, and no other names a program.
+		take := func(body *protocol.SessionEntryBody) bool {
+			if len(body.GetParentNodeId()) != 0 {
+				return len(body.GetProgramId()) == 0 && len(body.GetScheduleId()) == 0
+			}
+			if found || !bytes.Equal(body.GetProgramId(), program[:]) || !bytes.Equal(body.GetScheduleId(), schedule[:]) {
+				return false
+			}
+			found = true
+			return true
+		}
 		for _, entry := range log.ordered {
 			if !programScheduleHasHeader(entry) {
 				return
@@ -150,24 +169,26 @@ func (self *programScheduleView) scheduledRoot(ctx context.Context, run, agent, 
 				return
 			}
 			body := &protocol.SessionEntryBody{}
-			if proto.Unmarshal(entry.Body, body) != nil {
+			if proto.Unmarshal(entry.Body, body) != nil || !take(body) {
 				return
 			}
-			if len(body.GetParentNodeId()) != 0 {
-				if len(body.GetProgramId()) != 0 || len(body.GetScheduleId()) != 0 {
-					return
-				}
+		}
+		for _, session := range self.catalog.sessions {
+			if !bytes.Equal(session.header.GetRunId(), run[:]) {
 				continue
 			}
-			if found || !bytes.Equal(body.GetProgramId(), program[:]) || !bytes.Equal(body.GetScheduleId(), schedule[:]) {
+			if session.body == nil || RecordSource(session.header.GetSource()) != RecordSourceObserved ||
+				!bytes.Equal(session.header.GetAgentId(), agent[:]) || !take(session.body) {
 				return
 			}
-			found = true
 		}
 		proved = found
 	})
 	if err != nil {
 		return err
+	}
+	if moved {
+		return errProgramScheduleMoved
 	}
 	if !proved {
 		return ErrProgramStandingHistoryUnproved
@@ -213,7 +234,23 @@ func (self *Sidecar) programStandingReview(ctx context.Context, call *HarnessCal
 
 // The native branch pass is an internal execution step. It cannot invent a tool call or
 // bypass the current standing approval, active claim, manifest and owner read.
+// Every run of this device writes to the one vault. An entry of another run that lands
+// between two reads of a review has it read everything again: given up there, an action
+// the person approved would wait for her or be refused.
 func (self *Sidecar) programStandingReviewOf(ctx context.Context, run *HarnessRun, tool string, branch *programBranchProof) (*programStandingDecision, error) {
+	var decision *programStandingDecision
+	err := programScheduleSettle(ctx, func() (err error) {
+		decision, err = self.programStandingReviewOnce(ctx, run, tool, branch)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return decision, nil
+}
+
+// One read of all that a review rests on, errProgramScheduleMoved where the vault changed under it.
+func (self *Sidecar) programStandingReviewOnce(ctx context.Context, run *HarnessRun, tool string, branch *programBranchProof) (*programStandingDecision, error) {
 	if run == nil || run.schedule == nil || !run.scheduleRestricted || run.Tainted() ||
 		ctx.Value(approvalScheduleContextKey{}) != run.schedule || ctx.Err() != nil {
 		return nil, ErrProgramScheduleRefused
@@ -287,8 +324,13 @@ func (self *Sidecar) programStandingReviewOf(ctx context.Context, run *HarnessRu
 	if err := view.scheduledRoot(ctx, run.Id(), run.AgentId(), origin.program, origin.schedule); err != nil {
 		return nil, err
 	}
-	if branch != nil && (branch.running != run || !branch.admitted(ctx, view, head, checked, grant.member, runner)) {
-		return nil, ErrProgramScheduleRefused
+	if branch != nil {
+		if branch.running != run {
+			return nil, ErrProgramScheduleRefused
+		}
+		if err := branch.admitted(ctx, view, head, checked, grant.member, runner); err != nil {
+			return nil, err
+		}
 	}
 	if !origin.activeScheduledCall(run) || ctx.Err() != nil || run.Tainted() {
 		return nil, ErrProgramScheduleRefused

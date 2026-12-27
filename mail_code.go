@@ -5,7 +5,9 @@
 // standalone run of 4 to 8 digits, which may be split once into two halves by a space or a hyphen ("123 456",
 // "123-456"), or of 6 to 10 capital letters and digits holding both, which sits within a short distance after a code
 // word ("code", "passcode", "verification", "OTP", and a few other languages'), or just before one ("123456 is your
-// code"). Every value is the sender's, so it is only ever text to show; nothing here acts on it.
+// code"). Where neither the subject nor the text holds one alone, the text's opening is read on from the subject, since
+// a message whose subject is "Your verification code" may say no more than the code. Every value is the sender's, so it
+// is only ever text to show; nothing here acts on it.
 //
 // What looks like a code and is not: a ZIP, postal, area, promo, coupon or gift code; an order, invoice, ticket,
 // reference, tracking or account number (a "#" before the run, or one of those words just before); a price (a
@@ -19,6 +21,7 @@
 package sidecar
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -45,11 +48,17 @@ var mailCodeNumberWords = []string{
 // Currency signs and codes that, beside a run, make it a price.
 var mailCodeCurrencies = []string{"$", "€", "£", "¥", "₹", "usd", "eur", "gbp", "jpy", "cad", "aud"}
 
-// The first one-time code in subject, else in text, or "" where neither holds one MAIL-FORMAT.md's 32 bytes can
-// carry.
+// The first one-time code in subject, else in text, else where text opens with one its subject names, or "" where none
+// holds one MAIL-FORMAT.md's 32 bytes can carry.
 func MailExtractOneTimeCode(subject string, text string) string {
 	for _, source := range []string{subject, text} {
-		if code := mailCodeIn(source); code != "" && len(code) <= mailIndexOneTimeCodeMaxByteCount {
+		if code := mailCodeIn(source, 0); code != "" && len(code) <= mailIndexOneTimeCodeMaxByteCount {
+			return code
+		}
+	}
+	if subject != "" && text != "" {
+		// a number of the subject's own stays out: one just above a text about code is no code to show
+		if code := mailCodeIn(mailSignInRules.mailCodeJoined(subject, text), len(subject)+1); len(code) <= mailIndexOneTimeCodeMaxByteCount {
 			return code
 		}
 	}
@@ -78,8 +87,9 @@ func mailCodeLower(text string) string {
 	return builder.String()
 }
 
-// The first code in text: the first candidate, in text order, near a code word and refused by no rule.
-func mailCodeIn(text string) string {
+// The first code in text at start or after it: the first candidate there, in text order, near a code word and refused by
+// no rule.
+func mailCodeIn(text string, start int) string {
 	if !utf8.ValidString(text) {
 		text = strings.ToValidUTF8(text, "\uFFFD")
 	}
@@ -89,11 +99,95 @@ func mailCodeIn(text string) string {
 		return ""
 	}
 	for _, candidate := range mailCodeCandidates(text) {
-		if mailSignInRules.mailCodeAccepted(lower, wordSpans, candidate) {
+		if start <= candidate.start && mailSignInRules.mailCodeAccepted(lower, wordSpans, candidate) {
 			return candidate.code
 		}
 	}
 	return ""
+}
+
+// subject over text's opening, as one text: as much of text as a code word just above it can reach, and what stands
+// around a code there, to the end of the word it stops in, so no run is cut into a shorter one that would read as a
+// code.
+func (self *MailSignInSettings) mailCodeJoined(subject string, text string) string {
+	end := min(len(text), 2*(self.CodeAfterByteCount+self.CodeBeforeByteCount))
+	for end < len(text) {
+		character, width := utf8.DecodeRuneInString(text[end:])
+		if !unicode.IsLetter(character) && !unicode.IsDigit(character) && !unicode.IsMark(character) && character != utf8.RuneError {
+			break
+		}
+		end += width
+	}
+	return subject + "\n" + text[:end]
+}
+
+// The first code of a message whose subject says it brings one (CodeSubjectWords), however far into text it stands from
+// any code word: the first run in text of a code's shape that no rule refuses, or "". It serves the withholding alone,
+// where a run taken for a code costs the model a message; the code view, which shows a person the code, asks for a
+// code word beside it.
+func (self *MailSignInSettings) mailCodeBrought(subject string, text string) string {
+	if !self.says(subject, self.CodeSubjectWords) {
+		return ""
+	}
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "\uFFFD")
+	}
+	lower := mailCodeLower(text)
+	for _, candidate := range mailCodeCandidates(text) {
+		if !mailCodeRefused(lower, candidate) {
+			return candidate.code
+		}
+	}
+	return ""
+}
+
+// Whether text is an index entry's snippet, as long as its cap, that ends inside what may be the code its subject says the
+// message brings (CodeSubjectWords): no run of a code's shape is left there, but its first digits are.
+func (self *MailSignInSettings) mailCodeCut(subject string, text string) bool {
+	if !mailSnippetFull(text) || !self.says(subject, self.CodeSubjectWords) {
+		return false
+	}
+	// the cut may fall between a split code's halves
+	text = strings.TrimRight(text, " -")
+	last := strings.LastIndexFunc(text, func(character rune) bool { return !unicode.IsLetter(character) && !unicode.IsDigit(character) })
+	return strings.ContainsAny(text[last+1:], "0123456789")
+}
+
+// Whether text is as long as an index entry's snippet gets, so that the cap may have cut it.
+func mailSnippetFull(text string) bool {
+	return mailIndexSnippetMaxByteCount-utf8.UTFMax < len(text) && len(text) <= mailIndexSnippetMaxByteCount
+}
+
+// Where snippet, an index entry's, begins to show a code that its cap cut, its length for none: the start of one of
+// codes, those known of the message, and with none known what mailCodeCut finds, the half before the cut one with it.
+func (self *MailSignInSettings) mailCodeCutStart(subject string, snippet string, codes []*mailSignInMaskedCode) int {
+	if !mailSnippetFull(snippet) {
+		return len(snippet)
+	}
+	wordBefore := func(index int) bool {
+		previous, _ := utf8.DecodeLastRuneInString(snippet[:index])
+		return 0 < index && (unicode.IsLetter(previous) || unicode.IsNumber(previous))
+	}
+	for start := range snippet {
+		if !wordBefore(start) && slices.ContainsFunc(codes, func(code *mailSignInMaskedCode) bool { return code.start(snippet[start:]) }) {
+			return start
+		}
+	}
+	if len(codes) != 0 || !self.mailCodeCut(subject, snippet) {
+		return len(snippet)
+	}
+	start := len(strings.TrimRight(snippet, " -"))
+	end := start
+	for wordBefore(start) {
+		_, width := utf8.DecodeLastRuneInString(snippet[:start])
+		start -= width
+	}
+	// "482 9" of 482 913
+	if half := start - len("482 "); end-start < len("913") && 0 <= half && strings.ContainsRune(" -", rune(snippet[start-1])) &&
+		mailCodeAllDigits(snippet[half:start-1]) && !wordBefore(half) {
+		return half
+	}
+	return start
 }
 
 // The code finder takes the first accepted candidate. The search index must mask every one.

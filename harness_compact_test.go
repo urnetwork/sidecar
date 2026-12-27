@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -239,6 +240,54 @@ func TestHarnessCompactionOnTooLargeRefusal(t *testing.T) {
 	if reason != HarnessCompactionOverflow || final == nil || final.Text() != "after the overflow" ||
 		harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 		t.Fatalf("an overflow: reason %q, %v", reason, harnessEventTypesOf(events))
+	}
+}
+
+// The device's own journal takes the compaction of a run of any length. The branch's first entry names each entry it
+// replaced, thousands of short ids in a long run, and the journal keeps an entry past 16 KiB only by setting its largest
+// strings apart, so it refused the compaction, and every later prompt of that run ended with the refusal.
+func TestHarnessCompactionRecordsALongRun(t *testing.T) {
+	for _, count := range []int{4, 2000} {
+		world := newHarnessRecordTestWorld(t, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.router.script(harnessTextCall("Ready."))
+		harnessPromptIdle(t, agent, "Count the boxes.")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for i := range count {
+			message := NewHarnessPiUserMessage(fmt.Sprintf("Box %d is blue.", i), nil, agent.harness.clock.Now().UnixMilli())
+			if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		point := agent.turnPoint()
+		lead := harnessCompactionLeadOf(agent.harness.settings, point.nodes, 1<<20)
+		if _, _, err := agent.compactByBranch(t.Context(), point.nodes, lead, len(point.nodes), "Every box is blue.", point.leaf, point.system); err != nil {
+			t.Fatalf("%d messages: %v", count, err)
+		}
+		if held := agent.turnPoint().nodes; len(held) != lead.pinned+1 {
+			t.Fatalf("%d messages: the context holds %d entries after its compaction, %d of them pinned", count, len(held), lead.pinned)
+		}
+		var start *harnessContextEditStart
+		for _, node := range testPinsRecordedNodes(t, world) {
+			if edit, ok := harnessContextEditStartOf(node.Entry); ok {
+				start = edit
+			}
+		}
+		if start == nil || start.Tail != agent.turnPoint().leaf || start.From != point.leaf ||
+			(len(start.Targets) == 0) != (agent.harness.settings.ContextEditTargetCount < count) {
+			t.Fatalf("%d messages: the record's compaction reads %+v", count, start)
+		}
+		replaced := map[string]bool{}
+		for _, id := range start.targets() {
+			replaced[id] = true
+		}
+		for i, node := range point.nodes[lead.pinned:] {
+			if !replaced[node.entry.Id()] {
+				t.Fatalf("%d messages: entry %d of the replaced is not among the %d named", count, i, len(replaced))
+			}
+		}
 	}
 }
 

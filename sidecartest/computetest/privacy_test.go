@@ -160,7 +160,7 @@ func testPrivacySearchRequest(t *testing.T, privacy *ComputePrivacy) ([]byte, []
 // carrying compute's content only as ciphertext: the catalog, a direct call's authorization over a body's hash, a TEE
 // call's envelope, a dispute, a search's sealed payee and a budget raise. The scan finds no canary, cache salt or payee
 // in CC1 to CC4, no ciphertext, hash or admission address in what the servers keep and log, every key of the
-// broker's stores is a compute row's (D-CSRV-2), compute-11's counts name no network, the search route, alone
+// broker's stores is a compute row's (D-CSRV-2), compute-11's counts name no network, a search's two routes, alone
 // among those served, left no service log line, and the two calls' runs sent different salts.
 func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 	world := newTestPrivacyWorld(t, nil)
@@ -205,6 +205,7 @@ func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 		{method: http.MethodPost, path: "/v1/infer/authorize", body: authorizeBody},
 		{method: http.MethodPost, path: "/v1/infer", body: envelope},
 		{method: http.MethodPost, path: "/v1/infer/dispute", body: disputeBody},
+		{method: http.MethodGet, path: "/v1/search/admission"},
 		{method: http.MethodPost, path: "/v1/search/authorize", body: searchBody},
 		{method: http.MethodPost, path: "/v1/budget/raise", body: raiseBody, headers: map[string]string{computeservice.ComputeIdempotencyKeyHeader: sidecar.NewId().String()}},
 	}
@@ -227,8 +228,10 @@ func TestComputeServersSeeOnlyTheirRows(t *testing.T) {
 			t.Errorf("%s left %d service log lines, want 1", route, lineRoutes[route])
 		}
 	}
-	if lineRoutes[computeservice.ComputeRouteSearchAuthorize] != 0 {
-		t.Errorf("the search route left %d service log lines", lineRoutes[computeservice.ComputeRouteSearchAuthorize])
+	for _, route := range []string{computeservice.ComputeRouteSearchAdmission, computeservice.ComputeRouteSearchAuthorize} {
+		if lineRoutes[route] != 0 {
+			t.Errorf("%s left %d service log lines", route, lineRoutes[route])
+		}
 	}
 	if privacy.ItemCount(sidecartest.PrivacyClassHandler) == 0 || privacy.ItemCount(sidecartest.PrivacyClassMetric) == 0 {
 		t.Fatalf("the scan read %d handler and %d metric items", privacy.ItemCount(sidecartest.PrivacyClassHandler), privacy.ItemCount(sidecartest.PrivacyClassMetric))

@@ -28,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The instruction a compaction call ends with.
@@ -126,6 +128,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 		if tokens < threshold-threshold/5 {
 			self.cancelAhead()
 			return nil
+		}
+		if self.aheadStands(resolution) {
+			return self.compactAhead(ctx, resolution, threshold, false)
 		}
 		if saved, clear := self.planOlderResults(threshold); clear != nil {
 			if tokens <= threshold {
@@ -242,7 +247,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
-	summary += self.boundedIntentSections(threshold)
+	summary += self.recordedWorkSection(nodes[lead.pinned:cut]) + self.boundedIntentSections(threshold)
 	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
 }
 
@@ -333,11 +338,12 @@ func (self *harnessAgent) modelAside(ctx context.Context, instruction string, se
 		defer self.stateLock.Unlock()
 		return self.leafNodeId, self.systemNodeId
 	}()
-	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId, trial)
+	return self.advisoryFrom(ctx, instruction, selection, mode, leaf, systemNodeId, trial, nil)
 }
 
 // Keep the summary on its original journal fork even as the foreground advances.
-func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string, trial *harnessRefineTrial) (string, error) {
+func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, selection *InferCatalogResolution, mode harnessAdvisoryMode, leaf string, systemNodeId string, trial *harnessRefineTrial,
+	beside *inferCacheLead) (string, error) {
 	mentor := mode == harnessAdvisoryMentor || mode == harnessAdvisoryDelivery
 	if trial != nil || mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
 		leaf = systemNodeId
@@ -351,11 +357,11 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && marks&HarnessMarkPrivate != 0 {
 		return "", ErrHarnessApprovalRefused
 	}
-	journal := func(entry *HarnessPiEntry) error {
+	journal := func(ctx context.Context, entry *HarnessPiEntry) error {
 		return self.appendNode(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
-	if err := journal(request); err != nil {
+	if err := journal(ctx, request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
 	}
 	inputNodeId := request.Id()
@@ -366,16 +372,47 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
 	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
-	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget})
+	args := &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget, NoTools: mode != harnessAdvisorySummary}
+	var rendered *InferRequest
+	var receipt *harnessTurnReceipt
+	// where no call has a receipt, a summary's request goes as it is recorded, so its call is recorded too
+	// (harness_record.go)
+	var recorder *harnessRecorder
+	var recorded *protocol.CallContext
+	var vault Id
+	if native, ok := self.harness.journal.(*harnessSessionJournal); ok && mode == harnessAdvisorySummary && native.recorder != nil &&
+		native.recorder.harness.Load() == self.harness && self.receiptJournal() == nil {
+		recorder = native.recorder
+		rendered, recorded, vault, err = native.renderSummary(args)
+	} else {
+		rendered, receipt, err = self.renderReceipted(ctx, args, true)
+	}
 	if err != nil {
 		return "", err
+	}
+	if trial != nil {
+		// a trial keeps its own receipt, and may offer tools of its own
+		receipt = nil
+	}
+	var observed *inferDispatchedCall
+	if receipt != nil {
+		observed = &receipt.dispatched
 	}
 	rendered.Model = model
 	rendered.Budget = budget
 	// on the agent's own affinity, so the fork goes where the agent's calls went and reads their prefix
 	// (harness_cache_affinity.go, D-CACHE-22)
 	self.bindRequest(rendered)
+	self.deferLoadedTools(rendered, selection)
+	if beside != nil {
+		rendered.cacheFollows, rendered.cacheWait = beside, self.waitForCache
+		if router := self.harness.turnRouter(); router != nil {
+			key := harnessTiming(selection.Entry, self.harness.hedgePromptTokens(ctx, selection.Entry, rendered))
+			key.effort = selection.Effort
+			rendered.cacheFirstTokenP95 = router.tokenTimes.delay(key, selection.Entry, self.harness.settings)
+		}
+	}
 	activity := "compacting context"
 	usageKind := harnessCompactionUsageKind
 	if mode != harnessAdvisorySummary {
@@ -403,6 +440,16 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && !self.refinementTimeAvailable() {
 		return "", errHarnessRefineDelivery
 	}
+	var engine *harnessHostLease
+	if beside == nil {
+		if ctx, engine, err = self.engineLease(ctx, selection); err != nil {
+			return "", err
+		}
+		defer engine.completed(false)
+	} else if self.workRank().later {
+		// it can wait for the very call it is prepared beside, so it takes its place at the engine and no lease
+		ctx = withInferLaterCall(ctx)
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -412,11 +459,27 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	text := strings.Builder{}
 	var failure *InferError
 	var usage *InferUsage
-	started := false
-	receive := func(event *InferEvent) {
+	var attestation *protocol.AttestationResult
+	started, startedAt := false, self.harness.clock.Now()
+	asked := ctx
+	if mentor {
+		var end func()
+		asked, end = self.consultScope(ctx)
+		defer end()
+	}
+	receive := engine.observing(func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
+			if receipt != nil {
+				receipt.startedAt = self.harness.clock.Now()
+			}
+		case InferEventAttestation:
+			attestation = event.Attest
+		case InferEventEnd:
+			if receipt != nil {
+				receipt.ended = true
+			}
 		case InferEventToolCallStart, InferEventToolCallArgs, InferEventToolCallEnd:
 			if trial != nil {
 				started = true
@@ -433,7 +496,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}
+	})
 	// a run at a seller it chose keeps its cache there, so its summary goes there too
 	picked, seller := selection, self.keptSeller(ctx, rendered, selection)
 	if seller != nil {
@@ -450,23 +513,31 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		selection, model = seller.selection, seller.selection.Name
 		rendered.alternate = seller.alternate()
 	}
-	err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), receive, observed)
 	// an error in place of a stream is the router's own refusal, before anything was sent
-	if seller != nil && ctx.Err() == nil && !started && usage == nil {
+	if seller != nil && asked.Err() == nil && !started && usage == nil {
 		switch {
 		case err != nil || harnessSellerCannot(failure):
 			seller.leave()
 			selection, model, failure = picked, picked.Name, nil
 			rendered.alternate = nil
-			err = self.inferWithObservedWork(ctx, rendered, selection, activity, mode.waitRow(), receive, nil)
+			err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), receive, observed)
 		case harnessSellerLost(failure):
 			seller.leave()
 		}
+	}
+	if failure == nil && usage != nil && usage.outputCut {
+		// half a summary would stand for the work it replaces, and half a review for a whole one
+		failure = newInferError(InferErrorEngineFailed, "the answer reached its output limit")
 	}
 	if err != nil {
 		hold.release()
 	} else {
 		hold.end(usage, failure, started)
+	}
+	if recorder != nil && (started || usage != nil) {
+		recorder.recordSummaryCall(ctx, self.run.Id(), agentId, &InferModelCallArgs{Call: &InferCall{Entry: selection.Entry, Name: model},
+			Usage: usage, Attestation: attestation, StartedAt: startedAt}, recorded, vault)
 	}
 	if trial != nil {
 		self.stateLock.Lock()
@@ -484,16 +555,44 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			self.stateLock.Unlock()
 		}
 		if mode != harnessAdvisorySummary {
-			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, nil)
+			var meter *HarnessTurnMeter
+			if mode == harnessAdvisoryDelivery {
+				// no tool turn follows to show the last consult on the meter's mentor line
+				meter = self.settleMeter(ctx, self.lastResponse, self.lastTurn)
+			}
+			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, meter)
 		}
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
-		if journalErr := journal(ent); journalErr != nil {
+		if journalErr := journal(ctx, ent); journalErr != nil {
 			if trial != nil {
 				return "", journalErr
 			}
 			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
+		}
+	}
+	if receipt != nil && (started || usage != nil) {
+		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
+		receipt.usage, receipt.attestation = usage, attestation
+		answered := err == nil && failure == nil && text.Len() != 0
+		receipt.cut = !answered
+		if answered {
+			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+				harnessCompactionCustomType, text.String(), false)
+			if journalErr := journal(context.WithValue(ctx, harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
+				answered = false
+				self.harness.log.Warningf("[harness]a consult's answer did not journal: %v", journalErr)
+			}
+		}
+		receipt.journal.recorder.closeTurnReceipt(receipt, answered)
+	}
+	if mentor {
+		limited := failure
+		if limited != nil || errors.As(err, &limited) {
+			if limited.Code == InferErrorPlanLimit {
+				self.mentorLimited(limited, mode == harnessAdvisoryDelivery)
+			}
 		}
 	}
 	if err != nil {
@@ -507,7 +606,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			return "", err
 		}
 		receipt := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
-		if err := journal(receipt); err != nil {
+		if err := journal(ctx, receipt); err != nil {
 			return "", err
 		}
 		return text.String(), nil

@@ -64,8 +64,12 @@ type StorageMergeSettings struct {
 	// both policies with their standardized copies and the merged one, so a policy at the ACL parse's own 4 MiB
 	// (AclPolicySettings.SourceMaxByteCount) would pass §11.15's working set.
 	ConfigPolicyMaxByteCount int64
-	// 160: the most bytes of a review item's label, the wizard's line.
+	// 4 KiB: the most bytes of a review item's label, the wizard's line, which shows a tag's owners and a rule whole;
+	// settings with a longer one are not offered.
 	ConfigLabelMaxByteCount int
+	// 10,000: the most git refs a migration's record notes as brought, 35 bytes each, a small part of its bound. One past
+	// them is compared with the destination's alone at a resume, which may bring again a ref deleted there since.
+	BroughtGitRefMaxCount int
 	// The mail merge's (mail_merge.go).
 	Mail *MailMergeSettings
 }
@@ -76,7 +80,8 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 		RecordMaxByteCount:       64 * 1024,
 		ConfigItemMaxCount:       1000,
 		ConfigPolicyMaxByteCount: 512 * 1024,
-		ConfigLabelMaxByteCount:  160,
+		ConfigLabelMaxByteCount:  4 * 1024,
+		BroughtGitRefMaxCount:    10_000,
 		Mail:                     DefaultMailMergeSettings(),
 	}
 }
@@ -114,7 +119,14 @@ type StorageMergeArgs struct {
 	// What this merge cannot carry is left out, counted in Behind and named, and the rest is carried. Without it such
 	// a thing refuses the merge before it writes, for a caller that frees the source whatever the result says.
 	LeaveBehind bool
-	Settings    *StorageMergeSettings
+	// When an earlier run of this merge began to write, in unix ms, 0 for its first run: a file that run wrote is not
+	// written again, whatever the destination's people did with it since (storageMergeLanded).
+	BeganMillis int64
+	// Whether an earlier run of this merge brought the git ref of a mark whole, and what notes that this one did
+	// (storageMergeGitMark); nil keeps none. A ref that was brought is not imported again, for the same reason.
+	GitRefBrought func(mark string) bool
+	NoteGitRef    func(mark string) error
+	Settings      *StorageMergeSettings
 }
 
 // What a merge did, for the wizard's summary.
@@ -389,8 +401,8 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 	args := &StorageMergeArgs{
 		MigrationId: self.migration.MigrationId, Kind: repo.Kind, GroupAddress: repo.GroupAddress,
 		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
-		SourceLabel: storageMigrateSourceLabel(self.migration), Store: self.engine.args.Store,
-		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
+		SourceLabel: self.sourceLabel(), Store: self.engine.args.Store,
+		Config: self.configSeam(), ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
 		Settings: self.engine.mergeSettings,
 	}
 	if destinationId == repo.RepoId {
@@ -400,6 +412,45 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 		args.Approved = slices.Clone(clash.Approved)
 	}
 	return args
+}
+
+// What a merge into a repo of another log needs first: this device's keys of that repo, and the sidecars its source
+// alone admits, listed for the person.
+func (self *storageMigrationRun) prepareMergeAcross(ctx context.Context, targetId Id) error {
+	if self.mergeAccess == nil {
+		return nil
+	}
+	if self.mergeAccess.TargetKeys != nil {
+		if err := self.mergeAccess.TargetKeys(ctx, targetId); err != nil {
+			return err
+		}
+	}
+	return self.prepareReadmit(ctx)
+}
+
+// A merge into another log's repo whose key has not reached this device yet: the source stays cut, and the run asks again
+// before it stops paused (retryKeys).
+type storageMigrateMergeKeyError struct {
+	err error
+}
+
+// What the merge waits for, and what the key client said.
+func (self *storageMigrateMergeKeyError) Error() string {
+	return "storage: this device waits for its key of the repo it merges into: " + self.err.Error()
+}
+
+// The cause, and that the source is not released.
+func (self *storageMigrateMergeKeyError) Unwrap() []error {
+	return []error{errStorageMigrateSourcePending, self.err}
+}
+
+// Whether a merge's error is a key on its way to this device. The key client says so in other words where a merge reads,
+// and it reads first, than where it writes: CurrentRepoKey's ErrGkmUnavailable, with no generation held or none opened,
+// EnsureWritable's ErrGkmKeyMissing, and ErrGkmAuthAhead of a delivery ahead of the log as read here. A gkm that gives no
+// answer is no such wait: the run stops for its store.
+func storageMigrateKeyWaits(err error) bool {
+	return !StoreUnanswered(err) && (errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) ||
+		errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrEvsKeyMissing))
 }
 
 // The merge step: the clash's merge by kind, or a same-id repo's later versions (storage_migrate_replay.go), a
@@ -418,7 +469,7 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 	}
 	merge := storageMigrateReplay
 	if route != storageMigrateRouteExtends || repo.GroupAddress != "" || repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
-		merge = self.engine.merges().Lookup(storageMigrateMergeKind(repo))
+		merge = self.mergeOf(storageMigrateMergeKind(repo))
 		if merge == nil {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
 		}
@@ -433,9 +484,32 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 			return self.reopen(ctx, repo, "", err)
 		}
 	}
+	if repo.Kind != protocol.RepoKind_REPO_KIND_CONFIG {
+		// a config is signed through its writer, never deposited into
+		if err := self.prepareMergeAcross(ctx, args.Destination.RepoId()); err != nil {
+			return err
+		}
+	}
+	args.BeganMillis = repo.MergeBeganMillis
+	if repo.MergeBeganMillis == 0 {
+		// before its first write, by the clock its pushes are signed with
+		repo.MergeBeganMillis = self.destination.clock.Now().UnixMilli()
+		if err := self.save(); err != nil {
+			return err
+		}
+	}
+	args.GitRefBrought = func(mark string) bool { return slices.Contains(repo.BroughtGitRefs, mark) }
+	args.NoteGitRef = func(mark string) error { return self.noteBroughtGitRef(repo, mark) }
 	if _, err := merge(ctx, args); err != nil {
+		if self.mergeAccess != nil && storageMigrateKeyWaits(err) {
+			return &storageMigrateMergeKeyError{err: err}
+		}
 		if errors.Is(err, errStorageConfigReviewChanged) {
 			return self.reopen(ctx, repo, "", err)
+		}
+		if errors.Is(err, ErrEvsPathKind) {
+			// a file below what the destination holds as a file, which no later try could write either
+			err = fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 		}
 		if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
@@ -443,4 +517,17 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 		return err
 	}
 	return nil
+}
+
+// Notes in the migration's record that repo's merge brought the git ref of mark, before the merge goes on.
+func (self *storageMigrationRun) noteBroughtGitRef(repo *SidecarMigrationRepo, mark string) error {
+	noted := 0
+	for _, other := range self.migration.Repos {
+		noted += len(other.BroughtGitRefs)
+	}
+	if self.engine.mergeSettings.BroughtGitRefMaxCount <= noted || slices.Contains(repo.BroughtGitRefs, mark) {
+		return nil
+	}
+	repo.BroughtGitRefs = append(repo.BroughtGitRefs, mark)
+	return self.save()
 }

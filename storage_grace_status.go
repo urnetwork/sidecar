@@ -10,15 +10,18 @@
 //	change   30, 7 and 1 days before Pro’s migration ends (QD-1933)
 //
 // Each warning raised is kept by its key (network, kind, end and lead) in grace.notices beside storage.state, so a
-// restart raises none again; a device that was away past several leads raises the newest one alone. An end that moves
-// keys anew, since its warnings then fall on new days. Paying or upgrading clears the grace, which clears the fields;
-// the kept keys stay, since a later grace has a later end.
+// restart raises none again, and a file that does not read counts as empty, a warning twice rather than never; so does
+// one that does not write, on a full disk say, where this source raises the warning once and tries the file again at each
+// check. A device that was away past several leads raises the newest one alone. An end that moves keys anew, since its
+// warnings then fall on new days. Paying or upgrading clears the grace, which clears the fields; the kept keys stay,
+// since a later grace has a later end.
 //
 // The storage component runs the source while the instance is open (storage_component.go): it starts it at each Open
 // transition, checks it again at each limits answer and closes it at the lock. Whether this device is an Owner's is
 // the caller's to answer; the component reads it from the verified config as §7.9's store designation reads "an Owner's
 // device" (storageGraceOwnerDevice). With no answer, or no verified config yet, no warning is raised, failing closed,
-// and the fields still show, since every device's storage screen states the grace.
+// and the fields still show, since every device's storage screen states the grace. GraceReason alone does not: api gives
+// it to an Owner's or a Billing admin's device only (§20.7), so on any other it stays "".
 
 package sidecar
 
@@ -113,7 +116,9 @@ type StorageGraceStatus struct {
 	// the timer to the next warning; nil while none waits
 	stopTimer func() bool
 	// serializes checks
-	checkLock    sync.Mutex
+	checkLock sync.Mutex
+	// the last warning raised whose key grace.notices did not take, under checkLock
+	unkeptKey    string
 	removeSource func()
 }
 
@@ -161,6 +166,9 @@ func (self *StorageGraceStatus) fill(state *SidecarStorageState) {
 	kind, end, ok := storageGraceOf(limits)
 	if ok {
 		state.GraceKind = kind
+		if kind == StorageGraceKindLapse {
+			state.GraceReason = self.sidecar.storageGraceReason()
+		}
 		state.GraceEnd = end
 		state.GraceWarning = storageGraceNextWarning(kind, end, self.sidecar.clock.Now())
 	}
@@ -215,7 +223,7 @@ func (self *StorageGraceStatus) Check() {
 }
 
 // Raises the newest lead passed unless its key is kept, keeping it first, so a kill between the two raises none
-// rather than two.
+// rather than two. One whose key does not write is raised all the same, once by this source.
 func (self *StorageGraceStatus) raiseDue(kind string, end time.Time, now time.Time) error {
 	lead, due := storageGraceDueLead(kind, end, now)
 	if !due || !now.Before(end) || self.isOwner == nil || !self.isOwner() {
@@ -230,7 +238,10 @@ func (self *StorageGraceStatus) raiseDue(kind string, end time.Time, now time.Ti
 	}
 	notices, err := readStorageGraceNotices(store)
 	if err != nil {
-		return err
+		// a file that does not read would hold back every warning until the hosted copies are deleted: one warning
+		// raised twice is the smaller harm, and the write below replaces it
+		self.sidecar.log.Warningf("[storage]the grace warnings already raised are not known, so the one due is raised: %s", err)
+		notices = &storageGraceNotices{Version: storageGraceNoticesVersion}
 	}
 	key := storageGraceNoticeKey(networkId, kind, end, lead)
 	if slices.Contains(notices.Keys, key) {
@@ -248,8 +259,15 @@ func (self *StorageGraceStatus) raiseDue(kind string, end time.Time, now time.Ti
 	if excess := len(notices.Keys) - storageGraceNoticesMaxKeys; 0 < excess {
 		notices.Keys = notices.Keys[excess:]
 	}
-	if err := writeStorageGraceNotices(store, notices); err != nil {
-		return err
+	err = writeStorageGraceNotices(store, notices)
+	if self.unkeptKey == key {
+		// raised by an earlier check, which could not keep it
+		return nil
+	}
+	if err != nil {
+		// a disk with no room would hold back every warning until the hosted copies are deleted
+		self.unkeptKey = key
+		self.sidecar.log.Warningf("[storage]a grace warning raised is not kept, so a restart raises it again: %s", err)
 	}
 	state := self.sidecar.StorageStatus()
 	self.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state})

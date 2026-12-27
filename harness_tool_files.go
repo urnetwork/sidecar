@@ -22,6 +22,7 @@ package sidecar
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -200,10 +201,11 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	defer lock.Unlock()
 	file, _, err := workspace.Open(held)
 	if err != nil {
-		return nil, err
+		return nil, harnessMissingFile(ctx, workspace, held, err)
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err == nil && info.IsDir() {
+	info, err := file.Stat()
+	if err == nil && info.IsDir() {
 		return nil, fmt.Errorf("%s is a directory", held)
 	}
 	startLine := 0
@@ -216,7 +218,8 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	}
 	// stream the file: count every line as Pi's split does, keep what read returns and no more
 	maxLines, maxBytes := self.settings.ReadLineCount, self.settings.OutputByteCount
-	reader := bufio.NewReader(file)
+	digest := sha256.New()
+	reader := bufio.NewReader(io.TeeReader(file, digest))
 	totalLines := 0
 	selectedCount := 0
 	kept := []string{}
@@ -281,6 +284,8 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
+	// every line was counted, so the whole file has passed
+	workspace.names.noteDigest(held, info, digest.Sum(nil))
 	workspace.names.localActivity(ctx, callId, held, 2)
 	return &HarnessToolResult{Text: text, Trust: HarnessToolTrusted}, nil
 }
@@ -370,7 +375,8 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		if err := harnessFileSyntax(ctx, held, write.Content); err != nil {
 			return err
 		}
-		if err := workspace.writeWithMutation(held, []byte(write.Content)); err != nil {
+		harnessKeepReviewBase(ctx, workspace, held)
+		if err := harnessSaveFile(ctx, workspace, held, []byte(write.Content)); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, kind)
@@ -577,7 +583,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	err = workspace.withMutation(held, func() error {
 		data, _, err := workspace.ReadFile(held, workspace.CapByteCount())
 		if err != nil {
-			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, err)
+			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, harnessMissingFile(ctx, workspace, held, err))
 		}
 		raw := string(data)
 		bom := ""
@@ -616,7 +622,8 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
 			return err
 		}
-		if err := workspace.writeWithMutation(held, []byte(bom+written)); err != nil {
+		harnessKeepReviewBase(ctx, workspace, held)
+		if err := harnessSaveFile(ctx, workspace, held, []byte(bom+written)); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, 3)
@@ -687,7 +694,7 @@ func (self *harnessLsTool) Execute(ctx context.Context, callId string, args []by
 	}
 	info, held, err := workspace.Stat(name)
 	if err != nil {
-		return nil, fmt.Errorf("Path not found: %s", name)
+		return nil, harnessMissingFolder(ctx, workspace, name)
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("Not a directory: %s", held)

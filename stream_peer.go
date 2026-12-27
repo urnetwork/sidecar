@@ -7,7 +7,9 @@
 // Stream frames never ride the per-peer queue: the inline handler routes each straight to its stream
 // (stream bytes cannot be dropped and skipped, connect/CODESTYLE.md:123), where streamState holds them in
 // a buffer its window bounds. A frame that breaks §6.7's rules resets its stream with PROTOCOL; one for a
-// stream this side does not hold, a late frame after a reset among them, is dropped and counted. A frame
+// stream this side does not hold, a late frame after a reset among them, is dropped and counted, and where this
+// dispatcher never held the stream, as after a restart, its peer is told so by a StreamReset
+// (stream_restart.go). A frame
 // of a sidecar stream already open must carry the C15 key the stream opened under, and a frame under another
 // key resets every stream with that peer with IDENTITY (§6.4); it must also ride the session the stream's open
 // went on, at an epoch a Hello proved, and one at an epoch no Hello has proved yet waits for one
@@ -67,6 +69,10 @@ type subprotocolStreams struct {
 	outbound []*streamOutbound
 	// whether the sender and the keepalive run
 	loopsStarted bool
+	// the answers for streams this dispatcher never held that connect has not taken yet, one a stream, by the peer they go
+	// to and the stream's id, and whether their retry runs (stream_restart.go)
+	neverHeld         map[connect.Id]map[uint64]*streamNeverHeldAnswer
+	neverHeldRetrying bool
 
 	// wakes the sender: something queued
 	outboundWake chan struct{}
@@ -87,6 +93,8 @@ type streamPeer struct {
 	ids  *streamIds
 	// In the sender's range, behind the dispatcher's rangeLock.
 	sendRange uint64
+	// the first id this dispatcher opened to the peer, 0 before it (stream_restart.go)
+	firstOpenedId atomic.Uint64
 	// Serializes allocating and sending opens so the peer sees IDs in order.
 	opening chan struct{}
 	// what this side grants the peer's streams; an edge's grows with its streams
@@ -96,9 +104,14 @@ type streamPeer struct {
 	// opens whose accept function has not answered
 	pendingAcceptCount int
 	// the keepalive (stream_keepalive.go): the last frame from the peer that passed the inline checks, and
-	// whether a Ping went since
-	lastInboundTime time.Time
-	pinged          bool
+	// whether a Ping went since, and then how many asks for a new contract with the peer have fallen due
+	lastInboundTime    time.Time
+	pinged             bool
+	contractRenewCount int
+	// the epoch a Hello last proved each session with the peer at while it has streams, and whether the keepalive's
+	// next wake asks it which of them it still holds (stream_restart.go)
+	provenEpochs map[subprotocolSessionSlot]connect.Id
+	probeDue     bool
 }
 
 // What the stream layer has counted, each a running total.
@@ -114,6 +127,8 @@ type streamStats struct {
 	identityResetCount    atomic.Uint64
 	peerTimeoutResetCount atomic.Uint64
 	pingCount             atomic.Uint64
+	// new contracts asked for with silent peers
+	contractRenewCount atomic.Uint64
 	// frames the sender put back for another try
 	sendRetryCount atomic.Uint64
 	// frames of a sidecar stream held for a Hello to prove their session's epoch, and frames dropped for riding
@@ -184,6 +199,7 @@ type SubprotocolStreamStats struct {
 	IdentityResetCount    uint64
 	PeerTimeoutResetCount uint64
 	PingCount             uint64
+	ContractRenewCount    uint64
 	SendRetryCount        uint64
 	// frames held for a Hello to prove their session's new epoch, and frames dropped for riding another session than
 	// their stream's (stream_session.go)
@@ -205,6 +221,7 @@ func (self *Subprotocol) StreamStats() SubprotocolStreamStats {
 		IdentityResetCount:       stats.identityResetCount.Load(),
 		PeerTimeoutResetCount:    stats.peerTimeoutResetCount.Load(),
 		PingCount:                stats.pingCount.Load(),
+		ContractRenewCount:       stats.contractRenewCount.Load(),
 		SendRetryCount:           stats.sendRetryCount.Load(),
 		SessionHeldFrameCount:    stats.sessionHeldFrameCount.Load(),
 		SessionDroppedFrameCount: stats.sessionDroppedFrameCount.Load(),
@@ -282,6 +299,11 @@ func (self *Subprotocol) addStream(stream *SubprotocolStream) bool {
 			// silence counts from the first stream, not from whenever the peer was last heard
 			stream.peer.lastInboundTime = self.clock.Now()
 			stream.peer.pinged = false
+			stream.peer.provenEpochs = map[subprotocolSessionSlot]connect.Id{}
+			stream.peer.probeDue = false
+		}
+		if stream.session.ok {
+			stream.peer.provenEpochs[stream.session.slot] = stream.session.epoch
 		}
 		if !streams.loopsStarted {
 			streams.loopsStarted = true
@@ -391,6 +413,9 @@ func (self *Subprotocol) receiveStreamFrame(
 	stream := self.streamOf(sourceId, envelope.StreamId)
 	if stream == nil || stream.edge != edge {
 		self.streams.stats.droppedFrameCount.Add(1)
+		if stream == nil {
+			self.answerStreamNeverHeld(sourceId, peer.TransferKey, envelope)
+		}
 		return
 	}
 	if !edge && (!hasClientPublicKey || clientPublicKey != stream.clientPublicKey) {
@@ -452,7 +477,7 @@ func (self *Subprotocol) resetPeerStreams(peerId connect.Id, code protocol.Strea
 	}
 }
 
-// One frame for the stream sender: a stream's newest window, built when it goes, or an envelope built
+// One frame for the stream sender: a stream's newest window or its probe, built when it goes, or an envelope built
 // when it was queued, a reset or a Ping.
 type streamOutbound struct {
 	destinationId connect.Id
@@ -460,8 +485,10 @@ type streamOutbound struct {
 	opts []any
 	// whose window, or whose ack error resets
 	stream *SubprotocolStream
-	// nil for a window
+	// nil for a window or a probe
 	envelope *protocol.Envelope
+	// asks the peer whether it still holds stream (stream_restart.go)
+	probe bool
 }
 
 // Queues outbound for the stream sender, with no wait.
@@ -542,6 +569,10 @@ func (self *Subprotocol) runStreamSender() {
 
 // One frame's try: false when connect would not take it now, and it is to be tried again.
 func (self *Subprotocol) sendStreamOutbound(outbound *streamOutbound) bool {
+	if outbound.probe {
+		self.sendStreamProbe(outbound)
+		return true
+	}
 	envelope := outbound.envelope
 	if envelope == nil {
 		window := outbound.stream.takeWindow()

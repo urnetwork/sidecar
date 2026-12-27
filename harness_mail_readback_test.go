@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"reflect"
 	"sync/atomic"
 	"testing"
 )
@@ -53,7 +54,7 @@ func TestHarnessAmplifierMailReadback(t *testing.T) {
 		want    harnessReadback
 	}{
 		{variant: "verified", want: harnessReadback{verified: 1}},
-		{variant: "different", want: harnessReadback{different: 1}},
+		{variant: "different", want: harnessReadback{different: 1, differences: []string{"the copy in Sent"}}},
 		{variant: "unavailable", want: harnessReadback{unknown: 1}},
 		{variant: ""},
 	} {
@@ -73,7 +74,7 @@ func TestHarnessAmplifierMailReadback(t *testing.T) {
 		if err != nil || result == nil || !result.SentCopy || len(result.Delivered()) != 1 || len(parts.snapshot()) != 1 {
 			t.Fatalf("%q changed delivery %v", test.variant, err)
 		}
-		if call.readback != test.want || result.SentCopyCheck() != test.variant || reader.reads.Load() != wantedReads {
+		if !reflect.DeepEqual(call.readback, test.want) || result.SentCopyCheck() != test.variant || reader.reads.Load() != wantedReads {
 			t.Fatalf("%q observed %+v, %q, %d reads", test.variant, call.readback, result.SentCopyCheck(), reader.reads.Load())
 		}
 	}

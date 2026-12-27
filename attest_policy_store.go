@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -160,6 +161,8 @@ type ComputePolicyStore struct {
 	onAccepted func()
 	// The release's copy, verified, or nil.
 	release *ComputePolicy
+	// A test device's own release, in place of this process's. Always nil in a shipped build.
+	buildForTest atomic.Pointer[inferReleaseBuild]
 
 	// Serializes the file's reads and writes, held across their I/O.
 	writeLock sync.Mutex

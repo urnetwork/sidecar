@@ -8,8 +8,9 @@
 //	body     POST /v1/chat/completions, JSON: the model the policy's map names; the system text first, the call's
 //	         cache salt its first line and the request's system messages after it, a line each; user messages with
 //	         their text and images (data URLs); assistant messages with their text and tool calls, their reasoning
-//	         never sent back; tool results naming their call; the tools, tool_choice and a JSON schema as
-//	         response_format; max_tokens the call's declared maximum, as the broker holds for it (the request's own
+//	         sent back as reasoning_content on the bench probe's calls alone (harness_probe.go); tool results
+//	         naming their call; the tools, tool_choice and a JSON schema as response_format; max_tokens the
+//	         call's declared maximum, as the broker holds for it (the request's own
 //	         where it is the smaller); the request's sampling; stream with its usage; the caller value in user, as
 //	         hex; the run's routing key in prompt_cache_key where the path gives one (entry 25 §50.6); and the
 //	         effort's parameter as reasoning_effort where the half's table gives one. encoding/json writes
@@ -38,9 +39,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 )
 
 // The route every OpenAI-compatible direct provider is called on, its method and path: the API's identifiers, which the
@@ -65,10 +67,10 @@ const (
 	// the name a request's schema goes by, which the API requires and nothing reads
 	inferOpenAiSchemaName = "answer"
 	inferOpenAiDone       = "[DONE]"
+	// the finish_reason of an answer that ended at a token limit rather than where the model ended it
+	inferOpenAiFinishLength = "length"
 	// the error word a provider answers a request past the model's window with
 	inferOpenAiContextLengthExceeded = "context_length_exceeded"
-	// the id a tool call takes where the provider names none: call_<its index>
-	inferOpenAiToolCallIdPrefix = "call_"
 )
 
 // tool_choice's words the API takes as they are; any other is a tool's name.
@@ -78,7 +80,9 @@ var inferOpenAiToolChoiceWords = []string{"auto", "none", "required"}
 var inferOpenAiMediaTypePattern = &lazyRegexp{expression: `^[a-z]+/[a-z0-9.+-]+$`}
 
 // A routing key's form, InferCacheSaltRoutingKey's hex.
-var inferOpenAiRoutingKeyPattern = &lazyRegexp{expression: `^[0-9a-f]{64}$`}
+var inferOpenAiRoutingKeyPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{64}$`)
+})
 
 // The bounds an OpenAI-shaped half reads a provider's answer within.
 type InferProviderOpenAiSettings struct {
@@ -134,10 +138,13 @@ type inferOpenAiBody struct {
 
 // One message as the API takes it: content a string, an array of parts, or null beside tool calls.
 type inferOpenAiMessage struct {
-	Role       string                 `json:"role"`
-	Content    any                    `json:"content"`
-	ToolCalls  []*inferOpenAiToolCall `json:"tool_calls,omitempty"`
-	ToolCallId string                 `json:"tool_call_id,omitempty"`
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+	// The assistant's reasoning, as the engines that take it back name it. Never the person's words, and never sent
+	// outside the bench's probe.
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	ToolCalls        []*inferOpenAiToolCall `json:"tool_calls,omitempty"`
+	ToolCallId       string                 `json:"tool_call_id,omitempty"`
 }
 
 // One part of a user message's content.
@@ -253,7 +260,7 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 		// account (§6.6)
 		return nil, newInferError(InferErrorEngineFailed, "the path gave no cache salt line")
 	}
-	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern.MatchString(args.CacheRoutingKey) {
+	if args.CacheRoutingKey != "" && !inferOpenAiRoutingKeyPattern().MatchString(args.CacheRoutingKey) {
 		// the key is the run's derived hex (InferCacheSaltRoutingKey), never a caller's own words
 		return nil, newInferError(InferErrorEngineFailed, "the path gave a cache routing key of another form")
 	}
@@ -278,6 +285,9 @@ func inferOpenAiBodyOf(args *InferProviderRequestArgs) (*inferOpenAiBody, error)
 			assistant := &inferOpenAiMessage{Role: inferOpenAiRoleAssistant}
 			if text := message.Text(); text != "" || len(message.ToolCalls) == 0 {
 				assistant.Content = text
+			}
+			if request.harnessProbe {
+				assistant.ReasoningContent = message.Reasoning
 			}
 			for _, toolCall := range message.ToolCalls {
 				if toolCall == nil || toolCall.Id == "" || toolCall.Name == "" {
@@ -643,6 +653,7 @@ func (self *inferOpenAiStreamRead) event(data []byte) error {
 			}
 		}
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
+			self.end.CutByLength = *choice.FinishReason == inferOpenAiFinishLength
 			if err := self.endCalls(); err != nil {
 				return err
 			}
@@ -666,7 +677,7 @@ func (self *inferOpenAiStreamRead) toolCallDelta(delta *inferOpenAiToolCallDelta
 		}
 		call = &inferOpenAiStreamedCall{index: delta.Index, id: delta.Id}
 		if call.id == "" {
-			call.id = inferOpenAiToolCallIdPrefix + strconv.Itoa(delta.Index)
+			call.id = inferFreshToolCallId()
 		}
 		self.calls[delta.Index] = call
 		self.callOrder = append(self.callOrder, delta.Index)

@@ -34,6 +34,18 @@ type harnessContextEditStart struct {
 	Tail    string   `json:"tail"`
 	Op      string   `json:"op"`
 	Targets []string `json:"targets"`
+	// More targets than HarnessSettings.ContextEditTargetCount, an id a line, in place of Targets. Raw, since a string the
+	// journal kept by its hash alone is another value here, which loses the list and leaves the branch readable.
+	TargetLines json.RawMessage `json:"target_lines,omitempty"`
+}
+
+// The original entries the edit replaced, in either form.
+func (self *harnessContextEditStart) targets() []string {
+	lines := ""
+	if json.Unmarshal(self.TargetLines, &lines) != nil {
+		return self.Targets
+	}
+	return strings.Split(lines, "\n")
 }
 
 // The start entry's data, and whether entry starts a context_edit branch.
@@ -46,6 +58,16 @@ func harnessContextEditStartOf(entry *HarnessPiEntry) (*harnessContextEditStart,
 		return &harnessContextEditStart{}, true
 	}
 	return start, true
+}
+
+// The last entry of the branch this entry starts, where the harness edited or compacted its own context, and whether it
+// starts one. The entries from here to that last one repeat what the run said before.
+func (self *HarnessPiEntry) ContextEditTail() (string, bool) {
+	start, ok := harnessContextEditStartOf(self)
+	if !ok {
+		return "", false
+	}
+	return start.Tail, true
 }
 
 var errHarnessContextEditRefused = errors.New("context edit refused")
@@ -119,6 +141,27 @@ type harnessContextEditBranch struct {
 	entries          []*harnessContextEditNode
 	tainted          bool
 	marks            HarnessMark
+}
+
+// Names more replaced entries than targetCount as one text. The journal takes an entry past the session record's item
+// (RecordBodySettings.SessionItemByteCount) only where strings set apart make it fit, and an entry id is too short to be.
+func (self *harnessContextEditBranch) packTargets(targetCount int) error {
+	entry := self.entries[0].entry
+	start, ok := harnessContextEditStartOf(entry)
+	if !ok || len(start.Targets) <= targetCount {
+		return nil
+	}
+	lines, err := json.Marshal(strings.Join(start.Targets, "\n"))
+	if err != nil {
+		return err
+	}
+	start.Targets, start.TargetLines = []string{}, lines
+	data, err := json.Marshal(start)
+	if err != nil {
+		return err
+	}
+	entry.object.setRaw("data", data)
+	return nil
 }
 
 // A completed assistant turn and all of its results, consecutive and ordered.
@@ -342,8 +385,13 @@ func planHarnessContextEdit(path []*harnessContextEditNode, systemId string, cur
 		return nil, errHarnessContextEditRefused
 	}
 	current, finished := harnessContextFinishedTurn(path, currentIndex, len(path))
-	if !finished || current.last != len(path)-1 || !args.clearing && !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
-		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName }) {
+	if !finished {
+		return nil, errHarnessContextEditRefused
+	}
+	// A model edits in its own turn, which ends the path. A clearing also falls due on a prompt's first call, with the
+	// person's message after the newest turn, and the branch copies that message as it is.
+	if !args.clearing && (current.last != len(path)-1 || !slices.ContainsFunc(path[currentIndex].entry.Message().ToolCalls(),
+		func(call *HarnessPiToolCall) bool { return call.Name == harnessContextProjectionEditorName })) {
 		return nil, errHarnessContextEditRefused
 	}
 	turns := []harnessContextEditTurn{}

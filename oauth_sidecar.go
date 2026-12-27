@@ -9,7 +9,7 @@
 //	             exits; direct, from the device's own address, is no part of that egress, so beside it the dialer takes
 //	             CONN's own direct route (oauth_egress_direct.go, QD-1466), which on js, with no stack of its own to dial
 //	             from, refuses every public host under direct before a byte leaves
-//	overlay      the host's way to the network's private names (the daemon's bridge zone and overlay dial, an app's),
+//	overlay      the host's way to the network's private names (the daemon's, cli/bridge_service_overlay.go; an app's),
 //	             which the root cannot build since it may import no device/ (D-SDK-20): the host installs it with
 //	             Sidecar.InstallServiceEgressOverlay; until one does, no name is private, so every private name a
 //	             connection or link lists is refused

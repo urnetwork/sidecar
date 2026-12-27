@@ -175,16 +175,6 @@ func agyHookFillTool(event *HookEvent, toolName string, toolInput json.RawMessag
 	event.WebTool = true
 }
 
-// Whether a tool of ur's is outward, and whether the catalog names it: the lookup SetHookToolTiers set, else §16.5's
-// table built into this binary (catalog.go).
-func agyHookToolTier(name string) (outward bool, known bool) {
-	if tierOf := hookToolTiers.Load(); tierOf != nil {
-		return (*tierOf)(name)
-	}
-	row, ok := mcpAgentsDesignRow(name)
-	return ok && row.tier == McpTierOutward, ok
-}
-
 // The line `ur hook agy` prints for event, with no daemon: for a PreToolUse of ur's, decision force_ask for a tool the
 // catalog names outward or does not name at all, the closed direction; nil, printing nothing, for any other event or
 // tool, which leaves Antigravity's own settings to decide, its MCP tools asking by default (§16.7).
@@ -192,7 +182,7 @@ func AgyHookAnswer(event *HookEvent) []byte {
 	if event == nil || event.Harness != agyHookHarness || event.HarnessEvent != agyAnsweringEvent || event.ToolServer != urMcpServerName {
 		return nil
 	}
-	if outward, known := agyHookToolTier(event.ToolName); known && !outward {
+	if outward, known := hookToolTier(event.ToolName); known && !outward {
 		return nil
 	}
 	return []byte(`{"decision":"force_ask"}`)

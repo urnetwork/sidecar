@@ -17,6 +17,12 @@ type enclaveHousekeepProof struct {
 	claim func(EnclaveLifecycleTarget, bool) bool
 	// Set once the whole directory was read, to how many enclaves it holds.
 	count *int
+	// Gives back the claim of a start that surely started nothing. Nil keeps it.
+	release func(EnclaveLifecycleTarget)
+	// Told after a whole directory read which settings name this device as
+	// their keeper, one whose enclave is stopped included, since another
+	// device may start it again. Nil where nobody asks.
+	keeps func([]*EnclaveKept)
 }
 
 // Direct lifecycle users keep their own effect guards. A background
@@ -27,6 +33,13 @@ func enclaveHousekeepClaim(ctx context.Context, target EnclaveLifecycleTarget, r
 		return ctx.Err() == nil
 	}
 	return proof != nil && proof.claim != nil && enclaveHousekeepCurrent(ctx) && proof.claim(target, revoke)
+}
+
+// Gives back the pass's claim of a start that surely started nothing.
+func enclaveHousekeepRelease(ctx context.Context, target EnclaveLifecycleTarget) {
+	if proof, ok := ctx.Value(enclaveHousekeepKey{}).(*enclaveHousekeepProof); ok && proof != nil && proof.release != nil {
+		proof.release(target)
+	}
 }
 
 // Ordinary foreground operations have no housekeeping witness. A
@@ -48,15 +61,24 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		self.Keeper.Store != self.Store || !enclaveHousekeepCurrent(ctx) {
 		return ErrSidecarGateDenied
 	}
-	var ids []Id
+	device, err := self.Store.args.Self()
+	if err != nil {
+		return err
+	}
+	var ids, admitted []Id
+	kept := []*EnclaveKept{}
 	seen := map[Id]bool{}
 	if err := self.Store.walk(ctx, func(file *EnclaveSettingsFile) error {
 		if file.EnclaveId == (Id{}) || seen[file.EnclaveId] {
 			return ErrEnclaveSettingsConflict
 		}
 		seen[file.EnclaveId] = true
+		ids = append(ids, file.EnclaveId)
+		if file.Keeper != nil && *file.Keeper == device {
+			kept = append(kept, &EnclaveKept{EnclaveId: file.EnclaveId, Name: file.Name})
+		}
 		if _, _, err := enclaveAdmittedTarget(file, self.Store.settings); err == nil {
-			ids = append(ids, file.EnclaveId)
+			admitted = append(admitted, file.EnclaveId)
 		}
 		return nil
 	}); err != nil {
@@ -65,14 +87,43 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	if proof.count != nil {
 		*proof.count = len(seen)
 	}
+	if proof.keeps != nil {
+		proof.keeps(kept)
+	}
 	// A pending effect for one setting does not block an independent
 	// setting. All of them still depend on a current hosted generation.
 	var first error
-	for _, id := range ids {
+	for _, step := range []struct {
+		ids []Id
+		run func(context.Context, Id) error
+	}{
+		// what a cut off launch left, for every enclave (enclave_provision_recover.go)
+		{ids: ids, run: self.finish},
+		{ids: admitted, run: func(ctx context.Context, id Id) error {
+			_, err := self.Keeper.Housekeep(ctx, id)
+			return err
+		}},
+		// and what an ended room did, once the keeper has recorded and handled a loss it can prove
+		{ids: ids, run: self.revokeEnded},
+	} {
+		if step.run == nil {
+			continue
+		}
+		for _, id := range step.ids {
+			if !enclaveHousekeepCurrent(ctx) {
+				return ErrSidecarGateDenied
+			}
+			if err := step.run(ctx, id); err != nil && first == nil {
+				first = err
+			}
+		}
+	}
+	// and the guests of enclaves that no settings name any more
+	if self.revokeRemoved != nil {
 		if !enclaveHousekeepCurrent(ctx) {
 			return ErrSidecarGateDenied
 		}
-		if _, err := self.Keeper.Housekeep(ctx, id); err != nil && first == nil {
+		if err := self.revokeRemoved(ctx, ids); err != nil && first == nil {
 			first = err
 		}
 	}

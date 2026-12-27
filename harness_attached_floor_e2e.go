@@ -135,11 +135,10 @@ func (self *RecordedFloorSession) Picker(ctx context.Context, all bool) (*InferP
 	return BuildInferPicker(&InferModelsListing{Entries: rows}, nil, PickerChat, all, "")
 }
 
-// Simulate a pre-floor client by posting exactly one fixed request with
-// the actual sender's signature. All recipient checks still apply.
-func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
-	// A floor can retire the recording while the request waits. Only a
-	// new synthetic turn may reopen it. Never reuse a prior reservation.
+// Publish the recorded session's offer from its host, as its start hook does.
+func (self *RecordedFloorSession) Offer(ctx context.Context) error {
+	// A withdrawn binding ends the recording while the request waits. Only
+	// a new synthetic turn may reopen it. Never reuse a prior reservation.
 	row := self.session
 	model := row.Models[0]
 	hook := &AttachedHarnessHook{
@@ -151,7 +150,13 @@ func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
 			return nil
 		},
 	}
-	if err := self.host.Observe(ctx, self.relay, hook); err != nil {
+	return self.host.Observe(ctx, self.relay, hook)
+}
+
+// Simulate a pre-floor client by posting exactly one fixed request with
+// the actual sender's signature. All recipient checks still apply.
+func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
+	if err := self.Offer(ctx); err != nil {
 		return err
 	}
 	sender, err := self.phone.attachedVault()
@@ -204,38 +209,4 @@ func (self *RecordedFloorSession) Turn(ctx context.Context, idle bool) (state, r
 func (self *RecordedFloorSession) Close(ctx context.Context) error {
 	self.live.Store(false)
 	return self.host.CloseRelay(ctx, self.relay)
-}
-
-// Render a fixed lab recording against the current enrolled device's real
-// policy. Its ids are never published, and there is no send or grant path.
-func RecordedFloorTaskForTest(ctx context.Context, core *Sidecar, binary string) ([]*AttachedModelChoice, error) {
-	if core == nil || (binary != "claude" && binary != "codex") {
-		return nil, errAttachedInput
-	}
-	identity := core.Identity()
-	vault, err := core.attachedVault()
-	if err != nil {
-		return nil, err
-	}
-	if identity == nil || identity.SidecarId != vault.place.sidecarId {
-		return nil, errAttachedStale
-	}
-	if err := core.checkAttachedModel(ctx, binary); err != nil {
-		return nil, err
-	}
-	notices, err := core.ComputeDisclosures(ctx, "en")
-	if err != nil {
-		return nil, err
-	}
-	if current := core.Identity(); current == nil || current.Generation != identity.Generation || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId {
-		return nil, errAttachedStale
-	}
-	offer := &attachedOffer{
-		device: "private recording", updated: vault.agents.clock.Now(),
-		session: &attachedSession{
-			Session: "recorded-training", Harness: binary, Permissions: "ask", Idle: true,
-			Models: []*attachedModel{{Id: "recorded", Name: "recorded lab", Efforts: []string{"low"}}},
-		},
-	}
-	return attachedChoices(vault, identity.NetworkId, identity.Generation, []*attachedOffer{offer}, notices)
 }

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An entry just after its placement and verification. Its body is owned by the reader.
@@ -29,14 +30,31 @@ func mergeReaderEntry(logId Id, writerId Id, n byte, kind RecordKind, body []byt
 		Sealed: []byte{7, 8},
 		Salt:   []byte{9},
 		State:  RecordEntryLive,
-		Copies: []*RecordEntryCopy{{StreamSidecarId: writerId, Version: 1, Path: "e/1"}},
+		Copies: []*RecordEntryCopy{{StreamSidecarId: writerId, Version: 1, Path: "e/1", AuthPin: &bridge.AuthPin{}}},
 	}
+}
+
+// A log one sidecar administers, at every pin.
+type mergeReaderAuth struct {
+	RecordAuthUnavailable
+	adminId Id
+}
+
+// The one admin, of every log.
+func (self mergeReaderAuth) Admins(logId Id, sidecarId Id) bool {
+	return sidecarId == self.adminId
+}
+
+// The same rights at every pin.
+func (self mergeReaderAuth) At(pin *bridge.AuthPin) (RecordAuthView, error) {
+	return self, nil
 }
 
 // The controls must affect both earlier and later entries, even after their opened bytes have gone.
 func TestRecordMergeReaderEffectsBeforeRelease(t *testing.T) {
 	logId, writerId := Id{10}, Id{11}
-	reader := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{}, auth: func() RecordAuthView { return nil }}
+	reader := &RecordReader{forVaultMerge: true, logs: map[Id]*recordReadLog{},
+		auth: func() RecordAuthView { return mergeReaderAuth{adminId: writerId} }}
 	log := reader.readLog(logId)
 	add := func(entry *RecordReadEntry) {
 		t.Helper()

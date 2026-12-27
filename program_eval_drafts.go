@@ -626,7 +626,7 @@ func (self *ProgramEvalDraft) Compare(grades []ProgramEvalDraftGrade) (*ProgramE
 	report.RarelyOpened = self.openings(grades, true).rare(plan.settings.EvalRarelyOpenedBelow)
 	report.Verdict = templateVerdictNone
 	if len(plan.held) > 8 && len(clusters) >= 2 && plan.power.minimum <= 1 {
-		report.Verdict = templateEvalVerdict(report.Low, report.High, gain, plan.settings.EvalMargin, report.WordingSpread, report.RarelyOpened, costs[1]*sums[0] > costs[0]*sums[1])
+		report.Verdict = templateEvalVerdict(report.Low, report.High, gain, plan.settings.EvalMargin, report.WordingSpread, report.RarelyOpened, report.Low <= 0 && costs[1]*sums[0] > costs[0]*sums[1])
 	}
 	if report.Verdict == templateVerdictHelps {
 		report.ProposedRule = self.text

@@ -485,6 +485,18 @@ func (self *Sidecar) decideMemberJoin(ctx context.Context, item *sidecarApproval
 	if err != nil {
 		return err
 	}
+	// a person removed, or a device signed out, since the item opened: neither is in the log yet, so api alone can say it
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	binding, err := self.waitingDeviceBinding(ctx, identity, join.sidecarId)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(binding.IdentityPublicKey, item.IdentityPublicKey) {
+		return ErrSidecarApprovalChanged
+	}
 
 	act, err := self.newAct(origin)
 	if err != nil {

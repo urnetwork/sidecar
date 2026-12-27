@@ -68,6 +68,14 @@ type SidecarStoreComponent interface {
 	Locked()
 }
 
+// Optional beside SidecarStoreComponent: a component whose store depends on which device this is, as the network store does
+// on the device its log designates. At a process's first Open the keychain is not read yet, so Opened runs while the
+// Sidecar names its network and no identity. The run loop calls Identified once it read the identity, after Opened and
+// before that open's first generation starts, under Opened's rules.
+type SidecarStoreIdentityComponent interface {
+	Identified()
+}
+
 // What a SidecarStoreComponent's Opened gets: the network the open instance holds, with no client, token or key.
 type SidecarStoreEnv struct {
 	NetworkId Id
@@ -84,6 +92,15 @@ func (self *sidecarConnectLeg) storeOpened(networkId Id) {
 	}
 }
 
+// Calls each listed SidecarStoreIdentityComponent's Identified, in the order they were added.
+func (self *sidecarConnectLeg) storeIdentified() {
+	for _, component := range self.componentList() {
+		if storeComponent, ok := component.(SidecarStoreIdentityComponent); ok {
+			storeComponent.Identified()
+		}
+	}
+}
+
 // Calls each listed SidecarStoreComponent's Locked, in reverse.
 func (self *sidecarConnectLeg) storeLocked() {
 	components := self.componentList()
@@ -94,14 +111,14 @@ func (self *sidecarConnectLeg) storeLocked() {
 	}
 }
 
-// Whether any listed component is active.
-func (self *sidecarConnectLeg) componentsActive() bool {
+// The name of a listed component that is active, "" for none.
+func (self *sidecarConnectLeg) activeComponentName() string {
 	for _, component := range self.componentList() {
 		if active, ok := component.(SidecarActiveComponent); ok && active.Active() {
-			return true
+			return component.Name()
 		}
 	}
-	return false
+	return ""
 }
 
 // Whether any listed component is at work.

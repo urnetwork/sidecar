@@ -9,6 +9,7 @@
 //	approvals.request    Confirm: a decision, approve or deny, with the person's uses for a template, none for the
 //	                     count the request names
 //	approvals.unlock     Confirm: an approval by the computer's own unlock (approvals_unlock_daemon.go in the root)
+//	approvals.file       one file of a waiting message to support, whole, where this device holds it
 //	approvals.cancel     Confirm: a cancel
 //
 // The decision names the request it printed by the hash of its stored bytes, so that a yes never signs another request
@@ -34,6 +35,11 @@
 // A teammate's request for a session of this person's (owner decision 1490) comes with its facts, and says who asks for
 // which session by name before the render, and right above the question what a yes to tasks gives: ur approve <id> and
 // ur agents answer say the same, since both end here.
+//
+// Files (DESIGN-COMPUTE §28.7, §28.8): a message to URnetwork's support that names files is approved only on the device
+// that holds them, where ur approve <id> prints each text file whole on /dev/tty, line by line and escaped, before it
+// asks. A terminal shows no image, so it approves no message naming one: an app on the device that holds it does, and
+// a deny stands anywhere. The daemon reads each file again and holds it to the hash the request signed.
 
 package cli
 
@@ -41,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +55,6 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The kind ur approve --events takes: a calendar write's.
@@ -56,24 +62,27 @@ const urApproveEventsKind = "calendar_write"
 
 // The control methods ur approve calls for requests.
 const (
-	urMethodApprovalsRequests = "approvals.requests"
-	urMethodApprovalsRequest  = "approvals.request"
-	urMethodApprovalsCancel   = "approvals.cancel"
+	urMethodApprovalsRequests = sidecar.DaemonMethodApprovalsRequests
+	urMethodApprovalsRequest  = sidecar.DaemonMethodApprovalsRequest
+	urMethodApprovalsFile     = sidecar.DaemonMethodApprovalsFile
+	urMethodApprovalsCancel   = sidecar.DaemonMethodApprovalsCancel
 )
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urApproveRequestMethods)
 }
 
-// What the request methods act on: a daemon target that runs a Sidecar.
+// What the request methods act on: a daemon target that runs a Sidecar. network is the one a call names (namedSidecar).
 type urRequestsTarget interface {
-	pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error)
-	decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error
-	cancelApproval(ctx context.Context, approvalId sidecar.Id) error
+	pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error)
+	decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error
+	cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error
+	requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error)
+	requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool
 }
 
-func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
-	running, err := self.approveSidecar(ctx)
+func (self *urDaemonNetwork) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -85,8 +94,8 @@ func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.Si
 }
 
 // A confirmed control call, the person having answered on /dev/tty; an own request takes the daemon's presence prompt.
-func (self *urDaemonNetwork) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
-	running, err := self.approveSidecar(ctx)
+func (self *urDaemonNetwork) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -107,8 +116,8 @@ func (self *urDaemonNetwork) presenceCheck(ctx context.Context, running *sidecar
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
-	running, err := self.approveSidecar(ctx)
+func (self *urDaemonNetwork) cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -119,72 +128,33 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 	return approver.Cancel(ctx, approvalId, sidecar.SidecarActConfirmed)
 }
 
-// One request as approvals.requests answers it: ids, the render's printable text and what this device may answer.
-type urRequestItem struct {
-	// nil for a request shown refused
-	ApprovalId *sidecar.Id `json:"approval_id,omitempty"`
-	// the hash of the stored request, in hex, which the decision names
-	RequestSha256 string     `json:"request_sha256,omitempty"`
-	EntryId       sidecar.Id `json:"entry_id"`
-	Kind          string     `json:"kind,omitempty"`
-	Template      bool       `json:"template,omitempty"`
-	// The uses the request names, which an approval with no --uses signs (QD-1010): 1 for any action but a template;
-	// 0, left out, for a version-1 template, whose request names none, and a request shown refused.
-	Uses    uint32 `json:"uses,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Refused string `json:"refused,omitempty"`
-	// device, presence or unlock, empty where this device signs none
-	Channel string `json:"channel,omitempty"`
-	// On channel unlock, what approvals.unlock takes back, and the code that its prompt shows too
-	Review    string   `json:"review,omitempty"`
-	Code      string   `json:"code,omitempty"`
-	Decisions []string `json:"decisions"`
-	// The device that asked no longer waits for it: approving it does nothing, and is refused.
-	Retired bool `json:"retired,omitempty"`
-	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
-	EventCount int `json:"event_count,omitempty"`
-	// A teammate's request for one of this person's sessions; nil for every other.
-	TeamAgent *sidecar.TeamAgentRequestFacts `json:"team_agent,omitempty"`
-	// ur approve's own: the network it was read from, "" where the call named none (approve_networks.go)
-	network string
-}
-
-// approvals.requests' reply.
-type urRequestsReply struct {
-	Items []*urRequestItem `json:"items"`
-}
-
-// approvals.request's params.
-type urRequestDecideParams struct {
-	Network    string     `json:"network,omitempty"`
-	ApprovalId sidecar.Id `json:"approval_id"`
-	// the item's, for the request that was printed
-	RequestSha256 string `json:"request_sha256"`
-	Decision      string `json:"decision"`
-	Uses          uint32 `json:"uses,omitempty"`
-	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
-	// refused (the file's events paragraph).
-	Events *[]uint32 `json:"events,omitempty"`
-}
-
-// approvals.cancel's params.
-type urApprovalCancelParams struct {
-	Network    string     `json:"network,omitempty"`
-	ApprovalId sidecar.Id `json:"approval_id"`
-}
-
-// A channel's name as ur prints it.
-func urApprovalChannelName(channel protocol.ApprovalChannel) string {
-	switch channel {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
-		return "device"
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		return "presence"
-	case sidecar.ApprovalChannelUnlock:
-		return "unlock"
+// One file of the message approvalId's request names, read whole and checked on this device.
+func (self *urDaemonNetwork) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	running, err := self.namedSidecar(network)
+	if err != nil {
+		return nil, err
 	}
-	return ""
+	approver, err := running.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	return approver.File(ctx, approvalId, index)
 }
+
+// Whether call's process has a harness process among its ancestors, true where the daemon cannot name it.
+func (self *urDaemonNetwork) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return self.daemon == nil || sidecar.DaemonSupportUnderHarness(ctx, self.daemon, call)
+}
+
+// The daemon's wire types (daemon_approval_requests.go), by the names ur uses.
+type (
+	urApprovalFileParams   = sidecar.DaemonApprovalFileParams
+	urApprovalFileReply    = sidecar.DaemonApprovalFileReply
+	urRequestItem          = sidecar.DaemonRequestItem
+	urRequestsReply        = sidecar.DaemonRequestsReply
+	urRequestDecideParams  = sidecar.DaemonRequestDecideParams
+	urApprovalCancelParams = sidecar.DaemonApprovalCancelParams
+)
 
 // The request methods over target, when it runs a Sidecar.
 func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -192,71 +162,13 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return urApproveNetworkMethods([]*sidecar.DaemonMethod{
-		{
-			Name: urMethodApprovalsRequests,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				items, err := requests.pendingRequests(ctx)
-				if err != nil {
-					return nil, err
-				}
-				reply := &urRequestsReply{Items: []*urRequestItem{}}
-				for _, item := range items {
-					replyItem := &urRequestItem{
-						EntryId:   item.EntryId,
-						Refused:   item.Refused,
-						Channel:   urApprovalChannelName(item.Channel),
-						Decisions: item.Decisions,
-						Review:    item.Review,
-						Code:      item.Code,
-						Retired:   item.Retired,
-					}
-					if item.Render != nil {
-						approvalId := item.ApprovalId
-						replyItem.ApprovalId = &approvalId
-						replyItem.RequestSha256 = item.RequestSha256
-						replyItem.Kind = item.Render.KindName
-						replyItem.Template = item.Render.Template
-						replyItem.Uses = item.Render.Uses
-						replyItem.Text = item.Render.Text()
-						replyItem.TeamAgent = item.TeamAgent
-					}
-					if item.Calendar != nil {
-						replyItem.EventCount = len(item.Calendar.Events)
-					}
-					reply.Items = append(reply.Items, replyItem)
-				}
-				return reply, nil
-			},
-		},
-		{
-			Name:    urMethodApprovalsRequest,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urRequestDecideParams{}
-				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
-					return nil, errors.New("a decision takes an approval id and a decision")
-				}
-				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, RequestSha256: params.RequestSha256, Uses: params.Uses}
-				if params.Events != nil {
-					// an empty list stays a list, which the core refuses: it never reads as every event
-					decision.Selected = append([]uint32{}, *params.Events...)
-				}
-				return nil, requests.decideRequest(ctx, params.ApprovalId, decision)
-			},
-		},
-		{
-			Name:    urMethodApprovalsCancel,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urApprovalCancelParams{}
-				if err := decodeUrParams(call, params); err != nil || params.ApprovalId == (sidecar.Id{}) {
-					return nil, errors.New("a cancel takes an approval id")
-				}
-				return nil, requests.cancelApproval(ctx, params.ApprovalId)
-			},
-		},
-	})
+	return urApproveNetworkMethods(sidecar.DaemonApprovalRequestMethods(&sidecar.DaemonApprovalRequests{
+		Pending:      requests.pendingRequests,
+		Decide:       requests.decideRequest,
+		Cancel:       requests.cancelApproval,
+		File:         requests.requestFile,
+		UnderHarness: requests.requestUnderHarness,
+	}))
 }
 
 // The requests waiting for this device in networks, beside an error where one can't be asked or the daemon has not the
@@ -264,11 +176,11 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 func urPendingRequests(ctx context.Context, cli *urCli, networks []string) ([]*urRequestItem, error) {
 	return urOfEachNetwork(networks, func(network string) ([]*urRequestItem, error) {
 		reply := &urRequestsReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsRequests, &urApprovalsListParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsRequests, &sidecar.DaemonApprovalsParams{Network: network}, false, reply); err != nil {
 			return nil, err
 		}
 		for _, item := range reply.Items {
-			item.network = network
+			item.Network = network
 		}
 		return reply.Items, nil
 	})
@@ -289,7 +201,9 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 			kind += ", template"
 		}
 		answers := strings.Join(item.Decisions, "|")
-		if answers == "" {
+		if item.AnswerUnsent {
+			answers = "answered here, not sent yet"
+		} else if answers == "" {
 			answers = "not this device's to decide"
 		}
 		if item.Retired {
@@ -314,7 +228,7 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 var errUrRequestLeft = errors.New("nothing was approved")
 
 func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
-	items, err := urPendingRequests(ctx, cli, urApproveNetworks(ctx, cli))
+	items, err := urPendingRequests(ctx, cli, urApproveNetworksOf(ctx, cli, options))
 	index := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
 	if index < 0 {
 		if err != nil {
@@ -347,8 +261,15 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		events = &selected
 	}
 	if !slices.Contains(item.Decisions, decision) {
+		if item.AnswerUnsent {
+			return sidecar.ErrSidecarApprovalAnswered
+		}
 		if len(item.Decisions) == 0 {
 			return errors.New("this request is not this device's to decide")
+		}
+		if item.Uncounted {
+			// refused before the person is asked, as the daemon refuses it too (ErrApprovalUncounted)
+			return errors.New(urApproveCountedOn(item))
 		}
 		return fmt.Errorf("this device may answer the request only with %s", strings.Join(item.Decisions, " or "))
 	}
@@ -370,11 +291,19 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		}
 	}
 
+	approving := decision == sidecar.SidecarDecisionApprove
+	if approving && item.Files != nil {
+		// refused before the person is asked, since what they were not shown they do not approve
+		if index := slices.IndexFunc(item.Files.Files, func(file *sidecar.SupportFileCard) bool { return file.Type != sidecar.ApprovalFileText }); 0 <= index {
+			return fmt.Errorf("file %d is an image, which a terminal cannot show, so ur approves no message naming it: approve it in an app on the device that holds it, or deny it", index+1)
+		}
+	}
+
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
-	printUrApproveNetwork(tty, item.network)
+	printUrApproveNetwork(tty, item.Network)
 	if item.TeamAgent != nil {
 		for _, line := range urAgentsTeamAsks(item.TeamAgent) {
 			fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
@@ -382,6 +311,13 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	}
 	for _, line := range strings.Split(item.Text, "\n") {
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
+	}
+	var filesShown []string
+	if approving && item.Files != nil {
+		if filesShown, err = urShowRequestFiles(ctx, cli, tty, item.Network, approvalId, item.Files.Files); err != nil {
+			tty.Close()
+			return err
+		}
 	}
 	switch {
 	case item.Channel == "presence" && decision == sidecar.SidecarDecisionApprove:
@@ -422,7 +358,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	if !confirmed {
 		return errUrRequestLeft
 	}
-	params := &urRequestDecideParams{Network: item.network, ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
+	params := &urRequestDecideParams{Network: item.Network, ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events, FilesShown: filesShown}
 	if err := cli.callDaemonPresence(ctx, urMethodApprovalsRequest, params, nil); err != nil {
 		return err
 	}
@@ -433,7 +369,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 // Approves item, which the terminal shows, once the person unlocked this computer for it.
 func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32) error {
 	reply := &sidecar.DaemonApprovalsUnlockReply{}
-	params := &sidecar.DaemonApprovalsUnlockParams{Network: item.network, ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
+	params := &sidecar.DaemonApprovalsUnlockParams{Network: item.Network, ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
 	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodApprovalsUnlock, params, reply); err != nil {
 		return err
 	}
@@ -489,8 +425,36 @@ func urApproveRefusalWords(reply *sidecar.DaemonApprovalsUnlockReply) string {
 	return string(reply.Refused)
 }
 
-// The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on
-// any kind but a calendar write's, on a deny, naming no event, or naming one past the batch's.
+// Prints each text file of a message whole on tty, under a bar as untrusted text is, and answers the hashes of what it
+// printed.
+func urShowRequestFiles(ctx context.Context, cli *urCli, tty io.Writer, network string, approvalId sidecar.Id, files []*sidecar.SupportFileCard) ([]string, error) {
+	shown := []string{}
+	for _, file := range files {
+		reply := &urApprovalFileReply{}
+		if err := cli.callDaemon(ctx, urMethodApprovalsFile, &urApprovalFileParams{Network: network, ApprovalId: approvalId, Index: file.Index}, false, reply); err != nil {
+			return nil, err
+		}
+		if reply.SupportFileCard == nil || reply.Type != sidecar.ApprovalFileText || reply.Sha256 != file.Sha256 {
+			return nil, fmt.Errorf("file %d did not read as the request names it, so it is not approved here", file.Index+1)
+		}
+		fmt.Fprintf(tty, "file %d of %d, %s, %d bytes, untrusted text, each line after a bar:\n", file.Index+1, len(files),
+			sidecar.ApprovalPrintable(file.Name), reply.Bytes)
+		for _, line := range reply.Lines {
+			fmt.Fprintf(tty, "  | %s\n", sidecar.ApprovalPrintable(line))
+		}
+		shown = append(shown, reply.Sha256)
+	}
+	return shown, nil
+}
+
+// Where item's approval counts, when it does not count from this device.
+func urApproveCountedOn(item *urRequestItem) string {
+	if len(item.Elsewhere) == 0 {
+		return "The network's rules count no approval of this from this device."
+	}
+	return "The network's rules count no approval of this from this device. Approve it on " + sidecar.ApprovalPrintable(strings.Join(item.Elsewhere, ", ")) + "."
+}
+
 // Event 0, which no calendar write holds: a person's events count from 1, in ur approve --events and ur calendar
 // reconcile alike.
 var errUrEventNumberZero = errors.New("Events are numbered from 1.")
@@ -553,7 +517,7 @@ func runUrApproveCancel(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return nil
 	}
 	errs := []error{}
-	for _, network := range urApproveNetworks(ctx, cli) {
+	for _, network := range urApproveNetworksOf(ctx, cli, options) {
 		// one that doesn't hold the approval refuses, and changes nothing
 		err := cli.callDaemon(ctx, urMethodApprovalsCancel, &urApprovalCancelParams{Network: network, ApprovalId: approvalId}, true, nil)
 		if err == nil {

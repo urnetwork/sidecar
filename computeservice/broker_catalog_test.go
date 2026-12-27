@@ -327,6 +327,64 @@ func TestCatalogDropsModelWhoseCostPassesPrice(t *testing.T) {
 	}
 }
 
+// An hour's prune publishes a version of its own and does not put the day's rebuild off: a price risen since the last
+// full build is listed a day after that build, however many models were pruned meanwhile, and a rebuild that finds
+// nothing new, or a provider whose read fails, takes no model out (§9.6, TIER-20).
+func TestCatalogRebuildsADayAfterTheLastBuildDespitePrunes(t *testing.T) {
+	job := newTestCatalogJob(t, nil, nil)
+	const gamma, dollar = int64(1_000_000_000), int64(1_000_000_000)
+	model := func(id string, output int64) *ComputeProviderModel {
+		return testCatalogProviderModel(id, sidecar.ComputeLabelNone, dollar, output, 0)
+	}
+	kept := testCatalogRead(ComputeProviderIdSaygm, gamma, model("kept", dollar))
+	run := func(read *computeProviderCatalogRead, models ...*ComputeProviderModel) *ComputeCatalogVersion {
+		t.Helper()
+		job.run(testCatalogRead(ComputeProviderIdEngy, gamma, models...), read)
+		return job.store.newest(t)
+	}
+	run(kept, model("rising", dollar), model("first", dollar), model("second", dollar), model("steady", dollar))
+	// the rise takes its model out at once, and two other hours each lose one more
+	for hour := 1; hour < 24; hour++ {
+		job.clock.Advance(time.Hour)
+		models := []*ComputeProviderModel{model("rising", 2*dollar), model("steady", dollar)}
+		if hour < 9 {
+			models = append(models, model("first", dollar))
+		}
+		if hour < 20 {
+			models = append(models, model("second", dollar))
+		}
+		if version := run(kept, models...); testCatalogModel(version.Answer, "engy", "rising") != nil {
+			t.Fatalf("hour %d lists the risen model in version %d", hour, version.Version)
+		}
+	}
+	if version := job.store.newest(t); version.Version != 4 {
+		t.Fatalf("three prunes left version %d", version.Version)
+	}
+	// the hour the rebuild is due, the other provider's read fails: its standing model stays
+	job.clock.Advance(time.Hour)
+	failed := &computeProviderCatalogRead{Provider: ComputeProviderIdSaygm, Err: errors.New("planted: timed out")}
+	version := run(failed, model("rising", 2*dollar), model("steady", dollar))
+	if risen := testCatalogModel(version.Answer, "engy", "rising"); version.Version != 5 || risen.GetOutputNanoUsdPerMillion() != 2_400_000_000 {
+		t.Fatalf("a day after the build, version %d lists %v", version.Version, risen)
+	}
+	if testCatalogModel(version.Answer, "saygm", "kept") == nil {
+		t.Fatal("the rebuild dropped a model whose provider's read failed")
+	}
+	// the next rebuild is a day later, not an hour, and one that finds nothing new is a build too
+	for day := range 2 {
+		for hour := 1; hour < 24; hour++ {
+			job.clock.Advance(time.Hour)
+			if version := run(kept, model("rising", 2*dollar), model("steady", dollar)); version.Version != uint64(5+day) {
+				t.Fatalf("day %d hour %d published version %d", day, hour, version.Version)
+			}
+		}
+		job.clock.Advance(time.Hour)
+		if version := run(kept, model("rising", 2*dollar), model("steady", dollar)); version.Version != uint64(6+day) || len(version.Answer.GetModels()) != 3 {
+			t.Fatalf("day %d's rebuild published version %d", day, version.Version)
+		}
+	}
+}
+
 // A request's version is taken while it is current, and the one before it for 24 hours after a newer one; any other is
 // catalog_stale, and a version newer than the one an engine holds is read again.
 func TestCatalogVersionCurrentAndPreviousWithin24Hours(t *testing.T) {

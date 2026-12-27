@@ -195,7 +195,8 @@ func newSidecarHarnessMailTools(sidecar *Sidecar) (*HarnessMailTools, error) {
 			if err != nil {
 				return Id{}, err
 			}
-			return client.mailboxId()
+			// the one its lists and reads answer from, on an agents' enclave its sponsor's
+			return client.readMailboxId()
 		},
 	})
 }
@@ -594,7 +595,7 @@ func harnessMailReadOf(env *HarnessMailEnv, in *harnessMailReadIn) (MailYearMont
 func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, month MailYearMonth, messageId Id, start int, maxChars int,
 	withhold func(ctx context.Context) bool) (*harnessMailReadOut, bool, bool, error) {
 	read, err := client.ReadForAgent(ctx, &HarnessMailReadArgs{Month: month, Id: messageId, Start: start, MaxChars: maxChars,
-		Calendar: self.settings})
+		Calendar: self.settings, Checked: harnessRunOf(ctx).checkedText})
 	if err != nil {
 		return nil, false, false, err
 	}

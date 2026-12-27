@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 )
@@ -35,6 +36,8 @@ type ProgramTemplateCheckView struct {
 	Health        ProgramTemplateCheckHealth `json:"health"`
 	Findings      []ProgramTemplateFinding   `json:"findings,omitempty"`
 	CanResume     bool                       `json:"can_resume"`
+	// What a paused check waits for, in the person's words (Appendix K's K-119).
+	Waits string `json:"waits,omitempty"`
 }
 
 // One measured test in the private fast loop.
@@ -66,6 +69,8 @@ type ProgramTemplateChecksView struct {
 	Fast      *ProgramTemplateFastLoop   `json:"fast,omitempty"`
 	Open      *ProgramTemplatePullStatus `json:"open,omitempty"`
 	Changes   *ProgramTemplatePullStatus `json:"changes,omitempty"`
+	// What the last finished run came to, from its schedule's record (§41.8).
+	Last *ProgramTemplateRunResult `json:"last,omitempty"`
 }
 
 // Sealed per-run detail is separate from the bounded history. It can still
@@ -108,7 +113,7 @@ func (self *templateCheckSnapshot) view(version *ProgramVersion, limit int) (*Pr
 		return nil, err
 	}
 	for name, detail := range self.checks {
-		if detail.revision == "" || detail.revision != revisions[name] {
+		if detail.revision == "" || detail.revision != templateRuleRevision(template, revisions, name) {
 			return nil, ErrProgramInvalid
 		}
 	}
@@ -116,24 +121,32 @@ func (self *templateCheckSnapshot) view(version *ProgramVersion, limit int) (*Pr
 	seen := map[Id]bool{}
 	for _, check := range template.Checks {
 		name := templateCheckName(check)
-		detail, measured := self.checks[name]
-		rule := templateRuleHealth{Rule: name, Revision: revisions[name]}
+		row, err := self.row(check, name, check.Tool, revisions[name], seen)
+		if err != nil {
+			return nil, err
+		}
+		view.Rows = append(view.Rows, *row)
+		// Each linter golangci-lint reported has a row of its own under it.
+		linters := map[string]bool{}
+		for rule := range self.checks {
+			linters[rule] = true
+		}
 		if self.health != nil {
-			if index, found := self.health.rule(name); found {
-				rule = self.health.Rules[index]
+			for _, rule := range self.health.Rules {
+				linters[rule.Rule] = true
 			}
 		}
-		row := ProgramTemplateCheckView{Language: check.Language, Tool: check.Tool, Health: rule.report(measured && detail.eligible), State: "unavailable"}
-		if measured {
-			if err := detail.populate(&row, rule.Findings, self.canEdit, seen); err != nil {
+		for _, rule := range slices.Sorted(maps.Keys(linters)) {
+			linter := templateCheckLinter(check, rule)
+			if linter == "" {
+				continue
+			}
+			row, err := self.row(check, rule, linter, revisions[name], seen)
+			if err != nil {
 				return nil, err
 			}
+			view.Rows = append(view.Rows, *row)
 		}
-		if rule.Paused {
-			row.State = "paused"
-			row.CanResume = self.canEdit
-		}
-		view.Rows = append(view.Rows, row)
 	}
 	if self.fast != nil {
 		if template.Id != "ci-gate" {
@@ -153,6 +166,30 @@ func (self *templateCheckSnapshot) view(version *ProgramVersion, limit int) (*Pr
 		view.Changes = &value
 	}
 	return view, nil
+}
+
+// One check's line. Its rates come from the sealed window, its counts from the
+// last run's detail.
+func (self *templateCheckSnapshot) row(check ProgramTemplateCheck, name, tool, revision string, seen map[Id]bool) (*ProgramTemplateCheckView, error) {
+	detail, measured := self.checks[name]
+	rule := templateRuleHealth{Rule: name, Revision: revision}
+	if self.health != nil {
+		if index, found := self.health.rule(name); found {
+			rule = self.health.Rules[index]
+		}
+	}
+	row := &ProgramTemplateCheckView{Language: check.Language, Tool: tool, Health: rule.report(measured && detail.eligible), State: "unavailable"}
+	if measured {
+		if err := detail.populate(row, rule.Findings, self.canEdit, seen); err != nil {
+			return nil, err
+		}
+	}
+	if rule.Paused {
+		row.State = "paused"
+		row.Waits = heldWaitOn(&HarnessWait{Row: "K-119", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your Resume"}, time.Time{})
+		row.CanResume = self.canEdit
+	}
+	return row, nil
 }
 
 // Show a mark only from verified health. Never trust a finding's own flags.

@@ -83,19 +83,22 @@ func testAttachedSessionHandshake(t *testing.T, binary, revision string) {
 			t.Fatal(err)
 		}
 	}
-	relay := func() *sidecar.AttachedHarnessRelay {
+	relay, kept := func() (*sidecar.AttachedHarnessRelay, string) {
 		server.attached.stateLock.Lock()
 		defer server.attached.stateLock.Unlock()
 		if len(server.attached.relays) != 1 {
-			return nil
+			return nil, ""
 		}
-		for _, relay := range server.attached.relays {
-			return relay
+		for session, relay := range server.attached.relays {
+			session.stateLock.Lock()
+			defer session.stateLock.Unlock()
+			return relay, session.harnessVersion
 		}
-		return nil
+		return nil, ""
 	}()
 	if relay == nil || relay.Binary != binary || relay.NetworkId != networkId || relay.Process != harness.Process().Identity ||
-		relay.Agent != "base" || relay.Version != harness.Version || relay.Client != harness.Client || !relay.Current() {
+		relay.Agent != "base" || relay.Version != harness.Version || relay.Client != harness.Client || !relay.Current() ||
+		kept != harness.Version {
 		t.Fatalf("%s %s did not authenticate the expected relay", binary, revision)
 	}
 	data, err := os.ReadFile(filepath.Join("..", "testdata", "harness", "attached", binary, "fake-turn.json"))

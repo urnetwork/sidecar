@@ -27,6 +27,19 @@ func (self testUrHarnessConsoleWriter) Write(p []byte) (int, error) {
 	return self(string(p))
 }
 
+// The one call ur harness makes before its console: whether the session needs a vault made (harnessRecordVault). The
+// daemon that refuses it is asked nothing more, and any other dial ends the test with words.
+func testUrHarnessConsoleDial(t *testing.T, args []string, words string) func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+	asked := !slices.Contains(args, "harness")
+	return func(_ context.Context, _ string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		if asked || hello.Mode != sidecar.DaemonModeControl {
+			t.Fatal(words)
+		}
+		asked = true
+		return nil, &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "fixture"}
+	}
+}
+
 // None of these routes may try to acquire the full-screen terminal.
 func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 	for _, c := range []struct {
@@ -35,6 +48,8 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		stdinTty  bool
 		stdoutTty bool
 		mode      string
+		// asks first whether the session needs a vault made
+		vault     bool
 		instance  string
 		code      int
 		out       string
@@ -42,13 +57,13 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 	}{
 		{name: "two pipes use MCP", mode: sidecar.DaemonModeMcp, code: urExitFailed},
 		{name: "piped input uses MCP with terminal output", stdoutTty: true, mode: sidecar.DaemonModeMcp, code: urExitFailed},
-		{name: "redirected output uses line view", stdinTty: true, mode: sidecar.DaemonModeControl, code: urExitFailed},
+		{name: "redirected output uses line view", stdinTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "shell plain alias", args: []string{"--plain", "--instance", "console-fixture"}, stdinTty: true, stdoutTty: true,
-			mode: sidecar.DaemonModeControl, instance: "console-fixture", code: urExitFailed},
-		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, code: urExitFailed},
-		{name: "explicit redirected input", args: []string{"harness"}, stdoutTty: true, mode: sidecar.DaemonModeControl, code: urExitFailed},
-		{name: "explicit redirected output", args: []string{"harness"}, stdinTty: true, mode: sidecar.DaemonModeControl, code: urExitFailed},
-		{name: "json", args: []string{"harness", "--json"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, code: urExitFailed},
+			mode: sidecar.DaemonModeControl, vault: true, instance: "console-fixture", code: urExitFailed},
+		{name: "explicit plain", args: []string{"harness", "--plain"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
+		{name: "explicit redirected input", args: []string{"harness"}, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
+		{name: "explicit redirected output", args: []string{"harness"}, stdinTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
+		{name: "json", args: []string{"harness", "--json"}, stdinTty: true, stdoutTty: true, mode: sidecar.DaemonModeControl, vault: true, code: urExitFailed},
 		{name: "conflicting output modes", args: []string{"harness", "--plain", "--json"}, stdinTty: true, stdoutTty: true,
 			code: urExitUsage, diagnosis: "Usage:"},
 		{name: "global help", args: []string{"help"}, stdinTty: true, stdoutTty: true, code: urExitOk, out: "ur speaks MCP"},
@@ -92,6 +107,9 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 		var wantModes []string
 		if c.mode != "" {
 			wantModes = []string{c.mode}
+		}
+		if c.vault {
+			wantModes = append(wantModes, sidecar.DaemonModeControl)
 		}
 		if c.stdoutTty && c.code == urExitFailed {
 			// a command that ran asks then whether a network needs a newer version (cmd_newer_version.go), and which
@@ -218,10 +236,7 @@ func TestUrHarnessConsoleCanceledAcquisitionDoesNotFallBack(t *testing.T) {
 				return nil
 			},
 		}
-		cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-			t.Fatalf("%s: a canceled console invocation reached the ordinary daemon route", fixture.name)
-			return nil, nil
-		}
+		cli.dialDaemon = testUrHarnessConsoleDial(t, fixture.args, fixture.name+": a canceled console invocation reached the ordinary daemon route")
 		var wantCleanup []string
 		if fixture.surface {
 			wantCleanup = []string{"stop", "release"}
@@ -272,10 +287,6 @@ func TestUrHarnessConsoleRunsOwnedFixture(t *testing.T) {
 			return nil
 		},
 	}
-	cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		t.Fatal("the owned fixture reached the ordinary daemon route")
-		return nil, nil
-	}
 	for _, c := range []struct {
 		args []string
 		want []string
@@ -286,6 +297,7 @@ func TestUrHarnessConsoleRunsOwnedFixture(t *testing.T) {
 	} {
 		which = nil
 		stdout.Reset()
+		cli.dialDaemon = testUrHarnessConsoleDial(t, c.args, "the owned fixture reached the ordinary daemon route")
 		code := cli.main(context.Background(), c.args)
 		if code != urExitOk || !slices.Equal(which, c.want) || stderr.Len() != 0 {
 			t.Fatalf("%v: exit %d, options %v, stderr %q", c.args, code, which, stderr.String())

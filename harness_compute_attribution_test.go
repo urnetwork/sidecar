@@ -28,7 +28,7 @@ func harnessAttributionWire(t *testing.T, request *InferRequest) []byte {
 		Request: request,
 		Entry:   &InferCatalogEntry{ContextWindow: 1000, MaxOutput: 100},
 		Name:    harnessTestModel,
-	}, &inferDirectPlan{requestId: NewId()}, 0)
+	}, &inferDirectPlan{requestId: NewId()})
 	if err != nil || sent == nil {
 		t.Fatalf("build the signed broker authorization: %v", err)
 	}

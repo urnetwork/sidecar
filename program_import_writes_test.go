@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,6 +18,8 @@ type importWriteFixture struct {
 	seen    []ProgramImportWrite
 	expires time.Time
 	refuse  string
+	// nothing can leave the import's enclave now
+	contained bool
 }
 
 func (self *importWriteFixture) CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error) {
@@ -26,6 +29,11 @@ func (self *importWriteFixture) CurrentImportRun(ctx context.Context) (*ProgramI
 
 func (self *importWriteFixture) ImportBranchProtected(ctx context.Context, repo Id, name string) (bool, error) {
 	return name == "main" || name == "protected", nil
+}
+
+// Unless the test says that nothing can leave the enclave.
+func (self *importWriteFixture) ImportReachesOut(ctx context.Context) bool {
+	return !self.contained
 }
 
 func (self *importWriteFixture) ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error) {
@@ -87,6 +95,46 @@ func TestProgramImportWritePark(t *testing.T) {
 	host.active.Tainted = false
 	if err := gate.Tool(ctx, run.NetworkId, run.RunId, &run.AgentId, "mail_send", []byte("{}"), true); err == nil || len(host.seen) != 0 {
 		t.Fatal("untainted import")
+	}
+}
+
+// A private read waits for the person where the import's enclave reaches out as the read is made, and for nobody where it
+// doesn't (§43.8): one binding follows its enclave's reach as it changes (QD-2062).
+func TestProgramImportPrivateRead(t *testing.T) {
+	gate, host := testImportWrites()
+	run := host.active
+	for _, contained := range []bool{false, true, false} {
+		host.contained = contained
+		for _, private := range []bool{false, true} {
+			host.seen, host.refuse = nil, "declined"
+			_, err := gate.AdmitCall(t.Context(), run.NetworkId, run.RunId, &run.AgentId, "mail_read", []byte(`{"id":"202612/1"}`), false, private)
+			if asked := private && !contained; asked != (err != nil) || asked != (len(host.seen) == 1) || asked && !host.seen[0].Private {
+				t.Fatalf("contained %t, private %t: %v, asked %+v", contained, private, err, host.seen)
+			}
+		}
+		if _, err := gate.AdmitCall(t.Context(), run.NetworkId, run.RunId, &run.AgentId, "mail_send", []byte(`{}`), true, false); err == nil || len(host.seen) == 0 || host.seen[len(host.seen)-1].Private {
+			t.Fatalf("a send, contained %t: %v, asked %+v", contained, err, host.seen)
+		}
+	}
+}
+
+// The card of a private read says where the person's data goes, which its arguments do not. Another write's says nothing of it.
+func TestProgramImportCardSaysWhereAPrivateReadGoes(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		write := ProgramImportWrite{Execution: ProgramImportExecution{EnclaveId: NewId(), MemberId: NewId(), AgentId: NewId()}, Name: "Stackpack",
+			Operation: "mail_read", Arguments: []byte(`{"id":"202612/1"}`), Private: private}
+		raw, err := programCanonicalJson(write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := write.card(sha256.Sum256(raw), testServiceSecrets{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := card.Action.GetSend().GetText()
+		if !strings.Contains(text, `{"id":"202612/1"}`) || strings.Contains(text, "your private data. It goes into Stackpack's container") != private {
+			t.Errorf("a read that is private %t shows %q", private, text)
+		}
 	}
 }
 

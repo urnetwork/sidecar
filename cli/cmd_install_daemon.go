@@ -7,7 +7,8 @@
 // confirmed on /dev/tty, and stops, saying why, when a retire cannot land or a network's designations cannot be read,
 // since a designation left standing lists a dead indexer (CORE-M2-09). --purge then logs every network out, each
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
-// goes and, with --purge, <state>.
+// goes and, with --purge, the daemon that a ur spawned ends too, and then ur's item in the system's key store and
+// <state> go, under the instance's lock.
 //
 // A daemon that no unit runs, spawned by a ur or started by hand, goes on after the unit is gone. --purge ends it too
 // (daemon.end) and waits until it has closed all it had open; one that doesn't end keeps the state.
@@ -29,9 +30,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
-	"time"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -120,8 +123,14 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := retireDaemonIndexer(ctx, cli); err != nil {
+	ended, err := endDaemonDuties(ctx, cli, purge)
+	if err != nil {
 		return err
+	}
+	// what a no to a later question leaves
+	unchanged := "nothing changed\n"
+	if ended {
+		unchanged = "nothing else changed\n"
 	}
 	if purge {
 		status := &urStatusReply{}
@@ -134,22 +143,50 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return err
 		}
 		if !lossConfirmed {
-			cli.printf("nothing changed\n")
+			cli.printf("%s", unchanged)
 			return nil
+		}
+		// an agent's wallet too: the daemon knows nothing of it, so no sign-out names its network
+		stateDirectory, err := cli.stateDirectory(cli.instance)
+		if err != nil {
+			return err
+		}
+		if lossConfirmed, err = confirmUrAgentWalletLoss(cli, stateDirectory); err != nil {
+			return err
+		}
+		if !lossConfirmed {
+			cli.printf("%s", unchanged)
+			return nil
+		}
+		// what each sign-out loses beside the stores, as ur logout names it
+		reviews := map[sidecar.Id]*urLogoutReviewReply{}
+		for _, network := range status.Networks {
+			review, err := reviewUrLogout(ctx, cli, network.NetworkId.String())
+			if err != nil {
+				return fmt.Errorf("uninstall stopped: what signing out of network %s loses could not be read: %w", network.NetworkId, err)
+			}
+			if review.loses() {
+				cli.printf("network %s:\n", network.NetworkId)
+				review.print(cli.printed(), network.NetworkId.String())
+			}
+			reviews[network.NetworkId] = review
 		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("sign instance %s out of every network, remove its clients and delete all of its state?", cli.instance))
 		if err != nil {
 			return err
 		}
 		if !confirmed {
-			cli.printf("nothing changed\n")
+			cli.printf("%s", unchanged)
 			return nil
 		}
 		// every network signs out and its client goes first, while the daemon still runs; a failure keeps everything
 		for _, network := range status.Networks {
 			params := &urLogoutParams{Network: network.NetworkId.String(), DeleteStorage: true}
+			_, err := signOutUrNetwork(ctx, cli, params, reviews[network.NetworkId], func(*urLogoutReviewReply) (bool, error) {
+				return false, sidecar.ErrSidecarLogoutReviewStale
+			})
 			// what a sign-out has yet to erase goes with the state
-			if err := cli.callDaemon(ctx, urMethodLogout, params, true, nil); err != nil && !isNothingEnrolled(err) && !isUrErasePending(err) {
+			if err != nil && !isNothingEnrolled(err) && !isUrErasePending(err) {
 				return fmt.Errorf("uninstall stopped: network %s did not sign out: %w", network.NetworkId, err)
 			}
 		}
@@ -169,83 +206,68 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
-		if err := endDaemonWithoutUnit(ctx, cli, stateDirectory); err != nil {
-			return err
+		// a daemon a ur spawned runs from no unit, and one whose unit has gone may still close: neither may write a state
+		// that is being deleted, or go on without one
+		lock, err := cli.lockStateOnceFree(ctx, stateDirectory)
+		if err != nil {
+			return fmt.Errorf("uninstall stopped: a daemon of instance %s still runs, so its state stays in %s: end its process, then run this again (%w)", cli.instance, stateDirectory, err)
 		}
-		if err := os.RemoveAll(stateDirectory); err != nil {
-			return err
+		if lock != nil {
+			if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
+				lock.Close()
+				return err
+			}
+			if err := sidecar.RemoveDaemonState(stateDirectory, lock); err != nil {
+				return fmt.Errorf("uninstall stopped: %w", err)
+			}
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
 	return nil
 }
 
-// Waits until no daemon has the instance's lock, asking one that still answers to end: it has no unit that would.
-func endDaemonWithoutUnit(ctx context.Context, cli *urCli, stateDirectory string) error {
-	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.CloseTimeout)
-	defer cancel()
-	isAsked := false
-	for {
-		held, err := sidecar.DaemonLockHeld(stateDirectory)
-		if err != nil {
-			return fmt.Errorf("whether a daemon still runs could not be read, so the state stays in %s: %w", stateDirectory, err)
+// The daemon's end (daemon_once_free.go) over target. For good, as --purge asks for it, it is the person's own confirmed
+// act, no daemon is started in its place, and the one that the URnetwork app runs refuses it. A unit's daemon asks an
+// auto-spawned one to hand over with nobody there to confirm it.
+func urDaemonEndOver(daemon *sidecar.Daemon, target urDaemonTarget) *sidecar.DaemonMethod {
+	method := urDaemonEndMethod(daemon, target)
+	end := method.Handler
+	method.Handler = func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+		params := &sidecar.DaemonEndParams{}
+		if err := decodeUrParams(call, params); err != nil {
+			return nil, errors.New("the daemon's end takes hand_over alone")
 		}
-		if !held {
-			return nil
+		if !params.HandOver {
+			if !call.Confirmed {
+				return nil, errUrDaemonEndUnconfirmed
+			}
+			if ending, ok := target.(interface{ endsForGood() error }); ok {
+				if err := ending.endsForGood(); err != nil {
+					return nil, err
+				}
+			}
 		}
-		if !isAsked {
-			isAsked = askDaemonToEnd(waitCtx, cli) == nil
-		}
-		select {
-		case <-waitCtx.Done():
-			return fmt.Errorf("a daemon of instance %s still runs, so its state stays in %s: end it, then delete that folder", cli.instance, stateDirectory)
-		case <-time.After(cli.settings.SpawnRetryInterval):
-		}
+		return end(ctx, call)
 	}
+	return method
 }
 
-// Asks the daemon that answers now to end, and spawns none.
-func askDaemonToEnd(ctx context.Context, cli *urCli) error {
-	socketPath, err := cli.socketPath(cli.instance)
-	if err != nil {
-		return err
-	}
-	client, err := cli.dialDaemon(ctx, socketPath, cli.hello(sidecar.DaemonModeControl))
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	return client.Call(ctx, urMethodDaemonEnd, nil, true, nil)
-}
+var errUrDaemonEndUnconfirmed = errors.New("ending the daemon takes the person's confirmation")
 
-// daemon.end, which --purge sends to a daemon that no unit runs.
-const urMethodDaemonEnd = "daemon.end"
-
-func init() {
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDaemonEndMethods)
-}
-
-// The method over a target that can end its daemon.
-func urDaemonEndMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
-	ending, ok := target.(interface{ endDaemon() error })
-	if !ok {
-		return nil
-	}
-	return []*sidecar.DaemonMethod{{
-		Name:    urMethodDaemonEnd,
-		Confirm: true,
-		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return nil, ending.endDaemon()
-		},
-	}}
-}
-
-// Ends the daemon for good: none is started in its place.
-func (self *urDaemonNetwork) endDaemon() error {
+// Notes that the daemon ends for good: none is started in its place.
+func (self *urDaemonNetwork) endsForGood() error {
 	if self.inApp {
 		return errUrPurgeInApp
 	}
 	self.endedForGood.Store(true)
+	return nil
+}
+
+// Ends the daemon for good.
+func (self *urDaemonNetwork) endDaemon() error {
+	if err := self.endsForGood(); err != nil {
+		return err
+	}
 	// closing ends the session that asks, so not before its answer
 	go self.daemon.Close()
 	return nil
@@ -286,6 +308,49 @@ func confirmEnclaveLoss(ctx context.Context, cli *urCli) (bool, error) {
 		return true, nil
 	}
 	return confirmOnTty(cli, "An enclave was made in your own cloud and waits for your yes. Stopping ur now loses it: it can't be finished then, and it may cost money until you delete it. Stop ur anyway?")
+}
+
+// Deletes ur's items from the system's key store, the instance's unlock key and its agent's wallet key, while the state
+// that names them is still there. The daemon has stopped and signed out by then; a store that is locked or fails keeps
+// the state, so running it again finishes.
+func deleteKeyStoreItems(cli *urCli, stateDirectory string) error {
+	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
+	if err != nil {
+		return err
+	}
+	names, err := sidecar.SidecarUnlockItemNames(backend, sidecar.DefaultSidecarSettings().KeychainSettings)
+	if err != nil {
+		// a state too broken to name its items is no reason to keep it: an item without its state opens nothing
+		cli.printf("ur's item in the system's key store could not be found from its state: %s\n", err)
+	}
+	// one that does not read was named to the person, who confirmed its loss
+	if wallet, err := readUrAgentWallet(urAgentFiles(stateDirectory)); err == nil && wallet != nil && wallet.KeyStoreItem != "" {
+		names = append(names, wallet.KeyStoreItem)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	store, err := cli.systemKeyStore(stateDirectory)
+	if err != nil {
+		return fmt.Errorf("uninstall stopped: the system's key store did not open, and %s is kept until ur's item in it is deleted: %w", stateDirectory, err)
+	}
+	if store == nil {
+		return nil
+	}
+	for _, name := range names {
+		status := store.DeleteSecret(name)
+		if status == sidecar.SidecarKeyStoreOk || status == sidecar.SidecarKeyStoreAbsent {
+			continue
+		}
+		if stander, ok := store.(osKeyStoreStander); ok {
+			if _, wait := stander.standing(); wait == osKeyStoreWaitUnreached {
+				cli.printf("your desktop's keyring can't be reached from here, so ur's item stays in it, where it opens nothing without this state\n")
+				return nil
+			}
+		}
+		return fmt.Errorf("uninstall stopped: ur's item in the system's key store was not deleted, %v, and %s is kept: unlock the key store and run it again", status, stateDirectory)
+	}
+	return nil
 }
 
 // Whether a logout found nothing to remove, which a purge goes on from.
@@ -418,48 +483,102 @@ func readDaemonIndexerDesignations(ctx context.Context, cli *urCli) (*urIndexerD
 	return designations, nil
 }
 
-// Retires the device's indexer designations before its daemon's unit goes (CORE-M2-09), asking the person on
-// /dev/tty when any stand. Stops, saying why, when they cannot be read or a retire does not land, and while a store
-// designation stands (D-CORE-23): its store's move first, then the retire.
-func retireDaemonIndexer(ctx context.Context, cli *urCli) error {
+// Ends what others rely on this device for before its daemon's unit goes, after one question on /dev/tty where it does
+// anything: its appointments as an enclave's keeper (cmd_install_daemon_keeper.go), and its indexer designations
+// (CORE-M2-09). Stops, saying why, when the designations cannot be read or a retire does not land, and while a store
+// designation stands (D-CORE-23): its store's move first, then the retire. An appointment that cannot end now stops
+// nothing. Reports whether the person confirmed anything.
+func endDaemonDuties(ctx context.Context, cli *urCli, purge bool) (bool, error) {
 	designations, err := readDaemonIndexerDesignations(ctx, cli)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if 0 < len(designations.StoreNetworks) {
 		if err := moveHeldStores(ctx, cli, designations.StoreNetworks); err != nil {
-			return err
+			return false, err
 		}
 		if designations, err = readDaemonIndexerDesignations(ctx, cli); err != nil {
-			return err
+			return false, err
 		}
 		if 0 < len(designations.StoreNetworks) {
-			return fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move is done",
+			return false, fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move is done",
 				designations.StoreNetworks[0])
 		}
 	}
-	if designations.Count == 0 {
-		return nil
-	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("this device is an indexer under %d designation(s): retire them before its daemon goes?", designations.Count))
+	kept, err := readDaemonEnclavesKept(ctx, cli)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if designations.Count == 0 && len(kept) == 0 {
+		return false, nil
+	}
+	question := fmt.Sprintf("this device is an indexer under %d designation(s): retire them before its daemon goes?", designations.Count)
+	switch {
+	case designations.Count == 0:
+		question = "End its keeping and remove its daemon?"
+	case 0 < len(kept):
+		question = fmt.Sprintf("It is an indexer under %d designation(s) too. Retire them, end its keeping and remove its daemon?", designations.Count)
+	}
+	question = urEnclavesKeptText(kept, "once its daemon is gone nothing here watches it") + question
+	confirmed, err := confirmOnTty(cli, question)
+	if err != nil {
+		return false, err
+	}
+	if !confirmed && designations.Count == 0 {
+		return false, fmt.Errorf("uninstall stopped: this computer goes on keeping %s", urEnclaveKeptNames(kept))
 	}
 	if !confirmed {
-		return errors.New("uninstall stopped: the indexer designations stand, and a designation left standing lists a dead indexer")
+		return false, errors.New("uninstall stopped: the indexer designations stand, and a designation left standing lists a dead indexer")
+	}
+	if err := endDaemonEnclavesKept(ctx, cli, kept, purge); err != nil {
+		return false, err
+	}
+	if designations.Count == 0 {
+		return true, nil
 	}
 	retired := &urIndexerRetireReply{}
 	if err := cli.callDaemon(ctx, urMethodIndexerRetire, nil, true, retired); err != nil {
-		return fmt.Errorf("uninstall stopped: the indexer designations did not retire: %w", err)
+		return false, fmt.Errorf("uninstall stopped: the indexer designations did not retire: %w", err)
 	}
 	cli.printf("retired %d indexer designation(s)\n", retired.Retired)
-	return nil
+	return true, nil
+}
+
+// Whether the instance's daemon unit is installed, running or not. An error where that can't be told, which is no
+// answer.
+func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
+	env, err := cli.unitEnv()
+	if err != nil {
+		return false, err
+	}
+	executable, err := urHarnessExecutable()
+	if err != nil {
+		return false, err
+	}
+	for _, env := range env.places() {
+		plan, err := unitPlanFor(env, cli.instance, executable, 0)
+		if err != nil {
+			return false, err
+		}
+		if plan.path == "" {
+			err := cli.unitRunner(cli)(ctx, plan.installed[0], plan.installed[1:]...)
+			var exit interface{ ExitCode() int }
+			if errors.As(err, &exit) && slices.Contains(unitTaskAbsent, uint32(exit.ExitCode())) {
+				return false, nil
+			}
+			return err == nil, err
+		}
+		if _, err := os.Stat(plan.path); !errors.Is(err, fs.ErrNotExist) {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // Installs the instance's daemon unit when it is not installed, as `ur indexer add` asks (CORE-M2-09), so an indexer
 // restarts at the user's login, or at boot under linger (owner decision 150). Reports whether it installed one. A
-// unit that is there already is left as it is; Windows' task, which has no file to look for, installs again, which
-// changes nothing.
+// unit that is there already, in any place daemonUnitInstalled looks in, is left as it is; Windows' task, which has no
+// file to look for, installs again, which changes nothing.
 func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 	env, err := cli.unitEnv()
 	if err != nil {
@@ -470,11 +589,14 @@ func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 		return false, err
 	}
 	gatewayPort := urGatewayUnitPort(cli)
-	plan, err := unitPlanFor(env, cli.instance, executable, gatewayPort)
-	if err != nil {
-		return false, err
-	}
-	if plan.path != "" {
+	for _, place := range env.places() {
+		plan, err := unitPlanFor(place, cli.instance, executable, gatewayPort)
+		if err != nil {
+			return false, err
+		}
+		if plan.path == "" {
+			continue
+		}
 		if _, err := os.Stat(plan.path); err == nil {
 			return false, nil
 		}
@@ -535,8 +657,63 @@ func heldStoreOf(ctx context.Context, cli *urCli, network string) (string, int64
 	return "", 0, nil
 }
 
+// Whether this device still holds a store of its own beside the one it uses now, as an island after ur storage join until
+// ur storage migrate has moved every repo of it (§11.13.1), and the bytes on this disk that would go with the state.
+func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bool, int64, error) {
+	wizard := &urStorageWizard{cli: cli, network: network.NetworkId.String()}
+	migrations, err := wizard.list(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	freed := map[sidecar.Id]bool{}
+	for _, migration := range migrations {
+		for _, repo := range migration.Repos {
+			freed[repo.RepoId] = freed[repo.RepoId] || repo.Step == string(sidecar.SidecarMigrationStepFreed)
+		}
+	}
+	unmoved := slices.ContainsFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool {
+		if migration.Holder != nil || migration.Source.HolderId == nil || network.SidecarId == nil || *migration.Source.HolderId != *network.SidecarId {
+			return false
+		}
+		return !urStorageMigrationEnded(migration) ||
+			slices.ContainsFunc(migration.Repos, func(repo *sidecar.DaemonStorageMigrationRepo) bool { return !freed[repo.RepoId] })
+	})
+	if !unmoved {
+		return false, 0, nil
+	}
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return false, 0, err
+	}
+	// store/<network_id>/, and store/<network_id>-<g8>/ beside it while a store moves (sidecar.StorageStoreDirectoryName)
+	byteCount, stores, current := int64(0), filepath.Join(stateDirectory, "store"), sidecar.StorageStoreDirectoryName(network.NetworkId, nil)
+	err = filepath.WalkDir(stores, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			// the daemon runs, and removes a file of its own as it goes
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); filepath.Dir(path) == stores && name != current && !strings.HasPrefix(name, current+"-") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			byteCount += info.Size()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	return true, byteCount, err
+}
+
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
-// and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
+// and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all; a store it
+// used before it joined another's, and has not moved whole, is one of them, its move offered. True where
 // none is held or the person confirmed; false for a no. An error, the purge stopping before anything is asked, where a
 // network's storage cannot be read, since a store is never deleted unseen, or where others use it, since a sign-out
 // takes no store of theirs (owner decision 1187; cmd_logout.go).
@@ -572,6 +749,23 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageShared)
 		case sidecar.SidecarLogoutStorageUnknown:
 			return false, fmt.Errorf("uninstall stopped: network %s: %w", network.NetworkId, sidecar.ErrSidecarLogoutStorageUnknown)
+		}
+		if what == "" {
+			// a store it held before it joined the one it uses now stays here until its move
+			unmoved, byteCount, err := unmovedStore(ctx, cli, &network)
+			if isNothingEnrolled(err) {
+				continue
+			}
+			if err != nil {
+				return false, fmt.Errorf("uninstall stopped: network %s's migrations could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
+			}
+			if unmoved {
+				cli.printf("network %s: this device still holds the store it used before, %s, which has not moved whole; --purge deletes it. To keep it, first run: ur storage migrate --network=%s\n",
+					network.NetworkId, urStorageSizeText(byteCount), network.NetworkId)
+				held = append(held, network.NetworkId.String())
+				total += byteCount
+				continue
+			}
 		}
 		if signOut.State == sidecar.SidecarLogoutStorageOwn && what == "" {
 			// a store left here while the network's storage is elsewhere now

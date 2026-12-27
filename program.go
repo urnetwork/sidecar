@@ -53,9 +53,12 @@ type Program struct {
 	Deadline time.Duration `json:"-"`
 	// An open-ended program's bound from each individual arrival.
 	ItemDeadline time.Duration `json:"-"`
-	Trusted      bool
-	Favorite     bool
-	Import       *ProgramImportReference `json:"import,omitempty"`
+	// How long a question of an attended run waits for the person before the recommended choice stands (§33.5, K-95), for
+	// the entry agent and every agent the run launches. Zero waits for the answer.
+	QuestionTimeout time.Duration `json:"-"`
+	Trusted         bool
+	Favorite        bool
+	Import          *ProgramImportReference `json:"import,omitempty"`
 }
 
 // One agent in the definition and the short role the graph displays.

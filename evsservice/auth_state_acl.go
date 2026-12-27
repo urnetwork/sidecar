@@ -11,7 +11,7 @@
 //	                 Suspend or an expiry drops loses the scope within §8.9's 5 s, not at the token's 15 minutes
 //	Repo             the repo's AclRepo row in the token's network's state: its kind, owner and newest RepoDelete, with
 //	                 the RepoDelete's time (QD-743) and signer (QD-798) from its row, the signer the log's entry while
-//	                 the gate's log keeps it
+//	                 the gate's log keeps it; for a standing agent repo an agents' enclave created, that enclave
 //	RepoDeletion     the same RepoDelete by network rather than by token, so the state is also taskworker's
 //	                 EvsRepoDeletionSource: §11.12's shred start and reconciler judge from rows alone, the reconciler
 //	                 applying a RepoDelete whose entry the gate's log no longer keeps, or never held
@@ -19,8 +19,8 @@
 // A sidecar rebound to a new client leaves its old client's tokens reading for at most a token's life (15 minutes);
 // the old client's writes are voided by the rev/ object every write reads (CheckRevocation).
 //
-// Every doubt answers EvsAuthUnknown, which evs answers 503: a network not loaded and no rev/ reader. D-EVS-18's
-// head-CAS check is §11's and reads the same cache through EvsGateViews.
+// Every doubt answers EvsAuthUnknown, which evs answers 503: a network not loaded, a refusal by a state older than the
+// token's proj_v, and no rev/ reader. D-EVS-18's head-CAS check is §11's and reads the same cache through EvsGateViews.
 //
 // Safe for concurrent use. CheckRevocation does I/O under ctx; the rest answer from memory and allocate nothing on a
 // loaded network.
@@ -107,10 +107,12 @@ func (self *AclEvsAuthState) MatchBinding(principal *sidecar.Principal) EvsAuthA
 		return EvsAuthDenied
 	}
 	id := sidecar.Id(*principal.SidecarId)
-	// A runner's token must have been issued inside this incarnation's interval. HonorScope checks the live
-	// vault and time again at the operation.
-	if !snapshot.Acl.Admitted(id) && !snapshot.Acl.HoldsSponsorVault(id, principal.IssuedAt) {
-		return EvsAuthDenied
+	// A runner's token must have been issued inside this incarnation's interval. The token tells its issue in whole
+	// seconds, so one issued in the admission's own second reads earlier than it, and that second's end is judged too.
+	// HonorScope checks the live vault and time again at the operation.
+	issuedBy := principal.IssuedAt.Truncate(time.Second).Add(time.Second - time.Millisecond)
+	if !snapshot.Acl.Admitted(id) && !snapshot.Acl.HoldsSponsorVault(id, principal.IssuedAt) && !snapshot.Acl.HoldsSponsorVault(id, issuedBy) {
+		return self.refusal(principal, snapshot)
 	}
 	return EvsAuthAllowed
 }
@@ -128,8 +130,19 @@ func (self *AclEvsAuthState) HonorScope(principal *sidecar.Principal, repoId sid
 	case sidecar.AclScopeHonored:
 		return EvsAuthAllowed
 	case sidecar.AclScopeRefused:
+		return self.refusal(principal, snapshot)
+	}
+	return EvsAuthUnknown
+}
+
+// What snapshot's refusal of the token says: Denied, or Unknown where the state is behind the one the token was scoped
+// from, whose load it asks for. A device that files a statement and at once uses the right it gives, as a repo's
+// creator does, may reach an evs that has not heard of the statement yet.
+func (self *AclEvsAuthState) refusal(principal *sidecar.Principal, snapshot *sidecar.AclGateSnapshot) EvsAuthAnswer {
+	if !snapshot.Behind(principal) {
 		return EvsAuthDenied
 	}
+	self.gate.Changed(sidecar.Id(principal.NetworkId))
 	return EvsAuthUnknown
 }
 
@@ -155,6 +168,9 @@ func (self *AclEvsAuthState) Repo(principal *sidecar.Principal, repoId sidecar.I
 			return nil, EvsAuthUnknown
 		}
 		facts.OwnerMemberId = ownerMemberId
+	}
+	if enclaveId, ok := snapshot.Acl.AgentRepoEnclave(repoId); ok {
+		facts.EnclaveCreatorId = enclaveId
 	}
 	facts.Deletion = aclEvsDeletionFacts(snapshot.RepoDeletion(repoId))
 	return facts, EvsAuthAllowed

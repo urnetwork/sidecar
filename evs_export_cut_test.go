@@ -71,8 +71,9 @@ func TestEvsExportCutOffLeavesItsPlaceFree(t *testing.T) {
 	}
 }
 
-// What a killed export left is no repository. The next one neither takes its objects for its own, one of which may have
-// been erased since, nor deletes them, and it leaves what else is in the target.
+// What a killed export left is no repository. The next one never takes its objects for its own, one of which may have
+// been erased since: it makes them anew where the killed one's file says that they are an export's, and without that file
+// it neither takes nor deletes them. What else is in the target stays.
 func TestEvsExportKeepsOffWhatAKilledOneLeft(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	if _, err := writer.write(t, "a.txt", []byte("one")); err != nil {
@@ -90,15 +91,40 @@ func TestEvsExportKeepsOffWhatAKilledOneLeft(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "HEAD")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a killed export looks like a repository: %v", err)
 	}
+	unfinished := filepath.Join(dir, evsExportUnfinishedName)
+	words, err := os.ReadFile(unfinished)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(unfinished); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := writer.repo.Export(t.Context(), &EvsExportArgs{Dir: dir}); !errors.Is(err, ErrEvsExport) {
-		t.Errorf("an export over it: %v", err)
+		t.Errorf("an export over objects that no file says are an export's: %v", err)
 	}
 	if !killed.has(oid) {
 		t.Error("the refused export took away what was there")
 	}
 
-	killed.discard()
+	if err := os.WriteFile(unfinished, words, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	note := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(note, []byte("a person's own"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.repo.Export(t.Context(), &EvsExportArgs{Dir: dir}); err != nil {
+		t.Fatalf("an export over what a killed one left: %v", err)
+	}
+	if killed.has(oid) {
+		t.Error("the export made anew holds an object of the killed one")
+	}
+	if content, err := os.ReadFile(note); err != nil || string(content) != "a person's own" {
+		t.Errorf("the person's own file in the target: %q %v", content, err)
+	}
+
+	dir = t.TempDir()
+	note = filepath.Join(dir, "note.txt")
 	if err := os.WriteFile(note, []byte("a person's own"), 0o600); err != nil {
 		t.Fatal(err)
 	}

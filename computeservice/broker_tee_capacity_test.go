@@ -45,6 +45,25 @@ func TestComputeTeeRoutesShortAccountBeforeOpening(t *testing.T) {
 	}
 }
 
+// Calls that arrive together wait for the provider account's one row. A call whose wait runs out has reserved nothing: it
+// is told when to come again and its customer hold is released, never sent an empty answer over a hold left open.
+func TestComputeTeeRoutesBusyAccountBeforeOpening(t *testing.T) {
+	routes := newTestTeeRoutes(t)
+	relay := routes.relay
+	if status, _, body := routes.prepare(routes.prepareRequest()); status != http.StatusOK {
+		t.Fatalf("prepare %d %s", status, body)
+	}
+	relay.accountStore.busy = true
+	status, frames, body := routes.invoke(routes.invokeRequest())
+	if status != http.StatusServiceUnavailable || frames != "" || body != string(relay.broker.capacity().body()) {
+		t.Fatalf("expected capacity with retry time, got %d %q %q", status, frames, body)
+	}
+	if _, held := relay.accountStore.exposure(); len(relay.calls) != 0 || held != 0 || !relay.operations.finished ||
+		relay.operations.decision == nil || !relay.operations.decision.release || relay.operations.decision.accountHeld {
+		t.Fatal("a busy account dispatched the call or kept a hold")
+	}
+}
+
 // The operator stop can arrive while the provider reservation blocks. The next read must release
 // both holds before any stream opens or the provider is contacted.
 func TestPausedTeeAfterAccountHold(t *testing.T) {

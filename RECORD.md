@@ -90,7 +90,7 @@ A log is a repo holding `RecordEntry` files, and `log_id` is its `repo_id`. §16
 
 **Where a log lives** (owner decision 816). A log is in its network's current store: the hosted store on compute plans and Team; on Community and on Pro without a compute plan (CO-125), whose personal networks keep every repo off URnetwork's servers, on their own devices, a VM in their own cloud among them, or on the network's indexer enclave's persistent volume, a cloud enclave's disk among them, the network store its store indexer holds or, while there is none, each device's island, whose vault holds only that device's entries and its admitted sidecars' deposits, which no other device reads until a migration gathers them (§11.12, §11.13.1). The holder runs evs's own code, so nothing in this document reads otherwise there: streams, deposits, chains, pins, erasure, retention and exports are the same, and a writer away from the holder seals and journals each entry as always, its push waiting in its write queue until the holder returns (§11.11; section 5.3). D and T, which only a Team holds, are never local.
 
-**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. A source that holds an entry whose right its reader did not judge (section 5.5's old pin row; owner decision 1125) is refused, naming the writers, since a merged entry reads as judged there. The vault's merge is written (record_merge.go) and not wired in: no daemon registers it and the evs binding holds no merge refs, so until both land a clash of two vaults offers skip alone.
+**A log in a migration** (owner decision 816; D-RECORD-16). A whole move carries a log as it carries any repo, the store's authorization log with it, its entries keeping their ids, paths, chains, key slots and erasures (§11.13.1). In a merge, a member's vault, one of its kind for its owner, is a singleton (§11.12): where it meets the destination's it is merged or skipped, never kept beside, since two vaults would leave section 4.2's routing two logs for one author; an R log is another record repo, kept beside or skipped, never merged. The merge is §11.12's for a vault: every entry from both, in time order, each of the source's, a deposit not yet ingested among them, written again into the destination's vault through a deposit by a device that may write there and its ingest (section 5.4), so it keeps its bytes, its signature and its writer's chain and takes a new key slot; each writer's chain then verifies across the destination's streams (section 5.5's step 4), an entry the source erased stays erased, since nothing opens it to deposit, and the source's runs continue on any device that reads the destination. Such an entry's signed `log_id` still names the source vault, and its right was judged in the source's log, so the destination's ingest and readers take it as §11.13.1's boundary row takes a merged repo's history below its `EvsMoved`: its signature and chain checked, the source's `log_id` accepted for it alone, and no pin judged. A source that holds an entry whose right its reader did not judge (section 5.5's old pin row; owner decision 1125) is refused, naming the writers, since a merged entry reads as judged there. That holds while a repo admin of the destination stands who signed for the stream's boundary: before the device that merged is removed, or as soon as it is gone, another of the member's devices files its own `EvsMoved` of that boundary beside the stream (§11.13.1's vouch row), and a reader takes the stream on the word of either; one that took the stream before keeps it.
 
 ### 4.2 Modes and routing
 
@@ -118,7 +118,7 @@ mirrors     a membership or key entry in member M's vault comes only from M's ow
             removed member has no device left to write, so T alone records that removal
 ```
 
-The projection rule keeps R-RECORD-2 and I-20: a projection holds no title, prompt, path, branch, tool name or argument. The approval family is not a projection. §16.8 copies it to T whole, so T's `approval` entries name what an O action acts on (its recipients, host or path), and an agent's `summary` and `preview`, as an approver must see them. A body in D holds only §16.11's fields. The team record's `RepoCreate` follows the directory's rule (Q-RECORD-3; owner decision 303; §7.5, D-TEAM-28): `team-create`'s first Owner device files it right after the directory's, an admin device that finds a team whose access logs hold none files it, and api and readers refuse a second live one in a network, api one outside the team tier too; a `RepoDelete` of it stands, and only a person's /dev/tty-confirmed admin command files a new one, so a Team may decline the ledger and route as personal. Entries reach an R log by section 6.5's `ledger_scope` (Q-RECORD-4; owner decision 454).
+The projection rule keeps R-RECORD-2 and I-20: a projection holds no title, prompt, path, branch, tool name or argument. The approval family is not a projection. §16.8 copies it to T whole, so T's `approval` entries name what an O action acts on (its recipients, host or path), and an agent's `summary` and `preview`, as an approver must see them. A body in D holds only §16.11's fields. The team record's `RepoCreate` follows the directory's rule (Q-RECORD-3; owner decision 303; §7.5, D-TEAM-28): `team-create`'s first Owner device files it right after the directory's, an admin device that finds a team whose access logs hold none files it, and api and readers refuse a second live one in a network, api one outside the team tier too; a `RepoDelete` of it stands, and only a person's /dev/tty-confirmed admin command, `ur admin record new`, files a new one, so a Team may decline the ledger and route as personal. Entries reach an R log by section 6.5's `ledger_scope` (Q-RECORD-4; owner decision 454).
 
 ### 4.3 Runs
 
@@ -351,7 +351,18 @@ deposits    to T: coalesced for DepositInterval (5 min, the slower pace owner de
             flushed at once for the approval family and at run end, sleep and exit
 spool       a locked daemon spools (§16.7) and signs at unlock, in capture order
 retry       a signed entry whose push outcome is unknown goes again with its header and sealed_body unchanged, never
-            re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8)
+            re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8). Each failure doubles the wait, 1 s
+            to 5 min; a person's request, decision or cancel starts it over and holds it to 15 s until it is in evs.
+            Until then no device shows the request, and one that took its answer still lists it, as answered and not
+            sent yet, and takes no second decision. A log whose key waits for a rotation goes again as soon as this
+            device takes the new key, which one that reads the log is told of; one that only deposits there asks at the
+            doubling wait
+held        what has kept this device's entries from evs for 15 s, a push, a read of its own stream, the spool's
+            sealing or its author's vault that keeps failing, or the push loop standing at one step, is said in the
+            ordinary log with its reason and since when, again each hour while it keeps failing and once more as it
+            ends, and `ur status` shows it meanwhile; a reason is the error's words, no address's query among them. So
+            are other devices' deposits that it cannot take in, the notices of requests that it cannot write and the
+            answers to its own requests that it cannot read
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
@@ -384,7 +395,14 @@ message RecordDeposit {
 
 ```text
 ingester    a device with rw on the log: for T a log admin's device, for V a consented device of its author (§11.12);
-            several may run
+            several may run. An Owner's or Admin's device that administers T by its role alone (§8.8) deposits there
+            as a member's does, and ingests, writes its own stream and expires only while no device that a row has
+            administer T stands, so T is kept after the device that made it is gone. One that is closed or offline still
+            stands: until it is back, no reader sees what the others deposited since, and nothing expires; nothing is
+            lost before the full row's bound, and an Owner's or Admin's device takes over at once when that device is
+            revoked, or when it files its own `RepoAdmin{add}`, as its first erasure does. A pass runs as the loop
+            starts, at a commit and at a hint of the log; one that fails runs again after section 5.3's doubling wait,
+            since a quiet log hints of nothing
 stream      an ingested entry sits in the ingester's own stream, since an owned stream takes only its sidecar's
             pushes (§11.8); its bytes and its writer's chain stay as written (§16.8), and only key_slot_id and
             key_index change; a session entry, which its deposit carries whole, is filed there as its writer files
@@ -463,7 +481,10 @@ verify      per entry, in stream order, on every reader:
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
             writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
-            a position before the ones this reader's state keeps: the old pin row; any failure: ignore and alarm
+            a position before the ones this reader's state keeps: the old pin row; any failure: ignore and alarm. A position from before the reader's own log, which restarts at its newest
+            base on a phone and starts there on a new device (§7.9), is judged at the state it holds, as §16.11's repo
+            file row does: a writer with that right today reads as ever, and one without it is not judged, hidden and
+            alarmed about no one, as evs and mail take such a pin (QD-1178, QD-1196)
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
             split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16), as
             far as the old pin row leaves it judged; a leaf already held is a copy, shown once with every copy's
@@ -569,6 +590,16 @@ bodies      a session entry (section 5.2's body apart row) is read at steps 1 to
             no header at e/<n> in its push or an earlier one is ignored and alarmed (DESIGN-COMPUTE.md 24.5)
 flagged     an entry is flagged, for §16.6 and I-9, when its header's tainted is true; §16.10's trust rule reads
             this, so reading a flagged entry's text taints the reader's run first
+cut         a log whose store came back shorter, by a site loss's re-seed (§11.13) or the import of an older export
+            (§11.13.1): the reader goes on only by a loss a repo admin signed, as evs's own pins took it, each ref and
+            incident once. The pins of the streams it cut fall to where they end now, every writer's pinned head is
+            dropped, what was read is forgotten and the log is read again from its start; what an ERASE or an erasure
+            entry destroyed stays destroyed. A writer goes on at its next seq, so its chain keeps a gap there, which
+            raises no alarm where the entry above it landed past the cut and the one below did not; a history that has
+            to be whole is refused at it as at any gap. A device that had read nothing past the cut has no loss of its
+            own: before such a gap alarms it asks evs once for the statements of those refs, and one that verifies and
+            whose chain value is the one read here is kept the same way. A stream below its pin with no loss is one
+            wound back, and alarms (I-16). D's copy, which is small, is deleted and read again whole
 push time   an entry's push time is the time_ms of the earliest push holding a copy of it: signed, and bounded by evs
             (§11.8's step 5b), where time_millis is only the writer's assertion
 newest      among entries restating one thing across writers (a class's retention, a ledger_scope, a log_settings with
@@ -635,8 +666,8 @@ blocks      1-15 coordination and directory entries; 16-47 actions, accounting a
             of class capture or bulk; 64-79 derived names, which appear only in search (field 6, SearchFilters.kinds),
             never in a header
 exception   DESIGN-COMPUTE.md's kinds from 56 take the numbers after 55 whatever their class: 56 auto_verdict and
-            57 enclave, 58 program, 59 program_schedule, 60 program_share and 61 thread,
-            all of class action, sit among the raw capture block's numbers (owner decision 802)
+            57 enclave, 58 program, 59 program_schedule, 60 program_share, 61 thread, 62 redaction and
+            63 redacted, all of class action, sit among the raw capture block's numbers (owner decision 802)
 one body    each kind has one body message and is parsed only as it; versions add fields (§16.8); a hash or signature
             over a body covers its stored bytes, so readers keep unknown fields by keeping the bytes
 unknown     an unknown kind is kept, verified and shown generically, never refused (§16.8): its number, time, writer,
@@ -665,6 +696,8 @@ ApprovalDecision.channel    1 device, 2 presence, 3 harness, 4 auto, 5 standing,
                             AclRequestRule.evidence takes too; §16.6)
 ReachReceipt.kind           1 listen, 2 publish, 3 forward, 4 route, 5 send, 6 receive, 7 ssh (§16.8's four
                             endpoints, and DESIGN-COMPUTE.md 12.7's SSH sessions, one receipt a session; section 21)
+ReachReceipt.relays         on 5 send and 6 receive alone, whose endpoint proved the mail host it names (§16.8's
+                            Relays in receipts); empty, or on any other kind, no relay is known
 RetentionPolicy.class       section 8
 zero                        as §6.11's edge codes: no writer sets 0 where this table lists no 0, and a reader takes it
                             as unknown
@@ -692,8 +725,8 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 17 | `change` | action | V | V, T | the daemon, at a scan | observed | M3 |
 | 18 | `permission` | action | V | V, T | the daemon | hook | M3 |
 | 19 | `approval` | action | V | route | the daemon, in `Authorize` | observed | M3 |
-| 20 | `approval_decision` | action | V | route | the approver's device; the daemon for channel harness | approver; hook for channel harness (FS-28) | M3 |
-| 21 | `approval_cancel` | action | V | route | the approver's device | approver | M3 |
+| 20 | `approval_decision` | action | V | route | the approver's device; the daemon for channel harness; the requester, V alone, for its copy of one delivered to it (§16.8) | approver; hook for channel harness (FS-28); observed for a delivered copy | M3 |
+| 21 | `approval_cancel` | action | V | route | the approver's device; the requester, V alone, for its copy of one delivered to it (§16.8) | approver; observed for a delivered copy | M3 |
 | 22 | `approval_use` | action | V | route | the spending daemon | observed | M3 |
 | 23 | `route` | action | V | T | the sidecar that files the grant or rule | observed | M4 |
 | 24 | `publish` | action | V | T | the publishing sidecar | observed | M5 |
@@ -715,9 +748,10 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 41 | `log_settings` | log | none | T, R | a log admin's device | approver | M6 |
 | 42 | `checkpoint` | log | none | T, R | the log's checkpointer | observed | M6 |
 | 43 | `ledger_scope` | log | none | R (owner decision 454) | a log admin's device | approver | M6 |
+| 44 | `redaction_confirm` | log | V | V | the owner's daemon or sdk, or their agents' enclave | observed | second pass, entry 6 |
 | 48 | `transcript` | capture | V | V | the daemon | hook | M3 |
 | 49 | `tool_call` | capture | V | V | the daemon | hook; observed for its own MCP calls | M3 |
-| 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) | M3 |
+| 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) and `human_input` (DESIGN-COMPUTE.md 37.17) | M3 |
 | 51 | `file_event` | capture | V | V | the daemon | observed | M6 |
 | 52 | `blob` | capture | V | V | the daemon | observed | M3 |
 | 53 | `model_call` | capture | V | V | the daemon | hook | M6 |
@@ -729,13 +763,10 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 59 | `program_schedule` | action | V | V | a member’s device | approver for a personal act | M13a |
 | 60 | `program_share` | action | V | V | a member’s device | approver for a personal act | M13a |
 | 61 | `thread` | action | V | V | the daemon or sdk of a member’s device | observed for a scan or an event, agent for a filing, approver for the person’s act | second pass, entry 4 |
+| 62 | `redaction` | action | V | V | the owner's daemon or sdk | observed for a rule or sighting, approver for the person's decision | second pass, entry 6 |
+| 63 | `redacted` | action | V | V | the owner's daemon or sdk | observed for a rule, approver for the person's decision | second pass, entry 6 |
 
-**Reserved for private redaction (QD-1937, QD-2021).** The following numbers are assigned ahead of their writers. Until section 6.4's publication checks are in force, the list stays sealed on this device. Show that scope. Publish neither kind, issue no reason-5 erasure and claim no earlier or cross-device purge.
-
-| No. | Kind | Body | Class | Personal | Team | Writer | Source | Since |
-|---|---|---|---|---|---|---|---|---|
-| 62 | `redaction` | RedactionBody | action | V | V | the owner's daemon or sdk | observed for a rule or sighting, approver for the person's decision | second pass, entry 6 |
-| 63 | `redacted` | RedactedBody | action | V | V | the owner's daemon or sdk | observed for a rule, approver for the person's decision | second pass, entry 6 |
+**Private redaction (QD-1937, QD-2021).** Kinds 62, 63 and 44 carry RedactionBody, RedactedBody and RedactionConfirmBody (section 6.4). They go to the owner's own vault stream alone, in both modes: never by deposit, never spooled, never to T, D or R, and never for an agent. A reader other than the owner's consented devices and their agents' enclaves holds their verified headers and shows no body, without an alarm. No search, packet, export or thread view shows one either.
 
 Derived names appear in search only, from M10: 64 `run` (a run card, or D's run announcement), 65 `worker` and 66 `repo` (D's worker and repo announcements).
 
@@ -743,7 +774,7 @@ Source `approver` means a person's act at a device: a decision, or a command con
 
 ### 6.4 Bodies
 
-**Open threads (QD-1922, QD-1929, QD-1960).** Kind 61 is one version of a thread. Only the person's daemon or sdk writes it, sealed in their own vault stream in either mode. It never goes through `record_append`, a deposit or a team projection. Journal it directly. A spooled draft has no entry id for a successor. Keep the filing run's taint and resolve versions by section 5.5's newest rule.
+**Open threads (QD-1922, QD-1929, QD-1960).** Kind 61 is one version of a thread. Only the person's daemon or sdk writes it, sealed in their own vault stream in either mode. It never goes through `record_append`, a deposit or a team projection. Journal it directly. A spooled draft has no entry id for a successor. Keep the filing run's taint. The newest version is the one no other names in replaces or joins; where two devices left two, DESIGN-COMPUTE.md 36.5's apart row makes one thread of them.
 
 `ThreadBody.what` has the following values (DESIGN-COMPUTE.md 36.5 to 36.10 and 42.15).
 
@@ -781,7 +812,9 @@ On replay check the sealed predecessor and the writer's authenticated history. U
 
 **Signed windows (QD-2046).** A finite program may set `deadline_seconds` at 19. An open-ended program may set `item_deadline_seconds` at 20 for each item from its arrival. Bind the positive whole seconds as `deadline` or `item_deadline` in the execution manifest and `agentx.json`. Omit unset fields. Reject conflicting or inapplicable windows, fractions and values beyond `time.Duration`. A changed window needs fresh standing approval. The schedule's signed elapsed window takes precedence over the program window, followed by a bounded estimate. The person may override a manual start.
 
-`ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, audience (1 any URnetwork account, 2 the network's members, anything else read as 2), file hash and size, blob entry ids, description, creation and revocation times.
+**A question's timeout (DESIGN-COMPUTE.md §33.5, K-95).** Any program may set `question_timeout_seconds` at 22: how long a question of its attended run waits for the person before the recommended choice stands. It holds for the entry agent and every agent the run launches, and goes before the device's own setting. Bind the positive whole seconds as `question_timeout` in the execution manifest and `agentx.json`, beside the window of either kind. Omit it unset, which leaves earlier bytes and digests as they were. Refuse fractions, zero, a second value and values beyond `time.Duration`. A changed timeout needs fresh standing approval.
+
+`ProgramScheduleBody` holds schedule and program ids, prior entry, trigger, zone, runner, catch-up and pause limits, approval id, manifest hash, state (active, paused or off), off reason and last run id, outcome and time, a narrowed scope (16, QD-1790) and, for a template's run, its result (17, DESIGN-COMPUTE.md §41.8). Only the runner that claimed the run writes `last_result_json`, with the run's terminal outcome. A new claim clears it. A skipped occurrence and a person's edit carry it unchanged. Readers refuse any other change, more than `ProgramSettings.TemplateResultMaxByteCount` bytes, and JSON that is not canonical. `ProgramShareBody` holds share and program ids, prior entry, host, piece, history choice, audience (1 any URnetwork account, 2 the network's members, anything else read as 2), file hash and size, blob entry ids, description, creation and revocation times, and the audience its approval named (1 anyone signed in, 2 the team’s members, and none reads as the team’s; QD-1876).
 
 **Starting prompt (QD-1841, QD-2047).** Field 18 of `ProgramBody`, `string starting_prompt`, is optional for kind 1 with no declared inputs. A session captures the whole first admitted prompt under kind 58's secret and PII redaction before deriving its name. Store the exact redacted UTF-8, bounded by `ProgramSettings.RunInputMaxByteCount`. Refuse duplicate fields, explicit empty values, invalid text and other kinds. Only the first version can use the observed source. Edits still require the person's approval. Format 1 includes the string as `starting_prompt` in the RFC 8785 manifest when present. Changing it requires fresh standing approval. Legacy versions omit it and retain their original hashes. Replay and scheduling use the verified manifest alone. The reviewed archive writes the scanned text into `agents/<entry>.md`, after the entry's instructions and a blank line if there are instructions. Its import treats the combined text as untrusted instructions. The sealed prompt creates no server metadata field.
 
@@ -816,9 +849,9 @@ program_share        ProgramShareBody (§16.8, the frozen share of DESIGN-COMPUT
 
 `ApprovalRequest` takes section 6.1's version rule as `CanonicalAction` does, since an approver renders only fields it can name and refuses a version it does not know. Its version 2 (QD-1010, owner decision 574), a format change after M3's freeze, adds `uses = 18`: how many distinct actions the agent asks the approval to cover, 2 or more for a template (`scope = true`) and 1 for any other action, never 0, daemon-built, under `request_sha256`, and rendered among the request's daemon-built fields after `socket_name`, `local_port`, `weight` and `alpn`. The approver signs that count as `ApprovalDecision.uses`, or for a template a smaller count of 2 or more, never a larger one, and the requester keeps no decision for more uses than its request names. A requester files at version 2 by default. The sole exception is version 3 (QD-2011), with no new fields, for a person's explicit choice to complete one mail send or create one personal address on approval. It requires `uses = 1`, no group, template, run, agent, taint or agent summary, and no other action kind qualifies. The trusted display says before approval that approving sends this message or creates this address. Only the live action on the requesting device can spend that exact device or presence decision, once. An approver limited to versions 1 and 2 refuses version 3 whole. A version-1 request sets no `uses`: it asks for 1, and a version-1 template names no count, so its approver gives one, 2 or more, and an app, whose `Decide` carries none (§18.5), lists it with deny alone. An approver that knows only version 1 refuses a version-2 request whole, as it refuses any version it does not know: the closed direction.
 
-`Coverage.first_seq` and `last_seq` are the writer's chain in the log that holds the entry, so the V and T entries of one run differ there, and with several runs on a sidecar the range brackets the run without being exclusive to it. `sources` are `mcp`, `hooks`, `transcript`, `scan`, `telemetry`, `file_events`, `harness`, the Harness recording a run natively, and `gateway`, the gateway recording its model calls (DESIGN-COMPUTE.md 24.5, 24.8). `gaps` are `code` or `code:count` strings, codes `hook_failure`, `missed_event`, `config_changed`, `downtime`, `truncation`, `oversize`, `bypass_mode`, `redaction`, `no_tool_id`, `no_vault`, `run_file_missing`, `spool_drop` and `context_partial`, a model call a hook or telemetry reported whose request the gateway never saw (DESIGN-COMPUTE.md 24.8), with no path or text in them, so T's entry holds the same lists as V's. `bodies_dropped`, field 8, repeated `SeqRange{first, last}` (§16.8's fence), names the writer's seqs in this log whose session bodies its spool dropped, from 1, ascending and apart, in a coverage entry it files for the run at the drop beside gap `spool_drop`, so readers show those bodies dropped (section 5.5's `bodies` row; DESIGN-COMPUTE.md 24.10).
+`Coverage.first_seq` and `last_seq` are the writer's chain in the log that holds the entry, so the V and T entries of one run differ there, and with several runs on a sidecar the range brackets the run without being exclusive to it. `sources` are `mcp`, `hooks`, `transcript`, `scan`, `telemetry`, `file_events`, `harness`, the Harness recording a run natively, and `gateway`, the gateway recording its model calls (DESIGN-COMPUTE.md 24.5, 24.8). `gaps` are `code` or `code:count` strings, codes `hook_failure`, `missed_event`, `config_changed`, `downtime`, `truncation`, `oversize`, `bypass_mode`, `redaction`, `no_tool_id`, `no_vault`, `run_file_missing`, `spool_drop` and `context_partial`, a model call a hook or telemetry reported whose request the gateway never saw (DESIGN-COMPUTE.md 24.8), with no path or text in them, so T's entry holds the same lists as V's. `private`, field 10, is the vault's alone: a run's counts of its person's secrets, by the redactor's rule names, and of the fills and private inputs of its calls (DESIGN-COMPUTE.md 37.22), never a value, its hash, a label or a destination; T's projection, `record_query`, `run_coverage` and every export leave it out. `files`, field 9, counts what the run found and opened (DESIGN-COMPUTE.md 39.21). A later entry of the run replaces the counts of an earlier one, never adds to them. `bodies_dropped`, field 8, repeated `SeqRange{first, last}` (§16.8's fence), names the writer's seqs in this log whose session bodies its spool dropped, from 1, ascending and apart, in a coverage entry it files for the run at the drop beside gap `spool_drop`, so readers show those bodies dropped (section 5.5's `bodies` row; DESIGN-COMPUTE.md 24.10).
 
-**Redaction (QD-1937, QD-2021).** Both reserved kinds take section 6.1's class exception, class 2, and `RecordEntry.version` 1. A consented device or enclave of this vault's owner signs the header with its identity key for purpose `record-entry`. Verify its signature, chain, owner, consent and writer grant at the push, the body commitment and every referenced header and commitment in this same vault (section 5.1). Refuse deposits, team projections, audit readers, agents and `record_append`. Keep both bodies and all lookup data private, outside every `audit` block and ordinary search, export and thread views.
+**Redaction (QD-1937, QD-2021).** Kinds 62 and 63 take section 6.1's class exception, class 2, kind 44 its number's class, log, so no policy expires a confirmation before what it confirms, and all three `RecordEntry.version` 1. A consented device or enclave of this vault's owner signs the header with its identity key for purpose `record-entry`. Verify its signature, chain, owner, consent and writer grant at the push, or for a push from before the reader's own log at the state it holds, as for every entry (section 5.5's step 3), the body commitment and every referenced header and commitment in this same vault (section 5.1). Refuse deposits, team projections, audit readers, agents and `record_append`. Keep both bodies and all lookup data private, outside every `audit` block and ordinary search, export and thread views.
 
 ```proto
 // sidecar/protocol/record.proto
@@ -828,7 +861,7 @@ message RedactionBody {                     // redaction: one version for (epoch
   uint64 epoch = 3;
   string rule = 4;
   string class = 5;
-  uint32 length = 6;                        // bytes, only for a value no rule finds again
+  uint32 length = 6;                        // bytes, only for a value its rule may not find again by its own form
   bytes fingerprint = 7;                    // then 8 B keyed rolling fingerprint
   int64 first_seen_ms = 8;
   bytes first_seen_run_id = 9;              // absent or 16 B
@@ -849,14 +882,34 @@ message RedactedBody {                      // redacted: replacement for one sig
   uint32 original_kind = 2;
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
+  ContentRef first = 5;                     // the first entry, where original is itself a replacement
+  bool reasoning_dropped = 6;               // a provider's encrypted reasoning went from the body as well
+}
+message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
+  repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this
+  repeated bytes erasure_ids = 2;           // <= 256 reason-5 erasures no copy this holder keeps outlives
+  repeated RedactionSweep sweeps = 3;       // <= 64, by the device that rewrote
+  repeated bytes full_ids = 4;              // <= 256 redaction entries this holder's list has no room for, so it cannot apply
+  uint32 rules_version = 5;                 // the detector's rules this holder looked all of the history through with; 0 = says nothing
+  int64 rules_read_ms = 6;                  // evs's time up to which it had read every push then
+}
+message RedactionSweep {                    // one decision's rewrite of the whole log, read past confirm_ids
+  bytes decision_id = 1;                    // the redaction entry
+  repeated bytes confirm_ids = 2;           // <= 256 holders' confirmations of it that the sweep read past
+  repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
+  uint32 place_count = 4;                   // the entries it rewrote
+  uint32 reasoning_count = 5;               // the entries of their runs that encrypted reasoning went from
+  int64 read_ms = 6;                        // evs's time up to which the sweep read every push; 0 = unknown, read anew
 }
 ```
 
 For kind 62 take only schema labels for the rule, class, first place, service and posting field. Keep free text, local context, token suffixes, the value itself and unsaved human input out of the record. K_r stays in its owner-only secret repo, enveloped to each consented ReaderKey (DESIGN-COMPUTE.md 37.6). Rebuild asks by run and outward-use reports from private history. The marker's eight hex digits and the rolling fingerprint are only hints. Match the whole HMAC and epoch. An asked entry has no decider, method or decision time. Check the decision's provenance against its writer and source. Verify the exact predecessor, with the same identity, and resolve concurrent valid versions by section 5.5. A replay cannot undo a redaction or resurrect an epoch. A forgotten entry marks a dropped epoch. Ask again if the value recurs under a new one.
 
-For kind 63 check the kind and commitment of the named original. A later rewrite names its prior replacement but keeps the first kind and one layer of body bytes. Use the signed header for who and when. Keep the original visibility, retention bounds and size limits. Never take a replacement for an approval, grant, signature or other authority. Leave immutable log structure intact. Suppress the old bytes as soon as the redaction is known. Replace every decoded occurrence with its marker, drop affected links and opaque reasoning, recompute file hashes over the rewritten bytes, and read back the sealed replacement before ERASE. File `ErasureBody.reason` 5 for that erasure and close the affected index files. Preserve the old header and verify the chain. Serve the verified view as redacted. Rebuilds count an unverifiable node without claiming its original bytes verified.
+A version follows the one it names, and versions that stand side by side resolve by strength, not by time: a redaction holds over a value kept, and a decision over a question. Every device so ends with the same state whatever order it read them in, and two devices' clocks are never compared. A redaction that follows a redaction begins a round: its writer met the value in earlier history again, and what was confirmed or swept under the versions before it counts no more, but for the places they rewrote. A rule's version whose `decided_ms` is later than its `first_seen_ms` says that earlier history holds the value as written, and one where they are equal that nothing was ever written. A predecessor whose key is gone counts by its header, which still states the commitment. A device writes an entry only while no version the vault holds decides it as strongly, and only under an epoch the shared key record holds. It writes an expired one anew, naming no predecessor, and so one that only a removed device's versions decide, naming a standing device's version where there is one: a reader whose log starts later takes no word of a removed device. Where versions of standing devices redact the value in its last round, only those are confirmed and swept. `length` and `fingerprint` are absent for a rule that finds its value by the value's own form, present for `redact` and a session variable, and either way for a rule that needs the words around the value. A device that does not know a version's rule applies nothing of it and confirms nothing of it, so the redaction stays pending there. Postings are optional: a rewrite reads the whole log, so no writer lists them yet.
 
-Require authenticated confirmations binding holder, erasure and head, after read-back and purge at every mirror, device, enclave, cache, spool, queue, Community holder and island (DESIGN-COMPUTE.md 37.9). Reconcile returning holders before serving. A missing confirmation stays pending unless authenticated removal retires that device. Only then report completion, naming any copies already sent elsewhere. The vault owner has no authority to erase a team's copy (section 8).
+For kind 63 check the kind and commitment of the named original, and that its writer was an admin of the vault when it was pushed, as section 8 has it of an erasure: any other replacement stands for nothing, and no device erases for it. A later rewrite names its prior replacement but keeps the first kind and one layer of body bytes. Use the signed header for who and when. Keep the original visibility, retention bounds and size limits. Never take a replacement for an approval, grant, signature or other authority: where a decision is read from a kind, show the replacement beside the entry, never as its body. A program's replacement is its body, without the Trust and the plan model picks its writer gave the old words. A copy's replacement keeps each opening that holds the value as its header alone, with neither salt nor body. `first` names the entry itself in a replacement of a replacement, and is absent otherwise. A signed kind, a private kind and the log's own state take no replacement. Where two stand for one entry the newest is shown, by its writer's time and then its id, and the other is erased under an erasure of its own. The pieces of a session's part are replaced together: replacements that carry one `erasure_id`, `part_sha256` and `count` are one part's, none of them stands for its entry or has it erased before a standing one of every `index` was read, unless that entry's key is gone already and no standing replacement of the whole part is there, and of two parts' the one with the newest piece is shown for every piece. A piece whose part has one that never comes is replaced by itself, as a part of one piece. Where a log holds a part more than once, replace one whole copy at a time, so that a rewriter which stops leaves each copy as it was or replaced. Leave immutable log structure intact. Suppress the old bytes as soon as a replacement that stands is known. Replace every decoded occurrence with its marker, drop affected links and opaque reasoning, recompute file hashes over the rewritten bytes, and read back the sealed replacement before ERASE. File `ErasureBody.reason` 5 for that erasure and close the affected index files. Preserve the old header and verify the chain. Serve the verified view as redacted. Rebuilds count an unverifiable node without claiming its original bytes verified.
+
+Require authenticated confirmations binding holder, erasure and head, after read-back and purge at every mirror, device, enclave, cache, spool, queue, Community holder and island (DESIGN-COMPUTE.md 37.9). Reconcile returning holders before serving. A missing confirmation stays pending unless authenticated removal retires that device. A holder is a consented device of the owner's, a page Worker aside, or an enclave of their agents. Kind 44 is its word, by its own signed header. `decision_ids` name one redact version of the value's last round for each value its list applies, so its later entries hold none. `erasure_ids` name the reason-5 erasures whose bodies its reader dropped, at the ERASE and whether or not the erasure's entry ever came, and those a counted sweep names: at the ERASE its reader read, or, where it takes no word of one, a removed device's from before its log, once it read the whole vault again after that sweep. `full_ids` name the redact versions this holder's full list has no room for: they confirm nothing, and say why the redaction waits for it. `sweeps` are the rewriting device's, one for each value a whole scan found nowhere: the confirmations that scan had read past, the erasures not every holder had confirmed (the reason-5 ones, and those of any other reason begun since the first of those confirmations, or since the value's last sweep where that is later, less an hour for the clocks, since no scan reads what they took and a holder asleep since then has it still), how many entries held the value so far, and up to when it had read every push. No device sweeps while an entry that a standing replacement stands for, or a replacement another took the place of, still has its key: the device that wrote the replacement owes its ERASE, and another device makes it 10 minutes after the replacement's time or its push, whichever is earlier. Nor does one sweep while its own journal holds a reason-5 erasure of the vault, or while the newest ERASE of one, whoever's, does not say complete: the search index may still list what it took. The same holds of an erasure of any other reason that was open when a scan had a new confirmation to read past, since no scan reads what it took. Nor does one sweep while a copy of an erased entry still has its key, one that landed late, until the late copy's ERASE. A later scan starts there and never at the sweep's own push, since a scan can last long past the last entry it read. A sweep counts only from a device that was an admin of the vault at its push, and never from an enclave. The value is gone once one sweep names a confirmation of every holder, and every holder confirmed every erasure its sweeps name. Only then report completion, naming any copies already sent elsewhere. The vault owner has no authority to erase a team's copy (section 8).
 
 The rest are new, in `record.proto`, and sealed like every body, so §2.8's evs rows stand. Sections 10-13 hold their own sections' messages. A comment starting `V:` marks a field that T's projection leaves empty. Every cap is the writer's: it refuses an overrun, and a reader ignores a version past one and alarms (§16.11's caps row). Prose and identifier fields follow §16.11's classes, and the daemon redacts them before it signs.
 
@@ -1021,6 +1074,11 @@ message ThreadBody {                        // thread (second pass, entry 4)
   string default_choice = 16;               // for a question, the choice the agent takes meanwhile
   bool found = 17;                          // the end check found it and the agent did not file it
   bool unverified = 18;                     // the check could not decide it
+  int64 drop_ms = 19;                       // when the person dropped it from a device that does not hold its folder,
+                                            // the drop waiting for that one (K-99); 0 for none
+  repeated bytes joins = 20;                // the entry ids of the thread's other versions that nothing had
+                                            // replaced, written by devices apart from each other, which this one
+                                            // settles too; a reader from before it goes by replaces alone
 }
 
 message ThreadSource {
@@ -1260,6 +1318,8 @@ Text is the listed values in the listed order, one a line. Numbered enumerations
 | `program_schedule` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `program_share` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `thread` | empty | empty | none. The member’s device reads the sealed entries from V to show the current thread. |
+| `redaction` | empty | empty | none. The member’s devices read the sealed decisions from V into their redaction lists. |
+| `redacted` | empty | empty | none. A reader shows it in the place of the entry it replaces. |
 
 ### 7.3 Claim state
 
@@ -1328,13 +1388,14 @@ A vault card reads its prompts from its context entries' `prompts`, which ingest
 class         1 capture        transcript, tool_call, hook_event, file_event, blob, model_call, session_entry
               2 action         context, change, permission, the approval family, route, publish, reach, restore,
                                model, cost, attestation, support_message, auto_verdict, enclave,
-                               program, program_schedule, program_share, thread
+                               program, program_schedule, program_share, thread, redaction, redacted
               3 coordination   claim, handoff, ask, answer, check, note
               4 announce       announce (§16.11's keep_days 30, from a newer entry or file or the item's expiry)
               5 request        request, decision, erasure_request
               6 accounting     membership, key, coverage, read, erasure, inventory, disclosure, copy
-              7 log            retention, log_settings, checkpoint, ledger_scope: no policy applies, and they last
-                               as long as the log, or a tree could no longer be rebuilt (section 10)
+              7 log            retention, log_settings, checkpoint, ledger_scope, redaction_confirm: no policy
+                               applies, and they last as long as the log, or a tree could no longer be rebuilt
+                               (section 10)
               8 bulk           session_blob: a run's large parts, which a policy of their own expires while the
                                nodes that name them stay, a pruned part reading by its size and hash in a rebuild
                                (DESIGN-COMPUTE.md 24.10)
@@ -1355,7 +1416,10 @@ change        a policy takes effect at the next expiry pass, on existing entries
               entries already erased
 expiry        once a UTC day on each log admin's daemon, 0-10 min after it first syncs the work, the first commit
               winning and a NOTHING_TO_ERASE counting as done (§11.12; in D, §16.11's runner): ERASE the expired
-              entries, every copy of each (§16.8; below), write one erasure entry per batch with reason 2, then weekly
+              entries, every copy of each (§16.8; below), write one erasure entry per batch with reason 2, a batch of
+              more search documents than one erasure lists in halves, an entry that alone is too many left for a later
+              pass, and a batch that stopped before anything of it went made again by the next pass alone, under the
+              policies of then; then weekly
               an admin BASE re-listing the live set, which removes only entries whose erasure is complete (owner
               decision 461); a BASE removes no class 7 entry, and a reader that held one and sees a BASE remove it,
               or an ERASE name its key, alarms; a preservation hold pauses only §11.13's GC (§21.9)
@@ -1372,9 +1436,11 @@ ur record erase --log l --entry id... --reason r                                
 
 **What an erasure leaves.** The header stays: kind, ids, time, source, tainted and the commitment, readable by the log's readers (§16.8). A leaf and any `checkpoint` naming it stay. A commitment whose salt is gone links to nothing (REC:219-223). Expiry adds BASE and GC, after which the entry file is gone as well, and its push statement and leaf remain.
 
-**Who erases.** Only `admin` on the log (§11.12): V's owner, T's and R's repo admins, D's admins and runner (§16.11). An author cannot erase a T entry: a member asks an admin. An erasure names entries in one log, and §11.12's closure covers an entry's own representations, never its twin or `copy` in another log, so taking a run's facts out of V and T is an erasure in each. `ur record erase` runs §16.8's erasure and writes the `erasure` entry, reason 1 or 3, source `approver`. Erasure cannot be undone, so, like `ur directory erase` (§16.11) and a history drop (D-MCP-32), a person does it: the command lists what it will destroy, saying for a context entry that the run's other entry documents written before the erasure keep the agent label and session ids it gave them, so a person who wants those gone erases the run's other indexed entries too (owner decision 460), and signs only once confirmed on /dev/tty or in an app's UI (§5.8), no MCP tool reaches it, and a command with a harness process as its ancestor is refused, so a prompt-injected agent's shell cannot run it. It refuses a class 7 entry, which lasts as long as the log. A `ur record retention set` that shortens a class's life takes the same refusal, since its next expiry pass erases those entries with no further act. Only expiry, under a policy a person signed, erases with no person at the keys.
+**Redaction.** A reason-5 erasure names the entries a replacement stands for (section 6.4), under the `erasure_id` that replacement carries, so a device that finds the replacement and no erasure makes it. Its source is the person's where a decision of theirs is among those it carries out, else observed. Any other erasure of an entry, and its expiry, names each replacement of it too. A policy holds a replacement to the class and time of the entry it stands for.
 
-**Every copy.** An entry's copies are representations of it, so an erasure reaches them all (owner decision 61; REC:221). The eraser reads every stream and deposit ref of the log to its head first, then names in one ERASE each copy's `(key_slot_id, key_index)` (section 5.4's `twice`) and any unconsumed deposit's slot holding the entry, which §11.12's closure row asks for. That slot's key opens a whole batch, so the eraser first ingests the deposit, step 6 refusing the erased entry, and its CONSUME deletes the slot; an ERASE names the slot itself only where ingest cannot run, such as at the storage limit, and the batch's other entries then read as a gap. An ingester's push can still race that read, so ingest refuses an erased entry (section 5.4's step 6), and a log admin's daemon that later reads a live copy of an entry an erasure names ERASEs that copy's row under the same `erasure_id`, at its next sync, with no time limit. A reader that holds the ERASE treats every copy as erased, whichever row it named. Where search indexes the entry each copy is its own document (section 7.1), so the erasure's CUT lists each.
+**Who erases.** Only `admin` on the log (§11.12): V's owner, T's and R's repo admins, D's admins and runner (§16.11). An author cannot erase a T entry: a member asks an admin, and an `erasure` entry names nothing to a reader or an ingester unless it sits in the own stream of a device that administered the log at its push. An Owner's or Admin's device that administers T by its role alone files its own `RepoAdmin{add}` before the first erasure a person confirms there, as a vault owner's other device does in V, whether or not it keeps T by then, so the network's log says which device erases before anything goes; an expiry files none. That row, like the one of the `RepoCreate`, counts only while its device writes config heads and is consented (§8.8), so a person whose role ended erases, deletes and reads nothing there by it. An erasure names entries in one log, and §11.12's closure covers an entry's own representations, never its twin or `copy` in another log, so taking a run's facts out of V and T is an erasure in each. `ur record erase` runs §16.8's erasure and writes the `erasure` entry, reason 1 or 3, source `approver`. Erasure cannot be undone, so, like `ur directory erase` (§16.11) and a history drop (D-MCP-32), a person does it: the command lists what it will destroy, saying for a context entry that the run's other entry documents written before the erasure keep the agent label and session ids it gave them, so a person who wants those gone erases the run's other indexed entries too (owner decision 460), and signs only once confirmed on /dev/tty or in an app's UI (§5.8), no MCP tool reaches it, and a command with a harness process as its ancestor is refused, so a prompt-injected agent's shell cannot run it. It refuses a class 7 entry, which lasts as long as the log. A `ur record retention set` that shortens a class's life takes the same refusal, since its next expiry pass erases those entries with no further act. Only expiry, under a policy a person signed, erases with no person at the keys.
+
+**Every copy.** An entry's copies are representations of it, so an erasure reaches them all (owner decision 61; REC:221). The eraser reads every stream and deposit ref of the log to its head first, then names in one ERASE each copy's `(key_slot_id, key_index)` (section 5.4's `twice`) and any unconsumed deposit's slot holding the entry, which §11.12's closure row asks for. That slot's key opens a whole batch, so the eraser first ingests the deposit, step 6 refusing the erased entry, and its CONSUME deletes the slot; an ERASE names the slot itself only where ingest cannot run, such as at the storage limit, and the batch's other entries then read as a gap. An ingester's push can still race that read, so ingest refuses an erased entry (section 5.4's step 6), and a log admin's daemon that later reads a live copy of an entry an erasure names ERASEs that copy's row under the same `erasure_id`, at its next sync, with no time limit. So it does where the erasure found no copy at all, the entry still on its way from its device: it made no ERASE then, and its erasure entry names the entry. A reader that holds the ERASE treats every copy as erased, whichever row it named. Where search indexes the entry each copy is its own document (section 7.1), so the erasure's CUT lists each.
 
 **Run cards and packets.** An erased entry leaves its run card when the erasure folds the card again, after its CUT (§16.8). A packet can no longer open it (§16.8's `disclosure` row), though a packet already sent stays out of reach, as every copy does.
 
@@ -1417,7 +1483,7 @@ copies      an exported line is a copy beyond recall (§11.12's residual); a lat
 {"action":"","agent":"7c1e...","agent_label":"limiter-fix","agent_source":1,"body":"CgV...","content":[{"commitment":"a590...","object":"4b7e...","repo":"e3f1..."}],"entry":"9a0c...","fields":{"path_count":3},"grant":"","header":"Cgh...","kind":"change","kind_no":17,"leaf":"1b80...","log":"aaaa...","policy_version":412,"prev":"124c...","run":"4b7e...","salt":"ERE...","seq":12,"source":1,"state":"live","tainted":false,"time":"2026-11-05T07:12:09.123Z","v":1,"writer":"d0c4..."}
 ```
 
-`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 or 3 (section 5.3; owner decision 815's follow-up 17), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
+`header`, `salt` and `body` verify a line given its writer's public key, which no line carries: a verifier takes it from the team, as a packet's `DisclosedKey` states it. `salt`, `body`, `fields` and `agent_label`, which comes from a `context` body, appear only with `--bodies`, so a plain line holds what the header holds. `fields` is the body by proto field name, a convenience: repeated fields as arrays, bytes as lowercase hex, enumerations as numbers, unknown fields left out and kept in `body`; a reach receipt's adds `relays_known`, a boolean that is false where no relay is known (§16.8's Relays in receipts), which `ocsf` and `otel` carry too. A line with bodies whose entry is above version 1 carries `entry_version`, the answer an `Opening`'s `version` gives (owner decision 466): `body` is then what that version seals, the `AgentSignedBody` holding the kind's message at 2 or 3 (section 5.3; owner decision 815's follow-up 17), and a line without the key is version 1. An erased or expired entry is §11.12's stub: `state`, `token_path` and `entry_hash`, plus the header fields while the header is held.
 
 **`ur evs export`** of a log keeps §11.12's plain-git form and counts as `ur record export --bodies`: on every log, V, D, T and R alike, the `who`, `confirm`, `receipt`, `record` and `copies` rows above bind it, its `disclosure` entry saying format 4 and bodies true. This document fixes only the blob: each entry's file holds its canonical line with bodies, so a clone reads without a sidecar (R-RECORD-12). An erased entry's file holds the stub. Slot rows are never exported.
 
@@ -1522,7 +1588,8 @@ cosign      each witness's lines as it returns them; verifiers take Ed25519 (typ
             c2sp.org/tlog-checkpoint recommends); M6's entry picks the ML-DSA code under §4's dependency rules
 resume      after a crash, step 5 re-sends the journaled entry with its bytes unchanged (section 5.3's retry), and an
             entry already in this stream counts as sent, so a crash files no second entry for a batch; step 6 then
-            re-sends the filed note; a witness already there answers 200 with old equal to size; a log never signs two
+            re-sends the filed note, as it does for a daemon that stopped while its witnesses were asked, which counts
+            none of them as missed; a witness already there answers 200 with old equal to size; a log never signs two
             roots at one size (c2sp.org/tlog-checkpoint), so step 3 never re-runs for a journaled batch
 successor   when a checkpointer is gone, a log admin names another with a new log_settings: its own log key, from_batch
             the first batch the admin has not read; the successor replays every batch first, and since every note a
@@ -1544,7 +1611,11 @@ monitor     every reader of the log, at each sync: batch is the last + 1; first_
             entry at or below a frontier's version of its stream and not in the tree alarms too, a position and never a
             time, since an ingested entry's time_millis can long precede its push
 lost        after a site loss, checkpoint entries re-seed verbatim (D-MCP-10), and a leaf with no entry and no such
-            BASE shows as lost
+            BASE shows as lost. A reader that took the loss (section 5.5's cut row) verifies the log from its first
+            batch again: a frontier row past the cut is held to what is left of its stream, and what the loss took of a
+            batch is no miss. Where the loss took the newest batches themselves, their log key signs no other tree at a
+            size it signed, since a witness may hold those notes: the checkpointer stops, and ur record log on goes on
+            from the last batch left with a new log key, as a successor's
 ```
 
 **What a witness learns.** The origin, the tree size and its times, so how many entries a log holds and when it grew (REC:241). It reads no entry. A customer or auditor runs it: the public witness network was not in production when REC read it (REC:203). Without a witness a checkpoint is the team's own statement, and a verifier should say so.
@@ -1639,7 +1710,7 @@ erased      an erased entry goes as a header alone, showing it existed and is go
 no keys     a packet holds salts and bodies of what it opens, never an entry key, slot row or log key
 ```
 
-**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The client pins each log key from the team and each witness key from its operator. All pins come from the command line. The packet supplies none. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read.
+**Verifying** needs no daemon, network or keychain, and `ur record verify` is the open offline verifier (MK2:796). The client pins each log key from the team and each witness key from its operator. All pins come from the command line. The packet supplies none. Exit 0 means every check passed, 1 that one failed, 2 that the file cannot be read. Of an opened reach receipt it prints the relays its endpoint proved, a mail receipt's, and otherwise "no relay is known" (§16.8's Relays in receipts).
 
 For each generation of the log key, give two consecutive `--log-key` values, Ed25519 (0x01) and ML-DSA-44 (0x06) in either order. Use the pair the team supplied for that generation. The caller pins which halves belong together by placing them side by side. A shared origin alone cannot establish that association.
 
@@ -1674,7 +1745,7 @@ Each witness must have a name distinct from the log origin and a public key dist
 
 **Scope of "approved".** §16.8's approvals bind O actions. A merge or a commit is no O action, so no `approval` entry names one, and copy must not claim more than this table: P5:728's proof for a client is an `attestation`, below, and its copy says what one is (owner decision 453).
 
-**Attestations** (Q-RECORD-7; owner decision 453). An `attestation` entry, filed by `ur record attest` on /dev/tty or in an app's UI, is a person's signed statement, reviewed, tested or approved, about named commits, with an SSHSIG where the member holds a key (section 5.1's attestation sshsig). It sits outside the I-8 gate and is never called an approval: it shows who said so, not that a review happened, and it binds no merge. A packet opens it as it opens any entry it names.
+**Attestations** (Q-RECORD-7; owner decision 453). An `attestation` entry, filed by `ur record attest` on /dev/tty or in an app's UI, is a person's signed statement, reviewed, tested or approved, about named commits, with an SSHSIG where the member holds a key (section 5.1's attestation sshsig). It sits outside the I-8 gate and is never called an approval: it shows who said so, not that a review happened, and it binds no merge. The person's yes on /dev/tty also makes their vault where they have none, as `ur install`'s does (DESIGN.md §11.12): the terminal says so above the question, only a statement the record took asks for it, so a refused caller makes none, and where it cannot be made the statement waits in the device's spool and the command says why. A packet opens it as it opens any entry it names.
 
 ```proto
 message AttestationBody {                   // attestation (M6), by a person's device
@@ -1869,7 +1940,7 @@ deposit, ingest, CONSUME pushes     850         25,500      85,000      340,000
 
 **D-RECORD-15 (proposed).** `tainted` is false only for an entry no session touched: an unbound session's entries are tainted, and an empty `run_id` proves nothing. *Why:* §16.6's rejoin row; I-9; a label that fails open taints no reader.
 
-**D-RECORD-16 (proposed).** On Community a log lives in the network's current store (owner decision 816), every rule here unchanged, a writer away from the holder pushing from its write queue. A whole move carries a log as any repo, its entries keeping their ids, paths, chains, key slots and erasures. In a merge a member's vault is a singleton, merged or skipped, never kept beside, and an R log keeps both or skips, never merged (§11.12); a vault's merge is §11.12's: every entry from both in time order, each source entry deposited into the destination's vault by a device that may write there and ingested (section 5.4), keeping its bytes, signature and writer's chain under a new key slot, an entry the source erased staying erased; ingest and readers take such an entry, whose `log_id` names the source vault and whose right was judged in the source's log, as §11.13.1 takes a merged repo's history below its `EvsMoved`, checking signature and chain and judging no pin. *Why:* owner decision 816; §11.12's merge by kind and D-EVS-82's boundary; section 4.2 routes a kind to one log, which two vaults of one member would break (section 4.1), and an entry's signed `log_id` and writer cannot change without losing its signer. Not wired in yet (section 4.1).
+**D-RECORD-16 (proposed).** On Community a log lives in the network's current store (owner decision 816), every rule here unchanged, a writer away from the holder pushing from its write queue. A whole move carries a log as any repo, its entries keeping their ids, paths, chains, key slots and erasures. In a merge a member's vault is a singleton, merged or skipped, never kept beside, and an R log keeps both or skips, never merged (§11.12); a vault's merge is §11.12's: every entry from both in time order, each source entry deposited into the destination's vault by a device that may write there and ingested (section 5.4), keeping its bytes, signature and writer's chain under a new key slot, an entry the source erased staying erased; ingest and readers take such an entry, whose `log_id` names the source vault and whose right was judged in the source's log, as §11.13.1 takes a merged repo's history below its `EvsMoved`, checking signature and chain and judging no pin, while a repo admin stands who signed for that boundary, whether the device that merged or another that vouches for it since (§11.13.1's vouch row). *Why:* owner decision 816; §11.12's merge by kind and D-EVS-82's boundary; section 4.2 routes a kind to one log, which two vaults of one member would break (section 4.1), and an entry's signed `log_id` and writer cannot change without losing its signer. Not wired in yet (section 4.1).
 
 **D-RECORD-17 (proposed).** Its hash signature is decided by owner decision 815, follow-up 17. Agent-signed entries are `RecordEntry.version` 3: the agent's subkey signs `"urnetwork-sidecar-v1/record-agent-hash" || 0x00 || log_id || entry_id || SHA-256(body)`, so a signed body streams through its hash and is held whole neither to sign nor to check; writers emit 3, readers accept 2 and 3, and format 1 carries both before `record.proto` freezes at M3, so no deployed entry migrates (section 5.3); version 3's tag differs from version 2's `record-agent`, so that no version-3 signature verifies as a version-2 one over a 32-byte body. *Why:* the owner's answer 17, "Sign a hash, new version (Recommended)": "Entry version 3 signs log_id + entry_id + SHA-256(body), so the body streams through the hash; readers accept v2 and v3, writers emit v3. Before record.proto freezes at M3, so no deployed data to migrate."; version 2's pure Ed25519 signs the whole body, which §11.15's 4 MiB working set cannot hold for a large one (owner decision 815); `RecordEntry.version` is outside the signed header, so the tags, not the version, keep the two messages apart.
 
@@ -1990,6 +2061,10 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordKeepDays       int           // 400 days (§16.8)
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
+	AnswerRetryInterval      time.Duration // 15 s (section 5.3's retry row)
+	HoldNoticeAfter          time.Duration // 15 s (section 5.3's held row); zero says nothing
+	HoldNoticeInterval       time.Duration // 1 h (section 5.3's held row)
+	HoldReasonByteCount      int           // 240 of a hold's reason
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
 	RefusedEntryCount        int           // 1,024 refused entries a log, kept on the ingester's device (section 5.4)
 	RefusedByteCount         int64         // 64 MiB of them together, a log

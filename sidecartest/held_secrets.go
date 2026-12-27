@@ -19,10 +19,17 @@ type HeldSecrets struct {
 	stateLock sync.Mutex
 	// by actor, then by kind, each secret once
 	actorKindSecrets map[string]map[string][][]byte
+	// what actorKindSecrets holds: a case that saves 120,000 files holds a key of each
+	held map[heldSecret]bool
+}
+
+// One secret as an actor held it.
+type heldSecret struct {
+	actor, kind, secret string
 }
 
 func NewHeldSecrets() *HeldSecrets {
-	return &HeldSecrets{actorKindSecrets: map[string]map[string][][]byte{}}
+	return &HeldSecrets{actorKindSecrets: map[string]map[string][][]byte{}, held: map[heldSecret]bool{}}
 }
 
 // Records that actor held secret of kind, a copy, once.
@@ -34,11 +41,11 @@ func (self *HeldSecrets) Add(actor string, kind string, secret []byte) {
 		kindSecrets = map[string][][]byte{}
 		self.actorKindSecrets[actor] = kindSecrets
 	}
-	for _, held := range kindSecrets[kind] {
-		if bytes.Equal(held, secret) {
-			return
-		}
+	entry := heldSecret{actor: actor, kind: kind, secret: string(secret)}
+	if self.held[entry] {
+		return
 	}
+	self.held[entry] = true
 	kindSecrets[kind] = append(kindSecrets[kind], bytes.Clone(secret))
 }
 

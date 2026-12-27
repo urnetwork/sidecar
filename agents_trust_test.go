@@ -11,6 +11,37 @@ import (
 	"testing"
 )
 
+// A message whose sender's card or key is not given may be verified later, and says so, only where the sidecar it names
+// signed it: any other never is, whatever the card holds.
+func TestUnreadSenderIsTheSignersAlone(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	agentId := env.boss.AgentId
+	provenance := &EvsPushProvenance{State: EvsProvenanceVerified, AgentId: &agentId}
+	judge := &agentMessageJudge{authority: &testAgentsAuthority{world: world}, memberId: world.member,
+		card:    func(name AgentName) (*AgentCard, error) { return nil, errAgentSenderUnread },
+		labeled: func(memberId Id, name AgentName, repoId Id) (bool, error) { return false, errAgentSenderUnread }}
+	for _, test := range []struct {
+		name      string
+		memberId  Id
+		signer    Id
+		sidecarId Id
+		unread    bool
+	}{
+		{name: "the laptop's own", memberId: world.member, signer: world.laptop, sidecarId: world.laptop, unread: true},
+		{name: "the laptop's in the phone's name", memberId: world.member, signer: world.laptop, sidecarId: world.phone},
+		{name: "another member's own", memberId: world.otherMember, signer: world.otherDevice, sidecarId: world.otherDevice, unread: true},
+		{name: "another member's in the laptop's name", memberId: world.otherMember, signer: world.otherDevice, sidecarId: world.laptop},
+	} {
+		message := &AgentMessage{Kind: AgentMessageKindMessage, Body: test.name,
+			From: AgentMessageFrom{MemberId: test.memberId, Name: "orchestrator", AgentId: agentId, SidecarId: test.sidecarId, RepoId: env.boss.InboxRepoId}}
+		trust, err := judge.judge(message, test.signer, provenance)
+		if err != nil || trust.FromVerified || trust.SenderUnread != test.unread {
+			t.Errorf("%s: %+v, %v", test.name, trust, err)
+		}
+	}
+}
+
 func TestTrustClasses(t *testing.T) {
 	env := newTestAgentThreadEnv(t)
 	world := env.world
@@ -103,10 +134,10 @@ func TestTrustClasses(t *testing.T) {
 		Support: &AgentMessageSupport{Product: AgentMessageSupportFrom, Entry: "100171", Seq: 1, Type: "note", Status: "in_progress"}}
 	judge := &agentMessageJudge{authority: &testAgentsAuthority{world: world}, memberId: world.member}
 	provenance := &EvsPushProvenance{State: EvsProvenanceUnattributed}
-	if trust := judge.judge(notice, world.phone, provenance); trust.Class != AgentMessageTrustSupport || trust.Taints() || trust.Trusted() {
+	if trust, err := judge.judge(notice, world.phone, provenance); err != nil || trust.Class != AgentMessageTrustSupport || trust.Taints() || trust.Trusted() {
 		t.Errorf("a member device's notice: %+v", trust)
 	}
-	if trust := judge.judge(notice, world.otherDevice, provenance); trust.Class != AgentMessageTrustRefused {
+	if trust, err := judge.judge(notice, world.otherDevice, provenance); err != nil || trust.Class != AgentMessageTrustRefused {
 		t.Errorf("another member's notice: %+v", trust)
 	}
 }

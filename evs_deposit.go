@@ -8,7 +8,8 @@
 //	          verifies, it covers holders_shrunk_at and every holder expiry the depositor knows, now is before its
 //	          drop_not_after_ms, and it is not below the depositor's pin for the repo, which it raises; else ErrGkmWait,
 //	          and the depositor waits for a newer rotation: it asks again after DropKeyWait, at most DropKeyWaitCount
-//	          times, before the caller gets ErrGkmWait. A depositor holds no path, manifest or fek key
+//	          times, before the caller gets ErrGkmWait. The record's writer waits for none (record_evs.go). A
+//	          depositor holds no path, manifest or fek key
 //	seal      one random object key per deposit, which a slot the deposit push introduces holds HPKE-XWing to the drop
 //	          key (EvsWrapDepositKey); K_dep from it seals the record headers, the entry's sealed fields and the push's
 //	          metadata in manifest's place (EVS-FORMAT.md's deposits); the body goes under the object key, one
@@ -21,19 +22,21 @@
 //	push      on the depositor's own deposit ref (EvsDepositRefId), file mode, path epoch 1 for life, at the drop key's
 //	          generation pin, uploads and push under the token's deposit scope. Its base is the newest EvsDepositHead
 //	          this device keeps of the ref, from each 200 and each BASE_STALE, or version 0 and C_0 for a first deposit,
-//	          which a restart with no state reaches through BASE_STALE. A depositor learns nothing else of the head
+//	          which a restart with no state, or a store that could not keep a 200's, reaches through BASE_STALE. A
+//	          depositor learns nothing else of the head
 //
 //	queue     on Community, a deposit made away from the store's holder (EVS_HOLDER_OFFLINE), or while a change waits
 //	          in the write queue, is queued (evs_queue.go; §11.11's queue row, a deposit among them): its body kept in
 //	          the cache, its answer naming its queue_id (EvsDepositResult.Queued), sealed at delivery under the drop
 //	          key then current. A request the try prepared and may have posted goes with it and is replayed, never
-//	          sealed again, until evs answers it, as a caller's saved request is; a caller's own replay
+//	          sealed again until evs settles it, as a caller's saved request is; a caller's own replay
 //	          (EvsDepositArgs.pending) never queues
 //
 // Deposit refs stay at epoch 1 and take no floors, lookups or retoken (evsEpochExempt); the only waits are a
 // deposit's own, ErrGkmWait and BASE_STALE's rebuild. Every read route refuses a deposit-only principal (FS-23), so a
-// depositor never reads, and a queued deposit whose saved request evs no longer answers is uncertain, never sealed
-// again (EVS_QUEUE_UNCERTAIN).
+// depositor never reads. A saved request is sealed again only after a refusal that proves no send of it committed, as
+// TIME_STALE does once its holder was away past its time; one that evs keeps refusing otherwise is uncertain
+// (EVS_QUEUE_UNCERTAIN).
 //
 // On desktop and mobile legs. Safe for concurrent use, one deposit at a time per ref.
 
@@ -122,7 +125,8 @@ func (self *EvsRepo) depositHeadAt(source *evsCacheStoreRef, refId Id) (*protoco
 	return head, nil
 }
 
-// Keeps head as refId's newest, unless the one kept is newer; durably, before the deposit it answers is shown.
+// Keeps head as refId's newest, unless the one kept is newer; durably, before the deposit it answers is shown, which
+// is shown whether or not it could be kept.
 func (self *EvsRepo) keepDepositHead(refId Id, head *protocol.EvsDepositHead) error {
 	return self.keepDepositHeadAt(nil, refId, head)
 }
@@ -138,6 +142,15 @@ func (self *EvsRepo) keepDepositHeadAt(source *evsCacheStoreRef, refId Id, head 
 	}
 	if head.GetVersion() < held.GetVersion() {
 		return nil
+	}
+	return self.takeDepositHeadAt(source, refId, head)
+}
+
+// Takes head as source's deposit head of refId in place of any kept, a newer one too: what a BASE_STALE refusal names is
+// where the ref stands, and a store brought back from an older copy stands before the head this device kept of it.
+func (self *EvsRepo) takeDepositHeadAt(source *evsCacheStoreRef, refId Id, head *protocol.EvsDepositHead) error {
+	if head == nil || len(head.GetChain()) != sha256.Size {
+		return fmt.Errorf("%w: a deposit head of no chain", ErrEvsReplyInvalid)
 	}
 	writer, err := self.client.args.Store.Create(self.depositHeadName(source))
 	if err != nil {
@@ -189,7 +202,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		}
 	}
 	// A caller with its own checkpoint owns preparation and recovery, including the first request.
-	if args.queued || args.pending != nil || args.prepare != nil {
+	if args.queued || args.Committed || args.pending != nil || args.prepare != nil {
 		return self.depositBody(ctx, args, body)
 	}
 	if _, remote := self.client.cacheHolderOf(endpoint); !remote {
@@ -218,8 +231,10 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	}
 	result, err := self.depositBody(ctx, &preparing, body)
 	if err != nil {
+		// The kept record delivers the deposit whatever became of this call, its time run out while the holder was silent
+		// among them, so the caller is told that it waits: told that it failed, a sender would send it again.
 		queued, finishErr := queue.finishOnlineFailure(record, err)
-		if finishErr != nil || ctx.Err() != nil {
+		if finishErr != nil {
 			return nil, errors.Join(finishErr, ctx.Err())
 		}
 		return &EvsDepositResult{Queued: queued}, nil
@@ -306,9 +321,9 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 			}
 		}
 		reply, err := self.postPushRequest(ctx, request.PushId, message, request.Request, evsScopeDeposit)
-		if err != nil && request == args.pending {
-			// EVS retains old outcomes for a bounded time. A refusal today can follow acceptance and
-			// consumption of the original deposit, so only replay the saved push until acceptance is proven.
+		if err != nil && request == args.pending && (args.prepare == nil || !evsRefusalSettlesPush(err, request.PushId)) {
+			// An earlier send may have been accepted, so the saved push is only replayed until evs answers what became
+			// of it. Where the caller can forget it, a refusal that settles it lets the deposit be sealed again.
 			return nil, err
 		}
 		if err != nil && args.prepare != nil {
@@ -325,7 +340,9 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 		switch {
 		case err == nil:
 			if err := self.keepDepositHeadAt(source, refId, reply.GetDepositHead()); err != nil {
-				return nil, err
+				// the deposit stands whatever this device keeps of it: told that it failed, a sender would send it again,
+				// once more at each try of a full disk. The next deposit reaches the ref's head through BASE_STALE
+				self.client.log.Warningf("[evs]a deposit's head on repo %s is not kept: %v", self.repoId, err)
 			}
 			return &EvsDepositResult{EntryId: entryId, Version: reply.GetVersion()}, nil
 		case rebuild < self.client.settings.PushRebuildCount && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE):
@@ -334,7 +351,7 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 			if evsError.DepositHead == nil {
 				return nil, err
 			}
-			if err := self.keepDepositHeadAt(source, refId, evsError.DepositHead); err != nil {
+			if err := self.takeDepositHeadAt(source, refId, evsError.DepositHead); err != nil {
 				return nil, err
 			}
 		case rebuild < self.client.settings.PushRebuildCount && (evsNeedsRebuild(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)):
@@ -346,14 +363,21 @@ func (self *EvsRepo) depositBody(ctx context.Context, args *EvsDepositArgs, body
 	}
 }
 
+// The newest drop key the depositor rule takes and that has not lapsed, asked once: ErrGkmWait while a newer rotation is
+// still to come.
+func (self *EvsRepo) newestDropKey(ctx context.Context) (*GkmDropKey, error) {
+	dropKey, err := self.client.args.Gkm.DropKey(ctx, self.repoId)
+	if err == nil && !self.client.clock.Now().Before(dropKey.NotAfter) {
+		return nil, fmt.Errorf("%w: the drop key lapsed", ErrGkmWait)
+	}
+	return dropKey, err
+}
+
 // The newest drop key the depositor rule takes and that has not lapsed, asked again after DropKeyWait while gkm
 // answers ErrGkmWait, at most DropKeyWaitCount times (see the file header's drop key row).
 func (self *EvsRepo) waitDropKey(ctx context.Context) (*GkmDropKey, error) {
 	for waits := 0; ; waits += 1 {
-		dropKey, err := self.client.args.Gkm.DropKey(ctx, self.repoId)
-		if err == nil && !self.client.clock.Now().Before(dropKey.NotAfter) {
-			err = fmt.Errorf("%w: the drop key lapsed", ErrGkmWait)
-		}
+		dropKey, err := self.newestDropKey(ctx)
 		if err == nil || !errors.Is(err, ErrGkmWait) || self.client.settings.DropKeyWaitCount <= waits {
 			return dropKey, err
 		}

@@ -44,6 +44,8 @@ const (
 	TeamAccessChangeUnsuspend    = "unsuspend"
 	// the rights of one of the network's own roles, and who holds them
 	TeamAccessChangeRoleRights = "role_rights"
+	// that a role follows a group at the company's sign-in provider, or no longer does (config_role_follow.go)
+	TeamAccessChangeRoleFollow = "role_follow"
 	// a person's recovery code, which the first one or another in its place opens their account with
 	TeamAccessChangeRecoveryCode = "recovery_code"
 	// every other type, which Shown is false for
@@ -109,13 +111,20 @@ type TeamAccessProposal struct {
 	// that waits for one: an Owner signs first.
 	OwnerFirst bool `json:"owner_first,omitempty"`
 	// A RoleRights' role, its rights before and after, and everybody whose rights in it change.
-	RoleId       *Id                       `json:"role_id,omitempty"`
+	RoleId *Id `json:"role_id,omitempty"`
+	// A RoleFollow's: the role, by RoleId or as Role, the group it follows by the policy, and whether it does from then on.
+	FollowGroup  string                    `json:"follow_group,omitempty"`
+	Follows      bool                      `json:"follows,omitempty"`
 	RightsBefore []string                  `json:"rights_before,omitempty"`
 	RightsAfter  []string                  `json:"rights_after,omitempty"`
 	People       []*TeamAccessRightsChange `json:"people,omitempty"`
 	// Those whom the change gives more, a new member among them: a signature carries the address that was shown for each
 	// (identity_team_address.go).
 	Gaining []Id `json:"gaining,omitempty"`
+	// The shared inboxes and the Team's record that may lose their keys once a removal or a role change lands, and the
+	// repos that may lose what was moved into them, as this device sees them: ReadTeamAccess' alone. Shown and never held,
+	// since whoever proposed it was asked. No part of Digest, as in SidecarRolePlan.
+	Inboxes []*InboxKeysAnswer `json:"inboxes,omitempty"`
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
@@ -203,6 +212,11 @@ func (self *TeamAccessProposal) gaining() []Id {
 	return memberIds
 }
 
+// Whether the change may take keys along: whoever is removed or gets another role may be the last who holds them.
+func (self *TeamAccessProposal) takesKeys() bool {
+	return self.Change == TeamAccessChangeRoles || self.Change == TeamAccessChangeMemberRemove || self.Change == TeamAccessChangeMemberAdmit && self.RoleBefore != ""
+}
+
 // The statements waiting at this state that have not lapsed by now, the first to lapse first.
 func (self *TeamAccessView) proposals() []*TeamAccessProposal {
 	proposals := []*TeamAccessProposal{}
@@ -282,7 +296,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 // See TeamAccessProposal.Digest. Further signatures that leave this device's one short change nothing a person read.
 func teamAccessProposalDigest(proposal *TeamAccessProposal) string {
 	said := *proposal
-	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign = "", nil, 0, false, false
+	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign, said.Inboxes = "", nil, 0, false, false, nil
 	return teamAccessDigest(&said)
 }
 
@@ -357,6 +371,23 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 		proposal.RightsBefore = MemberRights(state.roleRights[configIdOrZero(body.GetRoleId())].GetRights()).Names()
 		proposal.RightsAfter = MemberRights(body.GetRights()).Names()
 		proposal.People = teamAccessRightsChanges(state, body)
+	case *bridge.RoleFollow:
+		role, err := state.checkRoleFollowBody(body, state.Pin().GetVersion()+1)
+		if err != nil {
+			// one the log refuses by now
+			proposal.Change = TeamAccessChangeRoleFollow
+			return
+		}
+		proposal.Change, proposal.Shown, proposal.Follows = TeamAccessChangeRoleFollow, true, len(body.GetGroupSha256()) != 0
+		if role.BuiltIn != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+			proposal.Role = teamAccessRoleName(role.BuiltIn)
+		} else {
+			proposal.RoleId = &role.RoleId
+		}
+		if proposal.FollowGroup = self.followedGroup(role); proposal.Follows && !bytes.Equal(body.GetGroupSha256(), ConfigFollowGroupSha256(proposal.FollowGroup)) {
+			// the policy names another group for it, or none, so nobody can say what it would follow
+			proposal.FollowGroup, proposal.Shown = "", false
+		}
 	case *protocol.SidecarAdmit:
 		if configAdmitEnclave(body) {
 			self.describeEnclave(proposal, body)

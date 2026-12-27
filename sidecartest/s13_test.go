@@ -161,7 +161,7 @@ func (self *s13World) device(admin bool) *s13Device {
 		directory := self.directoryFixture.Repos[self.directoryId]
 		directory.Admins = append(directory.Admins, FakeDirectoryRepoAdmin{SidecarId: device.sidecarId, At: 1})
 	}
-	self.directoryFixture.Sidecars[device.sidecarId] = &FakeDirectorySidecar{MemberId: &memberId}
+	self.directoryFixture.Sidecars[device.sidecarId] = &FakeDirectorySidecar{MemberId: &memberId, ConfigWriter: admin}
 	return device
 }
 

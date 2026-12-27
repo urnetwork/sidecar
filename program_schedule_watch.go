@@ -47,8 +47,9 @@ func (self *programScheduleChanges) changed() {
 	}
 }
 
-// One terminal or skipped occurrence, or the end of a watch with Err. The
-// host relays these to the person's UI and never to the support log.
+// One terminal or skipped occurrence, a refusal before a claim, the first of
+// a series of reads that failed, or the end of a watch with Err. The host
+// relays these to the person's UI and never to the support log.
 type ProgramScheduleNotice struct {
 	ScheduleId Id
 	Result     ProgramScheduleResult
@@ -69,7 +70,9 @@ type programScheduleWatch struct {
 }
 
 // A worker sends results serially to the owner's report callback. Its
-// channel stays open when idle and closes when the schedule goes off.
+// channel stays open when idle and closes when the schedule goes off. A run
+// that stopped or reached its pause limit has used up its own occurrence, and
+// the trigger's next one still comes due (§29.10).
 func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programScheduleWatch, events chan<- ProgramScheduleNotice) {
 	send := func(notice ProgramScheduleNotice) {
 		select {
@@ -77,8 +80,16 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 		case <-ctx.Done():
 		}
 	}
-	err := self.WatchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
+	// a template's first run comes before any occurrence of its trigger (§41.7)
+	self.installFirst(ctx, id, send)
+	err := self.watchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
+		if ctx.Err() != nil {
+			// it ended with its watch, and the next one says what became of it
+			return
+		}
 		send(ProgramScheduleNotice{ScheduleId: id, Result: result, Err: result.Err})
+	}, func(err error) {
+		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	})
 	if err != nil && ctx.Err() == nil {
 		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
@@ -182,7 +193,9 @@ func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramSche
 // Reconcile same-activation versions without starting another worker.
 // A close stops an old timer without canceling an ongoing, admitted run.
 // Schedules that can't be read now, as on a device that is offline, stay as
-// they are and are read again. A lost device or vault ends the watch.
+// they are: each timer proves its own schedule before a run, and the read is
+// repeated at the next change or interval. A lost device or vault ends the
+// watch.
 func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-chan struct{}, report func(ProgramScheduleNotice)) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
@@ -194,18 +207,11 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 	active := map[Id]*programScheduleWatch{}
 	// the runs that the host was given to tell of
 	told := map[Id]bool{}
-	clock := clockOrReal(self.Clock)
+	unread := false
 	for {
 		current, notices, err := self.watches(ctx, vault)
-		var again chan struct{}
-		stopAgain := func() bool { return true }
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, ErrProgramScheduleRefused) || errors.Is(err, ErrProgramVaultUnavailable) {
-				return err
-			}
-			again = make(chan struct{})
-			stopAgain = ClockAfterFuncAt(clock, clock.Now().Add(self.Standing.program.ScheduleReadRetry), func() { close(again) })
-			current = active
+		if err != nil && (errors.Is(err, ErrProgramVaultUnavailable) || !self.readsAgain(ctx, err)) {
+			return err
 		}
 		for _, notice := range notices {
 			if !told[notice.Result.RunId] {
@@ -213,6 +219,16 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 				report(notice)
 			}
 		}
+		again := make(chan struct{})
+		stopAgain := func() bool { return false }
+		if err != nil {
+			current = active
+			if !unread {
+				report(ProgramScheduleNotice{Err: err})
+			}
+			stopAgain = ClockAfterFuncAt(clockOrReal(self.Clock), self.readAgainAt(), func() { close(again) })
+		}
+		unread = err != nil
 		for id, old := range active {
 			next := current[id]
 			if next == nil || old.activation != next.activation {

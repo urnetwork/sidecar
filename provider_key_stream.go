@@ -144,10 +144,10 @@ func (self *providerKeyCall) streamError(data []byte, key []byte) error {
 func (self *providerKeyAnswer) finish(call *providerKeyCall, emit InferEmit, usage *InferUsage) error {
 	toolCalls := []*InferToolCall{}
 	ids := map[string]bool{}
-	for i, each := range self.calls {
+	for _, each := range self.calls {
 		if each.id == "" {
 			// Google's compatible API may give none; the id only has to be one's own within the answer
-			each.id = inferOpenAiToolCallIdPrefix + strconv.Itoa(i)
+			each.id = inferFreshToolCallId()
 		}
 		toolCall := &InferToolCall{Id: each.id, Name: each.name, Arguments: each.arguments.String()}
 		if strings.TrimSpace(toolCall.Arguments) == "" {
@@ -731,12 +731,12 @@ func (self *providerKeyChatStream) end() error {
 			return err
 		}
 	}
-	for i, call := range self.answer.calls {
+	for _, call := range self.answer.calls {
 		if call.name == "" {
 			return providerKeyStreamFailed("it called a tool without a name")
 		}
 		if call.id == "" {
-			call.id = inferOpenAiToolCallIdPrefix + strconv.Itoa(i)
+			call.id = inferFreshToolCallId()
 		}
 		if call.extra != nil {
 			if err := self.answer.keep(&providerKeyCarryItem{Kind: providerKeyCarryExtra, ToolCallId: call.id, Value: call.extra}); err != nil {

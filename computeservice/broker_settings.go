@@ -15,7 +15,7 @@ import (
 
 // The broker's tunables.
 type ComputeBrokerSettings struct {
-	// §6.3's version rule. How long a published catalog stands before compute_provider_prices rebuilds it from the
+	// §6.3's version rule. How long a full build stands before compute_provider_prices rebuilds the catalog from the
 	// newest prices, adding the models providers added and repricing every one: 24 hours. Between rebuilds an hourly
 	// read only takes out, at once, a model whose cost passed its price or whose provider stopped offering it (§4.5).
 	// Non-positive rebuilds at every read.
@@ -45,6 +45,9 @@ type ComputeBrokerSettings struct {
 	// The most models one version lists: 4096, the bound InferSettings.ProviderModelIdMaxCount puts on one provider's
 	// ids. A build past it publishes nothing.
 	CatalogModelMaxCount int
+	// The fewest instances a TEE model needs to take new work: 2, §4.3's E7. A provider's catalog that counts fewer
+	// leaves the model listed and unavailable with that reason (broker_catalog_instances.go). Positive.
+	CatalogModelMinInstanceCount int64
 	// The ledger's price rule (§9.6): the markup and the steps a retail price rounds up to, BAL's, so the catalog prices
 	// at the markup the ledger charges. nil: model.DefaultComputeLedgerSettings.
 	Ledger *model.ComputeLedgerSettings
@@ -157,15 +160,16 @@ type ComputeBrokerSettings struct {
 // The defaults, the only place one is set.
 func DefaultComputeBrokerSettings() *ComputeBrokerSettings {
 	return &ComputeBrokerSettings{
-		CatalogRebuildInterval:    24 * time.Hour,
-		CatalogStandingMaxAge:     48 * time.Hour,
-		CatalogPreviousGrace:      24 * time.Hour,
-		CatalogCacheMaxAge:        30 * time.Second,
-		CatalogVersionsHeld:       2,
-		CatalogAnswerMaxByteCount: 4 * 1024 * 1024,
-		CatalogModelMaxCount:      4096,
-		Ledger:                    model.DefaultComputeLedgerSettings(),
-		Infer:                     sidecar.DefaultInferSettings(),
+		CatalogRebuildInterval:       24 * time.Hour,
+		CatalogStandingMaxAge:        48 * time.Hour,
+		CatalogPreviousGrace:         24 * time.Hour,
+		CatalogCacheMaxAge:           30 * time.Second,
+		CatalogVersionsHeld:          2,
+		CatalogAnswerMaxByteCount:    4 * 1024 * 1024,
+		CatalogModelMaxCount:         4096,
+		CatalogModelMinInstanceCount: 2,
+		Ledger:                       model.DefaultComputeLedgerSettings(),
+		Infer:                        sidecar.DefaultInferSettings(),
 
 		DirectNonceMaxSkew:            1 * time.Second,
 		DirectNonceReuseWindow:        15 * time.Second,
@@ -234,6 +238,8 @@ func (self *ComputeBrokerSettings) Validate() error {
 		return fmt.Errorf("compute broker: the catalog bound %d is not positive", self.CatalogAnswerMaxByteCount)
 	case self.CatalogModelMaxCount <= 0:
 		return fmt.Errorf("compute broker: the catalog's model bound %d is not positive", self.CatalogModelMaxCount)
+	case self.CatalogModelMinInstanceCount <= 0:
+		return fmt.Errorf("compute broker: the instances a model needs %d is not positive", self.CatalogModelMinInstanceCount)
 	case self.CatalogVersionsHeld <= 0:
 		return fmt.Errorf("compute broker: the catalog versions held %d is not positive", self.CatalogVersionsHeld)
 	}

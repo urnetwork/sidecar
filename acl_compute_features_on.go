@@ -50,7 +50,7 @@ var (
 // offered.
 type AuthFeatureStatus struct {
 	Feature AuthFeature `json:"-"`
-	// agent_repos, compute_policy, listeners, enclaves or implicit_tag_owners.
+	// agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners or address_moves.
 	Name string `json:"name"`
 	// On from the newest base whose rows set it.
 	On bool `json:"on"`
@@ -144,7 +144,7 @@ func (self *ConfigState) AdminMemberIds() []Id {
 // every service serving the network as core says. A refusal signs nothing.
 func checkAuthFeaturesFiling(features AuthFeature, implemented AuthFeature, core *SidecarSyncCore) error {
 	switch {
-	case features&^authFeaturesKnown != 0:
+	case features&^authFeaturesKnown() != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureUnknown, features)
 	case features&^implemented != 0:
 		return fmt.Errorf("%w: %s", ErrAuthFeatureUnsupported, features&^implemented)
@@ -221,7 +221,23 @@ func (self *Sidecar) authFeatureSidecarId() Id {
 	return Id{}
 }
 
-// Every feature as this device sees it, in bit order: ErrSidecarActNoAuthority before a verified state.
+// Whether address_moves says anything to this network: on, or a Team whose access policy gives a role a range, where it
+// moves the devices' addresses (§17.4's Role ranges). A Community or personal network, and a Team without one, is not
+// offered it.
+func (self *Sidecar) addressMovesConcern(state *ConfigState) bool {
+	if state.AuthFeatureOn(AuthFeatureAddressMoves) || !state.AuthFeatureOn(AuthFeatureTeamRoles) {
+		return state.AuthFeatureOn(AuthFeatureAddressMoves)
+	}
+	at, head, held := self.computeConfigHead()
+	if !held {
+		return false
+	}
+	roles, err := aclRolesOfHead(head, at)
+	return err == nil && len(aclRoleRangesOf(roles)) != 0
+}
+
+// Every feature as this device sees it, in bit order, but address_moves where it says nothing to the network:
+// ErrSidecarActNoAuthority before a verified state.
 func (self *Sidecar) AuthFeatureStatuses() ([]*AuthFeatureStatus, error) {
 	state, err := self.configState()
 	if err != nil {
@@ -230,6 +246,9 @@ func (self *Sidecar) AuthFeatureStatuses() ([]*AuthFeatureStatus, error) {
 	core, sidecarId, implemented := self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()
 	statuses := make([]*AuthFeatureStatus, 0, len(authFeatureNames))
 	for _, entry := range authFeatureNames {
+		if entry.feature == AuthFeatureAddressMoves && !self.addressMovesConcern(state) {
+			continue
+		}
 		statuses = append(statuses, authFeatureStatusAt(state, core, sidecarId, implemented, entry.feature))
 	}
 	return statuses, nil
@@ -243,7 +262,11 @@ func (self *Sidecar) CheckAuthFeature(feature AuthFeature) error {
 	if err != nil {
 		return ErrSidecarActNoAuthority
 	}
-	return authFeatureRequired(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented(), feature)
+	err = authFeatureRequired(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented(), feature)
+	if err != nil {
+		self.noteHeldWait(&HarnessWait{Row: "K-52", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "an Owner or Admin to turn the feature on"})
+	}
+	return err
 }
 
 // What turning a feature on asks (§16.6's turn on row).
@@ -275,7 +298,7 @@ func (self *authFeatureTurnOn) run(ctx context.Context, args *AuthFeatureTurnOnA
 		return ErrAuthFeatureTurnOnUnconfirmed
 	}
 	feature := args.Feature
-	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown != 0 {
+	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown() != 0 {
 		return fmt.Errorf("%w: %d is not one feature", ErrAuthFeatureUnknown, feature)
 	}
 	if self.state == nil {

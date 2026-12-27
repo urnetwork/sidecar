@@ -30,8 +30,9 @@
 //	            one it did, fails the leg; a leg that serves no repo is ended
 //	failure     no reply by the deadline (page 0 at once, since it is never sent twice under one search_id; a later page
 //	            after it is asked once more, RemotePageRetryCount); an envelope Error (RESOURCE_EXHAUSTED skips the
-//	            indexer for max(retry_after_ms, RemoteSkipTimeout)); the Hello's identity binding or bit 0 failing
-//	            (§11.14's auth row: an alarm, and the indexer dropped until its row or designation changes); INVALID,
+//	            indexer for max(retry_after_ms, RemoteSkipTimeout)); the Hello's identity binding failing (§11.14's
+//	            auth row: an alarm, and the indexer dropped until its admission changes); a fresh Hello without bit 0 (an
+//	            alarm, the second one only once it has answered; it is skipped, and asked again after that); INVALID,
 //	            UNSUPPORTED_VERSION, no reply, a bad coverage; CURSOR_EXPIRED past RemoteReopenCount. Failing skips the
 //	            indexer RemoteSkipTimeout, ends the leg, puts its repos back with it tried, and plans again
 //	reopen      CURSOR_EXPIRED on a later page, once a search: a new search_id superseding the old, page 0 over the repos
@@ -77,6 +78,8 @@ var (
 	errSearchRemoteClientArgs = errors.New("remote search client without its settings, config, services, identity, state or engine")
 	// The indexer's identity binding did not verify for its sidecar_id, or its Hello did not show bit 0.
 	errSearchRemoteAuth = errors.New("remote search: the indexer's identity or bit 0 did not hold")
+	// The second of them: the indexer verified, and its fresh Hello did not show bit 0.
+	errSearchRemoteNotServed = fmt.Errorf("%w: no bit 0", errSearchRemoteAuth)
 	// No reply by a leg's deadline.
 	errSearchRemoteTimeout = errors.New("remote search: no reply by the deadline")
 	// No transport: no client generation is attached.
@@ -89,11 +92,9 @@ const searchAskComponentName = "search-ask"
 
 // What the client sends and asks over: one generation's dispatcher (searchRemoteSubprotocolTransport), or a test's.
 type searchRemoteTransport interface {
-	// One SEARCH body to the indexer, its Hello first where none stands, checked for the indexer's identity binding and
-	// bit 0 before the request goes (errSearchRemoteAuth). The reply's body, or the error.
+	// One SEARCH body to the indexer, its Hello first where none stands or the standing one lacks bit 0, checked for the
+	// indexer's identity binding and bit 0 before the request goes (errSearchRemoteAuth). The reply's body, or the error.
 	Call(ctx context.Context, indexerId Id, body []byte, allowed func() bool) ([]byte, error)
-	// Whether a Hello with the indexer stands, and whether it showed bit 0.
-	Peer(indexerId Id) (servesSearch bool, standing bool)
 	// Whether a Hello with the indexer verified after at and stands.
 	SeenSince(indexerId Id, at time.Time) bool
 	// Names the first-choice own indexer HeadCheck's foreground round counts (Subprotocol.SetSearchIndexer), the zero Id
@@ -133,13 +134,21 @@ type SearchRemoteClientArgs struct {
 	Events func(event SidecarEvent)
 	// An indexer's config device name, for "verified by <device>". Nil names it by its sidecar_id.
 	DeviceName func(sidecarId Id) string
+	// The email the config holds of an indexer's member, which the notice of another member's names the person by. Nil,
+	// or "" for a member it does not resolve, leaves the member's id alone.
+	MemberName func(memberId Id) string
 	// The device's own index of a ref: its pin, whether it is a companion, and its ring of replayed versions (the sync
 	// engine's manifest). Nil holds none, so no fold rests on a pin and no pin is checked.
 	OwnIndex func(repoId Id, refId Id) (SearchSyncPin, bool, []SearchSyncPinPair, bool)
 	// Whether this device's ERASE, erasure-set masks or read checks hide a version of a document. Nil hides none.
 	Masked func(repoId Id, refId Id, docKey [16]byte, version uint64) bool
-	Clock  Clock
-	Log    Logger
+	// A document's doc_key on a ref, by its name and chunk, under the repo's K_ref. Nil checks no opened hit.
+	DocKey func(repoId Id, refId Id, name []byte, chunk uint32) ([16]byte, error)
+	// Registers what a lock of this device must drop from memory; the answer takes it off, and is nil while the device
+	// is locked. Nil keeps nothing of a search past its end.
+	Keep  func(drop func()) (remove func())
+	Clock Clock
+	Log   Logger
 }
 
 // One network's remote search requester on an app host. See the file header.
@@ -156,7 +165,10 @@ type SearchRemoteClient struct {
 	// the open searches this device holds at each indexer, oldest first
 	open     map[Id][]*searchRemoteOpen
 	searches map[*searchRemoteSearch]bool
-	closed   bool
+	// the last searches that ended, oldest first, and what takes each off the device's lock (search_remote_opened.go)
+	ended       []*searchRemoteSearch
+	endedRemove map[*searchRemoteSearch]func()
+	closed      bool
 }
 
 // One open search at an indexer, and whether this device still wants it.
@@ -180,6 +192,7 @@ func NewSearchRemoteClient(args *SearchRemoteClientArgs) (*SearchRemoteClient, e
 	return &SearchRemoteClient{
 		args: *args, settings: settings, wire: args.Wire, clock: clockOrReal(args.Clock), log: loggerOrDefault(args.Log),
 		health: map[Id]*searchRemoteHealth{}, open: map[Id][]*searchRemoteOpen{}, searches: map[*searchRemoteSearch]bool{},
+		endedRemove: map[*searchRemoteSearch]func(){},
 	}, nil
 }
 
@@ -331,6 +344,7 @@ func (self *SearchRemoteClient) Close() {
 	for _, search := range searches {
 		search.Close()
 	}
+	self.forgetEnded(nil)
 }
 
 // One search (SidecarSearchEngine): the local engine's alone unless it is "search more" with remote on or own; else a
@@ -390,6 +404,7 @@ func (self *SearchRemoteClient) DropCache(repoId *Id) error {
 			search.Close()
 		}
 	}
+	self.forgetEnded(repoId)
 	if dropper, ok := self.args.Local.(SidecarSearchCacheDropper); ok {
 		return dropper.DropCache(repoId)
 	}
@@ -426,6 +441,9 @@ func (self *SearchRemoteClient) Indexers() []SearchIndexer {
 		indexer := SearchIndexer{SidecarId: indexerId, Name: self.deviceName(indexerId), Own: searchRemoteOwn(state, indexerId, selfId), State: "unknown"}
 		if memberId, ok := searchRemoteNoticeMember(state, indexerId); ok {
 			indexer.MemberId = &memberId
+			if self.args.MemberName != nil {
+				indexer.Member = self.args.MemberName(memberId)
+			}
 		}
 		func() {
 			self.stateLock.Lock()

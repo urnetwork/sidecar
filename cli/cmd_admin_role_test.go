@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A daemon's answers for roles and waiting changes, and what it was sent.
@@ -94,6 +95,101 @@ func TestUrAdminMembersRoleSignsWhatWasShown(t *testing.T) {
 	roles.err = sidecar.ErrSidecarRoleMember
 	if code := world.ur([]string{"y"}, "admin", "members", "role", world.ana.String(), "member"); code != urExitFailed || !strings.Contains(world.errs.String(), "no such person in this network") {
 		t.Errorf("nobody of the network: exit %d, %s", code, world.errs)
+	}
+}
+
+// A role that would lose the admin inbox's keys: the plan says so and nothing is asked or signed; with --lose-inboxes the
+// person is asked about the loss, and the daemon is told they read it. So it is for the Team's record, which is no inbox,
+// and for a repo that would lose what was moved into it, and then the question speaks of the line that names it.
+func TestAdminMembersRoleIsHeldForTheAdminInboxsKeys(t *testing.T) {
+	world, roles := newTestUrRoleWorld(t)
+	words := []string{"admin", "members", "role", world.ana.String(), "member"}
+	for _, test := range []struct {
+		inbox *sidecar.InboxKeys
+		asks  string
+	}{
+		{inbox: &sidecar.InboxKeys{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysWaiting}, asks: "lose what the admin inbox holds?"},
+		{inbox: &sidecar.InboxKeys{RepoId: sidecar.NewId(), Record: true, Keys: sidecar.InboxKeysWaiting}, asks: "lose what the lines above name?"},
+		{inbox: &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Name: "synthetic notes", Keys: sidecar.InboxKeysNobody}, asks: "lose what the lines above name?"},
+	} {
+		changed := len(roles.changed)
+		roles.plan = &sidecar.SidecarRolePlan{MemberId: world.ana, Needed: 1, Digest: "d3", Roles: []*sidecar.TeamAccessRoleChange{{MemberId: world.ana, Before: "admin", After: "member"}},
+			Inboxes: sidecar.InboxKeysAnswersOf([]*sidecar.InboxKeys{test.inbox})}
+		if code := world.ur([]string{"y"}, words...); code != urExitFailed || len(roles.changed) != changed || !strings.Contains(world.errs.String(), "--lose-inboxes") ||
+			!strings.Contains(world.out.String(), sidecar.ApprovalPrintable(test.inbox.Notice())) {
+			t.Fatalf("held for the %s: exit %d, %d changes, %s%s", test.inbox.Kind(), code, len(roles.changed)-changed, world.out, world.errs)
+		}
+		if code := world.ur([]string{"n"}, append(slices.Clone(words), "--lose-inboxes")...); code != urExitOk || len(roles.changed) != changed {
+			t.Fatalf("a no to losing the %s: exit %d, %d changes", test.inbox.Kind(), code, len(roles.changed)-changed)
+		}
+		if code := world.ur([]string{"y"}, append(slices.Clone(words), "--lose-inboxes")...); code != urExitOk || len(roles.changed) != changed+1 || !roles.changed[changed].LoseInboxes {
+			t.Fatalf("a person who read what the %s loses: exit %d, %d changes, %s", test.inbox.Kind(), code, len(roles.changed)-changed, world.errs)
+		}
+		if !strings.Contains(world.asked, test.asks) {
+			t.Errorf("before the %s is lost it asks %q", test.inbox.Kind(), world.asked)
+		}
+	}
+
+	// one that only other people's devices read is named, and holds nothing
+	roles.plan.Inboxes = sidecar.InboxKeysAnswersOf([]*sidecar.InboxKeys{{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysOthers}})
+	changed := len(roles.changed)
+	if code := world.ur([]string{"y"}, words...); code != urExitOk || len(roles.changed) != changed+1 || roles.changed[changed].LoseInboxes {
+		t.Errorf("an inbox that others read: exit %d, %d changes, %s", code, len(roles.changed)-changed, world.errs)
+	}
+}
+
+// A role that a person has already, or that is none, is refused before anything is asked or signed, and a signature whose
+// answer was lost is said to go again by itself.
+func TestUrAdminMembersRoleSaysWhatBecameOfIt(t *testing.T) {
+	world, roles := newTestUrRoleWorld(t)
+	words := []string{"admin", "members", "role", world.ana.String(), "member"}
+	roles.err = sidecar.ErrSidecarRoleSame
+	if code := world.ur([]string{"y"}, words...); code != urExitFailed || world.asked != "" || len(roles.changed) != 0 || !strings.Contains(world.errs.String(), "nothing to change") {
+		t.Errorf("the role they have: exit %d, asked %q, %s", code, world.asked, world.errs)
+	}
+	roles.err = nil
+	roles.plan = &sidecar.SidecarRolePlan{MemberId: world.ana, Needed: 1, Digest: "d4", Roles: []*sidecar.TeamAccessRoleChange{{MemberId: world.ana, Before: "admin", After: "member"}}}
+	if code := world.ur([]string{"n"}, words...); code != urExitOk || len(roles.changed) != 0 || !strings.Contains(world.out.String(), "nothing changed") || strings.Contains(world.out.String(), "must sign") {
+		t.Errorf("a no to a change that one admin makes alone: exit %d, %d changes, %s", code, len(roles.changed), world.out)
+	}
+	roles.reply = &sidecar.DaemonTeamRoleReply{Position: 42}
+	if code := world.ur([]string{"yes"}, words...); code != urExitOk || len(roles.changed) != 1 || !strings.Contains(world.out.String(), "In force from 42") {
+		t.Errorf("a yes: exit %d, %d changes, %s%s", code, len(roles.changed), world.out, world.errs)
+	}
+	roles.reply = &sidecar.DaemonTeamRoleReply{Pending: true}
+	if code := world.ur([]string{"yes"}, words...); code != urExitOk || len(roles.changed) != 2 || !strings.Contains(world.out.String(), "sent again until it lands") {
+		t.Errorf("a change whose answer was lost: exit %d, %d changes, %s%s", code, len(roles.changed), world.out, world.errs)
+	}
+}
+
+// Another admin's signature is asked for with what the change takes along and with when it ends. Nothing holds it, since
+// whoever proposed it was held, and one that closed meanwhile isn't there to sign.
+func TestUrAdminChangesSayWhichKeysGo(t *testing.T) {
+	world, roles := newTestUrRoleWorld(t)
+	world.directory(t, map[string]sidecar.Id{"kim@team.example": world.kim, "ana@team.example": world.ana})
+	inbox := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysWaiting}
+	proposal := &sidecar.TeamAccessProposal{ProposalId: strings.Repeat("cd", 32), Change: sidecar.TeamAccessChangeRoles, Shown: true, MaySign: true, Completes: true,
+		Counted: 1, Needed: 2, NotAfterMs: 1798156800000, Digest: "d7", Signers: []*sidecar.TeamAccessSigner{{MemberId: &world.ana}},
+		Roles:   []*sidecar.TeamAccessRoleChange{{MemberId: world.kim, Before: "admin", After: "member"}},
+		Inboxes: sidecar.InboxKeysAnswersOf([]*sidecar.InboxKeys{inbox})}
+	world.stand.access.Proposals = []*sidecar.TeamAccessProposal{proposal}
+	sign := []string{"admin", "changes", "sign", proposal.ProposalId}
+	for _, words := range [][]string{{"admin", "changes"}, sign} {
+		if code := world.ur([]string{"n"}, words...); code != urExitOk || len(roles.signed) != 0 {
+			t.Fatalf("%v: exit %d, %d signatures, %s", words, code, len(roles.signed), world.errs)
+		}
+		for _, want := range []string{sidecar.ApprovalPrintable(inbox.Notice()), "It ends " + urAclTimeText(proposal.NotAfterMs), "1 of 2 signatures"} {
+			if !strings.Contains(world.out.String(), want) {
+				t.Errorf("%v doesn't say %q:\n%s", words, want, world.out)
+			}
+		}
+	}
+	if code := world.ur([]string{"y"}, sign...); code != urExitOk || len(roles.signed) != 1 || roles.signed[0].Digest != "d7" || !strings.Contains(world.out.String(), "In force from 7") {
+		t.Fatalf("a yes: exit %d, %d signatures, %s%s", code, len(roles.signed), world.out, world.errs)
+	}
+	world.stand.access.Proposals = nil
+	if code := world.ur([]string{"y"}, sign...); code != urExitFailed || len(roles.signed) != 1 || !strings.Contains(world.errs.String(), "no such change waits") {
+		t.Errorf("a closed one: exit %d, %d signatures, %s", code, len(roles.signed), world.errs)
 	}
 }
 

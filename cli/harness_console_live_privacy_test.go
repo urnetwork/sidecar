@@ -56,7 +56,7 @@ func TestUrHarnessConsoleLiveRedaction(t *testing.T) {
 		t.Fatal("private field or older transcript exposed")
 	}
 	feed("\r")
-	if !strings.Contains(screen.layout(size).screen(), "1 local record") {
+	if !strings.Contains(screen.layout(size).screen(), "Found in 1 place: 1 run.") {
 		t.Fatal("preview unavailable")
 	}
 	feed("\r")
@@ -74,10 +74,10 @@ func TestUrHarnessConsoleLiveRedaction(t *testing.T) {
 		}
 	}
 	list := screen.input.frame.redactions
-	if draft, err := urHarnessConsoleCheckedText(list, "/redact "+value); err != nil || draft != "" {
+	if draft, err := sidecar.HarnessConsoleText(list, "/redact "+value); err != nil || draft != "" {
 		t.Fatal("private command was restorable")
 	}
-	if draft, err := urHarnessConsoleCheckedText(list, "earlier "+value); err != nil || strings.Contains(draft, value) || !strings.Contains(draft, "[REDACTED:") {
+	if draft, err := sidecar.HarnessConsoleText(list, "earlier "+value); err != nil || strings.Contains(draft, value) || !strings.Contains(draft, "[REDACTED:") {
 		t.Fatal("a resumed draft could restore the earlier value")
 	}
 }

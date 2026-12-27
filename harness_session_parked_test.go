@@ -4,18 +4,38 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The first device's way to the store, which a takeover closes for its duration.
+type testParkedStore struct {
+	next http.RoundTripper
+	// held for reading by each request, and for writing while none may pass
+	passing sync.RWMutex
+}
+
+// Serves the request once the way is open.
+func (self *testParkedStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.passing.RLock()
+	defer self.passing.RUnlock()
+	return self.next.RoundTrip(request)
+}
+
 // Reopen a registered run under the first of two independent signing clients.
 // A second client can observe and then take over its unchanged lease.
 func testParkedClaimAgent(t *testing.T, world *harnessTestWorld, original *harnessAgent, tools map[string]*HarnessToolSpec) (*harnessAgent, *harnessSessionClaims) {
 	t.Helper()
-	_, first, second := testSessionClaimPair(t, original.run.Id())
+	writer, first, second := testSessionClaimPair(t, original.run.Id())
+	client := writer.test.client
+	client.args.Transport = &testParkedStore{next: client.args.Transport}
+	client.http.transport = wrapSidecarApiTransport(client.args.Transport)
 	restart, err := NewHarness(&HarnessArgs{
 		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
 		Clock: first.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
@@ -41,7 +61,9 @@ func testParkedClaimAgent(t *testing.T, world *harnessTestWorld, original *harne
 }
 
 // Only the observing device's clock advances. A local deadline check on the
-// first device still passes even though the signed owner has changed.
+// first device still passes even though the signed owner has changed. A model
+// call or a tool has the claim read beside it, and such a read may still be
+// under way here: it waits, or it would end the lease before the check.
 func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessionClaims) *harnessSessionLease {
 	t.Helper()
 	ctx := t.Context()
@@ -49,6 +71,9 @@ func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessio
 		t.Fatal("missing incumbent", err)
 	}
 	second.clock.(*harnessTestClock).Advance(91 * time.Second)
+	store := agent.lease.vault.repo.Client().args.Transport.(*testParkedStore)
+	store.passing.Lock()
+	defer store.passing.Unlock()
 	current, err := second.acquire(ctx, agent.run.Id())
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +83,139 @@ func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessio
 		t.Fatal("expected a takeover while the old clock remained suspended")
 	}
 	return current
+}
+
+// A store that answers no request until it is released.
+type testHeldStore struct {
+	next     http.RoundTripper
+	asked    chan struct{}
+	released chan struct{}
+}
+
+// Tells of the request and waits for the release or its end.
+func (self *testHeldStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	select {
+	case self.asked <- struct{}{}:
+	default:
+	}
+	select {
+	case <-self.released:
+		return self.next.RoundTrip(request)
+	case <-request.Context().Done():
+		return nil, request.Context().Err()
+	}
+}
+
+// A model call and a tool never wait for the store (DESIGN-COMPUTE §34.10,
+// D-PAR-10): a run goes on within its lease while the store answers nothing. The
+// claim is read beside it, so a session another device took over while this
+// device's clock stood still ends once the store answers.
+func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
+	noted := 0
+	spec := harnessTestSpec(&harnessTestTool{name: "note", tier: HarnessToolTierRead,
+		execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			noted++
+			return &HarnessToolResult{Text: "noted", Trust: HarnessToolTrusted}, nil
+		}}, false, HarnessProfileLocal)
+	tools := map[string]*HarnessToolSpec{spec.Name: spec}
+	world := newHarnessTestWorld(t, nil, tools, nil)
+	agent, second := testParkedClaimAgent(t, world, world.agent(t, nil).(*harnessAgent), tools)
+	client := agent.lease.vault.repo.Client()
+	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
+	client.http.transport = wrapSidecarApiTransport(store)
+
+	wall, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	world.router.script(harnessToolsCall([3]string{"first", spec.Name, "{}"}), harnessToolsCall([3]string{"second", spec.Name, "{}"}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "take two notes")
+	if err := agent.WaitForIdle(wall); err != nil {
+		t.Fatal("a turn waited for the store", err)
+	}
+	if calls := len(world.router.made()); calls != 3 || noted != 2 || !agent.lease.live() {
+		t.Fatalf("with no answer from the store the run made %d calls and %d notes, live %t", calls, noted, agent.lease.live())
+	}
+	select {
+	case <-store.asked:
+	case <-wall.Done():
+		t.Fatal("no turn had the claim read beside it")
+	}
+	world.router.script(harnessTextCall("Two notes were taken."))
+	if err := agent.Compact(wall, ""); errors.Is(err, ErrSessionClaimUnavailable) || wall.Err() != nil {
+		t.Fatal("a compaction waited for the store", err)
+	}
+
+	current := testParkedTakeover(t, agent, second)
+	close(store.released)
+	select {
+	case <-agent.lease.done:
+	case <-wall.Done():
+		t.Fatal("the former holder kept a session another device took over")
+	}
+	if err := agent.Prompt(wall, "too late", nil); err == nil {
+		t.Fatal("a superseded agent took another prompt")
+	}
+	agent.Close()
+	agent.waitWorkClosed()
+	if !current.verify(wall) {
+		t.Fatal("the former holder affected its successor")
+	}
+}
+
+// A settled run's renewal never waits for the store either (DESIGN-COMPUTE §34.10, D-CACHE-13). While the run's job
+// goes on, a store that answers nothing costs the run neither its cached head nor its session, whose loss would close
+// the agent and end the job.
+func TestSessionClaimParkedHeadNeverWaitsForStore(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, claims, _ := testSessionClaimPair(t, fixture.runId)
+	lease, err := claims.acquire(ctx, fixture.runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	client := lease.vault.repo.Client()
+	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
+	defer close(store.released)
+	client.http.transport = wrapSidecarApiTransport(store)
+
+	agent.lease, agent.lifeCtx, agent.lastStopReason = lease, ctx, HarnessStopEnded
+	job := &harnessJob{id: "job", agent: agent}
+	agent.jobs.idJobs = map[string]*harnessJob{job.id: job}
+	agent.stateLock.Lock()
+	head := agent.keepParkedHeadWithLock(true)
+	agent.running = false
+	agent.stateLock.Unlock()
+	if head == nil {
+		t.Fatal("the run ended with its job running, and its head was dropped")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		harness.renewWhileParked(agent, head, HarnessWaitJob, clock.Now().Add(25*time.Minute))
+	}()
+	if err := clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatalf("the renewal waited for the store: %v", err)
+	}
+	clock.Advance(250 * time.Second)
+	select {
+	case <-fixture.paid:
+	case <-ctx.Done():
+		t.Fatal("no renewal went out while the store answered nothing")
+	}
+	select {
+	case <-store.asked:
+	case <-ctx.Done():
+		t.Fatal("no renewal had the claim read beside it")
+	}
+	// the read's own time runs out, which shows nothing about who holds the session
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+	if !lease.live() {
+		t.Fatal("a store that answered nothing ended the session")
+	}
+	head.cancel()
+	<-done
 }
 
 // A person's decision never transfers session authority. Only a still-held

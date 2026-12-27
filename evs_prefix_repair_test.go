@@ -783,7 +783,9 @@ func TestEvsPrefixSubjectsReadAgainstTheHead(t *testing.T) {
 	laptop := net.admitMemberDevice("prefix subject laptop")
 	group := testConfigId("prefix subject group")
 	net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: group.Bytes(), MemberIds: [][]byte{laptop.memberId.Bytes()}})
+		// the group's row names one who left the network too, whom the refusal does not offer
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: group.Bytes(),
+			MemberIds: aclSortBytesList([][]byte{laptop.memberId.Bytes(), testConfigId("prefix subject who left").Bytes()})})
 	})
 	state := net.log.State()
 	local := &AclLocalPolicy{Names: []AclLocalName{

@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -94,31 +95,77 @@ func (self *programScheduledThreads) take() []*programBranchObservation {
 	return rows
 }
 
+// Whether this run files its own branches when it ends: the active root of a schedule, in a session it still holds.
+func (self *harnessAgent) filesProgramBranches(ctx context.Context) bool {
+	if self.run == nil || self.run.schedule == nil || self.harness.threads == nil {
+		return false
+	}
+	origin := self.run.schedule
+	return origin.root == self.run.Id() && self.run.scheduleRestricted && origin.activeScheduledCall(self.run) && self.sessionHeld(ctx)
+}
+
+// A scan's findings without the branches the run files itself, each still at the tip it pushed. One piece of work is
+// one thread, and the copy of the repository the scan read goes with the run's workspace, so nothing could close a
+// thread on it.
+func (self *programScheduledThreads) others(findings []*Thread) []*Thread {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.DeleteFunc(slices.Clone(findings), func(finding *Thread) bool {
+		if finding.What != ThreadWhatUnmerged || finding.Where.Oid == nil {
+			return false
+		}
+		for _, row := range self.branches {
+			if row.name == finding.Where.Branch && row.tip != nil && *row.tip == *finding.Where.Oid {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// What the person is to do with a branch the run left. Commits on another branch than the one the approval names in
+// their repository are said to be there, since the program's own branch lacks them.
+func (self *programScheduledThreads) next(row *programBranchObservation, verified bool, maxCharCount int) string {
+	named := []string{}
+	for _, grant := range self.grants {
+		if grant.Repository != row.repository {
+			continue
+		}
+		if grant.Branch == row.name {
+			named = nil
+			break
+		}
+		named = append(named, grant.Branch)
+	}
+	switch {
+	case 0 < len(named):
+		return threadTextCut("Check this branch. The run's commits are on it, not on "+strings.Join(named, " or ")+".", maxCharCount)
+	case !verified:
+		return "Check this branch. The run's commits could not all be verified there."
+	}
+	return "Review the program's branch"
+}
+
 // The signed record identifies the owner’s earlier run. Neither the title nor the program
 // label below participates in the later authorization check.
 func (self *harnessAgent) fileProgramBranches(ctx context.Context) {
-	if self.run == nil || self.run.schedule == nil || self.harness.threads == nil {
+	if !self.filesProgramBranches(ctx) {
 		return
 	}
 	origin := self.run.schedule
-	if origin.root != self.run.Id() || !self.run.scheduleRestricted || !origin.activeScheduledCall(self.run) || !self.sessionHeld(ctx) {
-		return
-	}
 	store := self.harness.threads.store
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
 	for _, row := range origin.threads.take() {
 		if len(row.commits) == 0 {
 			continue
 		}
+		verified := !row.uncertain && row.tip != nil && !self.run.Tainted()
 		label := "Program " + origin.program.String() + " · " + row.name
 		thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatChildBranch, Source: source,
-			Title: threadTextCut(label, store.Settings().TitleMaxCharCount), Found: true,
+			Title: threadTextCut(label, store.Settings().TitleMaxCharCount), Found: true, Unverified: !verified,
 			Where: ThreadWhere{Repository: row.repository, Branch: row.name, Count: uint32(len(row.commits))},
-			State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson, Next: "Review the program's branch"}
-		if row.uncertain || row.tip == nil || self.run.Tainted() {
-			thread.Unverified = true
-			thread.Next = "Check this branch. The run's commits could not all be verified there."
-		} else {
+			State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson, Next: origin.threads.next(row, verified, store.Settings().NextMaxCharCount)}
+		if verified {
 			thread.Where.Oid = row.tip
 		}
 		if !self.sessionHeld(ctx) {

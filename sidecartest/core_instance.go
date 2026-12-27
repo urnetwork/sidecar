@@ -65,8 +65,8 @@ type TestInstance struct {
 	closed     bool
 }
 
-// An instance on its own backend, in memory unless args names one, and its own key store, unlocked by it, hosting no
-// network yet. args may be nil.
+// An instance on its own memory backend, or args.Backend, and its own key store, unlocked by it, hosting no network yet.
+// args may be nil.
 func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstance, error) {
 	api, err := self.Api()
 	if err != nil {
@@ -75,12 +75,16 @@ func (self *Net) StartInstance(name string, args *TestInstanceArgs) (*TestInstan
 	if args == nil {
 		args = &TestInstanceArgs{}
 	}
+	backend := args.Backend
+	if backend == nil {
+		backend = sidecar.NewSidecarMemoryBackend()
+	}
 	testInstance := &TestInstance{
 		Name:     name,
 		net:      self,
 		api:      api,
 		args:     args,
-		backend:  sidecar.NewSidecarMemoryBackend(),
+		backend:  backend,
 		keyStore: sidecar.NewSidecarMemoryKeyStore(),
 	}
 	if args.Backend != nil {

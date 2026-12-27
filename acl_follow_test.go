@@ -12,8 +12,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -280,6 +282,47 @@ func TestAclFollowerKeepsTheEngineOnARowsMismatch(t *testing.T) {
 	}
 }
 
+// A reader that was away past api's retention point starts again at a base, where no entry calls back. The engine takes
+// that state at once, so a device the network removed meanwhile reaches nothing here, however long the network's next
+// entry takes.
+func TestAclFollowerInstallsTheStateItsLogStartsAgainAt(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	_, removed := net.consentedMember("m")
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	settings := DefaultAclSettings()
+	settings.Clock, settings.Log = newTestConfigClock(), NewNoopLogger()
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{Source: client, Engine: engine, Settings: settings, Emit: func(event SidecarEvent) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer follower.Close()
+	stood := client.Pin().GetVersion()
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(removed, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.fold(net.owner, net.n, 2)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("somebody else"))
+	net.fold(net.owner, net.n, 3)
+	world.publish()
+	point := net.log.State().RetentionPoint()
+	if point <= stood+1 {
+		t.Fatalf("the log is kept from %d and the reader stands at %d", point, stood)
+	}
+	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.retainedFrom = point
+	}()
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	world.caughtUp(client)
+	if !proto.Equal(engine.Pin(), net.log.Pin()) {
+		t.Errorf("the engine stays at %v, and the log starts again at %v", engine.Pin(), net.log.Pin())
+	}
+}
+
 // The grants view is the installed state as ids, and GrantsChanged moves at each install.
 func TestAclFollowerServesTheGrantsView(t *testing.T) {
 	world := newAclFollowWorld(t)
@@ -404,10 +447,179 @@ func TestAclFollowerWithdrawsDetailsFromThePreviousHead(t *testing.T) {
 	if !proto.Equal(world.engine.Pin(), state.Pin()) || world.follower.installedLocal() != nil {
 		t.Fatal("the new rows retained the previous head's detailed policy")
 	}
+	stateChanged, detailChanged := world.follower.RulesChanged()
 	newPolicy := &AclLocalPolicy{}
 	world.follower.local.Store(&aclFollowerLocal{headSha256: [sha256.Size]byte(state.Base().GetConfigHeadSha256()), local: newPolicy})
 	world.source.applied(state)
 	if world.follower.installedLocal() != newPolicy {
 		t.Fatal("the new detail did not install at the same pin")
+	}
+	select {
+	case <-detailChanged:
+	default:
+		t.Fatal("nobody hears that the rules' ports are read")
+	}
+	select {
+	case <-stateChanged:
+		t.Fatal("the detail told of a newer state")
+	default:
+	}
+}
+
+// A head reader whose reads fail until open lets them through, which counts them.
+type aclTestHeadReader struct {
+	head *ConfigHead
+	fail atomic.Pointer[error]
+	read chan struct{}
+}
+
+// The set error or the head, each read told on read.
+func (self *aclTestHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	defer func() { self.read <- struct{}{} }()
+	if err := self.fail.Load(); err != nil {
+		return nil, *err
+	}
+	return self.head, nil
+}
+
+// A send of a device that has just started waits for the policy detail that names its addresses, for no longer than its
+// limit, and not at all where no detail is on its way (MAILDNS-10 with the laptop off).
+func TestMailSendWaitsForThePolicyDetail(t *testing.T) {
+	net := newTestConfigNet(t)
+	followerClock, clock := newTestConfigClock(), newTestConfigClock()
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable := fmt.Errorf("%w: the store does not answer yet", ErrConfigHeadUnavailable)
+	reader := &aclTestHeadReader{head: head, read: make(chan struct{}, 8)}
+	reader.fail.Store(&unavailable)
+	settings := DefaultAclSettings()
+	settings.Clock, settings.Log = followerClock, NewNoopLogger()
+	// the head's retry is then the one wait on this clock
+	settings.AckInterval = 0
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
+		Source: &aclTestFollowSource{state: net.log.State()}, Engine: engine, Heads: reader, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	retry := aclTestArmed(t, followerClock)
+	device := &Sidecar{}
+	device.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine, aclFollower: follower,
+	})
+	mailSettings := DefaultMailSettings()
+	mailSettings.EnableBindTimeout = 13 * time.Second
+	client := &MailClient{sidecar: device, settings: mailSettings, clock: clock}
+	wait := func(ctx context.Context) chan error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- client.awaitPolicyDetail(ctx, engine) }()
+		if armed := aclTestArmed(t, clock); armed != mailSettings.EnableBindTimeout {
+			t.Fatalf("a send waits %s for the policy's detail, not %s", armed, mailSettings.EnableBindTimeout)
+		}
+		return done
+	}
+	answer := func(done chan error, want error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if !errors.Is(err, want) {
+				t.Fatalf("a send that waited is answered %v, not %v", err, want)
+			}
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("a send still waits, not answered %v", want)
+		}
+	}
+
+	done := wait(t.Context())
+	clock.Advance(mailSettings.EnableBindTimeout)
+	answer(done, ErrMailUnbound)
+	ctx, cancel := context.WithCancel(t.Context())
+	done = wait(ctx)
+	cancel()
+	answer(done, context.Canceled)
+	if err := client.awaitPolicyDetail(t.Context(), NewAclEngine(net.owner.sidecarId, nil, nil, nil)); err != nil {
+		t.Fatalf("an engine of another follower was waited for: %v", err)
+	}
+
+	done = wait(t.Context())
+	reader.fail.Store(nil)
+	followerClock.Advance(retry)
+	answer(done, nil)
+	if follower.installedLocal() == nil {
+		t.Fatal("the send went on before the policy's detail was installed")
+	}
+	if err := client.awaitPolicyDetail(t.Context(), engine); err != nil {
+		t.Fatalf("with its detail here a send waits: %v", err)
+	}
+}
+
+// A device that starts asks for its config head before its store answers. It asks again by itself, ever less often to
+// the bound, so its ports open without a next base (BW-9 on a Community network, whose laptop is its own store).
+func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
+	net := newTestConfigNet(t)
+	clock := newTestConfigClock()
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable := fmt.Errorf("%w: the pushes' records: EOF", ErrConfigHeadUnavailable)
+	reader := &aclTestHeadReader{head: head, read: make(chan struct{}, 8)}
+	reader.fail.Store(&unavailable)
+	settings := DefaultAclSettings()
+	settings.HeadRetryMinInterval, settings.HeadRetryMaxInterval = 2*time.Second, 5*time.Second
+	settings.Clock, settings.Log = clock, NewNoopLogger()
+	// the ack loop waits on the same clock after the state it installs at once, so without an interval every wait is a head's
+	settings.AckInterval = 0
+	source := &aclTestFollowSource{state: net.log.State()}
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
+		Source: source, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil), Heads: reader, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	awaitRead := func(which string) {
+		t.Helper()
+		select {
+		case <-reader.read:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("the follower did not make its %s read", which)
+		}
+	}
+	for index, wait := range []time.Duration{2 * time.Second, 4 * time.Second, 5 * time.Second} {
+		awaitRead(fmt.Sprintf("failing (%d)", index))
+		if armed := aclTestArmed(t, clock); armed != wait {
+			t.Fatalf("after failure %d the follower waits %s, not %s", index+1, armed, wait)
+		}
+		if follower.installedLocal() != nil {
+			t.Fatal("a head that could not be read installed a local policy")
+		}
+		if index == 2 {
+			reader.fail.Store(nil)
+		}
+		clock.Advance(wait)
+	}
+	awaitRead("last")
+	for {
+		local, changed := follower.localInstalled.Get()
+		if local != nil {
+			break
+		}
+		select {
+		case <-changed:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("the head that reads again installed no local policy")
+		}
+	}
+	// a head that read is not asked for again
+	select {
+	case <-reader.read:
+		t.Fatal("the follower read a head it holds")
+	default:
 	}
 }

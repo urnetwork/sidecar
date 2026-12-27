@@ -14,8 +14,12 @@
 //     grants to this caller and request, all or none. A refusal is capacity with the account's retry time: nothing was
 //     granted, and the broker does not say which authority refused. It is held, reason network_calls, where the
 //     network's own open calls fill its share of the account (owner decision 1266);
-//  4. the answer: every instance, unchosen, its key, its granted nonces and its load hint, the grants' lifetime from now
-//     rounded down, and the device's own nonce authority (a beacon fetch is teep-m12b-beacon-nonces').
+//  4. where the request asks for it, the window's beacon evidence for the prepared instances (§5.6, broker_beacon.go),
+//     one read of the provider for every device: a broker that serves none refuses capacity with reason beacon before it
+//     grants anything, and one with none for any prepared instance refuses capacity, the grants lapsing unanswered;
+//  5. the answer: every instance, unchosen, its key, its granted nonces and its load hint, the grants' lifetime from now
+//     rounded down, and the nonce authority: the beacon's with that evidence where the device asked for it, else the
+//     device's own with none.
 //
 // invoke, after the guard:
 //
@@ -39,9 +43,11 @@
 //     with them, so the device may send the same request to its next instance under that instance's own grant.
 //
 // Any other failure once the stream is open ends it with no ur_usage: invoke left its operation for reconciliation
-// (§9.7), and the device's sealed answer decides what the person sees, with no charge shown. No failure here sends the
-// call to another instance, route, model or provider (R-INFER-3). A device that leaves before the end is charged for what
-// was made of the answer, which the provider is paid for (owner decision 1283): the broker reads on for the count.
+// (§9.7), and the device's sealed answer decides what the person sees, with no charge shown. Where the provider answered
+// a status after which the call may have run, one ur_provider_status event gives the device that status in decimal digits
+// (QD-1831), the stream's only event. No failure here sends the call to another instance, route, model or provider
+// (R-INFER-3). A device that leaves before the end is charged for what was made of the answer, which the provider is paid
+// for (owner decision 1283): the broker reads on for the count.
 //
 // A deployment without a TEE installation answers 503 not_built on both routes. An incomplete
 // installation refuses before any provider send. The service log line carries the call's operation key once invoke booked one, and nothing the
@@ -73,6 +79,8 @@ const (
 	ComputeTeeInvalidRequest = "request"
 	// catalog_stale: the device admitted the selection under another signed policy version than the broker's newest.
 	ComputeTeeStalePolicy = "policy"
+	// capacity: the device asked for beacon evidence and this broker serves none.
+	ComputeTeeNoBeacon = "beacon"
 )
 
 // The wire's unit for a load hint: thousandths (InferPreparedInstance.load_hint_milli).
@@ -189,10 +197,24 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
+	relays := parsed.GetNonceAuthority() == protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+	if relays && broker.beacon == nil {
+		refusal := broker.capacity()
+		refusal.Reason = ComputeTeeNoBeacon
+		request.Refuse(refusal)
+		return
+	}
 	prepared, err := broker.prepare(request.Ctx, tee)
 	if err != nil {
 		request.Refuse(broker.capacity())
 		return
+	}
+	var evidence []*protocol.InferBeaconEvidence
+	if relays {
+		if evidence = broker.beaconEvidence(request.Ctx, prepared.instances); len(evidence) == 0 {
+			request.Refuse(broker.capacity())
+			return
+		}
 	}
 	// a policy that rotated while the grants were committed: they lapse unanswered
 	if prepared.policyVersion != parsed.GetPolicyVersion() || !broker.policyIs(prepared.policyVersion) {
@@ -208,6 +230,10 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		NonceLifetimeMs: uint64(lifetime / time.Millisecond),
 		NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_DEVICE,
 	}
+	if relays {
+		answer.NonceAuthority = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON
+		answer.BeaconEvidence = evidence
+	}
 	for _, instance := range prepared.instances {
 		answer.Instances = append(answer.Instances, &protocol.InferPreparedInstance{
 			InstanceId:    instance.InstanceId,
@@ -217,6 +243,37 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		})
 	}
 	request.Reply(answer)
+}
+
+// The window's beacon evidence for the instances prepared, in their order, as far as BeaconAnswerMaxByteCount holds
+// their documents; nil where the window has none for any of them.
+func (self *computeTeeBroker) beaconEvidence(ctx context.Context, instances []*ComputeInstanceKey) []*protocol.InferBeaconEvidence {
+	ctx, cancel := context.WithTimeout(ctx, self.settings.PrepareTimeout)
+	defer cancel()
+	instanceIds := make([]string, len(instances))
+	for i, instance := range instances {
+		instanceIds[i] = instance.InstanceId
+	}
+	fetch, err := self.beacon(ctx, instanceIds)
+	if err != nil || fetch == nil || fetch.round == nil {
+		return nil
+	}
+	remaining := self.settings.BeaconAnswerMaxByteCount
+	var evidence []*protocol.InferBeaconEvidence
+	for _, instanceId := range instanceIds {
+		instanceEvidence := fetch.evidence[instanceId]
+		if instanceEvidence == nil || remaining < len(instanceEvidence.Document) {
+			continue
+		}
+		remaining -= len(instanceEvidence.Document)
+		evidence = append(evidence, &protocol.InferBeaconEvidence{
+			InstanceId:     instanceId,
+			Round:          fetch.round.Round,
+			RoundSignature: fetch.round.Signature,
+			Document:       instanceEvidence.Document,
+		})
+	}
+	return evidence
 }
 
 // A checked load hint (finite, not negative) in the wire's thousandths, rounded, the field's largest value past it.

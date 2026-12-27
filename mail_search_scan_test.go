@@ -84,7 +84,7 @@ func newTestMailScanWorld(t *testing.T, settings *MailSearchSettings) *testMailS
 		if err != nil {
 			return nil, err
 		}
-		return &SearchScanView{Source: memberFileSearchScan(scan.documents), RefKey: self.key, leftOut: scan.leftOut}, nil
+		return &SearchScanView{Source: &memberFileSearchScan{repoId: repo, documents: scan.documents}, RefKey: self.key, leftOut: scan.leftOut}, nil
 	}
 	return self
 }

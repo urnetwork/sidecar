@@ -940,6 +940,25 @@ func TestTlsEdgeConnPendingAndRemovedCustomHostsAreUnknown(t *testing.T) {
 	}
 }
 
+// An app that answered a visitor and then went away is asked for again by every visitor after that, also by the browser
+// whose no_listener the edge has just heard: it is let in as soon as the app is back.
+func TestTlsEdgeConnAsksAgainForAnAppThatAnswered(t *testing.T) {
+	world := newTestPathWorld(t, nil)
+	name, alpnIds := world.name("room"), []string{"h2"}
+	world.openName(t, name, alpnIds)
+	for range 2 {
+		dialCount := world.dialer.dialCount.Load()
+		world.dialer.refuseNext(&sidecar.SocketCodeError{Err: sidecar.ErrSocketNoListener})
+		if answer := world.answer(t, testEdgeHello(name, alpnIds, 0)); !bytes.Equal(answer, testAlertBytes(tlsedgeservice.TlsAlertInternalError)) {
+			t.Fatalf("an app that is away answered %x", answer)
+		}
+		if got := world.dialer.dialCount.Load(); got != dialCount+1 {
+			t.Fatalf("%d dials for a visitor of an app that answered lately", got-dialCount)
+		}
+	}
+	world.openName(t, name, alpnIds)
+}
+
 // A custom host whose listeners hold no certificate for it is Find's no_listener: internal_error, held by
 // the negative cache for the name, port and ALPN set as for any name, and never a splice. A scope host
 // Find denies, a scope that does not exist, is held the same way as a denial.

@@ -80,6 +80,8 @@ type ToolAttempt struct {
 	ToolUseId          string
 	ToolName           string
 	ArgumentsAvailable bool
+	// A read journaled before its response ended, which the response's own attempt repeats beside it.
+	Early bool `json:"Early,omitempty"`
 }
 
 // What the native result item recorded. A nil IsError leaves the outcome unknown. MailReference marks the
@@ -112,7 +114,7 @@ type ModelCall struct {
 // The verified checkpoint and the observations it held. Incomplete marks recorded gaps or unavailable fields.
 // A checkpoint is historical evidence and does not establish that no other action was attempted.
 type Observation struct {
-	// The last original result's authenticated run counters, absent in old recordings.
+	// The authenticated run counters of the last message that holds them, absent in old recordings.
 	Parallel       *sidecar.HarnessParallelMeter `json:"Parallel,omitempty"`
 	Checkpoint     Checkpoint
 	HarnessVersion string
@@ -125,6 +127,8 @@ type Observation struct {
 	ToolResults    []ToolResult
 	ToolActions    []ToolAction
 	ModelCalls     []ModelCall
+	// The counts a bench report is made of (calls.go).
+	Calls CallCounts
 
 	// At least this many adjacent blocks in one original native assistant item have the same tool and exact
 	// canonical argument object. A changed call, a non-call block, missing evidence and a new item break adjacency.
@@ -309,11 +313,12 @@ func readPrefix(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut
 // Selects by signed scope before interpreting the latest coverage's source or body.
 func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut, prefix []prefixLeaf) (EntryRef, error) {
 	var coverage EntryRef
-	coverageIndex := -1
-	coverageTainted := false
-	stale := false
+	covered, coverageTainted := false, false
+	// the run's own entries after its coverage, and the kind of the first that makes the coverage stale
+	followedCount := 0
+	var stale sidecar.RecordKind
 	chain := prefixChain{}
-	for index, position := range prefix {
+	for _, position := range prefix {
 		if err := ctx.Err(); err != nil {
 			return EntryRef{}, err
 		}
@@ -332,21 +337,26 @@ func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut Write
 		if inWriter && position.kind == sidecar.RecordKindCoverage {
 			coverage = position.ref(entry)
 			coverageTainted = header.GetTainted()
-			coverageIndex, stale = index, false
+			covered, followedCount, stale = true, 0, 0
 			continue
 		}
-		// The native recorder can emit a single adjacent annotation at idle. Newly signed taint changes the run state.
-		if coverageIndex >= 0 && (index != coverageIndex+1 || !inWriter ||
+		if !covered {
+			continue
+		}
+		// The native recorder signs the run's cost next after its coverage, and another run of the same writer can sign
+		// between the two. Newly signed taint changes the run state.
+		followedCount++
+		if stale == 0 && (followedCount != 1 || !inWriter ||
 			position.kind != sidecar.RecordKindCost || header.GetSource() != uint32(sidecar.RecordSourceObserved) ||
 			(header.GetTainted() && !coverageTainted)) {
-			stale = true
+			stale = position.kind
 		}
 	}
-	if coverageIndex < 0 {
+	if !covered {
 		return EntryRef{}, fmt.Errorf("%w: no same-run coverage in the writer cutoff", ErrCheckpointIncomplete)
 	}
-	if stale {
-		return EntryRef{}, fmt.Errorf("%w: same-run material follows the coverage inside the cutoff", ErrCheckpointInvalid)
+	if stale != 0 {
+		return EntryRef{}, fmt.Errorf("%w: same-run material follows the coverage inside the cutoff: %s", ErrCheckpointInvalid, stale)
 	}
 	return coverage, nil
 }
@@ -391,6 +401,9 @@ type observedPrefix struct {
 	nodes       map[sidecar.Id]*checkedNode
 	blobs       map[sidecar.Id]*checkedBlob
 	signedItems map[sidecar.Id]checkedItem
+	// the calls whose arguments parsed, by their use id, and the tools whose capped results nobody read back yet
+	parsed map[string]bool
+	capped []string
 }
 
 // A verified node and the identity a signed tool result can bind.
@@ -398,6 +411,13 @@ type checkedNode struct {
 	body   *protocol.SessionEntryBody
 	fact   Node
 	result *ToolResult
+	streak callStreak
+	// a node the counts leave out: a copy on a branch the harness made, or a read journaled before its response ended
+	aside bool
+	// the entry that ends the copies after this node
+	copyTail string
+	// a read's own entry, journaled before its response ended (§34.6): the response's entry names the call again
+	early bool
 }
 
 // A verified blob in the earlier native prefix.
@@ -445,7 +465,7 @@ func (self *prefixChain) entry(reader *sidecar.RecordReader, logId, writerId sid
 func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint Checkpoint, prefix []prefixLeaf) (*Observation, error) {
 	state := &observedPrefix{
 		result: &Observation{Checkpoint: checkpoint}, nodes: map[sidecar.Id]*checkedNode{},
-		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{},
+		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{}, parsed: map[string]bool{},
 	}
 	chain := prefixChain{}
 	for _, position := range prefix {
@@ -633,16 +653,21 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
 	self.result.Incomplete = self.result.Incomplete || redactedOrStubbed || node.fact.OmittedParts
+	self.markAside(node, pi)
 	message := pi.Message()
 	if message == nil {
 		self.result.Incomplete = self.result.Incomplete || pi.Type() == sidecar.HarnessPiEntryMessage
 		return nil
+	}
+	if meter := message.ParallelMeter(); meter != nil {
+		self.result.Parallel = meter
 	}
 	switch message.Role() {
 	case sidecar.HarnessPiRoleAssistant:
 		var blocks []*sidecar.HarnessPiBlock
 		if json.Unmarshal(message.Field("content"), &blocks) != nil || blocks == nil {
 			self.result.Incomplete = true
+			self.result.Calls.Unread++
 			return nil
 		}
 		for index, block := range blocks {
@@ -669,16 +694,14 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 			}
 			self.result.Incomplete = self.result.Incomplete || !available
 			self.result.ToolAttempts = append(self.result.ToolAttempts, ToolAttempt{
-				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
+				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available, Early: node.early,
 			})
 		}
+		self.countAssistant(node, message, blocks, !redactedOrStubbed && !node.fact.OmittedParts)
 		if len(blocks) >= 2 && message.StopReason() == sidecar.HarnessPiStopToolUse && !redactedOrStubbed && len(body.GetParts()) == 0 {
 			self.observeIdenticalToolCallStreak(item, blocks)
 		}
 	case sidecar.HarnessPiRoleToolResult:
-		if meter := message.TurnMeter(); meter != nil && meter.Parallel != nil {
-			self.result.Parallel = meter.Parallel
-		}
 		var isError *bool
 		if raw := message.Field("isError"); raw != nil && json.Unmarshal(raw, &isError) != nil {
 			return fmt.Errorf("%w: the tool result outcome does not parse", ErrCheckpointInvalid)
@@ -694,6 +717,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		}
 		self.result.Incomplete = self.result.Incomplete || isError == nil || result.ToolUseId == "" || result.ToolName == "" || result.MailReference
 		node.result = &result
+		self.countResult(node, message, &result, !redactedOrStubbed && !node.fact.OmittedParts)
 		self.result.ToolResults = append(self.result.ToolResults, result)
 	case sidecar.HarnessPiRoleSystem, sidecar.HarnessPiRoleUser, sidecar.HarnessPiRoleBashExecution,
 		sidecar.HarnessPiRoleCustom, sidecar.HarnessPiRoleBranchSummary, sidecar.HarnessPiRoleCompactionSummary:

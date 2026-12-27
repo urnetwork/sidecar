@@ -46,6 +46,26 @@ type rgWalkOptions struct {
 	LinkMode rgWalkLinkMode
 	// Reports a regular operand component required to be a directory as a typed path error.
 	ClassifyNotDirectory bool
+	// The deepest entries to visit, counted from each operand: 1 for its children alone. Nil has no bound but the settings'.
+	MaxDepth *uint64
+	// Which ignore files to leave out, and the rules of --ignore-file (rgWalkIgnoreChoice).
+	Ignores rgWalkIgnoreChoice
+}
+
+// Which of the ignore files a walk follows, past NoIgnore's none of them.
+type rgWalkIgnoreChoice struct {
+	// Neither .ignore nor .rgignore.
+	NoDot bool
+	// No .gitignore.
+	NoVcs bool
+	// No file above an operand.
+	NoParent bool
+	// .gitignore holds outside a git repository too.
+	NoRequireGit bool
+	// The rules match without regard to case.
+	IgnoreCase bool
+	// The files --ignore-file named, a later one before an earlier one. Theirs is the last word, after every other file.
+	Files []*rgWalkIgnoreRuleFile
 }
 
 // Reports whether the supplied operands need descriptor-relative directory probes.
@@ -96,6 +116,16 @@ type rgWalkIgnoreParentDirectory interface {
 // Allows a provider to present one proved raw name as a literal operand.
 type rgWalkLiteralOperandDirectory interface {
 	admitsLiteralOperand(string) bool
+}
+
+// A source whose globs count from its own root, since its displayed names begin with an address: a ref's.
+type rgWalkGlobRootDirectory interface {
+	globsFromRoot() bool
+}
+
+// A source that tells a file's own path, whichever link led to it.
+type rgWalkHeldPathDirectory interface {
+	heldPath(name string) string
 }
 
 // Formats a displayed child name while leaving its lookup spelling intact.
@@ -213,6 +243,8 @@ type rgWalkFile struct {
 	Explicit    bool
 	PrefixPath  bool
 	source      int
+	// The file's own path in its source, where a followed link names it by another.
+	HeldPath    string
 	read        func(int64) ([]byte, error)
 	readCounted func(int64) (rgWalkRead, error)
 	probe       func() error
@@ -335,6 +367,8 @@ type rgWalker struct {
 	result        rgWalkResult
 	terminal      error
 	ignoreParents rgWalkIgnoreParents
+	// How deep the current operand lies, which MaxDepth counts from.
+	operandDepth int
 }
 
 // Offers each eligible file in operand order, walking directories in byte-sorted depth-first order.
@@ -596,8 +630,10 @@ func (self *rgWalker) operand(operand rgWalkOperand, prefixFile bool, explicit b
 		directories = append(directories, directory)
 	}
 	scope, _ := newRgWalkIgnore(self.options.NoIgnore, rgWalkIgnoreFiles{}, nil)
+	scope.inGit = self.options.Ignores.NoRequireGit
+	self.operandDepth = len(components)
 	if _, supported := self.root.(rgWalkIgnoreParentDirectory); supported && explicit && len(directories) > 1 &&
-		self.options.WorkspaceParentIgnores && !self.options.NoIgnore && self.options.LinkMode == rgWalkLinksNone {
+		self.options.WorkspaceParentIgnores && !self.options.NoIgnore && !self.options.Ignores.NoParent && self.options.LinkMode == rgWalkLinksNone {
 		parentDirectories := directories[:len(directories)-1]
 		scope, parents := self.loadIgnoreParents(scope, parentDirectories, components, previousParents)
 		previousParents.close()
@@ -629,6 +665,11 @@ func (self *rgWalker) operand(operand rgWalkOperand, prefixFile bool, explicit b
 		}
 		if directoryDisplay == "" {
 			directoryDisplay = "."
+		}
+		if self.options.Ignores.NoParent && index < len(directories)-1 {
+			// what a file above the operand would say is left out, but where a git repository begins is not
+			scope, _ = scope.enter(name, rgWalkIgnoreFiles{GitRoot: !self.options.NoIgnore && ancestor.gitRoot()}, nil)
+			continue
 		}
 		scope = self.enter(scope, ancestor, name, directoryDisplay, nil)
 		if !self.active() {
@@ -698,6 +739,9 @@ func (self *rgWalker) enter(scope rgWalkIgnore, directory rgWalkDirectory, name 
 		if !self.active() {
 			return scope
 		}
+		if vcs := fileName == ".gitignore"; vcs && self.options.Ignores.NoVcs || !vcs && self.options.Ignores.NoDot {
+			continue
+		}
 		remaining := self.settings.MaxIgnoreByteCount - self.result.IgnoreByteCount
 		limit := min(remaining, self.settings.MaxIgnoreFileByteCount)
 		read, err := rgWalkReadDirectoryFile(self.ctx, directory, fileName, limit)
@@ -716,7 +760,7 @@ func (self *rgWalker) enter(scope rgWalkIgnore, directory rgWalkDirectory, name 
 			// The reference's directory ignore loader suppresses I/O errors for those files.
 			continue
 		}
-		var files rgWalkIgnoreFiles
+		files := rgWalkIgnoreFiles{IgnoreCase: self.options.Ignores.IgnoreCase}
 		switch fileName {
 		case ".rgignore":
 			files.RgIgnore = read.content
@@ -737,10 +781,14 @@ type rgWalkDirectoryAncestor struct {
 }
 
 // Tests logical discovery visibility after obtaining the entry type.
-func (self *rgWalker) visible(scope rgWalkIgnore, display string, name string, mode fs.FileMode, fileType func(string) rgWalkIgnoreMatch) bool {
+func (self *rgWalker) visible(scope rgWalkIgnore, path string, display string, name string, mode fs.FileMode, fileType func(string) rgWalkIgnoreMatch) bool {
 	isDirectory := mode.Type() == fs.ModeDir
 	if overrides := self.options.GlobOverrides; overrides != nil {
-		match, err := overrides.match(self.ctx, rgWalkChildPath(display, name), isDirectory)
+		from := display
+		if source, ok := self.root.(rgWalkGlobRootDirectory); ok && source.globsFromRoot() {
+			from = path
+		}
+		match, err := overrides.match(self.ctx, rgWalkChildPath(from, name), isDirectory)
 		if err != nil {
 			self.terminal = err
 			return false
@@ -750,6 +798,9 @@ func (self *rgWalker) visible(scope rgWalkIgnore, display string, name string, m
 		}
 	}
 	match := scope.match(name, isDirectory)
+	if match == rgWalkIgnoreUnmatched {
+		match = rgWalkIgnoreFilesMatch(self.options.Ignores.Files, rgWalkChildPath(path, name), isDirectory)
+	}
 	if match != rgWalkIgnoreExclude && mode.IsRegular() && fileType != nil {
 		if typeMatch := fileType(name); typeMatch != rgWalkIgnoreUnmatched {
 			match = typeMatch
@@ -762,6 +813,9 @@ func (self *rgWalker) visible(scope rgWalkIgnore, display string, name string, m
 // Lists a complete directory before applying its deterministic depth-first order.
 func (self *rgWalker) directory(directory rgWalkDirectory, scope rgWalkIgnore, path string, display string, depth int, ancestor *rgWalkDirectoryAncestor) {
 	if !self.active() {
+		return
+	}
+	if limit := self.options.MaxDepth; limit != nil && *limit <= uint64(depth-self.operandDepth) {
 		return
 	}
 	remaining := self.settings.MaxListedEntryCount - self.result.ListedCount
@@ -810,7 +864,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 	if entry.mode.Type() == fs.ModeSymlink {
 		// Both probe modes and the resolved target keep the link's discovery policy.
 		fileType = nil
-		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, display, name, fs.ModeSymlink, fileType) && !self.visible(scope, display, name, fs.ModeDir, fileType) {
+		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && !self.visible(scope, path, display, name, fs.ModeDir, fileType) {
 			return
 		}
 		var linksFollowed int
@@ -822,7 +876,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 			candidate := rgWalkCandidate{
 				Path: rgWalkChildPath(path, name), DisplayPath: self.displayChild(display, name), Name: name, UnresolvedLink: true,
 			}
-			if self.visible(scope, display, name, fs.ModeSymlink, fileType) && self.allows(candidate) {
+			if self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && self.allows(candidate) {
 				self.linkIssue(candidate.DisplayPath, err)
 			}
 			return
@@ -834,7 +888,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 		}
 	}
 	isDirectory := entry.mode.Type() == fs.ModeDir
-	if !isDirectory && !entry.mode.IsRegular() || !self.visible(scope, display, name, entry.mode, fileType) {
+	if !isDirectory && !entry.mode.IsRegular() || !self.visible(scope, path, display, name, entry.mode, fileType) {
 		return
 	}
 	candidate := rgWalkCandidate{
@@ -936,8 +990,12 @@ func (self *rgWalker) file(directory rgWalkDirectory, entry rgWalkEntry, path st
 		}
 		return read, err
 	}
+	held := path
+	if source, ok := directory.(rgWalkHeldPathDirectory); ok {
+		held = source.heldPath(entry.name)
+	}
 	file := rgWalkFile{
-		Path: path, DisplayPath: display, Explicit: explicit, PrefixPath: prefix, source: self.source,
+		Path: path, DisplayPath: display, Explicit: explicit, PrefixPath: prefix, HeldPath: held, source: self.source,
 		readCounted: readCounted,
 		read: func(limit int64) ([]byte, error) {
 			read, err := readCounted(limit)

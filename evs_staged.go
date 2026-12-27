@@ -16,6 +16,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -121,4 +122,45 @@ func evsMatchStaged(push *protocol.EvsPush, newObjects []*EvsNewObject, segments
 		staged[i] = checked
 	}
 	return staged, nil
+}
+
+// The staged segment of segmentId that the push's own checked record carries, nil where it carries none. A record
+// evacuated, re-seeded or moved to another store carries none (§11.13's staged and re-seed rows; 11.13.1): those bytes
+// lie at seg/<repo>/<id>, as an ordinary upload's do. A push in parts' ride its parts' records, which no reader holds
+// together.
+func (self *EvsCheckedPayload) stagedWithin(segmentId []byte) *EvsStagedSegment {
+	for _, segment := range self.Staged {
+		if bytes.Equal(segment.Id[:], segmentId) {
+			return segment
+		}
+	}
+	return nil
+}
+
+// The id and length of each staged segment the push introduced, wherever its bytes lie.
+func (self *EvsCheckedPayload) stagedSizes() map[string]uint64 {
+	sizes := map[string]uint64{}
+	for _, object := range self.NewObjects {
+		if object.Kind == protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT {
+			sizes[string(object.Id)] = object.PaddedSize
+		}
+	}
+	return sizes
+}
+
+// The segments a push introduced whose bytes its checked record does not carry, in the order of its new-objects items:
+// each upload, and each staged segment that lies apart (stagedWithin). A mirror reads, holds and checks these by id.
+func (self *EvsCheckedPayload) segmentsApart() []*EvsNewObject {
+	segments := []*EvsNewObject{}
+	for _, object := range self.NewObjects {
+		switch object.Kind {
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT:
+			segments = append(segments, object)
+		case protocol.EvsNewObjectKind_EVS_NEW_OBJECT_STAGED_SEGMENT:
+			if self.stagedWithin(object.Id) == nil {
+				segments = append(segments, object)
+			}
+		}
+	}
+	return segments
 }

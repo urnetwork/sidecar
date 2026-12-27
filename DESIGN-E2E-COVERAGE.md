@@ -1,5 +1,29 @@
 # Design use-case integration coverage
 
+## Where coverage stands (2026-12-25)
+
+[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On the evening of 2026-12-25 the schedule has 686 of the 713 planned variants and 622 further tests, 1,220 tests and 1,337 counted once for each variant, and leaves out 57 tests or single variants, each with its reason. They say what runs, not what passed: [the last pass](#the-last-pass-case-by-case) below has that, and the qualifying counts come from the campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7). The newest are [NET-1](INTEGRATION.md#net-1)'s laptop that is removed and pairs again, [TEAM-1](INTEGRATION.md#team-1)'s person of two Teams whose browser is in the wrong one, and [SCRUB-14](INTEGRATION.md#scrub-14), which was not scheduled before.
+
+Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Community storage row (L1 to L16) or a cloud wizard row (CW1 to CW6) is scheduled on every variant it plans, but one. [ENC-4](INTEGRATION.md#enc-4), for F12 and L12, waits for a second enclave provider, a persistent volume and a balance countdown, which no release has; its further tests hold what is built. [STORE-4](INTEGRATION.md#store-4)'s `store` variant, for F2, runs as `TestE2eUserStore4Erasure`.
+
+What no scheduled test gives, for any row, is the evidence of physical phones, Macs and Windows computers, of live accounts at other companies, and of T6's production-like mail and device wake. No live runner exists (INTEGRATION.md 10.8, item 8).
+
+The suite runs in Linux containers on the Mac that builds it, and some tests cannot run there: all 52 live legs, UPD-6 on a Mac and a Windows computer with a signed test release, INST-19 (no PowerShell in the image), OVR-7's step 3 (no promtool) and ENC-6's store on an encrypted disk of its own (no block device). The other tests left out wait for a feature that is not built, a release or an owner's decision, as section 11 says of each.
+
+[The December 5 handoff](#december-5-development-handoff) and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
+
+### The last pass, case by case
+
+<!-- pass: summary -->
+The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:45). NET-1's newest test had not passed on an earlier build.
+<!-- /pass -->
+
+A planned test has passed when all its rows have, those of its further tests among them. The numbers are the cases' own: START's 5 is [START-5](INTEGRATION.md#start-5).
+
+<!-- pass: cases -->
+No row of build 869 had run when this was written.
+<!-- /pass -->
+
 ## December 5 development handoff
 
 The last audited plan had 105 of 124 planned cases with an exact-selector pass and 78 of 176 variants qualified through the stock runner. The pull to `469afb5f` expanded the plan to 136 cases. It added BOT-9 through BOT-14, ENC-7, FIND-3, FIND-4, MODEL-10, SAFE-4, and SITE-7. The earlier verification counts apply to the earlier inventory. The new cases and revised expectations need a fresh coverage audit.
@@ -24,7 +48,7 @@ This inventory starts with the 14 named flows in [DESIGN §3.7](DESIGN.md#37-end
 
 This inventory records what has run and what it proved. [INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) plans the end-to-end tests, each one use case as a person meets it, and maps every use case of the designs to its tests.
 
-The current generated integration plan is Sidecar revision `f062f908`. It lists 124 cases. Relative to the 115-case runner baseline, the additions are MODEL-7, MODEL-8, MODEL-9, GATE-4, PAY-7, SAFE-3, BOT-7, BOT-8, and PROG-3. ENC-2 gained a Bash timeout hold, and SITE-1 gained a release verification hold for RSA-4096 and ML-DSA-87. Their earlier exact receipts predate those assertions. At this revision 107 of the 124 exact cases have a passing selector receipt. Seventeen lack a passing receipt, and the new ENC-2 and SITE-1 holds bring the current evidence gaps to 19 cases. The generated plan counts 176 stack variants. The generated case table and existing runner classify ENC-2 as P1, while the developer handoff says P0. The local design-map guard and its drift regression both passed against the updated files and repeated successfully on the 45-row baseline. Both tests passed again on the active Sidecar checkout with the installed 49-row baseline. [Active checkout results](/mnt/data/urnetwork/design-map-65.Ypdr7a4G/results.jsonl) [Design-map replay](/mnt/data/urnetwork/design-map-45.PDBuJiJZ/retry.log) [Generated integration plan](INTEGRATION.md#10-the-end-to-end-integration-tests) [Implementation handoffs](E2E-HANDOFF.md)
+The generated integration plan of that day was Sidecar revision `f062f908`. It listed 124 cases. Relative to the 115-case runner baseline, the additions are MODEL-7, MODEL-8, MODEL-9, GATE-4, PAY-7, SAFE-3, BOT-7, BOT-8, and PROG-3. ENC-2 gained a Bash timeout hold, and SITE-1 gained a release verification hold for RSA-4096 and ML-DSA-87. Their earlier exact receipts predate those assertions. At this revision 107 of the 124 exact cases have a passing selector receipt. Seventeen lack a passing receipt, and the new ENC-2 and SITE-1 holds bring the current evidence gaps to 19 cases. The generated plan counts 176 stack variants. The generated case table and existing runner classify ENC-2 as P1, while the developer handoff says P0. The local design-map guard and its drift regression both passed against the updated files and repeated successfully on the 45-row baseline. Both tests passed again on the active Sidecar checkout with the installed 49-row baseline. [Active checkout results](/mnt/data/urnetwork/design-map-65.Ypdr7a4G/results.jsonl) [Design-map replay](/mnt/data/urnetwork/design-map-45.PDBuJiJZ/retry.log) [Generated integration plan](INTEGRATION.md#10-the-end-to-end-integration-tests) [Implementation handoffs](E2E-HANDOFF.md)
 
 The installed runner inventory adds those nine cases and preserves every old case, smoke selection, and scheduled phase. The generated text prints two labels for BOT-7, and both staged selector labels require a lean test policy. This maps the stated total of 176 onto explicit runner selectors. All nine runner unit checks passed with the staged inventory. [Inventory verification](/mnt/data/urnetwork/user-inventory-independent.MZry4XBv/terminal.sha256)
 
@@ -49,6 +73,8 @@ ENC-1 V2 passed its stock nightly phase and all three full phases and is install
 The installed 35-row schedule reproduces the 32 verified phases for this batch, with eight nightly phases and 24 full phases. All nine runner checks passed again. The installed six-tag build without overlays linked the same 300 test names and 108 exact selectors, with the reviewed ENC-1 source in place. [Installed build receipt](/mnt/data/urnetwork/sidecar-integration-recovery.PzbUbLrV/receipts/paired-installed-35-six-tag-discovery.pJvmIBop/terminal.sha256) [Installed planner receipt](/mnt/data/urnetwork/sidecar-integration-recovery.PzbUbLrV/receipts/installed-35-eight-planner.s6pnUS7C/plan.json)
 
 The earlier exact-selector runtime audit identified eight cases without a verified full journey. The installed exact START-5 selector is a reflection-only prerequisite guard. It detects the missing public SDK recovery-code method and takes no fixture action. Neither its hosted nor Island variant is scheduled. The isolated build discovers all 124 canonical selectors. An unprivileged, route-free replay recorded exactly one prerequisite skip without starting a fixture or opening an authentication session. [START-5 skip receipt](/mnt/data/urnetwork/start5-sdk-skip-runtime.R36xvtM7/terminal.sha256) The other seven now have exact selectors with prerequisite skips. The separately named native START-5 hosted companion passed in 7.82 seconds. The same replacement profile was refused before anchoring and then used the shipped terminal to verify original signed history and exact bytes. It verified native revocation of both lost device IDs. The app and Island journeys remain open. [Native recovery proof](/mnt/data/urnetwork/start5-native-receipt.aVN8poin/terminal.sha256)
+
+*2026-12-24: each of these eight cases now has its own test, scheduled on every variant it plans (INTEGRATION.md section 11). The table is as of 2026-12-05.*
 
 | Open case | Verified coverage and remaining gap |
 | --- | --- |
@@ -457,6 +483,8 @@ With the correction, the stock full runner passed all three original seeds. Seed
 
 ## Named flows
 
+*2026-12-24: the user cases that INTEGRATION.md 10.5 maps to each flow now compose it on `stack`, and they are scheduled but for ENC-4 (above). "Evidence still needed" is as of 2026-12-05. Of it, the physical devices, the live providers and T6 stay open; for the rest, read the flow's cases in INTEGRATION.md section 11.*
+
 The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc70132e`. Server `331087cf` was also checked for the original selectors. The F5 T3 send scenarios and the F7 Server discovery watch are in the paired Server worktree. First-wave results in the table use the later revisions listed under [First-wave run findings](#first-wave-run-findings).
 
 | Flow | Existing integration entry points | Evidence still needed |
@@ -474,7 +502,28 @@ The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc7013
 | F11 Search and find agents (S11) | [T2 scenario](sidecartest/scenario_s11_test.go), [native CLI encrypted file search](cli/daemon_search_reader_test.go), [passive CLI vault erasure](cli/daemon_search_passive_erase_test.go), and Server `TestE2eSearchCursorExpiresAfterPassiveVaultErase`. The [opt-in two-device vault claim test](cli/daemon_search_claim_test.go) checks agent attribution and same-session record open. | Explicit-sync erasure passed in both formats. Passive format-1 erasure purged the cached record and expired the open cursor on both T2 and T3. The agent-attributed lookup still withheld valid fixture results, and the typed MCP diagnostic reproduced refusal for an ordinary opaque identifier. Passive encrypted-postings eviction, native companion publication, and the remaining S11 clauses on T3 are open. |
 | F12 Phone search more (S12) | [T2 scenario](sidecartest/scenario_s12_test.go) and Server `fs83_t3_test.go`, `TestE2eSdkSearchMoreThroughDesignatedMember` and `TestE2eSdkSearchMorePeerLoss`. | The enrolled SDK app verified the result from a surviving signed designated member, then a separate app downloaded and verified an archive shard after both signed peers closed. Physical phone and a full native indexer corpus remain open. |
 | F13 Announce, find and request (S13) | [T2 announcement and request](sidecartest/s13_test.go), [T2 search](sidecartest/fault/s13_search_test.go), and Server native storage fixtures for FS87 and FS99. | Compose enrolled participants, discovery, user approval, grant verification and worker dial. The native daemon needs to bind [directory cards and request authorization](directory_client.go) and [approval statements](directory_decide.go) to that path. |
-| F14 Write to the network store, and queue while its holder is away (S14) | The guarded T3 `TestE2eScenarioS14SocketJournal` passed in 14.75 seconds. The [scenario registry](sidecartest/scenario.go) holds the T2 and T3 entries at M5-out under owner task EVS1-M5-01. | §22's FS-129, FS-130 and FS-140 composed: a Community device's write to the network store over `evs/store`, and the same write queued while the holder is away and delivered once when it returns, a conflict settled by evs's version checks; L2 and L3 below. |
+| F14 Write to the network store, and queue while its holder is away (S14) | The guarded T3 `TestE2eScenarioS14SocketJournal` passed in 14.75 seconds in December; that test stands no more, and HOME-3, LIFE-7 and PAR-11 now run the flow on the stack (below). The T2 test is `TestScenarioS14` in [scenario_s14_test.go](sidecartest/scenario_s14_test.go). The [scenario registry](sidecartest/scenario.go) holds the T2 and T3 entries at M5-out under owner task EVS1-M5-01. | §22's FS-129, FS-130 and FS-140 composed: a Community device's write to the network store over `evs/store`, and the same write queued while the holder is away and delivered once when it returns, a conflict settled by evs's version checks; L2 and L3 below. |
+
+### The cases that run each flow
+
+What the schedule holds on 2026-12-25, from `server/sidecare2e/scheduled-tests.txt` and INTEGRATION.md 10.5's map. A number counts a case's own test and its further ones. It says that a test is scheduled and nothing of whether it passed: a campaign's summary says that, and `server/sidecare2e/schedule_tables.py HOME` prints one area's tests by name. The reason of each test not scheduled is in the schedule.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| F1 | [START-1](INTEGRATION.md#start-1) 3 (hosted, island), [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-5](INTEGRATION.md#start-5) 7 (hosted, island), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [HOME-1](INTEGRATION.md#home-1) 5 (island), [TEAM-1](INTEGRATION.md#team-1) 8 (hosted), [TEAM-3](INTEGRATION.md#team-3) 4 (hosted), [SITE-5](INTEGRATION.md#site-5) 1 (node), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [DAY-2](INTEGRATION.md#day-2) 1 (default) | `TestE2eUserLife6HostedEvsProcessRollback` |
+| F2 | [STORE-1](INTEGRATION.md#store-1) 4 (hosted, island, store), [STORE-2](INTEGRATION.md#store-2) 2 (hosted, store), [STORE-3](INTEGRATION.md#store-3) 6 (hosted, island, store), [STORE-4](INTEGRATION.md#store-4) 3 (hosted, store), [STORE-5](INTEGRATION.md#store-5) 1 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [REC-4](INTEGRATION.md#rec-4) 3 (hosted, store), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [LIFE-6](INTEGRATION.md#life-6) 3 (two-versions), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default) | `TestE2eUserStore4` on store, `TestE2eUserLife6HostedEvsProcessRollback` |
+| F3 | [START-2](INTEGRATION.md#start-2) 4 (hosted, store), [START-3](INTEGRATION.md#start-3) 5 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-1](INTEGRATION.md#team-1) 8 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
+| F4 | [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [WEB-1](INTEGRATION.md#web-1) 6 (hosted, store), [WEB-2](INTEGRATION.md#web-2) 5 (hosted, store), [WEB-3](INTEGRATION.md#web-3) 4 (hosted), [LIFE-1](INTEGRATION.md#life-1) 4 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default) | — |
+| F5 | [MAIL-4](INTEGRATION.md#mail-4) 5 (hosted), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [DAY-1](INTEGRATION.md#day-1) 1 (default), [MAILDNS-5](INTEGRATION.md#maildns-5) 1 (hosted), [MAILDNS-10](INTEGRATION.md#maildns-10) 2 (hosted), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
+| F6 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store), [TEAM-7](INTEGRATION.md#team-7) 2 (hosted), [MAIL-1](INTEGRATION.md#mail-1) 3 (hosted, store), [MAIL-7](INTEGRATION.md#mail-7) 4 (hosted, store), [MAIL-8](INTEGRATION.md#mail-8) 1 (hosted), [LIFE-2](INTEGRATION.md#life-2) 3 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-4](INTEGRATION.md#day-4) 2 (default), [MAILDNS-2](INTEGRATION.md#maildns-2) 1 (hosted, store), [MAILDNS-11](INTEGRATION.md#maildns-11) 1 (hosted, store) | — |
+| F7 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island), [TEAM-4](INTEGRATION.md#team-4) 2 (hosted), [NET-1](INTEGRATION.md#net-1) 7 (hosted, island, store), [NET-2](INTEGRATION.md#net-2) 2 (hosted), [NET-3](INTEGRATION.md#net-3) 2 (hosted, store), [NET-4](INTEGRATION.md#net-4) 2 (hosted), [NET-5](INTEGRATION.md#net-5) 1 (fixture), [NET-7](INTEGRATION.md#net-7) 4 (hosted) | — |
+| F8 | [START-7](INTEGRATION.md#start-7) 2 (hosted), [REC-1](INTEGRATION.md#rec-1) 4 (hosted, island, store), [REC-2](INTEGRATION.md#rec-2) 3 (hosted, island, store), [REC-3](INTEGRATION.md#rec-3) 2 (hosted), [REC-6](INTEGRATION.md#rec-6) 5 (recorded), [REC-7](INTEGRATION.md#rec-7) 1 (hosted), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [DAY-1](INTEGRATION.md#day-1) 1 (default), [INST-8](INTEGRATION.md#inst-8) 1 (default), [INST-13](INTEGRATION.md#inst-13) 1 (default), [INST-22](INTEGRATION.md#inst-22) 2 (default) | — |
+| F9 | [START-4](INTEGRATION.md#start-4) 9 (hosted, store), [START-6](INTEGRATION.md#start-6) 4 (hosted, store), [TEAM-2](INTEGRATION.md#team-2) 2 (hosted), [TEAM-5](INTEGRATION.md#team-5) 3 (hosted), [TEAM-9](INTEGRATION.md#team-9) 5 (hosted), [LIFE-4](INTEGRATION.md#life-4) 6 (hosted, store), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
+| F10 | [MAIL-2](INTEGRATION.md#mail-2) 5 (hosted, store), [MAIL-3](INTEGRATION.md#mail-3) 2 (hosted, store), [SITE-4](INTEGRATION.md#site-4) 1 (fixture), [SITE-6](INTEGRATION.md#site-6) 2 (node), [MAILDNS-3](INTEGRATION.md#maildns-3) 1 (hosted, store) | `TestE2eUserSite4Fill` |
+| F11 | [FIND-1](INTEGRATION.md#find-1) 5 (hosted, store), [FIND-4](INTEGRATION.md#find-4) 3 (hosted, store) | — |
+| F12 | [FIND-2](INTEGRATION.md#find-2) 3 (hosted, store), [ENC-4](INTEGRATION.md#enc-4) 2 (default) | `TestE2eUserEnc4` |
+| F13 | [TEAM-6](INTEGRATION.md#team-6) 3 (hosted), [DAY-2](INTEGRATION.md#day-2) 1 (default) | — |
+| F14 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [LIFE-7](INTEGRATION.md#life-7) 5 (default), [PAR-11](INTEGRATION.md#par-11) 2 (hosted, store) | — |
 
 ## Assertions that need composed tests
 
@@ -488,6 +537,21 @@ The original source inventory used Sidecar `ba4cdb97` and Server fixture `bc7013
 | S13 request access and reach a worker | A member finds a run with the intended visibility and name rules, requests private repo access in the correct endorsement or presence context, and reads after another device approves. Verify the grant at its log position and spend worker reach approval once for the announced ports. Exercise denial notes, opt-out, and member removal. |
 
 ## Use cases outside the named flows
+
+*2026-12-24: the cases of INTEGRATION.md 10.10 that now run each section's use cases on the stack. Section 11 there says what of each is scheduled. The bullets below are as of December 5, and what they call open is of that day.*
+
+| Design | Cases | What no scheduled test gives |
+| --- | --- | --- |
+| §§5 to 10: identities, transport, teams, policy, sockets, keys | [START-1](INTEGRATION.md#start-1), [START-3](INTEGRATION.md#start-3), [START-4](INTEGRATION.md#start-4), [START-5](INTEGRATION.md#start-5), [TEAM-1](INTEGRATION.md#team-1), [TEAM-2](INTEGRATION.md#team-2), [TEAM-4](INTEGRATION.md#team-4), [TEAM-8](INTEGRATION.md#team-8), [TEAM-9](INTEGRATION.md#team-9), [LIFE-5](INTEGRATION.md#life-5) | a real sign-in service at another company; phones and MDM on real machines |
+| §11: storage, history, erasure, recovery | [STORE-2](INTEGRATION.md#store-2), [STORE-3](INTEGRATION.md#store-3), [STORE-4](INTEGRATION.md#store-4), [HOME-3](INTEGRATION.md#home-3), [HOME-4](INTEGRATION.md#home-4), [HOME-6](INTEGRATION.md#home-6), [LIFE-5](INTEGRATION.md#life-5) | real removable media and OS backups |
+| §12: the DNS authority | [WEB-6](INTEGRATION.md#web-6), [MAILDNS-1](INTEGRATION.md#maildns-1), [LIFE-5](INTEGRATION.md#life-5) | a public resolver outside the stack (T6) |
+| §§13 to 15: certificates, mail, abuse intake | [WEB-1](INTEGRATION.md#web-1), [TEAM-7](INTEGRATION.md#team-7), [MAIL-1](INTEGRATION.md#mail-1), [MAIL-3](INTEGRATION.md#mail-3), [MAIL-4](INTEGRATION.md#mail-4), [MAIL-8](INTEGRATION.md#mail-8), [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2) | mail with real providers (T6); a public CA |
+| §16: records and approvals | [REC-1](INTEGRATION.md#rec-1), [REC-2](INTEGRATION.md#rec-2), [REC-3](INTEGRATION.md#rec-3), [REC-4](INTEGRATION.md#rec-4), [REC-5](INTEGRATION.md#rec-5), [REC-6](INTEGRATION.md#rec-6), [REC-7](INTEGRATION.md#rec-7) | the live harnesses |
+| §17: subnets, port maps, discovery | [NET-1](INTEGRATION.md#net-1), [NET-2](INTEGRATION.md#net-2), [NET-3](INTEGRATION.md#net-3), [NET-4](INTEGRATION.md#net-4), [NET-5](INTEGRATION.md#net-5), [NET-7](INTEGRATION.md#net-7) | two real networks; a physical iPhone |
+| §18: the page Worker and the extension | [SITE-1](INTEGRATION.md#site-1), [SITE-3](INTEGRATION.md#site-3), [SITE-4](INTEGRATION.md#site-4), [SITE-5](INTEGRATION.md#site-5), [SITE-6](INTEGRATION.md#site-6) | an installed extension in a real browser |
+| §19: releases and updates | [LIFE-6](INTEGRATION.md#life-6), [UPD-1](INTEGRATION.md#upd-1), [UPD-3](INTEGRATION.md#upd-3), [UPD-4](INTEGRATION.md#upd-4) | the production deployment |
+| §20: quotas, downgrade, lapse | [HOME-7](INTEGRATION.md#home-7), [HOME-8](INTEGRATION.md#home-8), [PAY-6](INTEGRATION.md#pay-6), [TIER-21](INTEGRATION.md#tier-21), [TIER-23](INTEGRATION.md#tier-23) | a live store account |
+| §21: abuse, law, backup and restore | [LIFE-1](INTEGRATION.md#life-1), [LIFE-2](INTEGRATION.md#life-2), [LIFE-3](INTEGRATION.md#life-3), [LIFE-4](INTEGRATION.md#life-4), [LIFE-5](INTEGRATION.md#life-5) | a restore of production's own backups |
 
 The named-flow registry does not enumerate every use case described elsewhere in the design. Keep the following requirements visible when adding a scenario or reporting coverage.
 
@@ -536,18 +600,52 @@ Owner decision 816 (2026-12-01) keeps every EVS repo and object of a Community n
 | L15 Find a store's holder and the mail receiver through sockets' list (answer 23) | FS-149; FS-129's device joining the network store through the list; FS-137's one receiver | On T3 at M5's exit, a device enrolled after a designation listing `evs/store` on the real sockets service over its Redis Cluster, finding the holder marked `network` and joining after the safety number, and a holder that is offline missing from the list; at M7's exit, a second device's listen on `smtp/25/mx` refused while the receiver listens, and mxedge reaching the receiver as before. |
 | L16 Read and send mail through a paired receiver (answer 25) | FS-148's paired mail, reads and burners from M8 and sends from M9; FS-137 | A physical phone paired with a desktop receiver reading, searching and sending mail and making a burner from its password manager sheet, then, with the desktop asleep, showing only what it cached and keeping a draft unsent (DESIGN-UI.md B1, B8), at M8's exit with BS1 and M9's for sends. |
 
+### The cases that run each use case of Community's storage
+
+As of 2026-12-25, counted as [the flows' cases](#the-cases-that-run-each-flow) are. Physical phones and desktops, removable media, the OS backups and T6 stay open, as the table above has them.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| L1 | [HOME-1](INTEGRATION.md#home-1) 5 (island), [LIFE-3](INTEGRATION.md#life-3) 2 (hosted, store) | — |
+| L2 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
+| L3 | [HOME-3](INTEGRATION.md#home-3) 7 (store), [DAY-4](INTEGRATION.md#day-4) 2 (default) | — |
+| L4 | [HOME-5](INTEGRATION.md#home-5) 3 (hosted, island, store) | — |
+| L5 | [HOME-4](INTEGRATION.md#home-4) 10 (hosted, store) | — |
+| L6 | [HOME-7](INTEGRATION.md#home-7) 7 (store-to-hosted) | — |
+| L7 | [HOME-8](INTEGRATION.md#home-8) 8 (hosted-to-store), [LIFE-5](INTEGRATION.md#life-5) 4 (hosted) | — |
+| L8 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store) | — |
+| L9 | [HOME-6](INTEGRATION.md#home-6) 7 (island, store), [DAY-3](INTEGRATION.md#day-3) 2 (default) | — |
+| L10 | [HOME-10](INTEGRATION.md#home-10) 1 (island, store) | — |
+| L11 | [HOME-4](INTEGRATION.md#home-4) 10 (hosted, store) | — |
+| L12 | [ENC-4](INTEGRATION.md#enc-4) 2 (default), [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc4`, `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| L13 | [HOME-11](INTEGRATION.md#home-11) 1 (island) | — |
+| L14 | [HOME-2](INTEGRATION.md#home-2) 7 (hosted, island) | — |
+| L15 | [HOME-3](INTEGRATION.md#home-3) 7 (store) | — |
+| L16 | [HOME-9](INTEGRATION.md#home-9) 6 (island, store) | — |
+
 ## Cloud setup wizard (owner decision 817)
 
-Owner decision 817 (2026-12-01) adds a wizard to the apps that signs in to the person's own Google Cloud project or AWS account from the device and creates an indexer or an enclave there, billed by that cloud. The reviewed revisions predate the decision, so none of these use cases has an integration entry point yet. Unit tests run against fakes of both clouds' APIs, and [§22.9](DESIGN.md#229-conformance-and-platform-budgets)'s clouds row runs smoke tests in test accounts on both clouds at M8's exit.
+Owner decision 817 (2026-12-01) adds a wizard to the apps that signs in to the person's own Google Cloud project or AWS account from the device and creates an indexer or an enclave there, billed by that cloud. Since 2026-12-24 [ENC-5](INTEGRATION.md#enc-5) (CW1, CW3, CW6) and [ENC-6](INTEGRATION.md#enc-6) (CW2, CW4, CW5) run them on `stack` against fakes of both clouds' APIs. What a real cloud must show is their live leg, which has no accounts yet. Unit tests run against the same fakes, and [§22.9](DESIGN.md#229-conformance-and-platform-budgets)'s clouds row runs smoke tests in test accounts on both clouds at M8's exit.
 
 | Use case | Tests in §22 | Evidence still needed |
 | --- | --- | --- |
 | CW1 Create a cloud indexer | FS-143, FS-144; §22.9's clouds row | A plain VM made from the published indexer image in each test account, priced first, enrolled by its one-time invite, matched to its machine by its serial console line before a member device admits it, and designated, with no inbound port open. |
 | CW2 Create a cloud enclave | FS-143, FS-145; §22.9's clouds row | A confidential VM on each cloud (SEV-SNP on both, AWS's in US East (Ohio) or Europe (Ireland), and TDX where GCP offers it) whose evidence a member device verifies against the measurement published in the release's signed `SHA256SUMS` and pinned in the policy before admitting it, labeled A1 on TDX and AP on SEV-SNP (DESIGN-COMPUTE.md D-ENC-20, D-ENC-22; the release log stays Later). A wrong measurement or report is refused. |
 | CW3 Manage what the wizard made | FS-143, FS-144; DESIGN-COMPUTE.md §18's customer clouds row | Each device's kept credential starts, stops, resizes and deletes the wizard's VMs and disks, reads their serial console and adds or removes a device's identity for the stack in each test account, and the real IAM refuses it everything else, a new VM included. A second device gets its own credential by `Share`, and revoking a device deletes its identity in the same act, which no §22 case covers yet. |
-| CW4 Update an enclave image | FS-145, FS-142 | A planned move to a new image on each cloud, made with a fresh Google sign-in or an AWS stack update since the kept credential makes nothing, that keeps the store on its data disk, with no push lost. |
+| CW4 Update an enclave image | FS-145, FS-142 | A planned move to a new image on each cloud, made with a fresh Google sign-in or an AWS stack update since the kept credential makes nothing, that keeps the store on its data disk, with no push lost. *2026-12-24: built for Google Cloud alone, and refused with `CLOUD_HOLDS_STORE` while the enclave holds the store, so the store is moved away first. The move that keeps the store on its disk is not built.* |
 | CW5 Delete a store holder | FS-145, FS-132, FS-138 | The delete is refused until the store moves, or runs only after an export offer and an explicit "delete the store too". |
 | CW6 A cloud account stops the VM | FS-143 | A test account whose quota or billing stops the VM, while the devices work from their caches and queues and the storage screen says why. |
+
+The cases that run each use case, as of 2026-12-25, on the stack's stand-ins for both clouds. The test accounts of the table above stay open.
+
+| Use case | Cases, each with its scheduled tests and their variants | Not scheduled |
+| --- | --- | --- |
+| CW1 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
+| CW2 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW3 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
+| CW4 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW5 | [ENC-6](INTEGRATION.md#enc-6) 7 (fake-clouds) | `TestE2eUserEnc6Live`, `TestE2eUserEnc6DiskRead`, `TestE2eUserEnc6StoreDisk` |
+| CW6 | [ENC-5](INTEGRATION.md#enc-5) 10 (fake-clouds) | `TestE2eUserEnc5Live` |
 
 No cloud credential may reach URnetwork's servers, so §22.7's privacy scan treats every cloud credential as a canary (FS-144).
 
@@ -687,7 +785,7 @@ The current-pair `TestWebSearchClientPaysOnce` passed with local provider and br
 
 The opt-in Server diagnostic `TestE2eSearchAuthorizationThroughComputeHost` took the offer from the private provider's HTTP 402 response and sent it through the enrolled device proxy to the stock broker. The unauthenticated control returned 401. The enrolled request returned HTTP 503 with code `capacity` and reason `admissions`, before issuing a sealed authorization. The test requires authorization to pass, so this result stays red. It uses the extra build tags `sidecar_ledger_diagnostics` and `sidecar_search_payment_diagnostics`.
 
-The current [harness installer](mcp/harness_install_gateway.go) declines Claude Code gateway installation until the Messages front is available. The existing Codex replay and web-search MCP component tests cover their local scopes. The new CLI integration test `TestMcpWebSearchTaintsTheBoundRun` passed for both harness types. It uses project installation, synthetic hook ancestry, the real Unix MCP relay and the daemon's verified policy. The original bound run persisted both `web_tool` and `untrusted_data` taints after the fixture search. Claude Messages transcript conformance and the paired hosted-search settings check in CTEST-M13-05 remain open.
+The current [harness installer](mcp/harness_install_gateway.go) declines Claude Code gateway installation until the Messages front is available. The existing Codex replay and web-search MCP component tests cover their local scopes. The new CLI integration test `TestMcpWebSearchTaintsTheBoundRun` passed for both harness types; it is now `TestMcpWebSearchTaintsTheBoundRunOfCodex` and `TestMcpWebSearchTaintsTheBoundRunOfClaudeCode`. It uses project installation, synthetic hook ancestry, the real Unix MCP relay and the daemon's verified policy. The original bound run persisted both `web_tool` and `untrusted_data` taints after the fixture search. Claude Messages transcript conformance and the paired hosted-search settings check in CTEST-M13-05 remain open.
 
 Two restored Server cases passed on the guarded current pair. `TestE2eGatewayConcurrentSessions` overlaps Responses and Chat Completions using a scripted model, checks exact retry replay and grant revocation and expiry, and verifies the recorded session history on a second device. It uses simulated Codex ancestry and a fixture recorder. `TestE2eAgentsConcurrentThread` runs three enrolled devices through a real Harness and MCP transport, and verifies converged reply order, model-facing taint handling, the thread limit, and EVS watch lease expiry and reopening.
 

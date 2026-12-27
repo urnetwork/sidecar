@@ -39,7 +39,7 @@ func urGitMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := network.daemon
-	return sidecar.DaemonGitMethods(&sidecar.DaemonGitBackends{
+	backends := &sidecar.DaemonGitBackends{
 		Instance: network.instance,
 		Network: func(call *sidecar.DaemonCall, name string) (sidecar.DaemonGitNetwork, error) {
 			networkId, err := daemon.ResolveNetwork(call.Hello, name)
@@ -52,7 +52,9 @@ func urGitMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			}
 			return hosted, nil
 		},
-	})
+	}
+	// ur rg over a sparse clone fetches as ur git does
+	return append(sidecar.DaemonGitMethods(backends), sidecar.DaemonRgSparseMethod(backends))
 }
 
 // ur git: see the file header. Answers git's exit status.
@@ -77,8 +79,8 @@ func runUrGitFront(ctx context.Context, cli *urCli, named string, args []string,
 	}
 	reply := &sidecar.DaemonGitRunResult{}
 	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Jj: jj, Dir: dir, Network: network}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
-		fmt.Fprintf(cli.stderr, "%s: %s\n", named, sidecar.RedactAuthKey(err.Error()))
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
+		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(sidecar.RedactCredentials(err.Error())))
 		return urExitFailed
 	}
 	io.WriteString(cli.stdout, reply.Stdout)

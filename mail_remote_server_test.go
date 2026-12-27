@@ -78,13 +78,13 @@ func TestMailRemoteRefusesAnUnpairedPeer(t *testing.T) {
 	}
 
 	// E's own store holds no mail repos: as a receiver it answers not_receiver
-	notReceiver := pair.paired.client.remoteHandler(func(ctx context.Context, peer *StoragePeer, call string) error { return nil })
+	notReceiver := pair.paired.client.remoteHandler(func(ctx context.Context, peer *StoragePeer, call string) error { return nil }, nil)
 	_, err = mailRemoteTestPost(ctx, notReceiver, pair.peer, MailRemoteCallList, request)
 	if !errors.Is(err, ErrMailOnReceiver) {
 		t.Fatalf("a device holding no mail repos: %v", err)
 	}
 	// a nil judge refuses every call
-	if _, err := mailRemoteTestPost(ctx, pair.receiver.client.remoteHandler(nil), pair.peer, MailRemoteCallList, request); !errors.Is(err, ErrMailRemoteRefused) {
+	if _, err := mailRemoteTestPost(ctx, pair.receiver.client.remoteHandler(nil, nil), pair.peer, MailRemoteCallList, request); !errors.Is(err, ErrMailRemoteRefused) {
 		t.Fatalf("a nil judge: %v", err)
 	}
 }

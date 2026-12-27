@@ -29,7 +29,8 @@
 // the plan says so, and once the push commits the body waits in bodies/<log_id>/<n>, before the journal record that
 // held it is acknowledged. What waits there goes once the hold ends, in the order of its headers: beside the entries of
 // a push that is due, else in a push of bodies alone, which has no entry and no slot (buildBodiesPlan). Whoever ends a
-// hold signals the loop, so nothing asks again and again, and a log that holds bodies is found again at a start. The
+// hold signals the loop (releaseBodies), so nothing asks again and again, and a log that holds bodies is found again at
+// a start. The
 // files go once that push is settled. A deposit carries every entry whole, so a depositor holds no body.
 //
 // Barriers: record.push.before and record.push.after around each send, keyed by the log, with no lock held.
@@ -49,6 +50,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -70,6 +72,12 @@ type recordQueueBinding interface {
 	bindRecordOrder(context.Context, *recordPushPlan) (context.Context, error)
 	confirmRecordAnswer(*recordWriter, *recordPushPlan) error
 	dispatchRecord(context.Context, *recordWriter, *recordPushPlan) error
+}
+
+// Streams that say when this device next takes a key of a log, which a push that found none waits for.
+type recordKeyWaits interface {
+	// A channel closed once this device next holds a generation of repoId's keys, nil where its key client cannot say.
+	keyTaken(repoId Id) <-chan struct{}
 }
 
 // Only installed on a private writer before its first bind. These
@@ -98,6 +106,11 @@ type recordLogQueue struct {
 	// whether the log may have bodies in the body store, their headers committed: a push of bodies alone is looked for
 	// then, once nothing holds them
 	bodiesHeld bool
+	// the newest seq of an entry a person waits for, a request or its answer: while one at or below it is not in evs
+	// yet, the log goes again within AnswerRetryInterval
+	awaitedThroughSeq uint64
+	// closed once this device takes the key that the log's last attempt waits for, nil where it waits for none
+	keyTaken <-chan struct{}
 	// the plan outstanding, nil for none
 	plan *recordPushPlan
 	// the plan's own entries by seq, with their keys
@@ -125,7 +138,7 @@ func (self *recordWriter) queueWithLock(logId Id) *recordLogQueue {
 	return queue
 }
 
-// Whether the queue holds anything a plan has not taken.
+// Whether the queue holds anything a plan has not taken: an entry, or held bodies that may leave now.
 func (self *recordLogQueue) waitingWithLock() bool {
 	return 0 < len(self.waitingSeqEntries) || 0 < len(self.waitingIngested)
 }
@@ -163,6 +176,70 @@ func (self *recordLogQueue) flushWaitingWithLock() bool {
 	return false
 }
 
+// Whether an entry a person waits for has not reached evs: it waits for a plan, or is in the one outstanding.
+func (self *recordLogQueue) awaitedWaitingWithLock() bool {
+	for _, seqEntries := range []map[uint64]*RecordSealedEntry{self.waitingSeqEntries, self.planSeqEntries} {
+		for seq := range seqEntries {
+			if seq <= self.awaitedThroughSeq {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The approvals a person answered here whose answer evs does not hold yet, in any log this writer pushes to. Read off the
+// entries that wait, which the first call after a start reads back from the journal: the loop may not have run yet. A
+// journal that cannot be read, as on a host that writes no record, names none.
+func (self *recordWriter) unsentAnswers() map[Id]bool {
+	if err := self.load(); err != nil {
+		return map[Id]bool{}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	approvalIds := map[Id]bool{}
+	for _, queue := range self.logQueues {
+		if !queue.awaitedWaitingWithLock() {
+			continue
+		}
+		for _, seqEntries := range []map[uint64]*RecordSealedEntry{queue.waitingSeqEntries, queue.planSeqEntries} {
+			for seq, entry := range seqEntries {
+				if queue.awaitedThroughSeq < seq {
+					continue
+				}
+				header, err := entry.Header()
+				if err != nil || !recordKindAnswers(header.Kind()) {
+					continue
+				}
+				body, err := RecordOpen(header, entry.SealedBody, entry.Key, entry.Salt)
+				if err != nil {
+					continue
+				}
+				if approvalId, ok := recordAnswerApprovalIdOf(header.Kind(), body); ok {
+					approvalIds[approvalId] = true
+				}
+			}
+		}
+	}
+	return approvalIds
+}
+
+// Marks an entry of kind at seq as one that sends at once, and as one a person waits for where it is one.
+func (self *recordLogQueue) markKindWithLock(kind RecordKind, seq uint64) {
+	if recordKindSendsAtOnce(kind) {
+		self.flushThroughSeq = max(self.flushThroughSeq, seq)
+	}
+	if recordKindAwaited(kind) {
+		self.awaitedThroughSeq = max(self.awaitedThroughSeq, seq)
+	}
+}
+
+// Forgets the attempts that failed, so that the log goes at once.
+func (self *recordLogQueue) clearBackoffWithLock() {
+	self.attemptCount = 0
+	self.nextAttemptMillis = 0
+}
+
 // The bytes the waiting entries take, as a deposit batch would carry them.
 func (self *recordLogQueue) waitingByteCountWithLock() int {
 	byteCount := 0
@@ -170,6 +247,13 @@ func (self *recordLogQueue) waitingByteCountWithLock() int {
 		byteCount += len(entry.Signed) + int(entry.sealedBodyByteCount()) + RecordSlotRowByteCount
 	}
 	return byteCount
+}
+
+// Has the push loop look at logId's held bodies at once: each pushes to its s/<n> once there is room, whether or not the
+// writer has another entry to send (DESIGN-COMPUTE §24.10's caps row).
+func (self *recordWriter) releaseBodies(logId Id) {
+	self.setBodiesHeld(logId, true)
+	self.signal()
 }
 
 // Takes a journaled plan back after a restart: its own entries leave the waiting set for the plan. False when a seq
@@ -223,8 +307,10 @@ func (self *recordWriter) enqueueRiding(route *recordRoute, sealed *RecordSealed
 			delete(queue.ridingSeqs, sealed.Seq)
 		}
 		queue.waitingSeqEntries[sealed.Seq] = sealed
-		if recordKindSendsAtOnce(kind) {
-			queue.flushThroughSeq = max(queue.flushThroughSeq, sealed.Seq)
+		queue.markKindWithLock(kind, sealed.Seq)
+		if recordKindAwaited(kind) {
+			// a person asked or answered now, and the wait is that of attempts before it
+			queue.clearBackoffWithLock()
 		}
 	}()
 	self.signal()
@@ -287,17 +373,28 @@ func recordKindSendsAtOnce(kind RecordKind) bool {
 	return false
 }
 
+// Whether a person waits for an entry: a request, whose card shows on no device before it is in evs, or its answer.
+func recordKindAwaited(kind RecordKind) bool {
+	return kind == RecordKindApproval || recordKindAnswers(kind)
+}
+
+// Whether an entry is an approver's answer to a request, which the requester waits for.
+func recordKindAnswers(kind RecordKind) bool {
+	return kind == RecordKindApprovalDecision || kind == RecordKindApprovalCancel
+}
+
 // The entries a stream push carries at most.
 func recordPushEntryCount(settings *SidecarRecordSettings) int {
 	return min(settings.PushEntryCount, DefaultEvsFormatSettings().SlotMaxKeyCount)
 }
 
 // How this sidecar reaches logId now, by the state's rights: its own stream as a consented writer of a vault, or as a
-// writer of a team log, which has no owner to consent; else deposits. False when it may do neither, and its entries
-// wait.
+// device that keeps one in a team log (recordKeepsStream), which has no owner to consent; else deposits. An agents'
+// enclave writes its own stream in its sponsor's vault by the grant of its admission, which is no device's consent.
+// False when it may do neither, and its entries wait.
 func recordLogMode(auth RecordAuthView, sidecarId Id, logId Id) (bool, bool) {
 	if recordIsTeamLog(auth, logId) {
-		if auth.Writes(logId, sidecarId) {
+		if recordKeepsStream(auth, sidecarId, logId) {
 			return false, true
 		}
 		if auth.Deposits(logId, sidecarId) && !auth.ReceiptOnly(logId, sidecarId) {
@@ -306,6 +403,9 @@ func recordLogMode(auth RecordAuthView, sidecarId Id, logId Id) (bool, bool) {
 		return false, false
 	}
 	if auth.Consented(logId, sidecarId) && auth.Writes(logId, sidecarId) {
+		return false, true
+	}
+	if _, vault, ok := recordProgramRunnerVault(auth, sidecarId); ok && vault == logId {
 		return false, true
 	}
 	if auth.Deposits(logId, sidecarId) && !auth.ReceiptOnly(logId, sidecarId) {
@@ -366,20 +466,30 @@ func (self *recordWriter) queueLogIds() []Id {
 // Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
 // ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
+	// this one goroutine serves every log, so no pass stands still for a key made past what this device has read
+	ctx = withoutGkmPinWait(ctx)
 	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
+		endPass := self.beginPass()
 		if tend != nil {
 			tend(ctx)
 		}
+		self.atStep("sealing the spool")
 		if self.backlogged() && self.drainDue() {
 			if err := self.drainSpool(ctx); err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[record]the spool is not drained: %s", err)
 			}
 		}
-		if err := self.pump(ctx, false); err != nil && self.log.V(1).Enabled() {
-			self.log.Infof("[record]a push did not commit: %s", err)
+		self.atStep("sending")
+		if err := self.pump(ctx, false); err != nil {
+			// its entries stay in the journal's queue, in order and never evicted, until the store can be reached
+			noteStoreWait(self.log, self.clock)
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[record]a push did not commit: %s", err)
+			}
 		}
+		endPass()
 		if ctx.Err() != nil {
 			// a writer that ended as the pass ran asks the clock for nothing
 			return
@@ -396,10 +506,12 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 			// for that time itself (QD-1425); signal never blocks, so a time already reached may signal here
 			stop = ClockAfterFuncAt(self.clock, wakeAt, self.signal)
 		}
+		endKeyWaits := self.followKeyWaits(ctx)
 		select {
 		case <-ctx.Done():
 		case <-self.wake:
 		}
+		endKeyWaits()
 		stop()
 	}
 }
@@ -492,29 +604,29 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 	if self.spoolBacklog && 0 < self.drainRetryMillis {
 		consider(self.drainRetryMillis)
 	}
+	if self.vaultWanted && self.vaultFiler != nil && 0 < self.vaultRetryMillis {
+		consider(self.vaultRetryMillis)
+	}
+	if 0 < self.ingestRetryMillis {
+		consider(self.ingestRetryMillis)
+	}
 	if !found {
 		return time.Time{}, false
 	}
 	return time.UnixMilli(next), true
 }
 
-// Pushes and deposits everything due, or everything queued when force, ignoring backoff then; the first failure.
+// Pushes and deposits everything queued now, ignoring backoff; the first failure, or an error where a log's entries can go
+// no way now. An entry sealed once its log was sent, as a run that writes on seals it, is not this flush's: it is
+// journaled, and the loop's next pass sends it.
 func (self *recordWriter) Flush(ctx context.Context) error {
-	if err := self.pump(ctx, true); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for _, queue := range self.logQueues {
-		if queue.plan != nil || queue.waitingWithLock() {
-			return fmt.Errorf("record: log %s still has entries to send", queue.logId)
-		}
-	}
-	return nil
+	return self.pump(ctx, true)
 }
 
-// One pass over every queue: each due log sends plans until one fails or nothing is due.
+// One pass over every queue: each due log sends plans until one fails or nothing is due. A log whose key was made past
+// what this device has read holds up no other: it goes again at its next attempt.
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
+	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
 	if owner := self.privateQueue; owner != nil {
@@ -528,9 +640,16 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	}
 	errs := []error{}
 	for _, logId := range self.queueLogIds() {
+		self.atStep("sending log " + logId.String())
 		if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); ok && !deposit {
 			if err := self.adopt(ctx, logId); err != nil {
 				self.backoff(logId)
+				self.noteHold(ctx, RecordHoldPush, logId, err)
+				if errors.Is(err, ErrGkmUnavailable) && !self.queued(logId) {
+					// a log whose key did not come yet, as a Team's directory on a phone just added, holds up none of
+					// what is queued: a draft for it waits in the spool, whose drain says so
+					continue
+				}
 				errs = append(errs, err)
 				continue
 			}
@@ -544,15 +663,28 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 				progressed, err = self.pumpHeldBodies(ctx, logId, force)
 			}
 			if err != nil {
+				self.noteHold(ctx, RecordHoldPush, logId, err)
 				errs = append(errs, err)
 				break
 			}
 			if !progressed {
+				if !self.queued(logId) {
+					self.clearHold(RecordHoldPush, logId)
+				}
 				break
 			}
+			self.clearHold(RecordHoldPush, logId)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Whether logId holds anything on its way to evs.
+func (self *recordWriter) queued(logId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	queue := self.queueWithLock(logId)
+	return queue.plan != nil || queue.waitingWithLock()
 }
 
 // Sends logId's plan, building one when a batch is due: true once a plan committed.
@@ -598,7 +730,17 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		if built == nil {
 			// what waits cannot go this way now, such as ingested entries once this device only deposits
-			self.backoff(logId)
+			waits := func() bool {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				return self.queueWithLock(logId).waitingWithLock()
+			}()
+			if waits {
+				self.backoff(logId)
+				if force {
+					return false, fmt.Errorf("record: log %s still has entries to send", logId)
+				}
+			}
 			return false, nil
 		}
 		plan = built
@@ -636,17 +778,72 @@ func (self *recordWriter) pumpHeldBodies(ctx context.Context, logId Id, force bo
 
 // Sends an installed plan by the binding's queue where it has one, else at once: true once it committed.
 func (self *recordWriter) dispatch(ctx context.Context, plan *recordPushPlan) (bool, error) {
-	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
-		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
-			return false, err
+	err := func() error {
+		if binding, ok := self.boundStreams().(recordQueueBinding); ok {
+			return binding.dispatchRecord(ctx, self, plan)
 		}
-	} else if plan.Order != nil {
-		self.backoff(plan.LogId)
-		return false, ErrRecordStreamsUnavailable
-	} else if err := self.sendDirect(ctx, plan); err != nil {
-		return false, err
+		if plan.Order != nil {
+			self.backoff(plan.LogId)
+			return ErrRecordStreamsUnavailable
+		}
+		return self.sendDirect(ctx, plan)
+	}()
+	self.noteKeyWait(plan.LogId, err)
+	return err == nil, err
+}
+
+// Notes what logId's attempt, which ended with err, waits for: with ErrGkmWait a key that another device turns, so the
+// log goes again as soon as this one takes it (followKeyWaits). Taken from after the attempt, whose own look at gkm may
+// close an earlier channel, so an attempt never wakes the loop for itself; a key that came in between is met at the
+// log's next attempt.
+func (self *recordWriter) noteKeyWait(logId Id, err error) {
+	var taken <-chan struct{}
+	if errors.Is(err, ErrGkmWait) {
+		if waits, ok := self.boundStreams().(recordKeyWaits); ok {
+			taken = waits.keyTaken(logId)
+		}
 	}
-	return true, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.queueWithLock(logId).keyTaken = taken
+}
+
+// Follows the keys that logs wait for until end, which joins what it started. A key taken ends its log's wait after
+// failed tries, as a person's request does, and wakes the loop.
+func (self *recordWriter) followKeyWaits(ctx context.Context) (end func()) {
+	waits := map[Id]<-chan struct{}{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for logId, queue := range self.logQueues {
+			if queue.keyTaken != nil {
+				waits[logId] = queue.keyTaken
+			}
+		}
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	var followers sync.WaitGroup
+	for logId, taken := range waits {
+		followers.Go(func() {
+			select {
+			case <-taken:
+			case <-ctx.Done():
+				return
+			}
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				queue := self.queueWithLock(logId)
+				queue.keyTaken = nil
+				queue.clearBackoffWithLock()
+			}()
+			self.signal()
+		})
+	}
+	return func() {
+		cancel()
+		followers.Wait()
+	}
 }
 
 // Hosted, local and test bindings use the writer's ordinary refusal and commit paths.
@@ -732,24 +929,32 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 			break
 		}
 	}
+	self.clearHold(RecordHoldPush, logId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.adoptedLogs[logId] = true
+	// the stream answers again: what is queued next does not wait out the attempts that failed before
+	self.queueWithLock(logId).clearBackoffWithLock()
 	return nil
 }
 
-// Schedules the next attempt at logId: PushCoalesce, doubling to DepositInterval (their comments).
+// Schedules the next attempt at logId: PushCoalesce, doubling to DepositInterval (their comments), or to
+// AnswerRetryInterval while a person's request or answer waits.
 func (self *recordWriter) backoff(logId Id) {
 	nowMillis := self.clock.Now().UnixMilli()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	queue := self.queueWithLock(logId)
 	queue.attemptCount += 1
+	limit := self.settings.DepositInterval
+	if queue.awaitedWaitingWithLock() && 0 < self.settings.AnswerRetryInterval {
+		limit = min(limit, self.settings.AnswerRetryInterval)
+	}
 	delay := self.settings.PushCoalesce
-	for i := 1; i < queue.attemptCount && delay < self.settings.DepositInterval; i += 1 {
+	for i := 1; i < queue.attemptCount && delay < limit; i += 1 {
 		delay *= 2
 	}
-	delay = min(delay, self.settings.DepositInterval)
+	delay = min(delay, limit)
 	queue.nextAttemptMillis = nowMillis + delay.Milliseconds()
 }
 
@@ -1169,6 +1374,11 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 	if err := self.chain.removeBodies(plan.LogId, bodySeqs); err != nil {
 		self.log.Warningf("[record]log %s kept a journaled body's file: %s", plan.LogId, err)
 	}
+	pushed := self.pushedHook()
+	var headers []*StoredRecordHeader
+	if pushed != nil && !plan.Deposit {
+		headers = self.planHeaders(plan)
+	}
 	hooks := func() []func(logId Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1183,12 +1393,14 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 			queue.planSeqEntries = map[uint64]*RecordSealedEntry{}
 			queue.plan = nil
 		}
-		queue.attemptCount = 0
-		queue.nextAttemptMillis = 0
+		queue.clearBackoffWithLock()
 		return slices.Clone(self.commitHooks)
 	}()
 	for _, hook := range hooks {
 		hook(plan.LogId)
+	}
+	if pushed != nil && !plan.Deposit {
+		pushed(plan.LogId, headers)
 	}
 	return nil
 }
@@ -1223,6 +1435,34 @@ func (self *recordWriter) setCommittedEntries(hand func(logId Id, entries []*Rec
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.committedEntries = hand
+}
+
+// The headers of the entries a plan carries, its own from the queue that holds them until the plan settles, those of
+// one that no longer reads left out.
+func (self *recordWriter) planHeaders(plan *recordPushPlan) []*StoredRecordHeader {
+	signed := func() map[uint64][]byte {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		signed := map[uint64][]byte{}
+		for seq, entry := range self.queueWithLock(plan.LogId).planSeqEntries {
+			signed[seq] = bytes.Clone(entry.Signed)
+		}
+		return signed
+	}()
+	headers := []*StoredRecordHeader{}
+	for _, entry := range plan.Entries {
+		var header *StoredRecordHeader
+		var err error
+		if entry.Ingested != nil {
+			header, err = entry.Ingested.header()
+		} else {
+			header, _, err = recordSignedHeader(signed[entry.Seq])
+		}
+		if err == nil {
+			headers = append(headers, header)
+		}
+	}
+	return headers
 }
 
 // The pin a plan declares.
@@ -1308,6 +1548,34 @@ func (self *RecordChainStore) readHeldBody(logId Id, counter uint64) (*recordHel
 		return nil, fmt.Errorf("%w: held body %d of log %s names its file amiss", ErrRecordChainCorrupt, counter, logId)
 	}
 	return held, nil
+}
+
+// Whether this device holds back any body, by the names of their documents alone.
+func (self *recordWriter) holdsBodies() (bool, error) {
+	documents, err := self.store.List(recordHeldBodyDirectory + "/")
+	return 0 < len(documents), err
+}
+
+// How many bodies kept apart from their headers, a chat's words among them, this device has not sent: held back, in a
+// plan or waiting for one (DESIGN-COMPUTE §24.10).
+func (self *recordWriter) unsentBodyCount() (int, error) {
+	documents, err := self.store.List(recordHeldBodyDirectory + "/")
+	if err != nil {
+		return 0, err
+	}
+	count := len(documents)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, queue := range self.logQueues {
+		for _, entries := range []map[uint64]*RecordSealedEntry{queue.waitingSeqEntries, queue.planSeqEntries} {
+			for _, entry := range entries {
+				if entry.BodyApart {
+					count += 1
+				}
+			}
+		}
+	}
+	return count, nil
 }
 
 // Every body of logId the writer holds, by counter.
@@ -1404,7 +1672,7 @@ func (self *recordWriter) setBodiesHeld(logId Id, held bool) {
 // component opened, while no history may leave (historyBytesLeft), which is asked only where own says that a body of
 // this writer's would go. A hold is never one body's own: it says what is known of the store at this moment, that it is
 // full, away or not known yet (SessionCaps), so it ends for all of the log's bodies at once.
-func (self *recordWriter) holdsBodies(logId Id, own bool) bool {
+func (self *recordWriter) bodiesStay(logId Id, own bool) bool {
 	self.stateLock.Lock()
 	hold := self.holdBodies
 	self.stateLock.Unlock()

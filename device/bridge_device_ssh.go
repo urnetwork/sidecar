@@ -9,6 +9,7 @@ import (
 	"net/netip"
 
 	"github.com/urnetwork/connect"
+	"github.com/urnetwork/connect/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -21,6 +22,67 @@ type BridgeDeviceSsh struct {
 	Endpoint *connect.EgressTcpEndpoint
 	// Only the measured agents’ daemon may consume the typed caller table.
 	Agents bool
+	// Told why a flow to this device's own SSH port was refused, and by which admitted device, the zero id where none
+	// is known; nil for none. It decides nothing, and the other device learns only that the port is closed.
+	Refused func(sidecarId connect.Id, reason string)
+}
+
+// Tells the host why a flow to its own SSH port was not taken, the refusal already decided: by the bridge's local limit
+// where limited, else by resolve's attach rows.
+func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *connect.EgressFlow, limited bool) {
+	ssh := self.settings.DeviceSsh
+	if ssh == nil || ssh.Agents || ssh.Refused == nil || self.profile != BridgePolicyProfileHost || flow == nil ||
+		flow.Protocol != connect.IpProtocolTcp || flow.To.Port() != BridgeDeviceSshPort || !state.block.Contains(flow.To.Addr().Unmap()) {
+		return
+	}
+	now := self.clock.Now()
+	byClient := state.subjectByClientId[flow.SourceSubject]
+	known := connect.Id{}
+	if byClient != nil {
+		known = byClient.sidecarId
+	}
+	var subject *bridgePolicySubject
+	if flow.Principal != nil {
+		subject = state.subjectBySidecarId[flow.Principal.Subject]
+	}
+	_, forwarded := self.forwardPrincipals.delegationId(flow.Principal)
+	reason := "refused"
+	switch {
+	case limited:
+		reason = "the pairing is refused here, or its island's reach is not proven yet"
+	case !state.answersSsh(flow.To.Addr().Unmap(), now):
+		reason = "the address is not this device's own"
+	case ssh.Endpoint == nil:
+		reason = "this device serves no sessions"
+	case flow.ProvideMode != protocol.ProvideMode_Network || flow.SourceNetwork != state.networkId:
+		reason = "the contract is not this network's"
+	case flow.SourceSubject == (connect.Id{}) || !flow.SourceSubjectSidecarHeld:
+		reason = "the contract names no enrolled device"
+	case !flow.Sealed:
+		reason = "the link is not sealed"
+	case byClient == nil:
+		reason = "the contract's client is no device's current one"
+	case flow.Principal == nil:
+		reason = "the link carries no delegation that checks"
+		if why := self.principalRefusal.Load(); why != nil {
+			reason += ": " + *why
+		}
+	case forwarded:
+		reason = "a forwarding key opens no session"
+	case !now.Before(flow.Principal.NotAfter):
+		reason = "the link's delegation has ended"
+	case subject == nil || !subject.admitted || !subject.hasIdentity:
+		reason = "the device is not admitted"
+	case subject != byClient:
+		reason = "the contract names another device than the delegation"
+	case !state.posture.Enforcing() || state.rulesRefused:
+		reason = "no policy is in force here"
+	case subject.tagged:
+		reason = "the device is tagged"
+	case state.posture != PostureEnforcingNoDocument && subject.allowDial(bridgeProtocolTcp, BridgeDeviceSshPort, now) == nil:
+		reason = "no rule opens this device's SSH port to it"
+	}
+	ssh.Refused(known, reason)
 }
 
 // Select a verified, untagged subject's own address only when the

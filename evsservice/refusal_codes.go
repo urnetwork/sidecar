@@ -337,6 +337,8 @@ type EvsCheckRefusal struct {
 	DepositHead *protocol.EvsDepositHead
 	// MOVED's destination mode, as repo/ names it (§11.12's Migration).
 	MovedTo protocol.EvsStoreMode
+	// REPO_KEYING of a repo that the move of its whole store brings here.
+	Arriving bool
 	// What failed, for evs-7's line and the tests: no token path, name or id beyond what Paths already holds.
 	Detail string
 }
@@ -371,6 +373,7 @@ func (self *EvsCheckRefusal) Reply(pushId sidecar.Id) *protocol.EvsRefusalReply 
 		NeedsFormat: self.NeedsFormat,
 		DepositHead: self.DepositHead,
 		MovedTo:     self.MovedTo,
+		Arriving:    self.Arriving,
 	}
 	if 0 < self.RetryAfter {
 		reply.RetryAfterMs = uint32(min(self.RetryAfter.Milliseconds(), int64(^uint32(0))))

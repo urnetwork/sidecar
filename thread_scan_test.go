@@ -27,6 +27,12 @@ import (
 // Runs stock git in dir, isolated from the host's config, failing the test where it fails.
 func threadTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	return threadTestGitAt(t, dir, time.Time{}, args...)
+}
+
+// As threadTestGit, a commit it makes made at at, the host's time where zero.
+func threadTestGitAt(t *testing.T, dir string, at time.Time, args ...string) string {
+	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git on this host")
@@ -35,6 +41,10 @@ func threadTestGit(t *testing.T, dir string, args ...string) string {
 		"-c", "init.defaultBranch=main", "-c", "gc.auto=0", "-c", "commit.gpgsign=false"}, args...)...)
 	command.Dir = dir
 	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	if !at.IsZero() {
+		date := at.UTC().Format(time.RFC3339)
+		command.Env = append(command.Env, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	}
 	out, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
@@ -176,6 +186,36 @@ func threadTestFindings(result *ThreadScanResult) map[string]*Thread {
 		findings[name] = finding
 	}
 	return findings
+}
+
+// A stash's message is read whole before it is cut, as its title is (DESIGN-COMPUTE §37.8's cut row).
+func TestThreadScanReadsAStashsMessageBeforeItIsCut(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	settings := DefaultThreadSettings()
+	if err := os.WriteFile(filepath.Join(fixture.work, "base.txt"), []byte("another idea\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// git writes "On main: " before it
+	threadTestGit(t, fixture.work, "stash", "push", "-q", "-m", testScrubCutText(settings.WhereMaxCharCount-18))
+	result, err := ThreadScanRepository(t.Context(), &ThreadScanArgs{Path: fixture.work, Words: func(text string, maxCharCount int) string {
+		return threadTextCut(strings.ReplaceAll(text, testScrubCutHidden, "[REDACTED]"), maxCharCount)
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, finding := range result.Findings {
+		if finding.What != ThreadWhatStash || !strings.Contains(finding.Where.Message, "xxx") {
+			continue
+		}
+		count += 1
+		if part := testRgPartOf(finding.Where.Message, testScrubCutHidden); part != "" || !strings.Contains(finding.Where.Message, "[RED") {
+			t.Errorf("the stash's message ends %q and shows %q of the value", finding.Where.Message[len(finding.Where.Message)-30:], part)
+		}
+	}
+	if count != 1 {
+		t.Errorf("%d findings of the long stash", count)
+	}
 }
 
 // Compare the complete repository snapshots before and after collecting findings.
@@ -415,7 +455,7 @@ func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 	counted, closed := threadTestState(t, store)
 	merged := closed["unmerged:pushed-unmerged"]
 	if merged == nil || merged.State != ThreadStateFinished || merged.Close.Evidence != ThreadEvidenceReachable ||
-		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged into main" {
+		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged as "+merged.Where.Oid.String()[:7]+" into main" {
 		t.Fatalf("the merged branch: %+v", merged)
 	}
 	// a stash dropped closes on evidence 12, cleared (QD-1929), shown under Recently closed with what the scan saw
@@ -521,5 +561,118 @@ func TestThreadStoreRefilesChangedContentAtTheSameHead(t *testing.T) {
 	next, err := store.File(t.Context(), &ThreadFileArgs{Thread: thread})
 	if err != nil || !next.Opened || next.Version.Thread.Id == filed.Version.Thread.Id {
 		t.Fatalf("changed work after drop: %+v, %v", next, err)
+	}
+}
+
+// A thread the person changes while a scan reads its repository is the next scan's to judge: a stash restored after the
+// scan looked stays open, and one dropped after it is not filed again.
+func TestThreadReconcileLeavesWhatChangedSinceTheScanBegan(t *testing.T) {
+	ctx := t.Context()
+	fixture := newThreadTestFixture(t)
+	store, _ := newThreadTestStore(nil)
+	runId := NewId()
+	source := ThreadSource{Kind: ThreadSourceRun, RunId: &runId}
+	scanned := func() *ThreadScanResult {
+		t.Helper()
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: fixture.work})
+		if err != nil || scan.Unverified != nil {
+			t.Fatalf("%+v, %v", scan, err)
+		}
+		return scan
+	}
+	newest := func() (map[Id]Id, *ThreadVersion) {
+		t.Helper()
+		versions, err := store.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := map[Id]Id{}
+		var stash *ThreadVersion
+		for _, version := range versions {
+			entries[version.Thread.Id] = version.EntryId
+			if version.Thread.What == ThreadWhatStash {
+				if stash != nil {
+					t.Fatal("the stash was filed twice")
+				}
+				stash = version
+			}
+		}
+		return entries, stash
+	}
+	reconcile := func(scan *ThreadScanResult, before map[Id]Id) *ThreadReconcileResult {
+		t.Helper()
+		result, err := ThreadReconcile(ctx, &ThreadReconcileArgs{Store: store, Scan: scan, Source: source, Before: before})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	with := scanned()
+	reconcile(with, nil)
+	threadTestGit(t, fixture.work, "stash", "drop", "-q")
+	without := scanned()
+
+	before, stash := newest()
+	if _, err := store.Change(ctx, stash.Thread.Id, RecordSourceApprover, func(thread *Thread) error { thread.Next = "restored"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if result := reconcile(without, before); len(result.Closed) != 0 {
+		t.Fatalf("a scan from before the change closed %+v", result.Closed[0].Thread)
+	}
+	before, _ = newest()
+	if _, err := store.Close(ctx, stash.Thread.Id, ThreadStateDropped, &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceDropped, Text: "dropped"}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(with, before)
+	if _, held := newest(); held.Thread.State != ThreadStateDropped {
+		t.Fatalf("a scan from before the drop left the stash %+v", held.Thread)
+	}
+
+	// what nobody changed since is judged as ever
+	if _, err := store.Change(ctx, stash.Thread.Id, RecordSourceApprover, func(thread *Thread) error { thread.State, thread.Close = ThreadStateOpen, nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	before, _ = newest()
+	if result := reconcile(without, before); len(result.Closed) != 1 || result.Closed[0].Thread.Id != stash.Thread.Id {
+		t.Fatalf("the next scan closed %d threads", len(result.Closed))
+	}
+}
+
+// What a Finish that stopped says of the work stands through later scans of the same work, and gives way to the scan's
+// next step once the work moves.
+func TestThreadScanKeepsWhyAFinishStopped(t *testing.T) {
+	ctx := t.Context()
+	fixture := newThreadTestFixture(t)
+	store, _ := newThreadTestStore(nil)
+	source := ThreadSource{Kind: ThreadSourceFolder, Folder: fixture.work}
+	scan := func() *Thread {
+		t.Helper()
+		result, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: fixture.work})
+		if err != nil || result.Unverified != nil {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		if _, err := ThreadReconcile(ctx, &ThreadReconcileArgs{Store: store, Scan: result, Source: source}); err != nil {
+			t.Fatal(err)
+		}
+		counted, _ := threadTestState(t, store)
+		return counted["unpushed:unpushed"]
+	}
+	row := scan()
+	for _, stopped := range []string{threadTestsFail + "2", threadFinishStopped} {
+		found := scan().Next
+		if _, err := store.Change(ctx, row.Id, RecordSourceApprover, func(thread *Thread) error { thread.Next = stopped; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if next := scan().Next; next != stopped {
+				t.Fatalf("a scan of the same work replaced %q by %q", stopped, next)
+			}
+		}
+		// one more commit on the branch alone, which is checked out nowhere
+		moved := strings.TrimSpace(threadTestGit(t, fixture.work, "commit-tree", "unpushed^{tree}", "-p", "unpushed", "-m", "Moved"))
+		threadTestGit(t, fixture.work, "update-ref", "refs/heads/unpushed", moved)
+		if next := scan().Next; next == stopped || next != found {
+			t.Fatalf("the moved work still says %q, where a scan says %q", next, found)
+		}
 	}
 }

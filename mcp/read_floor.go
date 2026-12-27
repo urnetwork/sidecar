@@ -1,12 +1,15 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // Under a personal or Team floor a read can leave only for the process with the corresponding gateway handle.
-// Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6).
+// Release skills, writes and outward actions keep their own checks (DESIGN-COMPUTE §47.6): their results name only what
+// they did. The two that answer what the network holds, enclave_exec's output and a connected service's read, stand
+// under the floor too (McpResult.UnderReadFloor), as do the open threads a session starts with (contextAtHook).
 
 package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -25,10 +28,17 @@ type mcpReadGateway interface {
 
 // Constant refusals name the rule and its fix without returning a tool argument or any protected result.
 var (
-	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session. Check your network and model settings, then reconnect the harness.", true)
-	errMcpFloorTeam    = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
-	errMcpFloorPerson  = NewMcpError(McpCodeRefused, "model_refused: Not private is off. Start it with ur claude, codex --profile ur or ur gateway run, or turn Not private on.", false)
+	errMcpFloorUnknown = NewMcpError(McpCodeRefused, "model_refused: cannot verify the current model policy or session yet. Try again in a moment. If this goes on, check your network and model settings, then reconnect the harness.", true)
+	// An Admin admitted the device in its person's name, so it reads none of their settings before they consent to it
+	// (DESIGN §8.5): waiting changes nothing, their approval does.
+	errMcpFloorUnconsented = NewMcpError(McpCodeRefused, "model_refused: "+sidecar.ErrDeviceUnconsented.Error()+". ur status shows the safety number to compare.", false)
+	errMcpFloorTeam        = NewMcpError(McpCodeRefused, "model_refused: Your team allows models in a TEE or on your device. Start it with ur claude, codex --profile ur or ur gateway run.", false)
+	errMcpFloorPerson      = NewMcpError(McpCodeRefused, "model_refused: Not private is off. Start it with ur claude, codex --profile ur or ur gateway run, or turn Not private on.", false)
 )
+
+// A command that ran while the floor or the session's gateway handle changed: what it printed is not returned, and the
+// agent must not read this as a command to send again.
+var errMcpFloorCommandRan = NewMcpError(McpCodeRefused, "model_refused: the command ran, and what it printed is not returned, because the model policy or this session changed while it ran. Do not run it again for its output: ask the person to run ur status in their own terminal.", false)
 
 // Replacing a grant, process, network or sidecar while a tool is computing a result must not transfer that result.
 type mcpReadBinding struct {
@@ -85,6 +95,9 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
 	rule, err := source.McpModelFloor(ctx, call.NetworkId)
+	if errors.Is(err, sidecar.ErrDeviceUnconsented) {
+		return mcpReadBinding{}, errMcpFloorUnconsented
+	}
 	if err != nil {
 		return mcpReadBinding{}, errMcpFloorUnknown
 	}
@@ -102,6 +115,9 @@ func mcpReadFloor(ctx context.Context, call *McpCall) (mcpReadBinding, error) {
 		refusal = errMcpFloorPerson
 	default:
 		return mcpReadBinding{}, errMcpFloorUnknown
+	}
+	if mcpOutsideOf(call) != nil {
+		return mcpReadBinding{}, mcpOutsideFloor(rule)
 	}
 	process, found := call.Session.readProcess()
 	if !found {
@@ -132,6 +148,39 @@ func (self mcpReadBinding) recheck(ctx context.Context, call *McpCall) error {
 	return nil
 }
 
+// Holds the call to the floor before its tool reads anything of the network's into result, and again before the result
+// leaves (mcpRunTool): every R tool does, and a W tool whose result is more than what it did calls it first (§47.6).
+// ran is what a tool that has acted by then answers where the floor changed meanwhile; nil answers the floor's own
+// refusal, which a read may be sent again after.
+func (self *McpResult) UnderReadFloor(ctx context.Context, ran *McpError) error {
+	binding, err := mcpReadFloor(ctx, self.call)
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.readFloor, self.readFloorRan = &binding, ran
+	return nil
+}
+
+// The floor's last word on a call UnderReadFloor held, callErr its tool's own refusal: nil where the result may leave.
+func (self *McpResult) recheckReadFloor(ctx context.Context, callErr error) error {
+	self.stateLock.Lock()
+	binding, ran := self.readFloor, self.readFloorRan
+	self.stateLock.Unlock()
+	if binding == nil || callErr != nil && ran != nil {
+		// a tool that acts answers its own refusal: it says whether anything was done
+		return nil
+	}
+	if err := binding.recheck(ctx, self.call); err != nil {
+		if ran != nil {
+			return ran
+		}
+		return err
+	}
+	return nil
+}
+
 // A status inquiry inspects the session's existing networks without creating a run or resolving a new project.
 func (self *McpSession) usesNetwork(networkId sidecar.Id) bool {
 	self.stateLock.Lock()
@@ -152,7 +201,7 @@ func (self *McpServer) ReadRefusals(ctx context.Context, networkId sidecar.Id) [
 		}
 		call := &McpCall{Session: session, NetworkId: networkId, Network: network}
 		_, err := mcpReadFloor(ctx, call)
-		if err != errMcpFloorTeam && err != errMcpFloorPerson && err != errMcpFloorUnknown {
+		if err != errMcpFloorTeam && err != errMcpFloorPerson && err != errMcpFloorUnknown && err != errMcpFloorUnconsented {
 			continue
 		}
 		name := "harness"

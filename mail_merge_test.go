@@ -362,6 +362,67 @@ func TestMailMergeUnitesByMessageIdKeepingLabels(t *testing.T) {
 	}
 }
 
+// A merge source at some of whose paths a file stands whose key an ERASE destroyed, as one leaves that stopped before it
+// removed the path.
+type mailMergeErasedTestSource struct {
+	*mailMergeTestSource
+	erased []string
+}
+
+func (self *mailMergeErasedTestSource) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if slices.Contains(self.erased, path) {
+		return nil, 0, ErrEvsErased
+	}
+	return self.mailMergeTestSource.Read(ctx, path, maxByteCount)
+}
+
+func (self *mailMergeErasedTestSource) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
+	return mailTestReadBlob(ctx, self, path, maxByteCount)
+}
+
+// What the source erased whose path still stands, a saved entry, a record, a waiting mail and a message, stays erased and
+// holds back nothing of the rest: the source takes no more writes, so each later run would meet it again.
+func TestMailMergePassesOverAnErasedFileWhosePathStands(t *testing.T) {
+	month := MailYearMonthOf(testMailIngestReceiveMillis)
+	source, destination := newMailIngestTestWorld(t), newMailIngestTestWorld(t)
+	kept := source.depositMessage(testMailIngestMessage("Kept", "stays"))
+	gone := source.depositMessage(testMailIngestMessage("Gone", "erased"))
+	source.ingest(source.ingestor(nil))
+	waitingPath, err := MailOutboxPath(bytes.Repeat([]byte{7}, mailEffectKeyByteCount))
+	if err != nil {
+		t.Fatal(err)
+	}
+	erased := []string{"vault/aa/entry-one", MailForwardPath, waitingPath, MailMessagePath(month, gone.id)}
+	for _, path := range erased[:3] {
+		source.store.put(path, []byte("erased"))
+	}
+	source.store.put("vault/bb/entry-two", []byte("the source's other entry"))
+	target := &mailMergeTestDestination{world: destination, merger: NewId()}
+	result, err := MailMerge(t.Context(), &MailMergeArgs{
+		Source:      &mailMergeErasedTestSource{mailMergeTestSource: &mailMergeTestSource{mailTestStore: source.store, repo: source.repo}, erased: erased},
+		Destination: target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the kept message's deposit and the other saved entry
+	if result.Written != 2 || result.Kept != 0 || target.deposits != 1 {
+		t.Fatalf("the merge: %+v, %d deposits", result, target.deposits)
+	}
+	if destination.store.file("vault/bb/entry-two") == nil {
+		t.Error("a saved entry after the erased one was not carried")
+	}
+	for _, path := range erased {
+		if destination.store.file(path) != nil {
+			t.Errorf("%s came back in the destination", path)
+		}
+	}
+	standing := destination.repo.standing[target.merger]
+	if len(standing) != 1 || !bytes.HasPrefix(standing[0].plaintext, source.store.file(MailMessagePath(month, kept.id)).content) {
+		t.Errorf("the deposits are not the kept message alone: %d", len(standing))
+	}
+}
+
 // A merge killed after its deposits and before the destination's ingest: the rerun finds its deposit waiting and makes
 // no second one. One made beside another run's is written once by ingest, which consumes the second as present.
 func TestMailMergeRerunBeforeIngestWritesEachMessageOnce(t *testing.T) {
@@ -433,7 +494,7 @@ func TestMailMergeTakesAMergedRowOnlyFromAWriter(t *testing.T) {
 }
 
 // Every refusal comes before anything is written: past the rows a merge carries, a row past the deposit's bound,
-// past the saved files a merge carries, and a merge with nothing to read from or write to.
+// past the files beside the messages a merge carries, saved ones alone or with the records and the waiting mail, and a merge with nothing to read from or write to.
 func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 	ctx := context.Background()
 	source := newMailIngestTestWorld(t)
@@ -442,6 +503,8 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 	source.ingest(source.ingestor(nil))
 	source.store.put("vault/aa/one", []byte("one"))
 	source.store.put("vault/aa/two", []byte("two"))
+	source.store.put("rcpt/aa/one", []byte("one"))
+	source.store.put("o/aa/two", []byte("two"))
 	for name, settings := range map[string]*MailMergeSettings{
 		"past the rows": func() *MailMergeSettings {
 			settings := DefaultMailMergeSettings()
@@ -456,6 +519,11 @@ func TestMailMergeRefusesBeforeItWrites(t *testing.T) {
 		"past the saved files": func() *MailMergeSettings {
 			settings := DefaultMailMergeSettings()
 			settings.VaultEntryMaxCount = 1
+			return settings
+		}(),
+		"past the records and the waiting mail": func() *MailMergeSettings {
+			settings := DefaultMailMergeSettings()
+			settings.VaultEntryMaxCount = 3
 			return settings
 		}(),
 	} {

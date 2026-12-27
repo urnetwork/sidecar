@@ -425,6 +425,25 @@ func (self *Subprotocol) peerVerified(clientId connect.Id) bool {
 	return ok && now.Before(identity.expireTime)
 }
 
+// Tells the host that sourceId spoke on its verified session (SubprotocolEnv.PeerHeard).
+func (self *Subprotocol) noteHeard(sourceId connect.Id, answer bool) {
+	if self.peerHeard == nil {
+		return
+	}
+	now := self.clock.Now()
+	peer := func() *SubprotocolPeerIdentity {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if identity, ok := self.sourceIdIdentities[sourceId]; ok && now.Before(identity.expireTime) {
+			return identity.peer
+		}
+		return nil
+	}()
+	if peer != nil && !peer.Restricted {
+		self.peerHeard(peer, answer)
+	}
+}
+
 // Closes the gate for sourceId: on a send's ack error or a refused Hello (reading 1), or on the peer's lost
 // connect session (QD-1185). A peer with no record is left as it is.
 func (self *Subprotocol) forgetPeer(sourceId connect.Id) {

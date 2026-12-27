@@ -4,6 +4,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
@@ -67,6 +69,8 @@ type testSigninClock struct {
 	waits   []time.Duration
 	early   bool
 	polling bool
+	// called on the waiting goroutine once a wait of the sign-in's was set, or passed at once as a poll's is; nil for none
+	waited func(wait time.Duration)
 }
 
 // Move the issuer and waiting device together, without wall-clock scheduling.
@@ -80,9 +84,27 @@ func (self *testSigninClock) After(wait time.Duration) <-chan time.Time {
 		self.early = false
 	}
 	self.world.Advance(wait)
+	if self.waited != nil {
+		self.waited(wait)
+	}
 	wake := make(chan time.Time, 1)
 	wake <- self.Now()
 	return wake
+}
+
+// A poll's pace is a wait of Appendix K, which sets its timer so: here it passes at once, as After's does. A request's
+// own limit, longer than any poll's pace, stays on the time line.
+func (self *testSigninClock) AfterFunc(wait time.Duration, function func()) (stop func() bool) {
+	if !self.polling || sidecar.DefaultOauthSettings().TokenRequestTimeout <= wait {
+		stop := self.Clock.AfterFunc(wait, function)
+		if self.waited != nil && !self.polling {
+			self.waited(wait)
+		}
+		return stop
+	}
+	<-self.After(wait)
+	function()
+	return func() bool { return false }
 }
 
 // Two issuers on one test listener, with a switchable signed-policy source.
@@ -167,10 +189,9 @@ func (self *testSigninWorld) authorize(flow *sidecar.PlanSigninBrowser, claims m
 	return redirect.Url
 }
 
-// The loopback redirect, exchange and write.
-func (self *testSigninWorld) connect() *sidecar.PlanSigninResult {
+// The person's browser goes where the company sent it: the loopback of this device.
+func (self *testSigninWorld) follow(flow *sidecar.PlanSigninBrowser) {
 	self.t.Helper()
-	flow := self.begin(self.signin)
 	if !flow.Loopback().Address().Addr().IsLoopback() {
 		self.t.Fatal("redirect left the device")
 	}
@@ -189,11 +210,48 @@ func (self *testSigninWorld) connect() *sidecar.PlanSigninResult {
 		self.t.Fatal(err)
 	}
 	response.Body.Close()
+}
+
+// The loopback redirect, exchange and write.
+func (self *testSigninWorld) connect() *sidecar.PlanSigninResult {
+	self.t.Helper()
+	flow := self.begin(self.signin)
+	self.follow(flow)
 	result, err := flow.Wait(self.t.Context())
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	return result
+}
+
+// The daemon and its caller each give a request this long of its own work, and the time a person takes over the company's
+// page is none of it (DESIGN.md §5.8). Someone who signs in a minute after the page opened is signed in.
+func TestPlanBrowserWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.begin(fixture.signin)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	timeout := sidecar.DefaultSidecarSettings().LocalSettings.RequestTimeout
+	ctx, cancel := sidecar.WithRequestTimeout(t.Context(), clock, timeout)
+	defer cancel()
+	fixture.clock.waited = func(time.Duration) {
+		// the first wait is for the person, the exchange's own come after it
+		fixture.clock.waited = nil
+		clock.Advance(2 * timeout)
+		if err := ctx.Err(); err != nil {
+			t.Errorf("the sign-in's request ended while its person was in the browser: %v", err)
+			return
+		}
+		fixture.follow(flow)
+	}
+	result, err := flow.Wait(ctx)
+	if err != nil || result == nil || result.How != sidecar.PlanSigninNew {
+		t.Fatalf("a sign-in its person took %s over: %+v, %v", 2*timeout, result, err)
+	}
+	// what the request does after the person answered is its own work again
+	clock.Advance(timeout)
+	if err := ctx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the request goes on past its timeout after the wait: %v", err)
+	}
 }
 
 // Off by default, even on an approval-capable device with a valid policy.
@@ -250,6 +308,81 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	}
 	fixture.world.Disclosures().Acknowledge("plan:chatgpt", 1)
 	fixture.begin(fixture.signin)
+}
+
+// A network that cannot keep the login yet says so before the person is sent to either company.
+func TestPlanConnectAsksWhetherTheLoginCanBeKept(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.deviceA.Device.AdmitVersionlessForTest(false)
+	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+		t.Fatal(err)
+	}
+	if _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+		t.Fatal(err)
+	}
+	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
+		t.Fatal("the company was asked for a login the network cannot keep")
+	}
+	fixture.deviceA.Device.AdmitVersionlessForTest(true)
+	fixture.begin(fixture.signin)
+}
+
+// A device asks core again after each change to the network and knows no answer until it comes. A sign-in waits for it
+// before it asks the company and before it saves what the company gave, so no login is lost to another device's change.
+func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	device, waitMax := fixture.deviceA.Device, sidecar.DefaultPlanSettings().SignInGateWaitMax
+	// what asking once answers meanwhile
+	device.AdmitVersionlessForTest(false)
+	waits := 0
+	device.AwaitVersionlessForTest(func(_ context.Context, timeout time.Duration) (bool, error) {
+		waits++
+		if timeout != waitMax || timeout <= 0 {
+			t.Errorf("a sign-in waits %v for the answer, want %v", timeout, waitMax)
+		}
+		return true, nil
+	})
+	fixture.connect()
+	if waits != 2 {
+		t.Errorf("the sign-in waited for the answer %d times, want once before the company and once before the save", waits)
+	}
+
+	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
+	// the gate is not known yet, or no client of the network's store runs that would ask for it
+	for _, unheard := range []error{sidecar.ErrEvsFormat2GateUnknown, errors.New("no client runs")} {
+		device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, unheard })
+		for name, begin := range map[string]func() error{
+			"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
+			"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
+		} {
+			// no answer is not a no: the person is told to try again, not that their network cannot
+			if err := begin(); sidecar.PlanControlError(err) != sidecar.ErrPlanSigninUnheard || errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+				t.Errorf("a %s sign-in with no answer from core, %v: %v", name, unheard, err)
+			}
+		}
+	}
+	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, context.Canceled })
+	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanSigninUnheard) {
+		t.Errorf("a sign-in the person ended while it waited: %v", err)
+	}
+	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
+		t.Error("the company was asked for a login the network may not keep")
+	}
+}
+
+// The company has answered while another device of the person's is making a repo for a login of its own: this device waits
+// for that repo to settle before it says whether a login stands, so the person's sign-in is not lost to it.
+func TestPlanSigninBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.code("approve")
+	reads := fixture.deviceA.HalfMadeRepoForTest(1, fixture.clock)
+	result, err := flow.Wait(t.Context())
+	if err != nil || result == nil || result.How != sidecar.PlanSigninNew || fixture.world.Connection(result.Entry.RepoId).State != sidecar.ConnectionStateActive {
+		t.Fatalf("the sign-in beside a repo that settled answered %+v, %v", result, err)
+	}
+	if reads() < 2 {
+		t.Errorf("the other device's repo was read %d times", reads())
+	}
 }
 
 // A policy change after authorization stops the exchange on every device.

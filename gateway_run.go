@@ -22,10 +22,12 @@
 //	          proves the listener first (`ur gateway run`'s Mint), so a token goes only to a port the daemon holds; the
 //	          runner mints the next one RunnerTokenRenewBefore before the hour ends, and while a mint fails asks again
 //	          each RunnerMintRetryInterval, the current token standing until it expires. A call that finds no token in
-//	          force waits up to RunnerTokenWait for the next mint, then answers 503
+//	          force waits up to RunnerTokenWait for the next mint, then answers 503; one that finds the token expired,
+//	          as a computer that slept past the renewal leaves it, has the next minted at once
 //	relay     each request goes to the gateway's own loopback port, its method and path as sent, its body streamed,
 //	          its headers but the session key's, Host and the hop-by-hop ones, under the token; the answer is streamed
-//	          back as it arrives, each read written on and flushed, never held whole
+//	          back as it arrives, each read written on and flushed, never held whole; one that breaks off, as where
+//	          the daemon ends mid-answer, breaks off for the harness too, never an end that reads as the answer's
 //
 // The runner sees each call's bytes in passing and keeps none. Safe for concurrent use.
 
@@ -167,7 +169,9 @@ type GatewayRunner struct {
 	started      bool
 	token        *GatewayRunnerToken
 	tokenChanged chan struct{}
-	served       sync.WaitGroup
+	// a call found the token expired, so the next is minted now rather than at its renewal
+	tokenLapsed chan struct{}
+	served      sync.WaitGroup
 }
 
 // A runner over args, its listener bound and its key drawn, serving nothing until Start.
@@ -223,6 +227,7 @@ func NewGatewayRunner(args *GatewayRunnerArgs) (*GatewayRunner, error) {
 		ctx:          ctx,
 		cancel:       cancel,
 		tokenChanged: make(chan struct{}),
+		tokenLapsed:  make(chan struct{}, 1),
 	}
 	clear(raw)
 	testHookSecret("gateway_run_session_key", []byte(runner.key))
@@ -306,8 +311,8 @@ func (self *GatewayRunner) Close() {
 	self.served.Wait()
 }
 
-// Mints the child's token, then the next one RunnerTokenRenewBefore before each expires, asking again each
-// RunnerMintRetryInterval while a mint fails.
+// Mints the child's token, then the next one RunnerTokenRenewBefore before each expires, or at once when a call finds
+// it expired, asking again each RunnerMintRetryInterval while a mint fails.
 func (self *GatewayRunner) run() {
 	child := func() ProcessIdentity {
 		self.stateLock.Lock()
@@ -322,6 +327,11 @@ func (self *GatewayRunner) run() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				self.token = token
+				select {
+				case <-self.tokenLapsed:
+					// the token a call found expired is the one this replaces
+				default:
+				}
 				close(self.tokenChanged)
 				self.tokenChanged = make(chan struct{})
 			}()
@@ -336,21 +346,35 @@ func (self *GatewayRunner) run() {
 		case <-self.ctx.Done():
 			return
 		case <-self.clock.After(wait):
+		case <-self.tokenLapsed:
 		}
 	}
 }
 
-// The token a call is relayed under: the current one while it holds, else the next mint's, waited for up to
-// RunnerTokenWait; nil where none holds by then, or by the call's end.
+// The token a call is relayed under: the current one while it holds, else the next mint's, which a token found expired
+// brings forward, waited for up to RunnerTokenWait; nil where none holds by then, or by the call's end.
 func (self *GatewayRunner) currentToken(ctx context.Context) *GatewayRunnerToken {
 	var deadline <-chan time.Time
 	for {
 		token, changed := func() (*GatewayRunnerToken, chan struct{}) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.token, self.tokenChanged
+			if self.token == nil {
+				return nil, self.tokenChanged
+			}
+			if self.clock.Now().UnixMilli() < self.token.ExpiresMillis {
+				return self.token, nil
+			}
+			// the renewal's timer stops while the computer sleeps, and the token's hour does not; asked once a call
+			if deadline == nil {
+				select {
+				case self.tokenLapsed <- struct{}{}:
+				default:
+				}
+			}
+			return nil, self.tokenChanged
 		}()
-		if token != nil && self.clock.Now().UnixMilli() < token.ExpiresMillis {
+		if token != nil {
 			return token
 		}
 		if deadline == nil {
@@ -490,8 +514,12 @@ func (self *GatewayRunner) serveRelay(writer http.ResponseWriter, request *http.
 				return
 			}
 		}
-		if err != nil {
+		if err == io.EOF {
 			return
+		}
+		if err != nil {
+			// the answer is cut: the connection is dropped, since a return would end the stream as a whole one's ends
+			panic(http.ErrAbortHandler)
 		}
 	}
 }

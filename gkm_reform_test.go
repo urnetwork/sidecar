@@ -260,6 +260,10 @@ func TestAVaultReformedByItsOwnersDeviceKeepsEveryReader(t *testing.T) {
 		if err != nil || groupId != newGroupId || epoch != 0 || generation < 2 {
 			t.Fatalf("%s after adopting the re-form: epoch %d, generation %d, %v", device.label, epoch, generation, err)
 		}
+		// the loss took its ReaderKey too, which no holder can seal a late delivery without
+		if flow.readerKeyCheckCount != 1 {
+			t.Errorf("%s had gkm's copy of its ReaderKey checked %d times", device.label, flow.readerKeyCheckCount)
+		}
 		joined, err := flow.client.JoinWelcomes(world.ctx)
 		if err != nil || !slices.Contains(joined, world.repoId) {
 			t.Fatalf("%s joins the re-formed group: %v", device.label, err)
@@ -277,6 +281,40 @@ func TestAVaultReformedByItsOwnersDeviceKeepsEveryReader(t *testing.T) {
 		if len(flow.alarms) != 0 {
 			t.Errorf("%s alarmed: %+v", device.label, flow.alarms[0])
 		}
+	}
+}
+
+// A write or a read of a repo whose group gkm no longer serves under the id this device pins follows the repo's newest
+// form at once, as its next sync would (HOME-7: a merge moved the repo, and the first push came before any hint); the
+// refusal stands where no form re-forms the group.
+func TestARefusedGroupIsFollowedToTheReposNewestForm(t *testing.T) {
+	world := newGkmReformWorld(t)
+	b := world.flows[world.b]
+	world.store.refuseOnce("Generations", http.StatusForbidden)
+	if _, err := b.client.EnsureWritable(world.ctx, world.repoId); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("a refusal with no newer form: %v", err)
+	}
+	world.loseSite()
+	newGroupId, err := world.flows[world.a].client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId})
+	if err != nil {
+		t.Fatalf("the re-form: %v", err)
+	}
+	world.store.refuseOnce("Generations", http.StatusForbidden)
+	// the write follows the form; the key of the new group's own generation comes to a leaf by its Welcome alone
+	if _, err := b.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmKeyMissing) || sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("the first write after the group moved: %v", err)
+	}
+	if groupId, _, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+		t.Fatalf("the pins after the write: %s, generation %d, %v", groupId, generation, err)
+	}
+	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || !slices.Contains(joined, world.repoId) {
+		t.Fatalf("the join of the moved group: %v", err)
+	}
+	if key, err := b.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("the write once its key came: %v", err)
+	}
+	if len(b.alarms) != 0 {
+		t.Errorf("the writer alarmed: %+v", b.alarms[0])
 	}
 }
 
@@ -554,6 +592,50 @@ func TestARepoReseededAsDeletedTakesItsFormAndLadderAlone(t *testing.T) {
 	}
 	if len(world.store.groupGenerations[newGroupId]) != 3 || len(world.store.groupEpochs[newGroupId]) != 2 {
 		t.Errorf("the restored group holds %d generations and %d epochs", len(world.store.groupGenerations[newGroupId]), len(world.store.groupEpochs[newGroupId]))
+	}
+}
+
+// A gkm that still answers 404 for a repo evs made again a moment ago, as production's api hands it on, until a write
+// has it read the repo's place again.
+type gkmKeptAbsenceApi struct {
+	*gkmFakeApi
+	readCount int
+	placed    bool
+}
+
+// Counts the read; not found until the repo's place was read again.
+func (self *gkmKeptAbsenceApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
+	self.readCount += 1
+	if !self.placed {
+		return nil, &sidecar.GkmError{Status: http.StatusNotFound}
+	}
+	return self.LatestMigrationForm(ctx, repoId)
+}
+
+// Has the repo's place read, then reforms its group.
+func (self *gkmKeptAbsenceApi) Reform(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupReformRequest) error {
+	self.placed = true
+	return self.gkmFakeApi.Reform(ctx, repoId, request)
+}
+
+// The re-seed's re-form goes on when gkm still answers its form read with the 404 another device's sync got before the
+// repo was made again. A resume, which only takes up a re-form that stands, still ends at it.
+func TestARepoReseededBehindAKeptAbsenceIsReformed(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	kept := &gkmKeptAbsenceApi{gkmFakeApi: a.api}
+	a.groupApi = kept
+	a.restart()
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Resume: true}); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+		t.Fatalf("a resume behind a kept 404 answered %v", err)
+	}
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+	if err != nil {
+		t.Fatalf("the re-seed's re-form behind a kept 404: %v", err)
+	}
+	if kept.readCount < 2 || world.formedGroupId() != newGroupId || newGroupId == world.oldGroupId {
+		t.Fatalf("after %d form reads gkm holds the form of %s for the re-seeded group %s", kept.readCount, world.formedGroupId(), newGroupId)
 	}
 }
 

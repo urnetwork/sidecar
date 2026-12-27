@@ -2,7 +2,9 @@
 // git-remote-ur write into a clone's config (sidecar.EvsLfsConfigureClone), so git-lfs moves objects through the
 // daemon with no LFS server:
 //
-//	ur lfs-agent --repo=<repo>    git-lfs runs it; <repo> is id:<repo_id>, or <net>/id:<repo_id> from git-remote-ur
+//	ur lfs-agent --repo=<repo> [--network=<network>]    git-lfs runs it; <repo> is <net>/id:<repo_id>, as
+//	                                                    git-remote-ur and a mount write it, or id:<repo_id>, on the
+//	                                                    network --network names, else <net>, else the only one hosted
 //
 // The protocol is the root's (sidecar.RunEvsLfsAgent). Each object is one control call to the instance's daemon,
 // evs.lfs.upload or evs.lfs.download, naming the file git-lfs holds or the one the agent made under the clone's
@@ -14,6 +16,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -45,7 +48,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "lfs-agent",
-		usage:   "  ur lfs-agent --repo=<repo>",
+		usage:   "  ur lfs-agent --repo=<repo> [--network=<network>]",
 		summary: "git-lfs's transfer agent for a repo ur serves, which git-lfs runs itself",
 		run:     runUrLfsAgent,
 	})
@@ -54,10 +57,12 @@ func init() {
 
 // evs.lfs.upload's and evs.lfs.download's params and reply.
 type urLfsParams struct {
-	Repo string `json:"repo"`
-	Oid  string `json:"oid"`
-	Size int64  `json:"size"`
-	Path string `json:"path"`
+	// The daemon's network, where it hosts several. Empty for the one Repo names, or the only one hosted.
+	Network string `json:"network,omitempty"`
+	Repo    string `json:"repo"`
+	Oid     string `json:"oid"`
+	Size    int64  `json:"size"`
+	Path    string `json:"path"`
 }
 
 type urLfsReply struct {
@@ -76,13 +81,22 @@ func urLfsRepoId(repo string) (sidecar.Id, error) {
 	return sidecar.EvsGitRepoOf(repo)
 }
 
+// The network an agent's --repo names before its repo, "" for none.
+func urLfsRepoNetwork(repo string) string {
+	network, _, found := strings.Cut(repo, "/")
+	if !found {
+		return ""
+	}
+	return network
+}
+
 // The git-lfs methods over target, when it hosts a Sidecar: one store per repo, kept for the daemon's life.
 func urLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	evs, ok := target.(urEvsTarget)
 	if !ok {
 		return nil
 	}
-	stores := &urLfsStores{repoIdStores: map[sidecar.Id]*sidecar.EvsLfsStore{}}
+	stores := &urLfsStores{repoIdStores: map[sidecar.Id]*urLfsStore{}}
 	handle := func(download bool) func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 		return func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			params := &urLfsParams{}
@@ -97,7 +111,14 @@ func urLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			client, err := evs.evsClient()
+			network := cmp.Or(params.Network, urLfsRepoNetwork(params.Repo))
+			client, err := evs.evsClientOf(network)
+			if standing, ok := target.(urStandingTarget); ok && errors.Is(err, errUrEvsNotFollowing) {
+				if err := standing.awaitStanding(ctx, network, defaultUrMountSettings().StandTimeout); err != nil {
+					return nil, err
+				}
+				client, err = evs.evsClientOf(network)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -111,31 +132,33 @@ func urLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 	}
 	return []*sidecar.DaemonMethod{
-		{Name: urMethodLfsUpload, Handler: handle(false)},
-		{Name: urMethodLfsDownload, Handler: handle(true)},
+		{Name: urMethodLfsUpload, Long: true, Handler: handle(false)},
+		{Name: urMethodLfsDownload, Long: true, Handler: handle(true)},
 	}
 }
 
-// The daemon's stores, by repo.
-type urLfsStores struct {
-	stateLock    sync.Mutex
-	client       *sidecar.EvsClient
-	repoIdStores map[sidecar.Id]*sidecar.EvsLfsStore
+// A repo's store and the client it was made on.
+type urLfsStore struct {
+	client *sidecar.EvsClient
+	store  *sidecar.EvsLfsStore
 }
 
-// The store of repoId on client, made once; a new client starts the stores again.
+// The daemon's stores, by repo, whichever hosted network each is of.
+type urLfsStores struct {
+	stateLock    sync.Mutex
+	repoIdStores map[sidecar.Id]*urLfsStore
+}
+
+// The store of repoId on client, made once; a new client starts the repo's store again.
 func (self *urLfsStores) of(client *sidecar.EvsClient, repoId sidecar.Id) *sidecar.EvsLfsStore {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.client != client {
-		self.client, self.repoIdStores = client, map[sidecar.Id]*sidecar.EvsLfsStore{}
+	held, ok := self.repoIdStores[repoId]
+	if !ok || held.client != client {
+		held = &urLfsStore{client: client, store: sidecar.NewEvsLfsStore(client.Repo(repoId))}
+		self.repoIdStores[repoId] = held
 	}
-	store, ok := self.repoIdStores[repoId]
-	if !ok {
-		store = sidecar.NewEvsLfsStore(client.Repo(repoId))
-		self.repoIdStores[repoId] = store
-	}
-	return store
+	return held.store
 }
 
 // A store call's outcome as the reply carries it: the oid and why, never a path.
@@ -179,8 +202,9 @@ func (self *urLfsReply) err(oid sidecar.EvsLfsOid) error {
 
 // The agent's backend: one control call per object.
 type urLfsBackend struct {
-	cli  *urCli
-	repo string
+	cli     *urCli
+	network string
+	repo    string
 }
 
 func (self *urLfsBackend) Upload(ctx context.Context, oid sidecar.EvsLfsOid, size int64, path string) error {
@@ -198,8 +222,8 @@ func (self *urLfsBackend) call(ctx context.Context, method string, oid sidecar.E
 		return err
 	}
 	reply := &urLfsReply{}
-	params := &urLfsParams{Repo: self.repo, Oid: oid.String(), Size: size, Path: absolute}
-	if err := self.cli.callDaemon(ctx, method, params, false, reply); err != nil {
+	params := &urLfsParams{Network: self.network, Repo: self.repo, Oid: oid.String(), Size: size, Path: absolute}
+	if err := self.cli.awaitDaemon(ctx, method, params, false, reply); err != nil {
 		return err
 	}
 	return reply.err(oid)
@@ -241,7 +265,7 @@ func runUrLfsAgent(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	code := sidecar.RunEvsLfsAgent(ctx, &sidecar.EvsLfsAgentArgs{
-		Backend: &urLfsBackend{cli: cli, repo: repo}, Stdin: cli.stdin, Stdout: cli.stdout, Stderr: cli.stderr,
+		Backend: &urLfsBackend{cli: cli, network: urOptionString(options, "--network"), repo: repo}, Stdin: cli.stdin, Stdout: cli.stdout, Stderr: cli.stderr,
 		TempDir: tempDir, ProgressByteCount: sidecar.DefaultEvsSettings().LfsProgressByteCount,
 	})
 	if code != 0 {

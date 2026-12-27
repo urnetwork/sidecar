@@ -89,6 +89,137 @@ func (self *harnessTestRunReader) Nodes(ctx context.Context, runId Id) ([]*Harne
 	return nodes, nil
 }
 
+// A Harness that closes with its host leaves its open runs registered, a launched child's too, and the next one takes
+// them up. A run its person closed is gone.
+func TestHarnessCloseLeavesItsOpenRuns(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns})
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	child, err := world.harness.Launch(t.Context(), keeper.Id(), &HarnessLaunchSpec{Name: "keeper-child", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := world.agent(t, &HarnessAgentSpec{Name: "closed"})
+	closed.Close()
+	world.harness.Close()
+
+	runs, err := openRuns.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[Id]bool{}
+	for _, run := range runs {
+		held[run.RunId] = true
+	}
+	if len(held) != 2 || !held[keeper.Run().Id()] || !held[child.Run().Id()] {
+		t.Fatalf("the stopped host left %d runs registered, not its two open ones", len(held))
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 2 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, agent := range reopened {
+		agent.Close()
+	}
+	if runs, err := openRuns.List(); err != nil || len(runs) != 0 {
+		t.Fatalf("%d runs stayed registered after their person closed them: %v", len(runs), err)
+	}
+}
+
+// A run cut off by its host's stop, or by a crash that closed nothing, is taken up again with the files it had. Once its
+// person closes it they are removed, as the files of a run closed before the stop are.
+func TestHarnessRunReopenedWithItsFiles(t *testing.T) {
+	for _, crashed := range []bool{false, true} {
+		starts := newTestHarnessStarts(t)
+		world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, starts.args())
+		starts.first(world)
+		keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+		closed := world.agent(t, &HarnessAgentSpec{Name: "closed"})
+		folders := map[string]string{}
+		for _, agent := range []HarnessAgent{keeper, closed} {
+			workspace := agent.(*harnessAgent).workspace
+			folders[agent.Name()] = workspace.HostPath()
+			if _, err := workspace.WriteFile("work/draft.md", []byte("the draft of "+agent.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		closed.Close()
+		if _, err := os.Stat(folders["closed"]); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("crashed %v: the closed run's files stand: %v", crashed, err)
+		}
+		if crashed {
+			starts.kill(world.harness)
+		} else {
+			world.harness.Close()
+		}
+		// two restarts, the first host cut off again before the run went on
+		for range 2 {
+			restarted, reopened, err := starts.next()
+			if err != nil || len(reopened) != 1 {
+				t.Fatalf("crashed %v: reopened %d: %v", crashed, len(reopened), err)
+			}
+			again := reopened[0].(*harnessAgent)
+			if again.workspace.HostPath() != folders["keeper"] {
+				t.Fatalf("crashed %v: the run went on in %s, not where its files are", crashed, again.workspace.HostPath())
+			}
+			if draft, _, err := again.workspace.ReadFile("work/draft.md", 1024); err != nil || string(draft) != "the draft of keeper" {
+				t.Fatalf("crashed %v: the draft: %q, %v", crashed, draft, err)
+			}
+			if !crashed {
+				restarted.Close()
+				continue
+			}
+			again.Close()
+			if _, err := os.Stat(folders["keeper"]); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the files stand after their person closed the run: %v", err)
+			}
+			break
+		}
+	}
+}
+
+// A run whose folder is gone goes on in a fresh one, which the registry then names, so the files it makes there are
+// found at the next restart.
+func TestHarnessRunReopenedWithoutItsFolder(t *testing.T) {
+	starts := newTestHarnessStarts(t)
+	world := newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, starts.args())
+	starts.first(world)
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"}).(*harnessAgent)
+	starts.kill(world.harness)
+	if err := os.RemoveAll(keeper.workspace.HostPath()); err != nil {
+		t.Fatal(err)
+	}
+	folder := ""
+	for restart := range 2 {
+		restarted, reopened, err := starts.next()
+		if err != nil || len(reopened) != 1 {
+			t.Fatalf("restart %d: reopened %d: %v", restart, len(reopened), err)
+		}
+		workspace := reopened[0].(*harnessAgent).workspace
+		if restart == 0 {
+			folder = workspace.HostPath()
+			if _, err := workspace.WriteFile("after.md", []byte("made after the restart")); err != nil {
+				t.Fatal(err)
+			}
+		} else if made, _, err := workspace.ReadFile("after.md", 1024); err != nil || string(made) != "made after the restart" || workspace.HostPath() != folder {
+			t.Fatalf("what the run made after its first restart: %q, %v", made, err)
+		}
+		if named := starts.registered(); len(named) != 1 || named[keeper.Run().Id()] != filepath.Base(folder) {
+			t.Fatalf("restart %d: the registry does not name the run's folder: %v", restart, named)
+		}
+		restarted.Close()
+	}
+}
+
 // A daemon that stops with a run open takes it up at its restart: the same agent and run, its session tree restored,
 // its next call carrying the conversation before the restart and a note that its folder is gone, the run's downtime
 // counted as its gap; a closed run is not reopened.

@@ -28,8 +28,10 @@
 // The table is this device's working copy of a repo it mirrors in full (§18.4), a few hundred bytes a record. Sync
 // reads each record's head and replays only the paths whose version moved; a Resolve that misses asks for one more
 // Sync, at most once each MissRefreshInterval, so a sender guessing addresses costs one read of the repo an
-// interval. Before the first Sync nothing is known or unknown: Resolve answers ErrMailConfigNotSynced, which a
-// receiver answers as a temporary failure rather than 550.
+// interval. A path whose bytes do not open keeps what the table held of it and stops no other's: with nothing held, it
+// alone answers ErrMailConfigUnopened, a temporary failure too, since what it says is unknown. Before the first Sync nothing is known or unknown: Resolve answers ErrMailConfigNotSynced, which a
+// receiver answers as a temporary failure rather than 550. A receiver's 550 lasts, so it asks resolveSince, whose
+// miss rests on a Sync begun after the letter and waits for the interval's next one instead of the table as it was.
 //
 // On every leg but the extension's. MailConfig is safe for concurrent use.
 
@@ -83,6 +85,8 @@ var (
 	// A path with more versions than one read walks: its record is unknown until later reads have walked the rest,
 	// each going on where the last one stopped.
 	ErrMailConfigReplayUnfinished = errors.New("mail config: a record with versions left to read; try again")
+	// A version evs serves whose bytes do not open here. Its path alone answers so, where the table held nothing of it.
+	ErrMailConfigUnopened = errors.New("mail config: a record that does not open")
 )
 
 // What MailConfig is tuned by (MAIL-M7-04).
@@ -111,7 +115,8 @@ type MailConfigSettings struct {
 	EpochDueRetryInterval time.Duration
 	// A Resolve that finds no record asks for a Sync when the last one is older than this: a record another device
 	// made is found within it, and a run of mail to addresses no record holds reads the repo once an interval.
-	// Non-positive syncs at every miss.
+	// Non-positive syncs at every miss. An answer that lasts waits at most this long for the Sync it rests on
+	// (resolveSince).
 	MissRefreshInterval time.Duration
 	// How long the follower waits after a failed Sync, or a failed subscription, before it tries again.
 	// Non-positive takes the default, so a failing store is never spun on.
@@ -151,14 +156,18 @@ type MailConfigAuthority interface {
 	// Whether signerSidecarId may end the network's admin@ that creatorSidecarId made, wherever it leads (§15.8): an
 	// Owner's consented device always, an Admin's where the maker is neither an Owner nor an Admin now.
 	MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool
+	// Whether a version whose push signerSidecarId signed at the log entry authPosition counts: MayChangeRecord now, or
+	// for a mailbox's a device since removed or lost that was its owner's consented device at that entry
+	// (AclState.ConsentedForBeforeRemoval). So a label a lost phone burned stays burned once the phone is out.
+	ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool
 }
 
-// MailConfigAuthority over the installed AclEngine.
-//
-// A later version is judged at the installed state, not at its push's own pin: EvsHistoryVersion carries no pin
-// yet, so a version a device signed while consented and since revoked counts for nothing here, and the record reads
-// as it stood before it. That errs toward the record's earlier state, never toward another mailbox; judging each
-// version at its pin is the review phase's (it needs the pin from History).
+// MailConfigAuthority over the installed AclEngine. A group's version is judged at the installed state alone. A device
+// that left keeps its admin row, so what it signed counts still (AclState.RepoAdminCounts); one whose row a
+// RepoAdmin{remove} ended counts for nothing, and the record reads as it stood before. It is not judged at its own
+// authPosition, though the rows tell who was an admin there (AclState.RepoAdminAt): unlike a removed device, a former
+// admin's still stands and may push here, and evs holds a push's pin only to no less than its ref's last, so a version
+// signed today could name an entry from before the removal.
 type MailConfigAclAuthority struct {
 	Engine *AclEngine
 }
@@ -179,8 +188,29 @@ func (self *MailConfigAclAuthority) HonorsRecord(creatorSidecarId Id, address Ac
 	return self.Engine.HonorsMailcfgRecord(creatorSidecarId, address, now)
 }
 
-// The owner's consented devices for a mailbox, the repo's admins for a group's general repo, nobody for any other
-// kind or a repo the state does not hold.
+// See MailConfigAuthority.
+func (self *MailConfigAclAuthority) ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool {
+	if self.MayChangeRecord(signerSidecarId, mailboxRepoId) {
+		return true
+	}
+	if self == nil || self.Engine == nil {
+		return false
+	}
+	state := self.Engine.State()
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(mailboxRepoId)
+	if repo == nil || repo.GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX {
+		return false
+	}
+	ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
+	return err == nil && state.ConsentedForBeforeRemoval(signerSidecarId, ownerMemberId, authPosition)
+}
+
+// The owner's consented devices for a mailbox, the repo's admins for a group's general repo, those of them whose member is
+// an Owner or Admin now for the network's admin inbox (AclState.RepoAdminCounts), nobody for any other kind or a repo the
+// state does not hold.
 func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxRepoId Id) bool {
 	if self == nil || self.Engine == nil {
 		return false
@@ -198,11 +228,7 @@ func (self *MailConfigAclAuthority) MayChangeRecord(signerSidecarId Id, mailboxR
 		ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId())
 		return err == nil && state.ConsentedFor(signerSidecarId, ownerMemberId)
 	case protocol.RepoKind_REPO_KIND_GENERAL:
-		for _, admin := range repo.GetAdmins() {
-			if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && adminId == signerSidecarId && AclRepoAdminStands(admin) {
-				return true
-			}
-		}
+		return state.RepoAdminCounts(mailboxRepoId, signerSidecarId)
 	}
 	return false
 }
@@ -355,6 +381,9 @@ type mailConfigEntry struct {
 	unfinished bool
 	// The record a reader honored before an unfinished replay, nil for none.
 	recordBefore *mailConfigRecord
+	// The last Sync met a version of the path that does not open: record is what the table held before, nil for
+	// nothing, and each Sync reads the path again.
+	unopened bool
 }
 
 // The record a reader last honored there, which the next replay starts from, nil for none.
@@ -385,6 +414,13 @@ type mailConfigRecord struct {
 	removedForever bool
 }
 
+// Whether no later version can make the record take mail again: a burner's label is never issued twice (§15.9). A
+// paused one can be live again, and an address removed can be made anew.
+func (self *mailConfigRecord) burnedForGood(now time.Time) bool {
+	return self.burner != nil && (self.removedForever ||
+		self.burner.GetState() == protocol.MailBurnerState_MAIL_BURNER_BURNED || mailBurnerEnded(self.burner, now))
+}
+
 // One mailcfg repo, followed. See the file header. Safe for concurrent use.
 type MailConfig struct {
 	store        mailConfigStore
@@ -407,7 +443,13 @@ type MailConfig struct {
 	// runs the gate's registration of this MailConfig's Lookups at most once (registerLookups)
 	registerOnce sync.Once
 
+	// raised as each Sync ends, whichever way
+	syncEnds *MonitorValue[uint64]
+
 	stateLock sync.Mutex
+	// the Syncs begun, and the number of the last one the tables come from: a miss is as fresh as that one's start
+	syncBeginCount uint64
+	syncedBegin    uint64
 	// each table by its key, an address or a label
 	addressEntries map[string]*mailConfigEntry
 	burnerEntries  map[string]*mailConfigEntry
@@ -467,6 +509,7 @@ func newMailConfig(store mailConfigStore, args *MailConfigArgs) *MailConfig {
 		syncToken:      make(chan struct{}, 1),
 		wake:           make(chan struct{}, 1),
 		finished:       make(chan struct{}),
+		syncEnds:       NewMonitorValue[uint64](0),
 		addressEntries: map[string]*mailConfigEntry{},
 		burnerEntries:  map[string]*mailConfigEntry{},
 		alarmed:        map[string]bool{},
@@ -606,7 +649,7 @@ func (self *MailConfig) run(ctx context.Context) {
 		}
 		var resync <-chan time.Time
 		switch {
-		case syncErr != nil || followErr != nil:
+		case syncErr != nil || followErr != nil || self.holdsUnopened():
 			resync = self.clock.After(retryInterval)
 		case 0 < self.settings.ResyncInterval:
 			resync = self.clock.After(self.settings.ResyncInterval)
@@ -618,6 +661,20 @@ func (self *MailConfig) run(ctx context.Context) {
 		case <-resync:
 		}
 	}
+}
+
+// Whether the last Sync met a version that does not open, which the next may read.
+func (self *MailConfig) holdsUnopened() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entries := range []map[string]*mailConfigEntry{self.addressEntries, self.burnerEntries} {
+		for _, entry := range entries {
+			if entry.unopened {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Wakes the follower for one more Sync; never blocks.

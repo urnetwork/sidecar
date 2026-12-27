@@ -120,8 +120,8 @@ func TestHarnessRemoteDialogEndsInEveryView(t *testing.T) {
 	}
 	for i, viewer := range viewers {
 		viewer.view.lock.Lock()
-		if len(viewer.view.dialogs) != 0 || len(viewer.view.answered) != 0 {
-			t.Errorf("view %d holds %d dialogs and %d that it answered", i, len(viewer.view.dialogs), len(viewer.view.answered))
+		if len(viewer.view.dialogs) != 0 || len(viewer.view.answeredDialogs) != 0 {
+			t.Errorf("view %d holds %d dialogs and %d that it answered", i, len(viewer.view.dialogs), len(viewer.view.answeredDialogs))
 		}
 		viewer.view.lock.Unlock()
 	}
@@ -138,7 +138,7 @@ func TestHarnessRemoteDialogEndIsOfAShownDialog(t *testing.T) {
 		t.Helper()
 		event.Agent, event.Seq, event.Enclave = agentId.String(), seq, view.name
 		view.deliver(&HarnessRemoteSession{}, event)
-		events, err := view.read()
+		events, _, err := view.read()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -96,7 +96,7 @@ type DaemonStorageLookForTeamReply struct {
 
 // The methods, beside DaemonStorageMigrateMethods.
 func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
-	return []*DaemonMethod{
+	return append(self.homeMethods(), []*DaemonMethod{
 		{
 			Name:    DaemonMethodStorageLookForTeam,
 			Network: true,
@@ -140,7 +140,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+				if _, err := storageJobEngine(call.Sidecar); err != nil {
 					return nil, err
 				}
 				migrationId, err := ParseId(params.Migration)
@@ -160,7 +160,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
-				if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+				if _, err := storageJobEngine(call.Sidecar); err != nil {
 					return nil, err
 				}
 				migrationId, err := ParseId(params.Migration)
@@ -171,12 +171,12 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
-	}
+	}...)
 }
 
 // storage.look_for_team.
 func (self *daemonStorageJobs) lookForTeam(ctx context.Context, running *Sidecar) (*DaemonStorageLookForTeamReply, error) {
-	if _, err := daemonStorageEngine(running); err != nil {
+	if _, err := storageJobEngine(running); err != nil {
 		return nil, err
 	}
 	look, err := running.StorageMoves().Look(ctx)
@@ -200,11 +200,11 @@ func (self *daemonStorageJobs) lookForTeam(ctx context.Context, running *Sidecar
 
 // What would move as the migration that it becomes with the person's yes.
 func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) *DaemonStorageMigration {
-	wire := newDaemonStorageMigration(&SidecarMigration{
+	wire := newDaemonStorageMigration(&StorageMigrationJobState{Migration: &SidecarMigration{
 		MigrationId: look.MigrationId, Reason: SidecarMigrationUpgrade, State: SidecarMigrationPending, Source: look.Source,
 		Destinations: []StorageStoreRef{{Mode: StorageModeHosted}}, Repos: look.Repos,
 		ByteCount: look.ByteCount, RoomByteCount: -1, Estimate: look.Estimate, Whole: true,
-	}, daemonStorageDriver(running), nil)
+	}}, daemonStorageDriver(running))
 	wire.LogStep, wire.RepoCount = StorageMoveOffer, len(look.Repos)
 	wire.IncludedByteCount, wire.MonthNanoUsd = look.IncludedByteCount, look.MonthNanoUsd
 	wire.InApp, wire.Devices = self.inApp, look.Devices()
@@ -214,7 +214,7 @@ func (self *daemonStorageJobs) offerOf(running *Sidecar, look *StorageTeamLook) 
 // storage.go_on_without: the answer is the move as our servers said it last, and what they say next comes as an event.
 func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall, params *DaemonStorageGoOnWithoutParams) (*DaemonStorageMigrateReply, error) {
 	running := call.Sidecar
-	if _, err := daemonStorageEngine(running); err != nil {
+	if _, err := storageJobEngine(running); err != nil {
 		return nil, err
 	}
 	migrationId, err := ParseId(params.Migration)
@@ -262,7 +262,7 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 
 // storage.approve_second.
 func (self *daemonStorageJobs) approveSecond(ctx context.Context, call *DaemonCall, params *DaemonStorageApproveSecondParams) (*DaemonStorageMigrateReply, error) {
-	if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+	if _, err := storageJobEngine(call.Sidecar); err != nil {
 		return nil, err
 	}
 	migrationId, err := ParseId(params.Migration)
@@ -297,12 +297,16 @@ func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall
 	if params.Migration == "" || params.Clash != "" || params.Choice != "" {
 		return nil, false, nil
 	}
-	if _, err := daemonStorageEngine(call.Sidecar); err != nil {
+	if _, err := storageJobEngine(call.Sidecar); err != nil {
 		return nil, false, err
 	}
 	migrationId, err := ParseId(params.Migration)
 	if err != nil {
 		return nil, false, errDaemonStorageParams
+	}
+	if moves := call.Sidecar.StorageMoves(); moves.HoldsHome(migrationId) {
+		reply, err := self.homeOn(ctx, call, moves, migrationId, params.Destination)
+		return reply, true, err
 	}
 	moves := call.Sidecar.StorageMoves()
 	if !moves.Holds(migrationId) {
@@ -336,7 +340,8 @@ func (self *daemonStorageJobs) moveOn(ctx context.Context, call *DaemonCall, mov
 
 // An act's reply, the runner's own knowledge with it.
 func (self *daemonStorageJobs) moveReply(running *Sidecar, migration *SidecarMigration, err error) (*DaemonStorageMigrateReply, error) {
-	reply, err := self.migrateReply(running, migration, err)
+	state, err := self.answer(running, migration, err)
+	reply, err := daemonStorageMigrateReply(running, state, err)
 	if err == nil && reply.Migration != nil {
 		self.showMove(running, reply.Migration)
 	}

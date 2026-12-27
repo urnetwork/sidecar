@@ -27,9 +27,7 @@ import (
 func (self *testDirectoryWorld) adminDevice() *testDirectoryDevice {
 	self.t.Helper()
 	writer := self.memberWriter(sidecar.NewId())
-	at := self.directoryAuth.Tip().Pin().GetVersion() + 1
-	directory := self.directoryFixture.Repos[self.directoryId]
-	directory.Admins = append(directory.Admins, sidecartest.FakeDirectoryRepoAdmin{SidecarId: writer.sidecarId, At: at})
+	self.directoryFixture.Sidecars[writer.sidecarId].ConfigWriter = true
 	repo := self.recordFixture.Repos[self.directoryId]
 	repo.Admins = append(repo.Admins, writer.sidecarId)
 	if err := self.streams.Grant(self.directoryId, writer.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true, Admin: true}); err != nil {

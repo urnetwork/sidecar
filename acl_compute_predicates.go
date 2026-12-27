@@ -91,15 +91,38 @@ func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	if self.sidecarConfigSigner(sidecar) {
 		return true
 	}
-	return self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked && !sidecar.suspended &&
-		agentsEnclaveAdmitted(sidecar, nowMs)
+	return self.AgentsEnclaveStanding(sidecarId, nowMs)
+}
+
+// Whether the sidecar is an agents' enclave's incarnation in standing at nowMs: a well-formed admission under the
+// network's enclaves feature, inside its interval, neither revoked, parked nor suspended. Admitted never answers for
+// one, whose row names its sponsor and its tags at once, so a gate that serves an incarnation as itself asks this, as
+// the broker does for the incarnation's read of its own row (DESIGN-COMPUTE §11.11, QD-1808).
+func (self *AclState) AgentsEnclaveStanding(sidecarId Id, nowMs int64) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked &&
+		!sidecar.suspended && agentsEnclaveAdmitted(sidecar, nowMs)
+}
+
+// The sponsor an agents' enclave's incarnation in standing at nowMs spends for (DESIGN-COMPUTE §9.4, §11.4): the member
+// its row names beside its tags, who must also be the row's sponsor and not suspended. False for any other sidecar.
+func (self *AclState) AgentsEnclaveSponsor(sidecarId Id, nowMs int64) (Id, bool) {
+	if !self.AgentsEnclaveStanding(sidecarId, nowMs) {
+		return Id{}, false
+	}
+	memberId := self.sidecarState(sidecarId).memberId
+	sponsorId, ok := self.view.Sponsor(sidecarId)
+	if !ok || sponsorId != memberId || self.suspended[sponsorId] {
+		return Id{}, false
+	}
+	return sponsorId, true
 }
 
 // Whether the row names a well-formed agents' enclave under the network's enclaves feature. Standing and the purpose
 // for which the admission counts are decided by the caller.
 func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	row := sidecar.facts.Row
-	if row.GetCapabilities() != configCapabilityEnclave || self.view.Member(sidecar.memberId) == nil {
+	if !configRowAgentsShape(row) || self.view.Member(sidecar.memberId) == nil {
 		return false
 	}
 	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {

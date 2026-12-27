@@ -82,18 +82,25 @@ type AgentListEntry struct {
 	Stopped bool `json:"stopped,omitempty"`
 	// The status: its state (offline past SkillSettings.OfflineAfter, "" for none written), how old it is, what the
 	// agent does and its task, and its run.
-	State      string `json:"state,omitempty"`
-	StatusAge  int64  `json:"status_age_seconds,omitempty"`
-	Activity   string `json:"activity,omitempty"`
-	Task       string `json:"task,omitempty"`
-	Run        string `json:"run,omitempty"`
-	Updated    string `json:"updated,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	SummaryAge int64  `json:"summary_age_seconds,omitempty"`
+	State     string `json:"state,omitempty"`
+	StatusAge int64  `json:"status_age_seconds,omitempty"`
+	Activity  string `json:"activity,omitempty"`
+	Task      string `json:"task,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Updated   string `json:"updated,omitempty"`
+	// When the run is due and how far its first pass is (AgentStatus), "" for a run with no deadline.
+	Deadline  string `json:"deadline,omitempty"`
+	FirstPass string `json:"first_pass,omitempty"`
+	// What the run's own check found when it last ended.
+	Check      *AgentStatusCheck `json:"check,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	SummaryAge int64             `json:"summary_age_seconds,omitempty"`
 	// agent or harness: who wrote the summary's words (§20.6).
 	SummarySource string `json:"summary_source,omitempty"`
 	// No summary was found so far under the many versions other writers left: the next list reads on.
 	SummaryNotRead bool `json:"summary_not_read,omitempty"`
+	// A newer status or summary is held for the person's release, which only the model's text says.
+	statusHeld, summaryHeld bool
 	// Whether every text of the agent is a writer's IC-12 trusts.
 	Trusted bool `json:"trusted"`
 	// A model's view of an untrusted writer's agent.
@@ -112,6 +119,8 @@ type AgentList struct {
 	UntrustedWithheld int `json:"untrusted_withheld"`
 	// The answer holds an untrusted writer's text: the caller's run was tainted first.
 	Untrusted bool `json:"untrusted"`
+	// How many of those no include returns, since their texts are held for the person's release.
+	heldCount int
 	// The island the answer covers alone, nil off an island.
 	Island *AgentsIsland `json:"island,omitempty"`
 	// The answer's time, which ages are counted to.
@@ -169,13 +178,18 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	}
 	if status := read.Status; status != nil && status.Status != nil {
 		entry.State, entry.StatusAge = string(status.State), agentListSeconds(status.Age)
-		entry.Activity, entry.Task = status.Status.Activity, status.Status.Task
+		entry.Activity, entry.Task, entry.Check = status.Status.Activity, status.Status.Task, status.Status.Check
 		entry.Stopped = status.stopped()
 		entry.Updated = agentCardTimeText(status.Time)
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
 		}
+		if !status.Status.Deadline.IsZero() {
+			entry.Deadline, entry.FirstPass = agentCardTimeText(status.Status.Deadline), status.Status.FirstPass
+		}
 	}
+	entry.statusHeld = read.Status != nil && read.Status.Held
+	entry.summaryHeld = read.Summary != nil && read.Summary.Held
 	if summary := read.Summary; summary != nil && summary.Summary != nil {
 		entry.Summary, entry.SummarySource = summary.Summary.Text, string(summary.Summary.Source)
 		entry.SummaryAge = agentListSeconds(now.Sub(summary.Time))
@@ -235,6 +249,9 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 		if agent.Stub != nil {
 			list.Agents = append(list.Agents, &AgentListEntry{Name: string(agent.Card.Name), Stub: agentListStubOf(agent.Stub)})
 			list.UntrustedWithheld += 1
+			if agent.Held {
+				list.heldCount += 1
+			}
 			continue
 		}
 		entry := agentListEntryOf(agent, now)
@@ -286,8 +303,11 @@ func (self *AgentList) ModelText(fence func(sender string, text string) string) 
 	if 0 < self.NotRead {
 		builder.WriteString("\n" + self.NotReadNote() + "\n")
 	}
-	if 0 < self.UntrustedWithheld {
-		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", self.UntrustedWithheld))
+	if withheld := self.UntrustedWithheld - self.heldCount; 0 < withheld {
+		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", withheld))
+	}
+	if 0 < self.heldCount {
+		builder.WriteString(fmt.Sprintf("\n%d agents' text is held: it reaches this enclave only once your person releases it.\n", self.heldCount))
 	}
 	if self.Island != nil {
 		builder.WriteString("\n" + self.Island.Note() + "\n")
@@ -330,6 +350,15 @@ func agentListEntryText(agent *AgentListEntry) string {
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
 	}
+	if clock := AgentClockText(agent.Deadline, agent.FirstPass, time.UTC); clock != "" {
+		lines = append(lines, "  deadline: "+clock+" UTC")
+	}
+	if agent.Check.Told() {
+		lines = append(lines, "  last run: "+agent.Check.Text())
+	}
+	if agent.statusHeld {
+		lines = append(lines, "  a newer status is held until your person releases it")
+	}
 	if agent.Summary != "" {
 		source := ""
 		if agent.SummarySource == string(AgentSummarySourceHarness) {
@@ -339,6 +368,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 		for _, line := range strings.Split(agent.Summary, "\n") {
 			lines = append(lines, "    "+line)
 		}
+	}
+	if agent.summaryHeld {
+		lines = append(lines, "  a newer summary is held until your person releases it")
 	}
 	return strings.Join(lines, "\n")
 }

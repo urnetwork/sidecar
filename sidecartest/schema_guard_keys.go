@@ -62,11 +62,16 @@ func schemaGuardObjectFamily(key string) MetadataFamily {
 	return MetadataFamily{Kind: MetadataFamilyObject, Name: name + "/"}
 }
 
+// An id or a hash inside a key: a UUID, or 32 hex digits and more.
+var schemaGuardKeyIdPattern = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,}`)
+
 // The Redis family a key is under: its tag's first word, then what follows the tag up to and
-// including a colon, past which a key is variable, as in {dns}serial:<root>.
+// including a colon, past which a key is variable, as in {dns}serial:<root>. One that opens with no
+// tag is a family of its own, each id in it as <id>.
 func schemaGuardRedisFamily(key string) MetadataFamily {
 	family := MetadataFamily{Kind: MetadataFamilyRedis, Name: key}
 	if !strings.HasPrefix(key, "{") {
+		family.Name = schemaGuardKeyIdPattern.ReplaceAllString(key, "<id>")
 		return family
 	}
 	tagEnd := strings.IndexByte(key, '}')

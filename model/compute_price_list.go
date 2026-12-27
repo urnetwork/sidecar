@@ -276,6 +276,8 @@ type ComputePriceListArgs struct {
 	Policy *sidecar.ComputePolicy
 	// The frontier comparison card's data. nil: the release's data file (ComputeFrontierReleaseData).
 	Frontier *ComputeFrontierData
+	// The local model's package labels and contexts, as the release cut exports them. nil: this release's file.
+	Local []byte
 	// The markup, the hour's step, and the plans', credits', pay as you go's and storage's figures. nil:
 	// DefaultComputeLedgerSettings.
 	Ledger *ComputeLedgerSettings
@@ -319,7 +321,11 @@ func ComputePriceListOf(args *ComputePriceListArgs) (*ComputePriceList, error) {
 	if ledger.StorageGbMonthNanoUsd <= 0 {
 		return nil, fmt.Errorf("%w: storage's price is positive", ErrComputePriceList)
 	}
-	local, err := computeLocalPriceRow(computeLocalPriceData)
+	localData := args.Local
+	if localData == nil {
+		localData = computeLocalPriceData
+	}
+	local, err := computeLocalPriceRow(localData)
 	if err != nil {
 		return nil, err
 	}

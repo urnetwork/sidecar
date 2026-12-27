@@ -175,14 +175,15 @@ func (self *CloudGcpKeptForTest) Resize(ctx context.Context, machineType string,
 
 // The VM's state, machine type and disk size.
 func (self *CloudGcpKeptForTest) Status(ctx context.Context) (string, string, int64, error) {
-	var state, machineType string
-	var diskGiB int64
+	status := &CloudVmStatus{}
 	err := self.kept.run(ctx, func(token []byte) error {
-		var err error
-		state, machineType, diskGiB, err = self.api.status(ctx, token, self.kept.stack)
+		read, err := self.api.status(ctx, token, self.kept.stack)
+		if read != nil {
+			status = read
+		}
 		return err
 	})
-	return state, machineType, diskGiB, err
+	return status.State, status.MachineType, status.DataDiskGiB, err
 }
 
 // The serial console, at most maxByteCount bytes.

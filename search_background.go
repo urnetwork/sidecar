@@ -5,7 +5,8 @@
 // background index work while its conditions allow, on an unmetered link while charging and not in Low Power Mode
 // (SearchPolicy's windows rule; QD-1000), stopping at the budget and resuming at the next; and the app coming to the
 // foreground, which runs a round of every followed ref. A window runs the rounds the sync engine has due, each of every
-// followed ref asked for once, until none is due or the budget ends; what a round staged stays for the next window.
+// followed ref asked for once, and waits for those the engine's own loop runs already, since the OS suspends the app
+// once the window ends, until none is due or runs or the budget ends; what a round staged stays for the next window.
 // Phones then evict all shards no search used for Search.UnusedAllAge, search.state kept.
 //
 // Safe for concurrent use.
@@ -46,7 +47,7 @@ func (self *SearchBackground) RunBackgroundSync(ctx context.Context) error {
 	end := self.policy.BeginWindow(deadline)
 	defer end()
 	self.sync.triggerAll(SearchSyncWindow)
-	self.sync.RunDue(ctx)
+	self.sync.runDueWhole(ctx)
 	if _, err := self.policy.EvictUnused(self.cache); err != nil {
 		return err
 	}

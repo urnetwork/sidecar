@@ -5,11 +5,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -24,6 +27,12 @@ func TestUrOpenSelection(t *testing.T) {
 		}
 		return "", os.ErrNotExist
 	}
+	for command, name := range map[string]string{"code --wait": "code", "/opt/tools/vim -n": "vim", `"/opt/my tools/edit" -w`: "edit",
+		"TERM=dumb nano": "nano", `C:\tools\edit.exe /w`: "edit", "": "", "A=b": ""} {
+		if got := urFileCommandName(command); got != name {
+			t.Errorf("%q runs %q, not %q", command, got, name)
+		}
+	}
 	if urFileCommand(get, look) != "v --wait" {
 		t.Fatal("VISUAL lost")
 	}
@@ -37,6 +46,68 @@ func TestUrOpenSelection(t *testing.T) {
 	}
 	if urFileCommand(get, func(string) (string, error) { return "", os.ErrNotExist }) != "" {
 		t.Fatal("expected built-in editor")
+	}
+}
+
+// A person who stands in a folder through a link opens its files by their own paths. The path as typed comes first, and
+// no name that only looks like the file's is searched for.
+func TestUrOpenThroughALinkedFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, link := filepath.Join(root, "project"), filepath.Join(root, "link")
+	if err := os.MkdirAll(filepath.Join(project, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, link); err != nil {
+		t.Skip("this system makes no links")
+	}
+	file := filepath.ToSlash(filepath.Join(project, "docs", "notes.md"))
+	var asked []string
+	editor := &urFileEditor{call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		asked = append(asked, args.Path+args.Query)
+		if method != "files.card" || args.Path != file {
+			return nil, errors.New("not allowed")
+		}
+		return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Path: file}}}}, nil
+	}}
+	typed := filepath.ToSlash(filepath.Join(link, "docs", "notes.md"))
+	card, err := editor.selectFile(t.Context(), link, "docs/notes.md")
+	if err != nil || card.Path != file || !slices.Equal(asked, []string{typed, file}) {
+		t.Fatalf("asked for %q and opened %v, %v", asked, card, err)
+	}
+	asked = nil
+	if _, err := editor.selectFile(t.Context(), project, "docs/other.md"); err == nil || len(asked) != 1 {
+		t.Fatalf("a file that is not there was asked for as %q, %v", asked, err)
+	}
+}
+
+// The link may be the folder itself: `ur open .` standing in it, or the link by its name. The folder gives its files then.
+func TestUrOpenALinkToAFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, link := filepath.Join(root, "project"), filepath.Join(root, "link")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, link); err != nil {
+		t.Skip("this system makes no links")
+	}
+	folder := filepath.ToSlash(project)
+	editor := &urFileEditor{call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		if method != "files.card" || args.Path != folder {
+			return nil, errors.New("not allowed")
+		}
+		return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Path: folder + "/notes.md"}}}}, nil
+	}}
+	for _, c := range []struct{ cwd, words string }{{cwd: link, words: "."}, {cwd: root, words: "link"}, {cwd: root, words: "./link/"}} {
+		card, err := editor.selectFile(t.Context(), c.cwd, c.words)
+		if err != nil || card.Path != folder+"/notes.md" {
+			t.Errorf("%s in %s opened %v, %v", c.words, c.cwd, card, err)
+		}
 	}
 }
 
@@ -124,6 +195,30 @@ func TestUrOpenExportAndPrivateCopy(t *testing.T) {
 	got, err = urReadEditorCopy(dir, name, 32)
 	if err != nil || got != "new file" {
 		t.Fatalf("crossing file %q %v", got, err)
+	}
+}
+
+// A copy goes to a folder whose file system has no hard links, as a memory stick's often has none. It replaces no file
+// there either, and leaves nothing beside it.
+func TestUrOpenExportWithoutHardLinks(t *testing.T) {
+	link := urFileLink
+	t.Cleanup(func() { urFileLink = link })
+	urFileLink = func(old, name string) error {
+		return &os.LinkError{Op: "link", Old: old, New: name, Err: errors.ErrUnsupported}
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "123.md")
+	if err := urFileWriteExport(target, []byte("first"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := urFileWriteExport(target, []byte("second"), nil); !errors.Is(err, os.ErrExist) {
+		t.Errorf("a second copy answered %v", err)
+	}
+	if holds, err := os.ReadFile(target); err != nil || string(holds) != "first" {
+		t.Errorf("the copy holds %q, %v", holds, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the folder holds %v, %v", entries, err)
 	}
 }
 
@@ -243,6 +338,89 @@ func (self *testUrDisplacedTty) readLine() (string, error) {
 	return self.choice, nil
 }
 
+// The console's card of a lone match says why the file was found, as each line of a list does, and nothing where nobody
+// said. Any answer but Enter leaves the file closed.
+func TestUrOpenCardSaysWhy(t *testing.T) {
+	const why = "you called it \"the Q3 budget notes\" on Dec 3, in call-notes"
+	for _, c := range []struct{ why, said string }{{why: why, said: "Changed by call-notes\n" + why + "\nRent.\n"}, {said: "Changed by call-notes\nRent.\n"}} {
+		tty := &testUrDisplacedTty{choice: "n"}
+		editor := &urFileEditor{tty: tty, call: func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			return nil, errors.New("a file nobody opened was asked for")
+		}}
+		card := &sidecar.FileCard{Name: "2026-q3.md", Path: "ur://acme/finance/2026-q3.md", Location: "acme", ChangedBy: sidecar.FileChangedByAgent, Writer: "call-notes", Preview: "Rent.", Why: c.why}
+		if err := editor.openCard(t.Context(), nil, card, sidecar.FileOpenArgs{}, true); err != nil {
+			t.Fatal(err)
+		}
+		if shown := tty.output.String(); !strings.Contains(shown, c.said) || tty.prompts != 1 {
+			t.Errorf("the card shows %q, asked %d times", shown, tty.prompts)
+		}
+	}
+}
+
+// No editor takes an image or an archive, so its card has Export in the place of Open (DESIGN-COMPUTE 39.14): at the
+// prompt after Enter, and at once for `ur open`, whose words chose it. The file leaves whole, by the person's own path.
+// Text in another encoding still opens in ur's own viewer, which has Export too.
+func TestUrOpenCardExportsWhatNoEditorTakes(t *testing.T) {
+	const image = "\x89PNG\r\n\x1a\npicture"
+	for _, c := range []struct {
+		confirm bool
+		choice  string
+		viewed  bool
+		asked   []string
+		methods []string
+	}{
+		{confirm: true, asked: []string{"Can't be edited here yet\n", "Export pictures/map.png? [Enter to export, Esc to the prompt] "},
+			methods: []string{"files.open", "files.export", "files.disclose", "files.leave"}},
+		{asked: []string{"map.png  Can't be edited here yet\n"}, methods: []string{"files.open", "files.export", "files.disclose", "files.leave"}},
+		{confirm: true, choice: "n", asked: []string{"Export pictures/map.png? "}},
+		{confirm: true, viewed: true, asked: []string{"Open pictures/map.png? "}, methods: []string{"files.open", "files.leave"}},
+	} {
+		t.Chdir(t.TempDir())
+		target, err := filepath.Abs("map.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tty, methods := &testUrDisplacedTty{choice: c.choice}, []string{}
+		editor := &urFileEditor{tty: tty, call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			methods = append(methods, method)
+			switch {
+			case method == "files.open" && args.HandOver != c.viewed && args.DraftId == "" && args.Path == "pictures/map.png":
+				return &sidecar.FileEditorAnswer{Editor: &sidecar.FileEditorResult{SessionId: "image", Path: args.Path, ReadOnly: "Can't be edited here yet"}}, nil
+			case method == "files.export" && args.SessionId == "image":
+				return &sidecar.FileEditorAnswer{Export: &sidecar.FileExportData{Name: "map.png", Ticket: "ticket", Content: []byte(image)}}, nil
+			case method == "files.disclose" && args.Ticket == "ticket" && args.Destination != nil && args.Destination.Kind == "folder",
+				method == "files.leave" && args.SessionId == "image":
+				return &sidecar.FileEditorAnswer{}, nil
+			}
+			return nil, fmt.Errorf("%s was called with %+v", method, args)
+		}}
+		card := &sidecar.FileCard{Name: "map.png", Path: "pictures/map.png", Kind: "image/png", ReadOnly: "Can't be edited here yet", HandOver: true}
+		if c.viewed {
+			card.Kind = ""
+		}
+		editorOf := func(name string) string { return map[string]string{"EDITOR": "an-editor-that-must-not-start"}[name] }
+		// ur's own viewer needs a terminal of its own, which this one is not
+		if err := editor.openCard(t.Context(), editorOf, card, sidecar.FileOpenArgs{Path: card.Path}, c.confirm); (err != nil) != c.viewed {
+			t.Fatal(err)
+		}
+		shown, want, exported := tty.output.String(), c.asked, c.methods != nil && !c.viewed
+		if exported {
+			want = append(want, sidecar.FileExportWarning+"\nExport to ["+target+"] ", "Exported to "+target+"\n")
+		}
+		for _, text := range want {
+			if !strings.Contains(shown, text) {
+				t.Errorf("the terminal shows %q without %q", shown, text)
+			}
+		}
+		if !slices.Equal(methods, c.methods) {
+			t.Errorf("the daemon was asked %q, want %q", methods, c.methods)
+		}
+		if held, err := os.ReadFile(target); exported && (err != nil || string(held) != image) || !exported && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the folder's copy holds %q: %v", held, err)
+		}
+	}
+}
+
 // Absolute mounted files and relative agent workspaces are eligible in
 // place. A draft, remote host or changed path must never launch there.
 func TestUrOpenInPlace(t *testing.T) {
@@ -259,6 +437,12 @@ func TestUrOpenInPlace(t *testing.T) {
 	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") || editor.inPlace("notes/one.md") {
 		t.Fatal("workspace path selection")
 	}
+	// a folder's file opened from a session keeps its one path
+	editor.opened.Path = name
+	if !editor.inPlace("") || !editor.inPlace(name) || editor.inPlace(name+".else") {
+		t.Fatal("mounted path selection in a session")
+	}
+	editor.opened.Path = "notes/one.md"
 	editor.host = "remote"
 	if editor.inPlace(name) {
 		t.Fatal("remote selected in place")
@@ -314,6 +498,35 @@ func TestUrFileChanged(t *testing.T) {
 	} {
 		if got := urFileChanged(one.when, one.by, one.writer, one.device); got != one.want {
 			t.Errorf("%+v: %q", one, got)
+		}
+	}
+}
+
+// The line that ends an edit names the file, its version and what changed. An editor that came back at once with the
+// file unchanged is named as the likely reason, and the console keeps the line for its own screen.
+func TestUrOpenReport(t *testing.T) {
+	saved := &sidecar.FileEditorResult{State: "saved", Path: "ur://dana/notes/notes/123.md", Name: "notes/123.md", VersionNumber: 14, AddedCount: 1, RemovedCount: 1}
+	unchanged := &sidecar.FileEditorResult{State: "unchanged", Path: "notes/123.md"}
+	for _, c := range []struct {
+		result  *sidecar.FileEditorResult
+		elapsed time.Duration
+		line    string
+	}{
+		{result: saved, elapsed: time.Minute, line: "Saved notes/123.md · version 14 · +1 −1"},
+		{result: unchanged, elapsed: time.Minute, line: "notes/123.md is unchanged"},
+		{result: unchanged, elapsed: time.Millisecond, line: "Your editor returned at once: a graphical one needs to wait, as `code --wait` does"},
+	} {
+		tty := &testTty{}
+		editor := &urFileEditor{tty: tty}
+		editor.report(c.result, c.elapsed)
+		if tty.written.String() != c.line+"\n" || editor.said != c.line {
+			t.Errorf("the shell shows %q, want %q", tty.written.String(), c.line)
+		}
+		tty = &testTty{}
+		editor = &urFileEditor{tty: tty, console: true}
+		editor.report(c.result, c.elapsed)
+		if tty.written.Len() != 0 || editor.said != c.line {
+			t.Errorf("the console was given %q and printed %q", editor.said, tty.written.String())
 		}
 	}
 }

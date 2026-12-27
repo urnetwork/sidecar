@@ -191,7 +191,7 @@ func NewBridgeShareNet(t AdmissionT, net *Net, settings *BridgeShareNetSettings)
 	}
 	self.upstream = upstream
 	self.accepting()
-	self.activate()
+	self.GrantId = self.ActivateGrant("share approver")
 	self.pin()
 	self.postureStore = NewBridgeNetPostureStore()
 	self.Host = self.X.StartHost(self.HostDevice, &BridgeNetHostSettings{
@@ -352,14 +352,14 @@ func (self *BridgeShareNet) GetBridgeShare(ctx context.Context, shareId sidecar.
 	return &row, nil
 }
 
-// The share's grant in X (the file's activate row): a dial on the host for network:Y, requested by X's owner's device
-// under the implicit shares rule, decided by the owner, an admin, on a second device of its own, since a spender never
-// decides its own spend, and spent in a GrantActivate.
-func (self *BridgeShareNet) activate() {
+// A grant of the share's in X (the file's activate row): a dial on the host for network:Y, requested by X's owner's
+// device under the implicit shares rule, decided by the owner, an admin, on a second device of its own, admitted for it as
+// approverLabel, since a spender never decides its own spend, and spent in a GrantActivate. Answers the grant's id.
+func (self *BridgeShareNet) ActivateGrant(approverLabel string) []byte {
 	self.t.Helper()
 	admission := self.X.Admission()
 	owner := admission.Owner()
-	approver := admission.Device("share approver", owner.MemberId)
+	approver := admission.Device(approverLabel, owner.MemberId)
 	admission.AdmitDevice(owner, approver, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
 	clear := &sidecarprotocol.CanonicalAction{
 		Kind:           uint32(sidecarprotocol.SidecarActionKind_SIDECAR_ACTION_KIND_FORWARD),
@@ -415,10 +415,10 @@ func (self *BridgeShareNet) activate() {
 		Type:      uint32(bridge.SignedType_SIGNED_APPROVAL_DECISION),
 	}
 	grantId := sidecar.AclGrantId(requestId, payloadSha256)
-	self.GrantId = grantId[:]
 	admission.MustLand(admission.Sign(owner, bridge.SignedType_SIGNED_GRANT_ACTIVATE, &sidecarprotocol.GrantActivate{
 		Header: admission.Header(), GrantId: grantId[:], CanonicalAction: action.Bytes, Decisions: []*bridge.Signed{decision},
 	}))
+	return grantId[:]
 }
 
 // The share's row and X's grant file (the file's row and pin rows).

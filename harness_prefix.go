@@ -45,6 +45,21 @@ import (
 // The customType of the node that opens an agent's first message with its own instructions.
 const harnessOpeningCustomType = "ur-harness-opening"
 
+// The customTypes of the notes the Harness writes of its own beside a run's messages, each distinct from a person's
+// words, tool output and a compaction's instruction.
+const (
+	// The date, the device and the run's open work before a prompt (harness_situation_prompt.go).
+	harnessSituationCustomType = "ur-harness-situation"
+	// The plan steps ready to take (harness_work_steps.go).
+	harnessGraphReminderCustomType = "ur-work-ready"
+	// To read independent things together (harness_batch_reminder.go).
+	harnessBatchReminderCustomType = "ur-batch-reads"
+	// The time left (harness_deadline_clock.go).
+	harnessDeadlineCustomType = "ur-deadline"
+	// A steer of the amplifier (harness_amplifier.go).
+	harnessGuardCustomType = "ur-harness-guard"
+)
+
 // The customType of a compaction's summary on its branch.
 const harnessCompactionSummaryCustomType = "ur-harness-compaction-summary"
 
@@ -336,6 +351,9 @@ func (self *harnessAgent) planCompaction(nodes []*harnessContextNode, lead *harn
 		return nil, errHarnessCompactionNoBranch
 	}
 	if err := self.checkContextEditBranch(branch, byId); err != nil {
+		return nil, errHarnessCompactionNoBranch
+	}
+	if err := branch.packTargets(self.harness.settings.ContextEditTargetCount); err != nil {
 		return nil, errHarnessCompactionNoBranch
 	}
 	return &harnessCompactionPlan{journal: journal, branch: branch, byId: byId}, nil

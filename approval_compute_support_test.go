@@ -105,6 +105,16 @@ func TestSupportSendActionRefusesABrokenField80(t *testing.T) {
 		{name: "another product", change: func(action *protocol.CanonicalAction) { action.Support.Product = supportProductSidecar }},
 		{name: "an entry not FB's", change: func(action *protocol.CanonicalAction) { action.Support.Entry = "R-204" }},
 		{name: "a kind FB does not name", change: func(action *protocol.CanonicalAction) { action.Support.Kind = supportKindFixCheck + 1 }},
+		{name: "a review without its rating", change: func(action *protocol.CanonicalAction) { action.Support.Kind = supportKindReview }},
+		{name: "a rating past 5", change: func(action *protocol.CanonicalAction) {
+			action.Support.Kind, action.Support.Rating = supportKindReview, 6
+		}},
+		{name: "a rating on a bug", change: func(action *protocol.CanonicalAction) { action.Support.Rating = 1 }},
+		{name: "a fix check without its answer", change: func(action *protocol.CanonicalAction) { action.Support.Kind = supportKindFixCheck }},
+		{name: "a fix check's answer neither yes nor no", change: func(action *protocol.CanonicalAction) {
+			action.Support.Kind, action.Support.Worked = supportKindFixCheck, 3
+		}},
+		{name: "a fix check's answer on a bug", change: func(action *protocol.CanonicalAction) { action.Support.Worked = supportWorkedNumberNo }},
 		{name: "no text", change: func(action *protocol.CanonicalAction) { action.Support.Text = "" }},
 		{name: "text past its bound", change: func(action *protocol.CanonicalAction) { action.Support.Text = strings.Repeat("a", 16*1024+1) }},
 		{name: "a short client_ref", change: func(action *protocol.CanonicalAction) { action.Support.ClientRef = []byte{1} }},

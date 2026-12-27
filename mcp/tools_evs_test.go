@@ -18,6 +18,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,9 @@ type fakeEvsFile struct {
 	signer  sidecar.Id
 	refId   sidecar.Id
 	version uint64
+	// The push that made the version, which a read and the path's history name. Where it is set, a write is held to
+	// version, and to this push where the write names one, as EvsRepo holds it.
+	pushId sidecar.Id
 	// its push's sealed provenance as a read that asks gives it, nil for a push that sealed none
 	provenance *sidecar.EvsPushProvenance
 	// format 2: its entry's versioning, and the pending drop a read names (MCP-M10-01)
@@ -56,6 +61,15 @@ type fakeEvsFile struct {
 	stream       int64
 	streamed     atomic.Int64
 	streamWrites atomic.Int64
+}
+
+// The conflict EvsRepo answers a write whose base is not the version that stands, or is another push's version of the
+// same number; nil for a file with no push set, which holds no write.
+func (self *fakeEvsFile) heldTo(base uint64, basePushId *sidecar.Id) error {
+	if self == nil || self.pushId == (sidecar.Id{}) || self.version == base && (basePushId == nil || *basePushId == self.pushId) {
+		return nil
+	}
+	return fmt.Errorf("%w: a planned conflict", sidecar.ErrEvsPathMoved)
 }
 
 // Writes the file's stream bytes to out 1,000 at a time, as a reconstruction's copy does, until out refuses one.
@@ -175,7 +189,7 @@ func (self *fakeMcpEvsRepo) History(ctx context.Context, args *sidecar.EvsReadAr
 		return nil, sidecar.ErrEvsPathAbsent
 	}
 	return &sidecar.EvsHistory{Path: args.Path, HeadVersion: 9, Versions: []*sidecar.EvsHistoryVersion{
-		{Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Time: time.UnixMilli(1), State: "kept"},
+		{Version: file.version, CommitVersion: 9, PushId: file.pushId, SignerSidecarId: file.signer, Time: time.UnixMilli(1), State: "kept"},
 	}}, nil
 }
 
@@ -227,8 +241,8 @@ func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadA
 		}
 	}
 	info := &sidecar.EvsFileInfo{
-		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Size: uint64(size),
-		Versioning: file.versioning, Drop: file.drop,
+		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, PushId: file.pushId, SignerSidecarId: file.signer,
+		Size: uint64(size), Versioning: file.versioning, Drop: file.drop,
 	}
 	if away != nil {
 		// the cache's version, as verified when it was fetched
@@ -267,6 +281,9 @@ func (self *fakeMcpEvsRepo) WritePaths(ctx context.Context, args *sidecar.EvsWri
 		return nil, self.writeErr
 	}
 	write := args.Writes[0]
+	if err := self.files[write.Path].heldTo(*write.IfBaseVersion, write.IfPushId); err != nil {
+		return nil, err
+	}
 	var content []byte
 	if write.Content != nil {
 		content, _ = io.ReadAll(io.NewSectionReader(write.Content, 0, write.Content.Size()))
@@ -334,7 +351,7 @@ func (self *fakeMcpEvsRepo) Write(ctx context.Context, args *sidecar.EvsWriteArg
 		return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: queued.queueId, Count: count}}, nil
 	}
 	self.stateLock.Unlock()
-	write := &sidecar.EvsPathWrite{Path: args.Path, Mode: args.Mode, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
+	write := &sidecar.EvsPathWrite{Path: args.Path, Mode: args.Mode, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion, IfPushId: args.IfPushId}
 	if !args.Remove {
 		write.Content = bytes.NewReader(content)
 		write.Options = &sidecar.EvsWriteOptions{Versioning: args.Versioning}
@@ -355,6 +372,9 @@ func (self *fakeMcpEvsRepo) WriteAtTip(ctx context.Context, args *sidecar.EvsWri
 	self.atTips = append(self.atTips, args)
 	if self.atTipErr != nil {
 		return nil, self.atTipErr
+	}
+	if err := self.files[args.Path].heldTo(args.BaseVersion, args.BasePushId); err != nil {
+		return nil, err
 	}
 	var content []byte
 	if args.Content != nil {
@@ -594,6 +614,18 @@ func TestEvsToolsRefuseGuardedRepos(t *testing.T) {
 	}
 }
 
+// A person's list that does not read refuses a shared write in words the agent can pass on, not as a tool that failed, and
+// nothing is written.
+func TestMcpEvsWriteSaysTheListCannotBeRead(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	env.tools.scanErr = sidecar.ErrRedactionListUnavailable
+	arguments := map[string]any{"repo": env.general.String(), "path": "notes.md", "content": "plain words", "base_version": 0}
+	wantMcpError(t, env.callTool(env.conn("2025-11-25"), "2025-11-25", "evs_write", arguments), McpCodeFailedPrecondition, "redaction list cannot be read")
+	if repo := env.evs.repos[env.general]; len(repo.writeArgs) != 0 {
+		t.Errorf("a write that no list checked reached its repo: %+v", repo.writeArgs)
+	}
+}
+
 // evs_repos names readable repos, never a secret one; evs_list leaves out the index's files unless asked.
 func TestEvsListingsOmitWhatTheGuardRefuses(t *testing.T) {
 	env := newTestEvsToolEnv(t)
@@ -797,6 +829,38 @@ func TestMemberImportedAndRefusedVersions(t *testing.T) {
 	}
 }
 
+// A file that is not text answers in base64, in which no rule reads anything, so its own bytes are checked: one holding
+// the daemon's credential or a token form is refused through evs_read and ur://evs alike, and any other reads whole.
+func TestEvsReadRefusesACredentialInABinaryFile(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	signer := env.tools.identity.SidecarId
+	fine := "\xff\xfe\x00 an image of nothing"
+	files := map[string]string{
+		"credential.bin": "\xff\xfe\x00" + string(testToolCredential),
+		"hex.bin":        "\xff\xfe\x00" + hex.EncodeToString(testToolCredential),
+		"token.bin":      "\xff\xfe\x00\nur_sk_" + "synthetic0value\n",
+	}
+	for path, content := range files {
+		env.putWith(env.general, path, content, signer, testEvsCleanProvenance())
+	}
+	env.putWith(env.general, "fine.bin", fine, signer, testEvsCleanProvenance())
+	for path, content := range files {
+		encoded := base64.StdEncoding.EncodeToString([]byte(content))
+		read := env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": path})
+		wantMcpError(t, read, McpCodeResultRefused, "")
+		resource := conn.call("resources/read", map[string]any{"uri": McpEvsUri(env.general, path)})
+		if resource.Error == nil || strings.Contains(string(resource.Result), encoded) || strings.Contains(string(read.Result), encoded) {
+			t.Errorf("%s: ur://evs answered %+v", path, resource.Error)
+		}
+	}
+	out := &mcpEvsReadOut{}
+	testViewData(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": "fine.bin"}), out)
+	if out.Encoding != "base64" || out.Content != base64.StdEncoding.EncodeToString([]byte(fine)) {
+		t.Errorf("a file with no secret read as %s %q", out.Encoding, out.Content)
+	}
+}
+
 // A taint that cannot be written fails the read, and nothing of the version returns.
 func TestFailedTaintFailsRead(t *testing.T) {
 	env := newTestEvsToolEnv(t)
@@ -879,6 +943,94 @@ func TestConflictIsFailedPrecondition(t *testing.T) {
 		McpCodeFailedPrecondition, "versioning off")
 }
 
+// An agent reads a file, and after an import another device's version stands at the number it read. A write or a removal
+// that names the push it read as base_push_id is a conflict there, on a file-mode ref and in a git-mode ref's commit, and
+// nothing of it is written; read again, the version there gives its own push, and a write on that lands. Held by the
+// number alone, the write goes over content its caller never read, which is what a call that names no push still has.
+func TestEvsWriteIsHeldToThePushItRead(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	repo := env.evs.repos[env.general]
+	repo.keepAs = &env.tools.identity.SidecarId
+	path := "notes/own.txt"
+	call := func(name string, arguments map[string]any) *testMcpResponse {
+		t.Helper()
+		arguments["repo"], arguments["path"] = env.general.String(), path
+		return env.callTool(conn, "2025-11-25", name, arguments)
+	}
+	// puts version 3 of the path by a push of its own, and gives the push
+	put := func(content string, signer sidecar.Id) sidecar.Id {
+		t.Helper()
+		env.putWith(env.general, path, content, signer, testEvsCleanProvenance())
+		repo.files[path].pushId = sidecar.NewId()
+		return repo.files[path].pushId
+	}
+	read := func() *mcpEvsReadOut {
+		t.Helper()
+		out := &mcpEvsReadOut{}
+		testViewData(t, call("evs_read", map[string]any{}), out)
+		return out
+	}
+	put("the version read", env.tools.identity.SidecarId)
+	taken := read()
+	history := &mcpEvsHistoryOut{}
+	testViewData(t, call("evs_history", map[string]any{}), history)
+	if taken.Version != 3 || taken.PushId != repo.files[path].pushId.String() || history.Versions[0].PushId != taken.PushId {
+		t.Fatalf("the version read names push %q, its history %q, not %s", taken.PushId, history.Versions[0].PushId, repo.files[path].pushId)
+	}
+
+	// the import: another device's version under the same number
+	otherId := put("another device's", sidecar.NewId())
+	for _, gitRef := range []bool{false, true} {
+		repo.writeErr = nil
+		if gitRef {
+			repo.writeErr = sidecar.ErrEvsGitRef
+		}
+		wantMcpError(t, call("evs_write", map[string]any{"content": "the agent's", "base_version": taken.Version, "base_push_id": taken.PushId}),
+			McpCodeFailedPrecondition, "the path moved")
+		wantMcpError(t, call("evs_delete", map[string]any{"base_version": taken.Version, "base_push_id": taken.PushId}),
+			McpCodeFailedPrecondition, "the path moved")
+		if file := repo.files[path]; file == nil || string(file.content) != "another device's" || file.pushId != otherId {
+			t.Fatalf("git ref %t: a refused write left %+v", gitRef, file)
+		}
+	}
+	if len(repo.atTips) != 2 {
+		t.Fatalf("%d of the git-mode calls reached the tip, not both", len(repo.atTips))
+	}
+	repo.writeErr = nil
+	calls := len(repo.writeCall)
+	for _, base := range []map[string]any{
+		{"base_version": taken.Version, "base_push_id": "no push"},
+		{"base_version": taken.Version, "base_push_id": sidecar.Id{}.String()},
+		{"base_version": 0, "base_push_id": taken.PushId},
+	} {
+		wantMcpError(t, call("evs_delete", base), McpCodeInvalidArguments, "base_push_id is the push_id")
+		base["content"] = "the agent's"
+		wantMcpError(t, call("evs_write", base), McpCodeInvalidArguments, "base_push_id is the push_id")
+	}
+	if len(repo.writeCall) != calls {
+		t.Fatal("a call refused as arguments reached the repo")
+	}
+
+	there := read()
+	if there.Version != taken.Version || there.PushId != otherId.String() || there.Content != "another device's" {
+		t.Fatalf("the version there reads %+v", there)
+	}
+	written := &mcpEvsWriteOut{}
+	testViewData(t, call("evs_write", map[string]any{"content": "the agent's", "base_version": there.Version, "base_push_id": there.PushId}), written)
+	if written.Status != "written" || written.Version != 4 || string(repo.files[path].content) != "the agent's" {
+		t.Fatalf("a write on the version there: %+v", written)
+	}
+
+	// a call that names no push is held by the number alone
+	put("another device's", sidecar.NewId())
+	byNumber := &mcpEvsWriteOut{}
+	testViewData(t, call("evs_write", map[string]any{"content": "over it", "base_version": taken.Version}), byNumber)
+	if byNumber.Status != "written" || byNumber.Version != 4 || string(repo.files[path].content) != "over it" {
+		t.Fatalf("a write that names no push: %+v", byNumber)
+	}
+}
+
 // A git-mode ref commits through the local tier's WriteAtTip; with no local tier the daemon answers EVS_GIT_REF.
 func TestNoLocalTierAnswersEvsGitRef(t *testing.T) {
 	env := newTestEvsToolEnv(t)
@@ -907,6 +1059,32 @@ func TestNoLocalTierAnswersEvsGitRef(t *testing.T) {
 	repo.atTipErr = sidecar.ErrEvsGitRef
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_write", map[string]any{"repo": env.general.String(), "path": "src/a.go", "content": "package b", "base_version": 3}),
 		McpCodeFailedPrecondition, "EVS_GIT_REF")
+}
+
+// A shared write that holds a credential is refused before anything is written, in its content and in the message a git
+// ref commits it with, which goes to everyone the files do (DESIGN §16.7).
+func TestSharedWriteRefusesACredential(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	repo := env.evs.repos[env.general]
+	token := "ghp_" + strings.Repeat("aB3dE9xK2", 4)
+	for _, arguments := range []map[string]any{
+		{"content": "push with " + token},
+		{"content": "plain words", "message": "push with " + token},
+	} {
+		arguments["repo"], arguments["path"], arguments["base_version"] = env.general.String(), "notes.md", 0
+		wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_write", arguments), McpCodeRefused, "reads as a secret")
+	}
+	if len(repo.writes) != 0 || len(repo.atTips) != 0 {
+		t.Errorf("a refused write reached the repo: %d writes, %d commits", len(repo.writes), len(repo.atTips))
+	}
+	// one the person chose to keep is theirs to share: the network's own scan decides, which reads their list
+	env.tools.keepValue(token)
+	if response := env.callTool(conn, "2025-11-25", "evs_write", map[string]any{
+		"repo": env.general.String(), "path": "notes.md", "base_version": 0, "content": "push with " + token, "message": "for " + token,
+	}); response.Error != nil {
+		t.Errorf("a write of a kept value: %+v", response.Error)
+	}
 }
 
 // A git-mode ref's write rebuilds on a newer tip inside EvsRepo.WriteAtTip, up to the evs settings' tries, three by
@@ -1008,6 +1186,18 @@ func TestAgentConfigWriteIsOutward(t *testing.T) {
 	if done.Status != "written" || envelope.DoneBefore != "2026-12-26T15:04:05Z" {
 		t.Errorf("an agent-config delete done before: %+v, done before %q", done, envelope.DoneBefore)
 	}
+	// the effect is held to the push the call names, and by the number where it names none
+	if first, second := env.evs.effects[0], env.evs.effects[1]; first.BasePushId != nil || second.BasePushId != nil {
+		t.Errorf("calls that name no push hold their effects to %v and %v", first.BasePushId, second.BasePushId)
+	}
+	basePushId := sidecar.NewId()
+	for name, arguments := range map[string]map[string]any{"evs_write": {"content": "rules"}, "evs_delete": {}} {
+		arguments["repo"], arguments["path"], arguments["base_version"], arguments["base_push_id"] = env.general.String(), "docs/CLAUDE.md", 1, basePushId.String()
+		testViewData(t, env.callTool(conn, "2025-11-25", name, arguments), &mcpEvsWriteOut{})
+		if last := env.evs.effects[len(env.evs.effects)-1]; last.BasePushId == nil || *last.BasePushId != basePushId {
+			t.Errorf("%s on push %s holds its effect to %v", name, basePushId, last.BasePushId)
+		}
+	}
 	// a tainted run's outward write carries the bit in its effect, which the effect's push seals
 	env.put(env.general, "inbox.md", "outside words", sidecar.NewId())
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_read", map[string]any{"repo": env.general.String(), "path": "inbox.md"}), &mcpEvsReadOut{})
@@ -1086,6 +1276,34 @@ func TestEvsToolTiers(t *testing.T) {
 	}
 }
 
+// A file the sponsor has not released to an enclave, and an enclave that cannot check which are, each answer their own
+// constant text rather than a failure (IMP-10; DESIGN-COMPUTE 7.8), and only the second is worth sending again.
+func TestHeldVersionAnswersItsReason(t *testing.T) {
+	for _, held := range []struct {
+		err       error
+		code      int64
+		retryable bool
+	}{
+		{err: sidecar.ErrHarnessVersionHeld, code: McpCodeRefused, retryable: false},
+		{err: sidecar.ErrHarnessHoldUnavailable, code: McpCodeUnavailable, retryable: true},
+	} {
+		answer := mcpWireError(mcpEvsError(fmt.Errorf("src/secret-name.go: %w", held.err)))
+		if code, retryable := mcpErrorCode(t, answer); code != held.code || retryable != held.retryable || strings.Contains(answer.Error(), "secret-name") {
+			t.Errorf("%v answered %d, retryable %t: %q", held.err, code, retryable, answer)
+		}
+	}
+}
+
+// A write to a store with no room left says so (D-EVS-75), by constant text and no path.
+func TestStoreWithoutRoomAnswersItsReason(t *testing.T) {
+	refused := &sidecar.EvsError{Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+	answer := mcpWireError(mcpEvsError(fmt.Errorf("src/secret-name.go: %w", refused)))
+	if code, retryable := mcpErrorCode(t, answer); code != McpCodeFailedPrecondition || retryable || !strings.Contains(answer.Error(), "EVS_QUOTA_LIMIT") ||
+		strings.Contains(answer.Error(), "secret-name") {
+		t.Fatalf("a full store answered %d, retryable %t: %q", code, retryable, answer)
+	}
+}
+
 // EVS_PREFIX_RULE through a tool's answer (EVS1-M6-05; DESIGN-DETAILS 16.2.7, 8.2.8; QD-801): each of the seven
 // details answers its own constant text, from the planner's and a reader's refusal and from publish's, and the path
 // is in none (I-13).
@@ -1100,6 +1318,11 @@ func TestPrefixRuleRefusalAnswersItsDetailAndNoPath(t *testing.T) {
 		if !strings.Contains(text, "EVS_PREFIX_RULE ("+string(detail)+")") || strings.Contains(text, "secret-name") || answers[text] {
 			t.Errorf("%s: %q", detail, text)
 		}
+		// and so it reaches the agent; a rule set not synced yet may be at its next call
+		wire := mcpWireError(answer)
+		if _, retryable := mcpErrorCode(t, wire); wire.Error() != text || retryable != (detail == sidecar.EvsPrefixDetailPending) {
+			t.Errorf("%s reaches the agent as %q, retryable %t", detail, wire, retryable)
+		}
 		answers[text] = true
 	}
 	for _, detail := range []sidecar.AclPrefixDetail{sidecar.AclPrefixDetailBase, sidecar.AclPrefixDetailTag} {
@@ -1110,6 +1333,9 @@ func TestPrefixRuleRefusalAnswersItsDetailAndNoPath(t *testing.T) {
 	}
 	if text := mcpEvsError(&sidecar.EvsPrefixRuleError{}).Error(); !strings.Contains(text, "EVS_PREFIX_RULE") {
 		t.Errorf("no detail: %q", text)
+	}
+	if text := mcpWireError(mcpEvsError(&sidecar.EvsPrefixRuleError{})).Error(); !strings.Contains(text, "EVS_PREFIX_RULE") {
+		t.Errorf("no detail reaches the agent as %q", text)
 	}
 }
 

@@ -189,7 +189,7 @@ func runUrGatewayGrantsRevoke(ctx context.Context, cli *urCli, options docopt.Op
 	return nil
 }
 
-// The port and the grants.
+// The port, what its fronts say of the calls and of the harnesses that still search themselves, and the grants.
 func runUrGatewayStatus(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	status := &sidecar.GatewayServerStatus{}
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayStatus, struct{}{}, false, status); err != nil {
@@ -199,8 +199,15 @@ func runUrGatewayStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayGrants, &sidecar.GatewayGrantsParams{Action: sidecar.GatewayGrantsActionList}, false, grants); err != nil {
 		return err
 	}
+	// a daemon of an earlier release answers no fronts, and its port and grants still read
+	fronts := &sidecar.GatewayFrontsStatus{}
+	frontsErr := cli.callDaemon(ctx, sidecar.DaemonMethodGatewayFronts, struct{}{}, false, fronts)
 	if on, _ := options["--json"].(bool); on {
-		encoded, err := json.MarshalIndent(map[string]any{"listener": status, "grants": grants}, "", "  ")
+		answer := map[string]any{"listener": status, "grants": grants}
+		if frontsErr == nil {
+			answer["fronts"] = fronts
+		}
+		encoded, err := json.MarshalIndent(answer, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -210,6 +217,11 @@ func runUrGatewayStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	lines := urGatewayStatusLines(status)
 	if len(lines) == 0 {
 		lines = append(lines, "gateway:    no port: ur install <harness> --gateway chooses one")
+	}
+	if frontsErr != nil {
+		lines = append(lines, "  warning:  the gateway's calls do not read: "+frontsErr.Error())
+	} else {
+		lines = append(lines, urGatewayFrontsLines(status, fronts)...)
 	}
 	for _, line := range append(lines, urGatewayGrantLines(grants)...) {
 		cli.printf("%s\n", line)
@@ -243,6 +255,10 @@ func urGatewayGrantLines(reply *sidecar.GatewayGrantsReply) []string {
 		lines = append(lines, fmt.Sprintf("  models:   %s", models))
 		lines = append(lines, fmt.Sprintf("  budget:   %s, %s; expires %s", urGatewayBudgetText(grant.DayNanoUsd, "day"),
 			urGatewayBudgetText(grant.MonthNanoUsd, "month"), expires))
+		for _, raise := range grant.Raises {
+			lines = append(lines, fmt.Sprintf("  raised:   to %s a %s until %s", sidecar.ComputeMoneyText(raise.AmountNanoUsd), raise.Period,
+				time.UnixMilli(raise.UntilMillis).UTC().Format(time.RFC3339)))
+		}
 		for _, raise := range grant.PendingRaises {
 			lines = append(lines, fmt.Sprintf("  raise:    to %s a %s waits on approval %s: run ur approve %s on an approval-capable device",
 				sidecar.ComputeMoneyText(raise.AmountNanoUsd), raise.Period, raise.ApprovalId, raise.ApprovalId))

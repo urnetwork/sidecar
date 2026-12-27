@@ -634,21 +634,30 @@ func (self *keychain) resealLog(path string) (bool, error) {
 		return false, storeFault(err)
 	}
 	copiedByteCount := counted.byteCount
+	// read to its end, and closed before the swap below, since Windows replaces no file that is open
+	in.Close()
 
 	replaced, err := func() (bool, error) {
 		self.commitLock.Lock()
 		defer self.commitLock.Unlock()
-		currentIn, err := self.instance.backend.Open(backendPath)
+		// read and closed before the swap: commitLock, and no open file, keeps the one at the path until then
+		current, err := func() ([]byte, error) {
+			currentIn, err := self.instance.backend.Open(backendPath)
+			if err != nil {
+				return nil, err
+			}
+			defer currentIn.Close()
+			current, err := io.ReadAll(io.LimitReader(currentIn, copiedByteCount+1))
+			if err != nil {
+				return nil, storeFault(err)
+			}
+			return current, nil
+		}()
 		if errors.Is(err, ErrSidecarStoreAbsent) {
 			return false, nil
 		}
 		if err != nil {
 			return false, err
-		}
-		defer currentIn.Close()
-		current, err := io.ReadAll(io.LimitReader(currentIn, copiedByteCount+1))
-		if err != nil {
-			return false, storeFault(err)
 		}
 		// the same header and the same length mean no append landed: appends only grow the file, and only under
 		// commitLock, which this holds

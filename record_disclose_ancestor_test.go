@@ -14,7 +14,7 @@ import (
 )
 
 func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
-	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	instance, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	table := testProcessTable{}
 	table.add(10, 1, 100, "zsh")
 	// a harness by its run alone, under a name that says nothing
@@ -46,6 +46,14 @@ func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
 	// no readable ancestry: the closed reading
 	if !harnessAncestorOn(ctx, runs, table, ingest, 999) || !harnessAncestorOn(ctx, runs, table, ingest, 0) {
 		t.Fatal("a caller whose ancestry cannot be read is let through")
+	}
+	// a locked keychain shuts the run files: the closed reading too, and its reason for who has another way to tell
+	instance.Lock()
+	if !harnessAncestorOn(ctx, runs, table, ingest, 50) {
+		t.Fatal("a caller is let through while the run files are locked")
+	}
+	if _, err := readHarnessAncestorOn(ctx, runs, table, ingest, 50); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("the locked run files answer %v", err)
 	}
 }
 

@@ -8,7 +8,11 @@
 //	         (GitRepository.Connect), with the run's taint and the judge of a push's provenance
 //	resume   each ref's replay state is kept in .git/ur/refs/<ref id> after a fetch (EvsGitReplayState), so the next
 //	         fetch replays only from the version it passed, its walk from that version's chain: no version is replayed
-//	         twice. A head below what the worktree passed (a reseed) is refused, never replayed into the same objects
+//	         twice. A head below what the worktree passed (a reseed) is refused, never replayed into the same objects,
+//	         and so is one past it where an import or a site loss took what the worktree passed (EvsRepo.baseLost), of a
+//	         ref fetched or of one a push names as its source: ErrGitFetchBehind, every ref and file left as it is.
+//	         One that takes only versions the fetch itself has read since is ErrEvsReadStale, and a second fetch works.
+//	         Versions that do not follow what it passed alarm where the ref's pin never fell
 //	defer    a sparse worktree defers every blob, its locator kept in the promisor table (git_promisor.go), so trees and
 //	         commits are built from the changes' modes and oids and only the paths checked out are fetched; a full one
 //	         fetches every blob, so stock git opens it
@@ -62,8 +66,10 @@ var (
 	ErrGitNotConnected = errors.New("git: no evs client for the remote's network; connect the repository first")
 	// A fetch that met an untrusted push with no run to taint: refused, failing closed.
 	ErrGitFetchUntrusted = errors.New("git: a push from an untrusted source, and no run to taint before reading it")
-	// A ref evs now holds below what the worktree fetched: a reseed, which a fresh clone takes.
-	ErrGitFetchBehind = errors.New("git: the remote ref is below what this worktree fetched; clone it again")
+	// A ref whose history on evs no longer holds what the worktree fetched, after an import or a reseed: a fresh clone
+	// takes it, and the worktree keeps what it has.
+	ErrGitFetchBehind = errors.New("git: the remote no longer has the history this worktree fetched; clone it again into another folder. " +
+		"Nothing is deleted here: this worktree keeps its files and all its commits, also those never pushed, to bring over to the new clone")
 )
 
 // Taints the run, fsynced, before anything fetched is written or answered (§13.6): in a Harness through its run's
@@ -436,18 +442,21 @@ func (self *GitRepository) fetch(ctx context.Context, branches []string, resolve
 		if ref.name == nil {
 			ref.name = refName
 		}
+		if err := replayer.checkResumed(ctx, ref); err != nil {
+			return nil, gitFetchError(err)
+		}
 		fetched.FromVersion = ref.passed
 		if err := replayer.replay(ctx, ref, head.Version); err != nil {
-			return nil, err
+			return nil, gitFetchError(err)
 		}
 		if err := replayer.finish(ctx, ref); err != nil {
-			return nil, err
+			return nil, gitFetchError(err)
 		}
 		fetched.ToVersion, fetched.Tip, fetched.Refused = ref.passed, ref.tip, ref.refused
 		result.Refs = append(result.Refs, fetched)
 	}
 	if err := replayer.finishSources(ctx); err != nil {
-		return nil, err
+		return nil, gitFetchError(err)
 	}
 	if borrows {
 		// the objects stand, then the worktree's tips are registered, then its states and refs name them
@@ -523,6 +532,15 @@ func gitReplayedTips(replayer *evsGitExport, resumed map[Id]*EvsGitReplayState) 
 		}
 	}
 	return tips
+}
+
+// A replay's error as the fetch answers it: one that stands on a history evs lost, whether the ref's fetched or a
+// source's, is a worktree to clone again.
+func gitFetchError(err error) error {
+	if errors.Is(err, errEvsGitResumeLost) {
+		return ErrGitFetchBehind
+	}
+	return err
 }
 
 // A replay state as .git/ur/refs keeps it: ids, oids and chains in hex.

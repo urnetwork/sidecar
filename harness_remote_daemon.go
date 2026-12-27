@@ -125,7 +125,8 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 	if !self.admitted(ctx, call) {
 		return nil, ErrHarnessPersonOnly
 	}
-	for _, told := range []error{ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed, ErrHarnessTuneOutdated, ErrHarnessStopAskingOutdated, ErrHarnessNamesOutdated} {
+	for _, told := range []error{ErrHarnessRemoteReconnecting, ErrHarnessRemoteOutdated, ErrHarnessRemoteMissed, ErrHarnessTuneOutdated,
+		ErrHarnessStopAskingOutdated, ErrHarnessNamesOutdated} {
 		if errors.Is(err, told) {
 			return nil, told
 		}
@@ -137,7 +138,7 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 		return nil, refusal
 	}
 	if err != nil {
-		return nil, ErrHarnessRpcRefused
+		return nil, sshEnclaveRefusalOf(err, ErrHarnessRpcRefused)
 	}
 	if reply, ok := result.(*HarnessRemoteReply); ok && reply != nil && reply.List != nil {
 		self.listed(reply.List)

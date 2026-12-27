@@ -757,6 +757,13 @@ func TestFakeApiEnrollRefusals(t *testing.T) {
 	if status, _ := enroll(authKey); status != http.StatusOK {
 		t.Errorf("the key: %d", status)
 	}
+	if status, _ := enroll(authKey); status != http.StatusOK {
+		t.Errorf("the same enrollment asked again before its client bound: %d", status)
+	}
+	_, clientKey, err = ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if status, code := enroll(authKey); status != http.StatusUnauthorized || code != fakeApiCodeAuthKey {
 		t.Errorf("a spent key: %d %s", status, code)
 	}

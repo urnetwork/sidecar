@@ -50,14 +50,15 @@ func mailMoveHeldBy(ref StorageStoreRef, sidecarId Id) bool {
 	return ref.Mode != StorageModeHosted && ref.HolderId != nil && *ref.HolderId == sidecarId
 }
 
-// Whether one of migrations, failed ones aside, has cut a mail repo over out of current: the mail repos have left it.
+// Whether one of migrations has cut a mail repo over out of current: the mail repos have left it. A move that failed past
+// its cut-over left them as it had them, until it is resumed.
 func mailMovedOutOf(migrations []*SidecarMigration, current StorageStoreRef) bool {
 	key := mailCommunityStoreKey(current)
 	if key == "" {
 		return false
 	}
 	for _, migration := range migrations {
-		if migration == nil || migration.State == SidecarMigrationFailed || mailCommunityStoreKey(migration.Source) != key {
+		if migration == nil || mailCommunityStoreKey(migration.Source) != key {
 			continue
 		}
 		for _, repo := range migration.Repos {

@@ -30,7 +30,10 @@ func TestDaemonTeamBroadcastPreservesCallerConsent(t *testing.T) {
 	}
 	caller.underHarness = true
 	writes = world.writeCount
-	if _, err := send.Handler(world.ctx, testDaemonAgentsCall(t, params, true, "alice")); !errors.Is(err, ErrAgentSendOutward) ||
+	call := testDaemonAgentsCall(t, params, true, "alice")
+	// a run's broadcast is scanned with its person's redactions first, and refused where they cannot be read
+	call.Sidecar, _, _ = testPinSession(t, Id{7})
+	if _, err := send.Handler(world.ctx, call); !errors.Is(err, ErrAgentSendOutward) ||
 		team.createCount != 1 || world.writeCount != writes {
 		t.Fatalf("terminal confirmation substituted for kind 24: %v, %d writes", err, world.writeCount-writes)
 	}

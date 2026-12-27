@@ -6,10 +6,10 @@
 //
 //	asks      an id that asks nothing is covered
 //	whose     the acknowledgments that cover this sidecar are its member's where it reads its member's vault, an
-//	          untagged member device (and from M14 the member's agents' enclave, which never takes the network's); else
-//	          the network's, an Owner's or Admin's, on a tagged or cloud sidecar, which reads no vault (CO-41): the
-//	          entries of the compute block ComputeNetworkDisclosures takes (disclosure_network.go), so with none such a
-//	          sidecar is refused, naming --network
+//	          untagged member device or the member's agents' enclave, which never takes the network's
+//	          (disclosure_enclave.go); else the network's, an Owner's or Admin's, on a tagged or cloud sidecar, which
+//	          reads no vault (CO-41): the entries of the compute block ComputeNetworkDisclosures takes
+//	          (disclosure_network.go), so with none such a sidecar is refused, naming --network
 //	covered   at the current version, or at the previous one while now is before the instant the current version took
 //	          effect plus its grace days (QD-1242's since_ms; 14 unless the signers set 0, and 0 where the policy names
 //	          no instant, so a new version refuses at once); a revision changes nothing
@@ -210,7 +210,12 @@ func NewComputeDisclosureCheck(args *ComputeDisclosureCheckArgs) (*ComputeDisclo
 
 // Whose acknowledgments cover this sidecar, and the versions they hold. An error reads nothing.
 func (self *ComputeDisclosureCheck) covering(ctx context.Context) (ComputeDisclosureScope, map[string]uint32, error) {
-	read, err := self.acks.Read(ctx)
+	return self.coveringBy(ctx, self.acks.Read)
+}
+
+// covering with the person's acknowledgments read by readAcks.
+func (self *ComputeDisclosureCheck) coveringBy(ctx context.Context, readAcks func(context.Context) (*ComputeDisclosureAckRead, error)) (ComputeDisclosureScope, map[string]uint32, error) {
+	read, err := readAcks(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -316,8 +321,12 @@ func (self *ComputeDisclosureCheck) Require(ctx context.Context, id string, loca
 
 // The check's component parts on a Sidecar, built with the registry's component (disclosure_registry.go).
 func newComputeDisclosureParts(sidecar *Sidecar, registry *ComputeDisclosureRegistry, settings *ComputeDisclosureSettings) (*ComputeDisclosureAcks, *computeDisclosureMarks, *ComputeDisclosureCheck, error) {
+	store, err := newComputeDisclosureStore(sidecar)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	acks, err := NewComputeDisclosureAcks(&ComputeDisclosureAcksArgs{
-		Store:    sidecar.MemberHarnessConfig,
+		Store:    store,
 		Registry: registry,
 		Watch: func(vaultId Id, notify func()) func() {
 			client := sidecar.EvsClient()
@@ -477,6 +486,17 @@ type computeDisclosureInferAcks struct {
 
 // See InferAcknowledgments: the person's on a member's device, the network's on a tagged or cloud sidecar.
 func (self *computeDisclosureInferAcks) Covering(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	return self.coveringBy(ctx, (*ComputeDisclosureAcks).Read)
+}
+
+// See inferAcknowledgmentsKept.
+func (self *computeDisclosureInferAcks) CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	return self.coveringBy(ctx, (*ComputeDisclosureAcks).ReadKept)
+}
+
+// The acknowledgments with the person's read by read. An enclave's are its sponsor's, which its service reads.
+func (self *computeDisclosureInferAcks) coveringBy(ctx context.Context,
+	read func(*ComputeDisclosureAcks, context.Context) (*ComputeDisclosureAckRead, error)) (*InferAcknowledgmentSet, error) {
 	if source := self.sidecar.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)
 		if err != nil {
@@ -489,7 +509,7 @@ func (self *computeDisclosureInferAcks) Covering(ctx context.Context) (*InferAck
 	if err != nil {
 		return nil, err
 	}
-	scope, versions, err := check.covering(ctx)
+	scope, versions, err := check.coveringBy(ctx, func(ctx context.Context) (*ComputeDisclosureAckRead, error) { return read(check.acks, ctx) })
 	if err != nil {
 		return nil, err
 	}

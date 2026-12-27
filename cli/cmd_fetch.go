@@ -20,7 +20,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -66,7 +65,7 @@ func runUrFetch(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodFetch, params, false, reply); err != nil {
 		return err
 	}
-	fmt.Fprint(cli.stdout, reply.Output)
+	cli.printf("%s", reply.Output)
 	return nil
 }
 

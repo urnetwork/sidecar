@@ -450,6 +450,8 @@ type ComputeTier struct {
 	PeriodEnd  time.Time
 	State      ComputeTierState
 	UpdateTime time.Time
+	// The sidecar whose app first reported the store's purchase (§48.6); nil for Stripe's and for one no app reported.
+	StoreSidecarId *operator.Id
 }
 
 // Whether the row is one §48.17 allows: a tier, a store or Stripe, a reference, a period that ends after it starts,
@@ -466,6 +468,8 @@ func (self *ComputeTier) Check() error {
 		return fmt.Errorf("compute tier: a period that does not end after it starts")
 	case !self.State.Valid():
 		return fmt.Errorf("compute tier: %s is no state", self.State)
+	case self.StoreSidecarId != nil && !self.Market.Store():
+		return fmt.Errorf("compute tier: %s's tier names a store's device", self.Market)
 	}
 	return nil
 }
@@ -563,7 +567,7 @@ type ComputePaygo struct {
 }
 
 // Whether the row is one §48.9 allows under settings: a subscription, positive amounts, a billing threshold within
-// the first invoice's bound until it is paid, blocks no more than the cap, and a state.
+// the first invoice's bound until it is paid, and a state. The period's blocks may pass a cap lowered after them.
 func (self *ComputePaygo) Check(settings *ComputeLedgerSettings) error {
 	switch {
 	case self.StripeSub == "":
@@ -572,8 +576,6 @@ func (self *ComputePaygo) Check(settings *ComputeLedgerSettings) error {
 		return fmt.Errorf("compute paygo: an amount out of range")
 	case !self.FirstPaid && settings.PaygoFirstBillAtMaxNanoUsd < self.BillAtNanoUsd:
 		return fmt.Errorf("compute paygo: a billing threshold above %d nano-USD before the first invoice is paid", settings.PaygoFirstBillAtMaxNanoUsd)
-	case self.CapNanoUsd < self.PeriodBlocksNanoUsd:
-		return fmt.Errorf("compute paygo: the period's blocks pass its cap")
 	case !self.State.Valid():
 		return fmt.Errorf("compute paygo: %s is no state", self.State)
 	}

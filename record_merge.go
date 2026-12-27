@@ -21,7 +21,9 @@
 //	          apart joins it inline, as a merge stream holds no body file
 //	erased    an entry the source erased or expired goes as its header alone, keyless and bodiless, since nothing
 //	          opens it to deposit, so it stays erased and its writer's chain stays whole; so does an entry whose body
-//	          was dropped for good, and without LeaveBehind one whose body its writer holds back or that read invalid
+//	          was dropped for good, an erasure entry that stands for nothing in the source, whose writer could not erase
+//	          there (recordErasureStands), and without LeaveBehind one whose body its writer holds back or that read
+//	          invalid
 //	held      a body that this device itself holds back at a cap (record_batch.go's bodies/) goes with its entry, read
 //	          from RecordVaultMergeArgs.SourceRecord and opened against its header first. The source takes no more
 //	          pushes, so nothing else would ever bring it
@@ -69,8 +71,10 @@
 // membership indexes in the same budget. Other stores retain the original maps. A sync still holds per-entry
 // state for a whole log, stream reads return complete slices, and ingest holds pending filings and settled ids.
 //
-// Incomplete: no daemon registers it for a vault's clash (RegisterRecordVaultMerge): with none, that clash offers skip
-// alone, never a false merge. An entry the source
+// A move between two stores of their own logs binds the merge to its two clients (storage_migrate_merge_vault.go).
+//
+// Incomplete: within one log no daemon registers it (RegisterRecordVaultMerge), so a vault that diverged there offers
+// skip alone, never a false merge. An entry the source
 // expired reads expired in the destination where the merged erasure entry that named it is carried, and erased where
 // none is; an entry that goes as its header alone for want of its body reads erased there too. Of a source vault
 // holding a merge of its own, that merge's entries refuse or stay behind, one foreign log a merge stream. A session entry merges whole, its body read at a reader's sync rather
@@ -509,11 +513,17 @@ func (self *recordVaultMerge) transfer(ctx context.Context, stream *recordMergeS
 				return nil
 			}
 		}
-		blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, false, nil)
+		key, salt := entry.Key, entry.Salt
+		named := header.Kind() != RecordKindErasure
+		if !named {
+			// an erasure that came by deposit names nothing (recordErasureStands): its header alone goes on
+			key, salt = nil, nil
+		}
+		blob, err := recordMergeEntryBlob(self.scratch, self.budget, entry.Entry, !named, nil)
 		if err != nil {
 			return err
 		}
-		return data.add(ctx, header, blob, entry.Key, entry.Salt)
+		return data.add(ctx, header, blob, key, salt)
 	})
 	if err := recordMergeCloseError(err, membership.close()); err != nil {
 		return err
@@ -833,6 +843,11 @@ func (self *recordVaultMerge) readSlot(ctx context.Context, slotId Id) (map[uint
 	return rows, nil
 }
 
+// Whether the source's entry is an erasure that names nothing there (recordErasureStands).
+func (self *recordVaultMerge) erasesNothing(entry *RecordReadEntry) bool {
+	return entry.Kind() == RecordKindErasure && !recordErasureStands(self.sourceAuth, self.args.SourceLogId, entry)
+}
+
 // One source entry from its copy: keyed, its body inline or joined from its file, where the source reads it with its
 // body or this device holds that back; else its header alone (the file header's erased and held rows).
 func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, version *RecordStreamVersion, streamEntry *RecordStreamEntry, entry *RecordReadEntry, slotRows map[uint32][]byte) (err error) {
@@ -855,6 +870,10 @@ func (self *recordVaultMerge) carryCopy(ctx context.Context, streamId Id, versio
 	keyed := recordMergeKeyed(entry)
 	if withheld {
 		keyed = self.holdsBody(entryCopy)
+	}
+	if self.erasesNothing(entry) {
+		// its header alone, since a reader of the destination takes each merged one as judged in the source
+		keyed = false
 	}
 	var key, salt []byte
 	if keyed {
@@ -1295,7 +1314,8 @@ func NewRecordVaultMerge(seam *RecordVaultMergeSeam) StorageMergeFunc {
 }
 
 // Registers the vault's merge over seam in the process's merges (RegisterStorageMerge), so a vault's clash offers
-// merge. An engine whose own registry holds it (StorageMergeRegistry.Register) needs no such registration.
+// merge. A host registers it only with a seam whose destination binding holds merge refs. An engine whose own registry
+// holds it (StorageMergeRegistry.Register) needs no such registration.
 func RegisterRecordVaultMerge(seam *RecordVaultMergeSeam) {
 	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_VAULT, NewRecordVaultMerge(seam))
 }

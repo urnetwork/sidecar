@@ -393,7 +393,7 @@ func (self *memorySecretService) closed() (bool, error) {
 
 func (self *memorySecretService) get(name string) ([]byte, bool, bool, error) {
 	value, ok := self.items[name]
-	// the caller clears what it was given
+	// a copy, as the bus gives one: the instance zeroes what it read
 	return bytes.Clone(value), ok, false, nil
 }
 
@@ -405,4 +405,16 @@ func (self *memorySecretService) put(name string, value []byte) (bool, error) {
 func (self *memorySecretService) remove(name string) (bool, error) {
 	delete(self.items, name)
 	return false, nil
+}
+
+// A person who tidies their key store reads which of ur's items is which.
+func TestKeyStoreItemLabel(t *testing.T) {
+	for name, want := range map[string]string{
+		urAgentWalletItemPrefix + "synthetic":   "ur agent wallet key",
+		"urnetwork-sidecar-v1/unlock/synthetic": "ur unlock key",
+	} {
+		if label := osKeyStoreItemLabel(name); label != want {
+			t.Errorf("%s reads %q, want %q", name, label, want)
+		}
+	}
 }

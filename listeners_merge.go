@@ -58,7 +58,7 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	result := &StorageMergeResult{}
 	var own []byte
 	var source *EvsFileInfo
-	err := storageMergeWalkBy(ctx, args.Source.listListenersFiles, EvsMainRefName, func(filePath string) error {
+	err := storageMergeWalkBy(ctx, args.Source.listenersSlotList, EvsMainRefName, func(filePath string) error {
 		sidecarId, ok := listenersFilePathSidecar(filePath)
 		if !ok && args.LeaveBehind {
 			result.leaveBehind(filePath)
@@ -156,7 +156,7 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	case errors.Is(err, ErrEvsPathAbsent):
 		// An absent path may have been removed after detection. Never recreate over such a removal.
 		read.NewestLife = true
-		history, err := args.Destination.listenersFileHistory(ctx, read)
+		history, err := args.Destination.listenersSlotHistory(ctx, read)
 		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
 			return storageMergeOther, err
 		}
@@ -180,7 +180,7 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	}
 	_, err = args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsMainRefName, Writes: []*EvsPathWrite{{
 		Path: path, Content: BlobOf(content), IfBaseVersion: &base, Options: &EvsWriteOptions{Versioning: versioning},
-	}}})
+	}}, insists: true})
 	if storageMergeConflicted(err) {
 		return storageMergeOther, ErrStorageMergeConflict
 	}
@@ -188,37 +188,6 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 		return storageMergeOther, err
 	}
 	return storageMergeCreated, nil
-}
-
-// The names a listeners repo's directory lists, for the merge's walk and the viewer (listeners_view.go), which judge
-// every listed path by its name and read each file they take by its named slot (ReadHead): List past the kind's refusal
-// of a generic view (EvsRepo.checkListenersGenericView), which guards a caller that would take a listed entry as a
-// verified slot, and still waiting for signed config to name the repo's kind.
-func (self *EvsRepo) listListenersFiles(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
-	if _, err := self.listenersRepoState(); err != nil {
-		return nil, err
-	}
-	return self.list(ctx, args)
-}
-
-// The history of one named slot on main, which a same-id extension reads for a removal since the fork and the viewer for
-// a file no longer listed: History past the kind's refusal of a generic view, for a canonical slot on main alone in a listeners repo, as ReadHead reads one
-// (EvsRepo.checkListenersRepoRead).
-func (self *EvsRepo) listenersFileHistory(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
-	view, err := self.listenersRepoState()
-	if err != nil {
-		return nil, err
-	}
-	if view != nil {
-		refId, err := self.resolveRefId(ctx, args.RefName, args.RefId)
-		if err != nil {
-			return nil, err
-		}
-		if err := self.checkListenersRepoRead(ctx, refId, args); err != nil {
-			return nil, err
-		}
-	}
-	return self.history(ctx, args)
 }
 
 // The sidecar a listeners repo's path is the file of, s/<canonical id>, and whether it is one.

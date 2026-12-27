@@ -44,9 +44,9 @@ fi
 exit 0
 `
 
-// The fixture's Makefile: two modules, and make check, leaktest and stack-test as calls of the stub.
+// The fixture's Makefile: two modules, and make check, leaktest, stack-test and rooms-test as calls of the stub.
 const testShFixtureMakefile = "GO ?= go\n\nmodules := . nested\n\n" +
-	"check:\n\t$(GO) make-check\n\nleaktest:\n\t$(GO) make-leaktest\n\nstack-test:\n\t$(GO) make-stack-test\n"
+	"check:\n\t$(GO) make-check\n\nleaktest:\n\t$(GO) make-leaktest\n\nstack-test:\n\t$(GO) make-stack-test\n\nrooms-test:\n\t$(GO) make-rooms-test\n"
 
 // One run of test.sh in a fixture.
 type testShRun struct {
@@ -357,7 +357,7 @@ func TestTestShPlansEveryModuleOfThisTree(t *testing.T) {
 			}
 		}
 	}
-	for _, phase := range []string{"phase leak:", "phase check:", "phase legs:", "phase stack:", "dry run, nothing ran"} {
+	for _, phase := range []string{"phase leak:", "phase check:", "phase legs:", "phase stack:", "phase rooms:", "dry run, nothing ran"} {
 		if !strings.Contains(string(output), phase) {
 			t.Errorf("no %q planned:\n%s", phase, output)
 		}

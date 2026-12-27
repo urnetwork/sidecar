@@ -37,7 +37,11 @@
 //	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
 //	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
 //	         alias_delete each checking that the address still delivers to the group the paired device selected. A
-//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device)
+//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device). The grant a
+//	         member add files, and a removal's revocation, is this device's own statement by the yes the paired
+//	         device's person gave there: by the client's poster where it has one, an app's, else by a confirmed act of
+//	         this Sidecar, since a daemon's evs client files nothing by itself. Nobody is here to answer a presence
+//	         check, so a statement the policy covers is refused
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
@@ -63,8 +67,9 @@ import (
 // Whether peer may make call to this island's remote mail: nil, or the refusal.
 type MailRemoteJudge func(ctx context.Context, peer *StoragePeer, call string) error
 
-// The route's handler over this client, judge deciding each peer's call. A nil judge refuses every call.
-func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
+// The route's handler over this client, judge deciding each peer's call. A nil judge refuses every call. statements
+// files what a paired device's act signs where the client's binding files nothing itself, nil for no such poster.
+func (self *MailClient) remoteHandler(judge MailRemoteJudge, statements EvsFileStatementFunction) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -103,10 +108,14 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 			return
 		}
 		recordPoll := self.pairedMailWake().beginPoll(peer.SidecarId)
-		payload, replyBody, err := self.serveRemote(ctx, call, body)
+		payload, replyBody, err := self.serveRemote(ctx, call, body, statements)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
-			writeMailRemoteError(w, status, code)
+			if code == mailRemoteCodeInvalid {
+				// the paired device reads the code alone, so what was wrong with its call is told here
+				self.log.Infof("[mail]a paired device's %s call was refused: %v", call, err)
+			}
+			writeMailRemoteRefusal(w, status, &mailRemoteError{Code: code, Part: errors.Is(err, errMailViewMonthPart)})
 			return
 		}
 		recordPoll()
@@ -119,7 +128,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 }
 
 // One call: the reply's JSON and its body, nil for none.
-func (self *MailClient) serveRemote(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+func (self *MailClient) serveRemote(ctx context.Context, call string, body []byte, statements EvsFileStatementFunction) ([]byte, io.Reader, error) {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress:
 		request := &mailRemoteListRequest{}
@@ -151,6 +160,16 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		}
 		// this device's own ListSelected: its burners' chains and its member's All inboxes selection
 		page, err := self.ListSelected(ctx, request.selection(), request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
+	case MailRemoteCallSearch:
+		request := &mailRemoteSearchRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.SearchMessages(ctx, request.args())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -269,6 +288,21 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallAttachment:
+		request := &mailRemoteAttachmentRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// decoded whole before the reply starts, so a message that fails mid-read is a refusal and not a short file
+		var part *MailAttachmentPart
+		content, err := writeBlob(self.store, self.newBlobBudget(), func(writer *BlobWriter) (err error) {
+			part, err = self.writeAttachment(ctx, &MailAttachmentArgs{Month: request.Month, Id: request.Id, Index: request.Index}, writer)
+			return
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(part, &mailRemoteBlobBody{reader: NewBlobReader(content), blob: content})
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid
@@ -387,6 +421,16 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, ErrMailClientInvalid
 		}
 		return mailRemoteServeJson(&mailRemoteChangesResult{Revision: self.remoteRevision()}, nil)
+	case MailRemoteCallKept:
+		request := &mailRemoteKeptRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || self.remoteSettings().CacheEntryMaxCount < len(request.Messages) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		result, err := self.remoteKept(ctx, request.Messages)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
 	case MailRemoteCallLookup:
 		request := &mailRemoteLookupRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || !self.remoteEffectKeyValid(request.EffectKey) {
@@ -422,7 +466,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(result, nil)
 	}
 	if mailRemoteAppCallKnown(call) {
-		return self.serveRemoteApp(ctx, call, body)
+		return self.serveRemoteApp(ctx, call, body, statements)
 	}
 	if mailRemoteSendCallKnown(call) {
 		return self.serveRemoteSendCall(ctx, call, body)
@@ -430,20 +474,22 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 	return nil, nil, ErrMailClientInvalid
 }
 
-// The code the receiver answers err with: the burners' refusals, which mail_remote_wire.go's legs do not all build,
+// The code the receiver answers err with: the burners' and the search's refusals, which mail_remote_wire.go's legs do not all build,
 // then mailRemoteErrorCode's.
 func mailRemoteServerErrorCode(err error) (int, string) {
 	switch {
 	case errors.Is(err, ErrMailBurnerLimit):
 		return http.StatusTooManyRequests, mailRemoteCodeBurnerLimit
-	case errors.Is(err, ErrMailBurnerInvalid):
+	case errors.Is(err, ErrMailBurnerInvalid), errors.Is(err, ErrSearchQueryTooLong):
 		return http.StatusBadRequest, mailRemoteCodeInvalid
+	case errors.Is(err, ErrMailSearchUnavailable), errors.Is(err, ErrSidecarSearchUnavailable):
+		return http.StatusServiceUnavailable, mailRemoteCodeUnavailable
 	}
 	return mailRemoteErrorCode(err)
 }
 
 // One of the apps' calls (the file header's apps row): the reply's JSON, with no body.
-func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []byte, statements EvsFileStatementFunction) ([]byte, io.Reader, error) {
 	switch call {
 	case MailRemoteCallBurners:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
@@ -685,16 +731,18 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Group == "" || request.MemberId == (Id{}) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		var err error
-		switch {
-		case call == MailRemoteCallGroupMemberAdd && request.ExpectedRepoId != nil:
-			err = self.AddGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
-		case call == MailRemoteCallGroupMemberAdd:
-			err = self.AddGroupMember(ctx, request.Group, request.MemberId)
-		case request.ExpectedRepoId != nil:
-			err = self.RemoveGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
-		default:
-			err = self.RemoveGroupMember(ctx, request.Group, request.MemberId)
+		binding, _, err := self.bound()
+		if err != nil {
+			return nil, nil, err
+		}
+		if binding.FileStatement != nil {
+			// an app's own poster, which can ask its person for the presence check
+			statements = nil
+		}
+		if call == MailRemoteCallGroupMemberAdd {
+			err = self.addGroupMember(ctx, request.Group, request.ExpectedRepoId, request.MemberId, statements)
+		} else {
+			err = self.removeGroupMember(ctx, request.Group, request.ExpectedRepoId, request.MemberId, statements)
 		}
 		self.noteRemoteServed()
 		if err != nil {
@@ -888,8 +936,36 @@ func (self *MailClient) noteRemoteServed() {
 	state.served += 1
 }
 
-// The revision changes answers: this device's ingest writes, which IMAP's IDLE hears of too, and the acts it served.
-// A flag change this device's own person makes moves neither, so a paired device sees it at its next list.
+// Which of a paired device's kept messages no longer stand here as it read them: erased, or with other flags. The
+// revision is read first, so a change made meanwhile is found again at the device's next ask.
+func (self *MailClient) remoteKept(ctx context.Context, messages []*mailRemoteKeptMessage) (*mailRemoteKeptResult, error) {
+	result := &mailRemoteKeptResult{Revision: self.remoteRevision(), Gone: []string{}}
+	view, err := self.readView()
+	if err != nil {
+		return nil, err
+	}
+	for _, kept := range messages {
+		if kept == nil {
+			return nil, ErrMailClientInvalid
+		}
+		ref, err := ParseMailMessageRef(kept.Message)
+		if err != nil {
+			return nil, err
+		}
+		entry, err := view.Entry(ctx, ref.Month, ref.Id)
+		absent := errors.Is(err, ErrMailViewEntryAbsent) || errors.Is(err, ErrEvsPathAbsent)
+		if err != nil && !absent {
+			return nil, err
+		}
+		if absent || kept.State != mailRemoteStateNone && mailRemoteKeptState(entry.Flags, entry.Spam) != kept.State {
+			result.Gone = append(result.Gone, kept.Message)
+		}
+	}
+	return result, nil
+}
+
+// The revision changes answers: what this device's ingest, flag changes and erasures wrote, which IMAP's IDLE hears of
+// too, and the acts it served.
 func (self *MailClient) remoteRevision() uint64 {
 	ingest := self.imapHints.Value()
 	state := self.remoteState()
@@ -910,7 +986,7 @@ func (self *Sidecar) mountMailRemote(service StorageListenService, network bool)
 			writeMailRemoteError(w, http.StatusServiceUnavailable, mailRemoteCodeUnavailable)
 			return
 		}
-		client.remoteHandler(self.judgeMailRemote).ServeHTTP(w, request)
+		client.remoteHandler(self.judgeMailRemote, self.ConfirmedStatements(nil)).ServeHTTP(w, request)
 	}))
 }
 
@@ -1005,6 +1081,16 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallSends:
+		request := &mailRemoteSendsRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.ListSends(ctx, request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallFileSent:
 		request := &mailRemoteSendRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) == 0 {
@@ -1183,7 +1269,7 @@ func (self *mailRemoteFiling) close() {
 	}
 }
 
-// A kept message as a reply's body, its blob closed with it.
+// A kept message or an attachment as a reply's body, its blob closed with it.
 type mailRemoteBlobBody struct {
 	reader *BlobReader
 	blob   *Blob

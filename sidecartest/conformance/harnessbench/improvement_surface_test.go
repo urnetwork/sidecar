@@ -73,3 +73,49 @@ func TestImprovementSurfaceValidatesDeferredSkillAndPromptCaps(t *testing.T) {
 		t.Fatalf("checked skill %+v %v", candidate, err)
 	}
 }
+
+// HIMP-3. The record names every pinned part a candidate would change, whether it edits, deletes or renames it, and the
+// hash the pinned set would have.
+func TestImprovementSurfaceNamesEachPinnedPart(t *testing.T) {
+	release := testImprovementSurface()
+	for _, edits := range [][]ImprovementEdit{
+		{{File: "budget", Text: "a higher limit"}, {File: "read.txt", Text: "Read."}, {File: "check", Text: "true"}},
+		{{File: "budget", Delete: true}, {File: "budgets/new", Text: "limit"}, {File: "check", Delete: true}},
+	} {
+		var refusal *ImprovementRefusal
+		_, err := release.Check(edits)
+		if !errors.As(err, &refusal) || !slices.Equal(refusal.Pinned, []string{"budget", "check"}) || refusal.CanCorrect ||
+			refusal.PinnedHash == release.ReleaseHash || refusal.PinnedHash == ([32]byte{}) || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "check") {
+			t.Fatalf("refused %+v as %+v", edits, err)
+		}
+	}
+}
+
+// HIMP-1. A pitfall note names its tool and that tool's failure, and workflow notes are paid for like any text the model
+// reads on every call.
+func TestImprovementSurfaceReadsPitfallsAndWorkflow(t *testing.T) {
+	release := testImprovementSurface()
+	release.Editable["notes/edit.md"] = ImprovementPart{Role: ImprovementHint}
+	release.Editable["workflow.md"] = ImprovementPart{Role: ImprovementWorkflow}
+	release.Base["workflow.md"] = "Read first."
+	note := "---\ntool: edit\nmatch: Could not find\n---\nRead the file again.\n"
+	pitfall, err := ParseImprovementPitfall(note)
+	if err != nil || *pitfall != (ImprovementPitfall{Tool: "edit", Match: "Could not find", Note: "Read the file again."}) {
+		t.Fatalf("read %+v %v", pitfall, err)
+	}
+	if _, err := release.Check([]ImprovementEdit{{File: "notes/edit.md", Text: note}}); err != nil {
+		t.Fatalf("a note shown only after its failure costs no repeated text: %v", err)
+	}
+	for _, edit := range []ImprovementEdit{
+		{File: "notes/edit.md", Text: "Read the file again."},
+		{File: "notes/edit.md", Text: "---\ntool: edit\n---\nRead the file again."},
+		{File: "notes/edit.md", Text: "---\nmatch: Could not find\n---\nRead the file again."},
+		{File: "notes/edit.md", Text: "---\ntool: edit\nmatch: Could not find\n---\n"},
+		{File: "workflow.md", Text: "Read first, then plan the work."},
+	} {
+		var refusal *ImprovementRefusal
+		if _, err := release.Check([]ImprovementEdit{edit}); !errors.As(err, &refusal) || !refusal.CanCorrect || refusal.File == "" {
+			t.Fatalf("accepted %+v: %v", edit, err)
+		}
+	}
+}

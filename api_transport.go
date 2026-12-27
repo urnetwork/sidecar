@@ -4,14 +4,21 @@
 // token to the page's host. Only the native transport refuses such a url itself, so the refusal
 // cannot be left to the dial. settings_validate.go refuses a bad service url first, with a clearer
 // error; this stays the last check, since a route builds its url by joining strings.
+//
+// There too an answer ends with its request. net/http's js transport watches a request's context until
+// its answer's headers have come and never after, so a service that fell silent in the middle of a body
+// would hold its reader for good, past the request's deadline and its caller's cancel.
 
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 )
 
@@ -29,6 +36,8 @@ func isAbsoluteServiceUrl(parsed *url.URL, schemes ...string) bool {
 // use, as http.RoundTripper requires.
 type absoluteUrlTransport struct {
 	transport http.RoundTripper
+	// transport leaves an answer's body to its reader once its headers came. On js that is so whatever this says.
+	fetches bool
 }
 
 // Closes a refused request's body, as http.RoundTripper requires.
@@ -39,7 +48,40 @@ func (self *absoluteUrlTransport) RoundTrip(request *http.Request) (*http.Respon
 		}
 		return nil, fmt.Errorf("%w: a request with no absolute url", errServiceUrl)
 	}
-	return self.transport.RoundTrip(request)
+	response, err := self.transport.RoundTrip(request)
+	if err != nil || !self.fetches && runtime.GOOS != "js" || response.Body == nil || response.Body == http.NoBody {
+		return response, err
+	}
+	response.Body = newFetchedBody(request.Context(), response.Body)
+	return response, nil
+}
+
+// An answer's body that is closed as ctx, its request's, ends, and says so to a reader still at it.
+type fetchedBody struct {
+	io.ReadCloser
+	ctx  context.Context
+	stop func() bool
+}
+
+// Closes body as ctx ends, until its reader has closed it.
+func newFetchedBody(ctx context.Context, body io.ReadCloser) *fetchedBody {
+	return &fetchedBody{ReadCloser: body, ctx: ctx, stop: context.AfterFunc(ctx, func() { body.Close() })}
+}
+
+// See io.Reader. Once the request's context has ended, its error is why the body ended.
+func (self *fetchedBody) Read(p []byte) (int, error) {
+	count, err := self.ReadCloser.Read(p)
+	if err != nil && self.ctx.Err() != nil {
+		// a stream closed under its read ends as a whole one does
+		err = self.ctx.Err()
+	}
+	return count, err
+}
+
+// See io.Closer.
+func (self *fetchedBody) Close() error {
+	self.stop()
+	return self.ReadCloser.Close()
 }
 
 // Drops the idle connections of the transport below, where it keeps any, as http.Client's own

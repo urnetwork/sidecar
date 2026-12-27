@@ -499,6 +499,28 @@ func TestFakeProviderServesAnotherModelWhenScripted(t *testing.T) {
 	}
 }
 
+// A scripted answer's reasoning streams before its text under the member the engines name it by, and an answer without any
+// sends no such member.
+func TestFakeProviderStreamsReasoningBeforeText(t *testing.T) {
+	world := newTestProviderWorld(t, FakeInferenceProviderEngy)
+	usage := &FakeInferenceUsage{InputTokens: 20, OutputTokens: 5}
+	world.provider.Script(
+		&FakeInferenceTurn{Reasoning: []string{"first the lid, ", "then the box"}, Deltas: []string{"opened"}, Usage: usage},
+		&FakeInferenceTurn{Deltas: []string{"opened"}, Usage: usage},
+	)
+	for call, want := range []int{2, 0} {
+		response, body, _ := world.send(t, &testProviderRequest{body: testProviderBody(t, "fake-glm-5", true, false)})
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("call %d answered %d %q", call, response.StatusCode, body)
+		}
+		reasoning, text := bytes.LastIndex(body, []byte(`"reasoning_content":`)), bytes.Index(body, []byte(`"content":"opened"`))
+		if bytes.Count(body, []byte(`"reasoning_content":`)) != want || text < 0 || text < reasoning {
+			t.Fatalf("call %d streams its reasoning at %d and its text at %d:\n%s", call, reasoning, text, body)
+		}
+		world.clock.Advance(time.Millisecond)
+	}
+}
+
 // The receipts verify under the key the provider publishes and bind the request's body hash, the response's bytes
 // before them, the usage, the charge and served.zdr: a non-streaming body's last field and a stream's last comment,
 // twice when scripted, none for a broken stream; a changed byte or another body's hash fails, provider.zdr no worker

@@ -1,18 +1,17 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
 // One submission session (mail_submission.go's auth, rcpt and data rows; MAIL-M9-01), on go-smtp's Session and
-// AuthSession, and what it submits through: MailClient.SubmitMessage, a mail client's message taken through §15.10's
-// steps as Send takes a draft, and MailClient.CheckSubmitRecipient, the RCPT check. No reply names an address, a
-// subject or a credential, and nothing here logs one (I-7, I-13).
+// AuthSession, and what it submits through: MailClient.SubmitMessage (mail_submit.go) and MailClient.CheckSubmitRecipient,
+// the RCPT check. No reply names an address, a subject or a credential, and nothing here logs one (I-7, I-13).
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/mail"
 	"net/netip"
 	"slices"
@@ -44,10 +43,12 @@ var (
 // so its state is guarded.
 type mailSubmissionSession struct {
 	server *MailSubmissionServer
+	conn   net.Conn
 	client netip.Addr
 
 	stateLock  sync.Mutex
 	account    *MailSubmissionAccount
+	signIn     *MailLocalSignIn
 	mailTaken  bool
 	recipients []string
 	loggedOut  bool
@@ -55,7 +56,7 @@ type mailSubmissionSession struct {
 
 // A session on conn.
 func newMailSubmissionSession(server *MailSubmissionServer, conn *smtp.Conn) *mailSubmissionSession {
-	return &mailSubmissionSession{server: server, client: mailImapClient(conn.Conn())}
+	return &mailSubmissionSession{server: server, conn: conn.Conn(), client: mailImapClient(conn.Conn())}
 }
 
 var (
@@ -87,18 +88,26 @@ func (self *mailSubmissionSession) Auth(mechanism string) (sasl.Server, error) {
 		if matched < 0 {
 			return smtp.ErrAuthFailed
 		}
+		self.server.apps.signedIn(DaemonLocalSubmission, accounts[matched].NetworkId, self.conn)
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.account = accounts[matched]
+		self.signIn = newMailLocalSignIn(credentials[matched], username, password)
 		return nil
 	}), nil
 }
 
-// The session's account, nil before AUTH.
+// The session's account, nil before AUTH and once its credential has been replaced.
 func (self *mailSubmissionSession) authenticated() *MailSubmissionAccount {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.account
+	account, signIn := func() (*MailSubmissionAccount, *MailLocalSignIn) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.account, self.signIn
+	}()
+	if signIn == nil || signIn.Replaced() {
+		return nil
+	}
+	return account
 }
 
 // Starts a transaction. The envelope's reverse path is not the message's sender and is not used (the server's data
@@ -136,6 +145,10 @@ func (self *mailSubmissionSession) Rcpt(to string, opts *smtp.RcptOptions) error
 	if err != nil || parsed.Address != address || parsed.Name != "" || strings.ContainsAny(address, "\r\n<>,") {
 		return mailSubmitReplyBadAddress
 	}
+	if _, _, ok := SplitSmtpEnvelopeAddress(address); !ok {
+		// refused for its own recipient, so a mail client's others still go (mailSendAddressCarried)
+		return mailSubmitReplyBadAddress
+	}
 	ctx, done := self.server.submitContext()
 	defer done()
 	if err := account.Submitter.CheckSubmitRecipient(ctx, address); err != nil {
@@ -170,6 +183,10 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return err
 	}
 	defer message.Close()
+	if self.authenticated() == nil {
+		// replaced while the message came in
+		return mailSubmitReplyAuthRequired
+	}
 	if len(recipients) == 0 {
 		return mailSubmitReplyNoMail
 	}
@@ -188,26 +205,39 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return mailSubmitReplyFromRefused
 	case errors.Is(err, ErrMailSendInvalid):
 		return mailSubmitReplyInvalid
-	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
+	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed), errors.Is(err, ErrSidecarEffectNotDone):
 		return mailSubmitReplyTryLater
 	case err != nil:
-		// the gate's refusal, or the effect's at the spend
-		if errors.Is(err, ErrSidecarEffectNotDone) && !errors.Is(err, ErrMailSendFromRefused) && !errors.Is(err, ErrMailSendInvalid) {
-			return mailSubmitReplyTryLater
+		if mailSendGateRefused(err) {
+			return mailSubmitReplyRefused
 		}
-		return mailSubmitReplyRefused
+		// a read that failed, a time that ran out, a device not bound yet: nothing went, and nothing says it never may. A
+		// 5yz would have the client drop the message for good
+		return mailSubmitReplyTryLater
 	}
-	refused := false
+	if result.missed {
+		// the same bytes sent before, and not to everyone: nothing goes now either, and 250 would say that it had
+		return mailSubmitReplySomeRefused
+	}
+	sent, waits, refused := false, false, false
 	for _, recipient := range result.Recipients {
 		switch recipient.Outcome {
 		case MailSendDelivered, MailSendQueued:
+			sent = true
 		case MailSendFailed:
 			return mailSubmitReplyTryLater
+		case MailSendInternetWaits:
+			waits = true
 		default:
 			refused = true
 		}
 	}
-	if refused {
+	switch {
+	case waits && !sent && !refused:
+		// nothing has gone and the wait ends, as a grace's does once the mail repos move. Beside a recipient the message
+		// did reach it is refused instead: each try would bring that one another copy
+		return mailSubmitReplyTryLater
+	case waits, refused:
 		return mailSubmitReplySomeRefused
 	}
 	return nil
@@ -236,17 +266,6 @@ func (self *mailSubmissionSession) Logout() error {
 	return nil
 }
 
-// What SubmitMessage sends.
-type MailSubmitArgs struct {
-	// The message as its client wrote it, RFC 5322.
-	Message []byte
-	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision 815): the
-	// blob a session took DATA into, which its caller closes once SubmitMessage has answered.
-	Source BlobSource
-	// The envelope's recipients, RCPT TO's addresses: who gets it, Bcc included.
-	Recipients []string
-}
-
 // A submitter that takes a session's DATA into a blob of its own sealed store: MailClient.
 type mailSubmitBlobs interface {
 	submissionBlob(reader io.Reader) (*Blob, error)
@@ -271,59 +290,6 @@ func (self *MailClient) submissionBlob(reader io.Reader) (*Blob, error) {
 	return CopyToBlob(self.store, self.newBlobBudget(), reader, -1)
 }
 
-// The one From address of message's header, lowercase: ErrMailSendInvalid where it names none or several. The header
-// alone is read, at most mailHeaderMaxByteCount.
-func mailSubmitFrom(message BlobSource) (string, error) {
-	header := mailHeaderReader(message)
-	defer header.Close()
-	parsed, err := mail.ReadMessage(header)
-	if err != nil {
-		return "", fmt.Errorf("%w: no header", ErrMailSendInvalid)
-	}
-	addresses, err := parsed.Header.AddressList("From")
-	if err != nil || len(addresses) != 1 {
-		return "", fmt.Errorf("%w: not one From", ErrMailSendInvalid)
-	}
-	return dnsAsciiLower(addresses[0].Address), nil
-}
-
-// Sends a submitted message to its envelope's recipients through §15.10's steps (mail_send.go): its From held to
-// mail:<alias>#send, its member part deposited, its internet part queued at o/ once the gate passes the send. A
-// submission is no run, so untainted (§16.6's spend step 1).
-func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs) (*MailSendResult, error) {
-	settings := self.sendSettings()
-	if args == nil {
-		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
-	}
-	// the message read at offsets wherever the send reads it, no copy of it made (owner decision 815)
-	message := args.Source
-	if message == nil {
-		message = bytes.NewReader(args.Message)
-	}
-	if message.Size() == 0 || int64(settings.MessageMaxByteCount) < message.Size() {
-		return nil, fmt.Errorf("%w: no message, or one past its bound", ErrMailSendInvalid)
-	}
-	// a header past the bound has a Bcc no bounded read strips, so it is refused before the gate, not after
-	if _, _, _, err := mailSourceHeader(message); errors.Is(err, errMailHeaderUnbounded) {
-		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
-	} else if err != nil {
-		return nil, err
-	}
-	recipients := slices.Clone(args.Recipients)
-	from, err := mailSubmitFrom(message)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := self.planSendFrom(ctx, from, "", recipients)
-	if err != nil {
-		return nil, err
-	}
-	content := &mailSendContent{raw: message}
-	return self.sendPlanned(ctx, plan, content, MailConfigActionArgs{}, func(ctx context.Context) (*mailSendPlan, error) {
-		return self.planSendFrom(ctx, from, "", recipients)
-	})
-}
-
 // Whether a submission may name recipient (mail_submission.go's rcpt row): an internet address is taken, and a
 // same-network one only where a record a receiver honors holds it.
 func (self *MailClient) CheckSubmitRecipient(ctx context.Context, recipient string) error {
@@ -338,6 +304,9 @@ func (self *MailClient) CheckSubmitRecipient(ctx context.Context, recipient stri
 	parsed, own := mailSendOwnRecipient(row, recipient)
 	if !own {
 		return nil
+	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {

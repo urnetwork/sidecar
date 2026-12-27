@@ -85,6 +85,11 @@ func (self *CloudGcpDaemonWorldForTest) Call(t *testing.T, method string, params
 	return nil
 }
 
+// Waits for the creates the daemon runs by itself.
+func (self *CloudGcpDaemonWorldForTest) WaitCreates() {
+	self.world.daemon.cloudCreates.Wait()
+}
+
 // The world's time as a Clock.
 func (self *CloudGcpDaemonWorldForTest) Clock() Clock {
 	return cloudGcpDaemonWorldClock{world: self.world}

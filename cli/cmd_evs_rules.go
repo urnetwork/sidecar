@@ -61,17 +61,16 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsRulesMethods)
 }
 
-// What the rules methods act on: the hosted network's Sidecar and its evs client.
+// What the rules methods act on: the Sidecar and the evs client of the network a call names (namedSidecar).
 type urEvsRulesTarget interface {
-	evsClient() (*sidecar.EvsClient, error)
-	prefixRulesSidecar() (*sidecar.Sidecar, error)
+	evsClientOf(network string) (*sidecar.EvsClient, error)
+	prefixRulesSidecar(network string) (*sidecar.Sidecar, error)
 	// The person's key, for a network that asks for it.
 	presenceCheck(ctx context.Context, running *sidecar.Sidecar) sidecar.SidecarPresenceCheck
 }
 
-// The only hosted network's Sidecar.
-func (self *urDaemonNetwork) prefixRulesSidecar() (*sidecar.Sidecar, error) {
-	return self.onlySidecar()
+func (self *urDaemonNetwork) prefixRulesSidecar(network string) (*sidecar.Sidecar, error) {
+	return self.namedSidecar(network)
 }
 
 // One rule as set's file and the file method carry it.
@@ -96,6 +95,8 @@ type urEvsRulesSubjectsReply struct {
 
 // What the rules methods ask.
 type urEvsRulesParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
 	RepoId  string `json:"repo_id"`
 	History bool   `json:"history,omitempty"`
 	// allow, limit, free, others, roles, set or lift
@@ -347,11 +348,11 @@ func urEvsRulesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		if err != nil {
 			return nil, nil, nil, sidecar.Id{}, errors.New("no repo id")
 		}
-		running, err := rules.prefixRulesSidecar()
+		running, err := rules.prefixRulesSidecar(params.Network)
 		if err != nil {
 			return nil, nil, nil, sidecar.Id{}, err
 		}
-		client, err := rules.evsClient()
+		client, err := rules.evsClientOf(params.Network)
 		if err != nil {
 			return nil, nil, nil, sidecar.Id{}, err
 		}
@@ -441,7 +442,7 @@ func urEvsRulesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Runs ur evs rules: show prints the daemon's lines; a filing reads its subjects against the head, asks on the
 // terminal, then files.
 func runUrEvsRules(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsRulesParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsRulesParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.ParseId(params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

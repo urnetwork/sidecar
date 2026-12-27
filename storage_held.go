@@ -40,6 +40,9 @@ type StorageHeld interface {
 
 	Status() (*StorageServiceStatus, error)
 	SetCap(capByteCount int64) error
+	// See StorageService.Format2 and SetFormat2.
+	Format2() StorageFormat2
+	SetFormat2(ctx context.Context, format2 StorageFormat2) error
 	SetAppOpen(open bool)
 	// The limits or this device's identity may have changed, for a store that keeps its host's last word.
 	HostChanged()
@@ -99,9 +102,11 @@ type storageHeldGkmSource interface {
 
 // What an export of a held store is given: see StorageExportArgs.
 type StorageHeldExportArgs struct {
-	Folder   StorageFolder
-	Sign     func(body []byte) (*bridge.Signed, error)
-	Progress func(progress StorageExportProgress)
+	Folder StorageFolder
+	// See StorageExportArgs.ExporterId.
+	ExporterId Id
+	Sign       func(body []byte) (*bridge.Signed, error)
+	Progress   func(progress StorageExportProgress)
 }
 
 // What opens this device's stores and works on their disk.
@@ -119,16 +124,20 @@ type StorageKeeper interface {
 // What a keeper opens a store with.
 type StorageHeldArgs struct {
 	NetworkId Id
-	// Where the store is (storePlaceName), zero for the network's first place.
-	PlaceId  Id
-	Settings *SidecarStorageSettings
+	// Where the store is (storePlaceName), zero for the network's first place. Not with GenesisSha256.
+	PlaceId Id
+	// Names the directory of a store that has one of its own. See StorageServiceArgs.GenesisSha256.
+	GenesisSha256 []byte
+	Settings      *SidecarStorageSettings
 	// See StorageServiceArgs.AppHost.
 	AppHost bool
 	// It is the network store.
 	Network bool
 	// Opened to read its log alone: it serves nobody, runs no job and asks its host nothing but the limits.
 	ReadOnly bool
-	Host     StorageHeldHost
+	// See StorageServiceArgs.SupportLog. nil for none.
+	SupportLog SupportLogWriter
+	Host       StorageHeldHost
 }
 
 // What a held store asks of its Sidecar.

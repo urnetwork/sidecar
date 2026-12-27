@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -18,6 +19,19 @@ func StandingReviewersForTest(standing *ProgramStanding) {
 			quotes[agent.Spec.Name] = ProgramStandingReviewer{Choice: "auto", Model: "fixture/reviewer", Label: "A1"}
 		}
 		return quotes, ctx.Err()
+	}
+}
+
+// Has the fixture's reviewers check the program in the store they were given first, as this device's own do.
+func StandingReviewersReadForTest(standing *ProgramStanding) {
+	resolve := standing.reviewers
+	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
+		if store != nil {
+			if err := store.checkReviewProgram(ctx, program, entryId); err != nil {
+				return nil, err
+			}
+		}
+		return resolve(ctx, program, entryId, store)
 	}
 }
 
@@ -104,5 +118,19 @@ func TestProgramStandingReviewScopedStore(t *testing.T) {
 	}
 	if _, err := standing.resolvedReviewers(t.Context(), version, reviewed, programReviewRun, store); err != nil || !called {
 		t.Fatal("scoped review", err)
+	}
+}
+
+// The device's own model sends nothing to a provider, so its label waits for no policy. Any other model still does.
+func TestProgramStandingModelLocal(t *testing.T) {
+	models := &programStandingRegistryModels{infer: DefaultInferSettings(), registry: func() (*ComputeDisclosureRegistry, error) {
+		return nil, errors.New("no verified policy")
+	}}
+	local, err := models.StandingModel("local-worker-off")
+	if err != nil || local.Label != ComputeLabelLocal || local.DisclosureId != "" {
+		t.Fatalf("local model %+v %v", local, err)
+	}
+	if remote, err := models.StandingModel("example-worker-off"); err == nil {
+		t.Fatalf("a provider's label came from no policy: %+v", remote)
 	}
 }

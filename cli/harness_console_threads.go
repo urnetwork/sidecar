@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -132,7 +133,22 @@ func (self *urHarnessView) threadFeed(ctx context.Context) <-chan urHarnessLeftO
 	return out
 }
 
-// Count repository matches using the review alone. A label cannot cause a filesystem scan.
+// Whether row, of a group of kind, is an open thread of the folder the console runs in. Read from the review alone: a
+// label cannot cause a filesystem scan.
+func urHarnessThreadHere(kind string, row *sidecar.ThreadReviewRow, here string) bool {
+	if kind == "closed" || kind == "dropped" {
+		return false
+	}
+	return slices.ContainsFunc([]string{row.Repository, row.Worktree}, func(folder string) bool {
+		if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
+			return false
+		}
+		rel, err := filepath.Rel(folder, here)
+		return err == nil && filepath.IsLocal(rel)
+	})
+}
+
+// The hint naming how many threads are open in the folder the console runs in, "" for none.
 func urHarnessThreadsHere(review *sidecar.ThreadReview) string {
 	if review == nil {
 		return ""
@@ -143,18 +159,9 @@ func urHarnessThreadsHere(review *sidecar.ThreadReview) string {
 	}
 	count := 0
 	for _, group := range review.Groups {
-		if group.Kind == "closed" || group.Kind == "dropped" {
-			continue
-		}
 		for _, row := range group.Rows {
-			for _, folder := range []string{row.Repository, row.Worktree} {
-				if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
-					continue
-				}
-				if rel, err := filepath.Rel(folder, here); err == nil && filepath.IsLocal(rel) {
-					count++
-					break
-				}
+			if urHarnessThreadHere(group.Kind, row, here) {
+				count++
 			}
 		}
 	}
@@ -182,6 +189,8 @@ type urHarnessThreadPage struct {
 	sequence int
 	actions  map[string]urHarnessThreadChoice
 	rows     []urHarnessConsoleChoice
+	// The row the page opens at, by its place in rows: the first thread of the folder the console runs in.
+	first int
 }
 
 func (self *urHarnessLiveScreen) threadSnapshot(left urHarnessLeftOpen) {
@@ -206,6 +215,7 @@ func (self *urHarnessLiveScreen) threadBegin(title string) {
 	self.threadPage.sequence++
 	self.threadPage.actions = map[string]urHarnessThreadChoice{}
 	self.threadPage.rows = nil
+	self.threadPage.first = 0
 }
 
 func (self *urHarnessLiveScreen) threadLine(text string, action urHarnessThreadChoice) {
@@ -241,16 +251,16 @@ func (self *urHarnessLiveScreen) threadShow() {
 	input := &self.input
 	input.focus = urHarnessFocusTakeover
 	input.activePill = pill
-	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: page.rows, initial: page.rows[0].id}
+	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: page.rows, initial: page.rows[page.first].id}
 	input.selection = input.takeover.initial
 }
 
 // Show time only when the current move belongs to this person.
 func urHarnessThreadAge(row *sidecar.ThreadReviewRow) string {
-	if row == nil || row.WaitsOn != "person" || row.AgeMillis <= 0 || row.State == "finished" || row.State == "dropped" {
+	if row == nil || row.WaitsOn != "person" || row.State == "finished" || row.State == "dropped" {
 		return ""
 	}
-	return (time.Duration(row.AgeMillis) * time.Millisecond).Round(time.Minute).String()
+	return row.Age()
 }
 
 // Reload from the daemon before opening the rows. Never reuse a snapshot from another network.
@@ -267,6 +277,10 @@ func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 		self.threadDetail(line)
 	}
 	self.threadDetail(left.here.lines()...)
+	here, err := os.Getwd()
+	if err != nil {
+		here = ""
+	}
 	for _, group := range review.Groups {
 		self.threadLine(fmt.Sprintf("%s (%d)", group.Name, len(group.Rows)), urHarnessThreadChoice{})
 		for _, row := range group.Rows {
@@ -281,13 +295,16 @@ func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 				prefix += age + " · "
 			}
 			label := prefix + row.Title
-			for _, detail := range []string{row.Next, row.Repository, row.Branch, row.Worktree, row.Source} {
+			for _, detail := range []string{row.Next, row.Repository, row.Branch, row.Worktree, strings.Join(row.Marks(), " · "), row.Source} {
 				if detail != "" {
 					label += " · " + detail
 				}
 			}
 			if row.Kind == "problem" {
 				label += fmt.Sprintf(" · %d reports", len(row.ProblemRunIds))
+			}
+			if self.threadPage.first == 0 && urHarnessThreadHere(group.Kind, row, here) {
+				self.threadPage.first = len(self.threadPage.rows)
 			}
 			self.threadLine(label, urHarnessThreadChoice{row: row})
 		}
@@ -315,7 +332,7 @@ func (self *urHarnessLiveScreen) threadRow(row *sidecar.ThreadReviewRow) {
 	if row.Untrusted {
 		self.threadDetail("Untrusted report")
 	}
-	self.threadDetail(row.Why, row.Next, row.Repository, row.Worktree, row.Branch, row.Source)
+	self.threadDetail(row.Why, row.Next, row.Repository, row.Worktree, row.Branch, strings.Join(row.Marks(), " · "), row.Source)
 	for _, id := range row.ProblemRunIds {
 		self.threadDetail("Reported in " + id)
 	}
@@ -381,8 +398,9 @@ func (self *urHarnessLiveScreen) threadQuestion(choice *sidecar.ThreadChoice, re
 	if request != nil {
 		q := request.Questions[len(choice.Answers)]
 		self.threadDetail(q.Question)
-		for i, option := range q.Options {
-			self.threadDetail(fmt.Sprintf("%d. %s", i+1, option.Label), option.Description, option.Preview)
+		for _, i := range q.ListedOptions() {
+			option := q.Options[i]
+			self.threadDetail(fmt.Sprintf("%d. %s", i+1, q.ListedLabel(i)), option.Description, option.Preview)
 		}
 		self.threadDetail("Enter a number, or type Other: followed by your answer.")
 		if q.MultiSelect {

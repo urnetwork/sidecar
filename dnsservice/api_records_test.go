@@ -390,6 +390,40 @@ func TestDnsZoneRouteShowsDeletedBurnersToTheDevicesThatCheckThem(t *testing.T) 
 	}
 }
 
+// A request that names an owner and a type learns that one RRset of the user's whatever the caller's grants, with no value
+// where there is none or the row is the system's, and the rest of the view stays the caller's own.
+func TestDnsZoneRouteTellsTheNamedRecordSet(t *testing.T) {
+	apex := "label0001." + edgeTestRoot
+	zone := &sidecar.DnsZone{Root: edgeTestRoot, Label: "label0001", Version: 41, RecordSets: []sidecar.DnsZoneRecordSet{
+		{Name: apex, Type: "TXT", Ttl: 300, Kind: "system", Values: []string{`"v=spf1 -all"`}},
+		{Name: "www." + apex, Type: "A", Ttl: 300, Kind: "user", Values: []string{"192.0.2.10"}},
+	}}
+	api := newTestRecordsApi(t, &fakeRecordStore{zone: zone}, nil)
+	cases := []struct {
+		query  string
+		named  bool
+		values []string
+	}{
+		{query: ""},
+		{query: "?name=www." + apex},
+		{query: "?name=www." + apex + "&type=A", named: true, values: []string{"192.0.2.10"}},
+		{query: "?name=www." + apex + "&type=AAAA", named: true},
+		{query: "?name=api." + apex + "&type=A", named: true},
+		{query: "?name=" + apex + "&type=TXT", named: true},
+	}
+	for _, c := range cases {
+		recorder := api.serve(api.recordsRequest(http.MethodGet, sidecar.DnsZonePath+c.query, api.token, ""))
+		answer := &sidecar.DnsZone{}
+		if err := json.Unmarshal(recorder.Body.Bytes(), answer); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("%q: %d %v", c.query, recorder.Code, err)
+		}
+		if len(answer.RecordSets) != 0 || answer.Version != 41 || (answer.Named != nil) != c.named ||
+			c.named && !slices.Equal(answer.Named.Values, c.values) {
+			t.Errorf("%q: %+v, named %+v", c.query, answer, answer.Named)
+		}
+	}
+}
+
 // The global DNS switch admits authenticated callers while enabled. The writes switch applies only to mutations.
 func TestDnsRecordsRoutesFollowTheDnsGate(t *testing.T) {
 	store := &fakeRecordStore{answer: []byte(`{"version":7}`), zone: &sidecar.DnsZone{Root: edgeTestRoot, Label: "label0001"}}

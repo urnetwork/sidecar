@@ -165,7 +165,7 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if page.WaitingMore {
 			more = "; more wait than are shown"
 		}
-		fmt.Fprintf(cli.stderr, "mail that waits has arrived, and opens once the network's plan is paid or its mail has moved to your own storage%s\n", more)
+		fmt.Fprintf(cli.stderr, "mail that waits has arrived and can be read now; it is filed once the network's plan is paid or its mail has moved to your own storage%s\n", more)
 	}
 	for _, message := range page.Messages {
 		state := ""

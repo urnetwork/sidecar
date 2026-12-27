@@ -74,7 +74,7 @@ func TestAclMemberProposalsReadALaterPageByItsOwnCommand(t *testing.T) {
 		return ""
 	})
 	cli, stdout, _ := newTestUrCli(filepath.Join(t.TempDir(), "none.sock"))
-	members, err := cli.aclMemberProposals(context.Background(), []string{early, wanted})
+	members, err := cli.aclMemberProposals(context.Background(), nil, []string{early, wanted})
 	if err != nil || members[wanted] != ids[2] || members[early] != ids[0] || len(members) != 2 {
 		t.Fatalf("proposals %v, %v", members, err)
 	}
@@ -99,7 +99,7 @@ func TestAclMemberProposalsReadALaterPageByItsOwnCommand(t *testing.T) {
 	}
 
 	*runs = (*runs)[:0]
-	if members, err := cli.aclMemberProposals(context.Background(), []string{early}); err != nil || members[early] != ids[0] || len(*runs) != 1 {
+	if members, err := cli.aclMemberProposals(context.Background(), nil, []string{early}); err != nil || members[early] != ids[0] || len(*runs) != 1 {
 		t.Errorf("a first-page member: %v, %v, %d commands", members, err, len(*runs))
 	}
 }
@@ -118,7 +118,7 @@ func TestAclMemberProposalsRefuseUnboundedOrDisorderedPages(t *testing.T) {
 		pages += 1
 		return testUrAclMemberPage(t, true, [2]string{ids[pages].String(), "someone@cli.example"})
 	})
-	if _, err := cli.aclMemberProposals(context.Background(), []string{wanted}); err == nil || !strings.Contains(err.Error(), "none of the 3 member pages") || len(*runs) != 3 {
+	if _, err := cli.aclMemberProposals(context.Background(), nil, []string{wanted}); err == nil || !strings.Contains(err.Error(), "none of the 3 member pages") || len(*runs) != 3 {
 		t.Errorf("the page bound: %v, %d commands", err, len(*runs))
 	}
 
@@ -142,7 +142,7 @@ func TestAclMemberProposalsRefuseUnboundedOrDisorderedPages(t *testing.T) {
 		runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
 			return page(testUrAclMemberPageAfter(t, command))
 		})
-		if members, err := cli.aclMemberProposals(context.Background(), []string{wanted}); err == nil || len(members) != 0 || 3 <= len(*runs) {
+		if members, err := cli.aclMemberProposals(context.Background(), nil, []string{wanted}); err == nil || len(members) != 0 || 3 <= len(*runs) {
 			t.Errorf("%s: %v, %v, %d commands", name, members, err, len(*runs))
 		}
 	}
@@ -150,7 +150,7 @@ func TestAclMemberProposalsRefuseUnboundedOrDisorderedPages(t *testing.T) {
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
 		return testUrAclMemberPage(t, false, [2]string{ids[1].String(), "someone@cli.example"})
 	})
-	if _, err := cli.aclMemberProposals(context.Background(), []string{wanted}); err == nil || !strings.Contains(err.Error(), "holds no active member") {
+	if _, err := cli.aclMemberProposals(context.Background(), nil, []string{wanted}); err == nil || !strings.Contains(err.Error(), "holds no active member") {
 		t.Errorf("the last page: %v", err)
 	}
 }

@@ -58,6 +58,8 @@ type DropMark struct {
 	records  *RecordCache
 	locator  *RecordLocator
 	logPages *LogPageCache
+	// §19.8's drop_index_corrupt; nil on a host with no metrics
+	indexCorrupt sidecar.MetricsCounter
 }
 
 // A mark on host, which needs Blobs.
@@ -91,6 +93,8 @@ func NewDropMark(host *sidecar.ServiceHost, deps *DropMarkDeps) (*DropMark, erro
 		records:  NewRecordCache(evsSettings),
 		locator:  NewRecordLocator(host.Blobs, nil),
 		logPages: NewLogPageCache(evsSettings),
+
+		indexCorrupt: newDropIndexCorrupt(host.Metrics),
 	}, nil
 }
 
@@ -200,6 +204,7 @@ func (self *DropMark) notLive(ctx context.Context, request *DropMarkRequest) (ma
 	}
 	listFiles, byteCount, err := ReadDropListFiles(ctx, request.SegmentCluster, request.RepoId, self.settings)
 	if err != nil {
+		noteDropIndexCorrupt(self.indexCorrupt, self.log, request.RepoId, err)
 		return nil, byteCount, err
 	}
 	if request.Liveness == nil {

@@ -41,7 +41,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -109,6 +111,8 @@ type harnessRemoteReference interface {
 	Done() <-chan struct{}
 	readAnswer(context.Context, bool) (*HarnessOrigin, string, error)
 	agentResult(string) *harnessAgentOut
+	// Takes back the message of the child's end, which the parent read by agent_wait.
+	takeBack(parent *harnessAgent)
 }
 
 // What a launch asks (§7.9's agent_launch).
@@ -117,6 +121,13 @@ type HarnessLaunchSpec struct {
 	// Internal only, set by the parent after creating an enclave copy.
 	attemptDir  string
 	attemptTest string
+	// Internal only, the plan's step this launch is of.
+	place *harnessStepPlace
+	// Internal only, an attempt that may take only what the first pass leaves of the hosts and of the budget.
+	helps bool
+	// Internal only, a later item's own copy of the run's checkpoint: its clone's folder, or a device's files.
+	itemDir   string
+	itemFiles *harnessWorkspaceRef
 	// A closed answer schema from the parent. Empty requests ordinary text.
 	AnswerSchema json.RawMessage
 	Intent       json.RawMessage
@@ -149,7 +160,7 @@ func (self *harnessAgent) workCapacity() chan struct{} {
 		if count < harnessHostBackstop() {
 			root.runSlots = self.harness.workSlots
 		} else {
-			root.runSlots = make(chan struct{}, max(count, self.harness.hosts.logicalCores()/2, self.harness.desktopBackstop()))
+			root.runSlots = make(chan struct{}, max(count, self.harness.hostPool().logicalCores()/2, self.harness.desktopBackstop()))
 		}
 	})
 	return root.runSlots
@@ -214,10 +225,13 @@ func (self *harnessAgent) yieldWorkSlot(ctx context.Context, wait func()) {
 	self.takeWorkSlot(ctx)
 }
 
-// The run's end where a prompt got no work slot: aborted where its context ended, else the error.
+// The run's end where a prompt got no work slot: aborted where its context ended, its deadline's where its time ran out
+// first, else the error.
 func (self *harnessAgent) slotEnd(ctx context.Context, err error) *harnessRunEnd {
-	if ctx.Err() != nil {
-		return self.aborted()
+	if ctx.Err() != nil || errors.Is(err, errHarnessWaitRunLimit) {
+		if end := self.cutEnd(ctx); end != nil {
+			return end
+		}
 	}
 	return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 }
@@ -262,7 +276,7 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 // hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
 // with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
-	parentBudget := parent.spec.Budget
+	parentBudget := parent.currentBudget()
 	if parentBudget == nil {
 		return asked, nil
 	}
@@ -458,10 +472,15 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		tools = harnessParentOrder(parentHead.tools.names, spec.Tools)
 	}
 	// the child takes its parent's program and no other: a launch names none (§29.5)
-	childSpec := &HarnessAgentSpec{laterStep: later, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
+	paths := info.Paths
+	if spec.itemDir != "" || spec.itemFiles != nil {
+		// nobody else writes in its copy, so there is no sibling to coordinate with
+		paths = nil
+	}
+	childSpec := &HarnessAgentSpec{laterStep: later || spec.helps, helps: spec.helps, itemDir: spec.itemDir, attemptDir: spec.attemptDir, Test: spec.attemptTest, Deadline: spec.Deadline, Hedge: spec.Hedge, Name: spec.Name, Model: spec.Model, Profile: parent.profile, Tools: tools,
 		Parent: &parent.id, Budget: budget, MaxTurnCount: spec.MaxTurnCount, Program: parent.spec.Program}
 	child, err := self.startAgent(ctx, childSpec, &harnessAgentStart{
-		reader: reader, step: step, paths: info.Paths, workspace: spec.Workspace, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
+		reader: reader, step: step, place: spec.place, paths: paths, workspace: spec.Workspace, files: spec.itemFiles, parent: parent, depth: depth, taintReasons: taintReasons, marks: marks,
 		link:       &HarnessPiLink{To: "parent", AgentId: parent.id, RunId: parent.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf},
 		parentHead: parentHead,
 	})
@@ -482,16 +501,29 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	// the parent's tree names the child; the child's context never takes in the parent's
 	parentLink := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), leaf, self.clock.Now(), &HarnessPiLink{To: "child",
 		AgentId: child.id, RunId: child.run.Id(), Place: HarnessLaunchWhereLocal})
-	if err := parent.journalWith(ctx, parentLink, nil, false, ""); err != nil {
+	if err := parent.journalChild(ctx, parentLink, spec); err != nil {
 		child.Close()
 		return nil, err
 	}
 	parent.emit(NewHarnessAgentSpawnedEvent(child.link()))
+	if spec.itemDir != "" && child.workspaceRef != parent.workspaceRef {
+		// its file tools start where its commands do
+		child.enterFolder(spec.itemDir)
+	}
 	if err := parent.startChildPrompt(ctx, spec, child, info, parentTainted); err != nil {
 		child.Close()
 		return nil, err
 	}
 	return child, nil
+}
+
+// Names a launched child in the tree. A step that moves and an attempt on idle
+// cores start beside the parent's turn, whose path goes on from its own last node.
+func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntry, spec *HarnessLaunchSpec) error {
+	if spec.helps || spec.place != nil && len(spec.place.left) != 0 {
+		return self.appendJournalNode(ctx, entry, nil, false, "", nil)
+	}
+	return self.journalWith(ctx, entry, nil, false, "")
 }
 
 // The child as agent_spawned and agent_exited name it.
@@ -525,6 +557,74 @@ func (self *Harness) launchedBy(ancestor *harnessAgent) []*harnessAgent {
 		}
 	}
 	return launched
+}
+
+// The end of a run gives back the copies of its writers that have ended,
+// merged or not, since EVS holds their branches (§35.15). A writer still at
+// work, or with anything EVS doesn't have, stays open for the person.
+func (self *harnessAgent) closePushedChildren() {
+	self.stateLock.Lock()
+	ids := slices.Collect(maps.Keys(self.childIds))
+	self.stateLock.Unlock()
+	for _, id := range ids {
+		if child, open := self.harness.agentOf(id); open {
+			child.closeCopy()
+		}
+	}
+}
+
+// Whether nothing needs this writer child's copy any more: its parent merged
+// every branch, or its parent's run ended and EVS holds them all. A call that
+// is parked for the person outlives the turn that made it (Q-PAR-8), as do a
+// question, a job and a child, and closing the agent would drop them. So a
+// child with any of them keeps its copy until the last one ends (workEnded).
+func (self *harnessAgent) copyDone() bool {
+	parent := self.parent
+	if parent == nil || len(self.branches) == 0 || self.isClosed() || !self.treeAtRest() || !self.pushedWriter() {
+		return false
+	}
+	if parent.isClosed() {
+		return true
+	}
+	parent.stateLock.Lock()
+	defer parent.stateLock.Unlock()
+	return !slices.ContainsFunc(self.branches, func(branch harnessChildBranch) bool { _, waits := parent.childTips[branch]; return waits })
+}
+
+// Closes this writer child if nothing needs its copy any more. A message can
+// start a turn after copyDone has looked, so what makes the agent at rest and
+// its work pushed is read again under the lock that a turn starts under.
+func (self *harnessAgent) closeCopy() {
+	if !self.copyDone() {
+		return
+	}
+	testHookBarrier("harness.child.copy_done", self.id.String())
+	self.closeAgentWhere(self.pushedWriterWithLock)
+}
+
+// closeCopy for a caller the agent's close may have to wait for, such as one of
+// its workers. The Harness's own close waits for it, so that a copy half
+// removed is not left on the disk.
+func (self *Harness) freeCopy(child *harnessAgent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	// a closing Harness closes every agent itself
+	if !self.closed {
+		self.copyCloses.Go(child.closeCopy)
+	}
+}
+
+// Whether this is a writer child between turns whose every branch is on EVS.
+func (self *harnessAgent) pushedWriter() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.pushedWriterWithLock()
+}
+
+// pushedWriter with stateLock held.
+func (self *harnessAgent) pushedWriterWithLock() bool {
+	return len(self.branches) > 0 && self.restsWithLock() && len(self.lastBranches) == len(self.branches) &&
+		!slices.ContainsFunc(self.lastBranches, func(report harnessChildReport) bool { return report.Status != "pushed" })
 }
 
 // Whether ancestor launched agent, at any depth.

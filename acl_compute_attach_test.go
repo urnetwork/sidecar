@@ -77,7 +77,7 @@ func TestAclAttachParsesInOneFormAlone(t *testing.T) {
 // it to one row once enclaves is on.
 func TestAclAttachCompilesUnderEnclaves(t *testing.T) {
 	team := newAclTeamWorld(t, `{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["attach"]}]}`)
-	for _, features := range []AuthFeature{0, AuthFeatureComputePolicy, authFeaturesKnown &^ AuthFeatureEnclaves} {
+	for _, features := range []AuthFeature{0, AuthFeatureComputePolicy, authFeaturesKnown() &^ AuthFeatureEnclaves} {
 		input := team.world.input()
 		input.AuthFeatures = features
 		if _, err := CompileAcl(input); !errors.Is(err, ErrAclCompile) {

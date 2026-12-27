@@ -1558,7 +1558,7 @@ func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRul
 	filed := &AclPrefixRulesFiled{Pin: pins[0], Set: next}
 	filedSet := &AclPrefixRuleSet{At: pins[0].GetVersion(), State: AclPrefixSetOpened}
 	filedSet.fill(next)
-	for _, adminId := range aclPrefixStandingAdmins(repo) {
+	for _, adminId := range aclRepoStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue
@@ -1650,21 +1650,6 @@ func (self *AclPrefixRulesFiler) inForce(ctx context.Context, state *ConfigState
 	return inForce, nil
 }
 
-// The repo's standing admins, sorted (QD-743's rows that are not removed).
-func aclPrefixStandingAdmins(repo *protocol.AclRepo) []Id {
-	adminIds := []Id{}
-	for _, admin := range repo.GetAdmins() {
-		if !AclRepoAdminStands(admin) {
-			continue
-		}
-		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && !slices.Contains(adminIds, adminId) {
-			adminIds = append(adminIds, adminId)
-		}
-	}
-	slices.SortFunc(adminIds, Id.Cmp)
-	return adminIds
-}
-
 // rules with a rule {sidecar:<id>, every path} for each standing admin they do not name for every path already
 // (QD-792), so a set that already lets every signer write everywhere gains none, and neither does one that names the
 // admin nowhere where others write. An admin row whose sidecar
@@ -1674,7 +1659,7 @@ func aclPrefixWithAdmins(state *ConfigState, repo *protocol.AclRepo, set *protoc
 	withAdmins := slices.Clone(set.GetRules())
 	judged := &AclPrefixRuleSet{State: AclPrefixSetOpened}
 	judged.fill(set)
-	for _, adminId := range aclPrefixStandingAdmins(repo) {
+	for _, adminId := range aclRepoStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue

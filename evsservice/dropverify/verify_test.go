@@ -109,6 +109,8 @@ type verifyChange struct {
 	path         string
 	base         uint64
 	entryVersion []byte
+	// the store holds the entry version as zeros, a re-seed having brought it back without what a DROP took
+	asZeros bool
 }
 
 // Commits a push on refId: its changes, its git-mode new objects and its flags and DROP body.
@@ -144,6 +146,15 @@ func (self *verifyWorld) commit(refId sidecar.Id, mode protocol.EvsRefMode, chan
 	built, err := build(plan)
 	if err != nil {
 		self.t.Fatal(err)
+	}
+	items, err := sidecar.EvsEntryVersionItems(built.Payload, false)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for i, item := range items {
+		if changes[i].asZeros {
+			clear(item)
+		}
 	}
 	record := &sidecar.EvsBatchRecord{
 		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: self.repoId, RefId: refId, PushId: pushId,
@@ -333,6 +344,31 @@ func TestVerifyRefusesASeededMarkBug(t *testing.T) {
 	world.writeCandidates(history.candidate, []evsservice.DropScanId{evsservice.DropSegmentId(history.s1)})
 	if result := world.verify(map[sidecar.Id]uint64{history.refA: 2, history.refB: 2}, nil, drops, map[sidecar.Id]bool{history.dropId: true}, false); result.Disagree {
 		t.Fatalf("the honest mark disagreed: %s", result.Detail)
+	}
+}
+
+// The job runs again in a store that a re-seed filled (§19.10's drops step): versions a drop took stand there as zeros,
+// one listed by the drop that runs and one by a drop still waiting. Neither names anything, and the drop goes on.
+func TestVerifyGoesPastVersionsHeldAsZeros(t *testing.T) {
+	world := newVerifyWorld(t)
+	refId, dropId := testId("ref-a"), testId("drop-1")
+	segment, slot := [32]byte{1}, testId("slot-k1")
+	listed := world.entryVersion(1, [][32]byte{segment}, []sidecar.Id{slot})
+	waiting := world.entryVersion(1, [][32]byte{segment}, []sidecar.Id{slot})
+	world.commit(refId, protocol.EvsRefMode_EVS_REF_FILE, []*verifyChange{{path: "x", entryVersion: listed, asZeros: true}}, nil, 0, nil)
+	world.commit(refId, protocol.EvsRefMode_EVS_REF_FILE, []*verifyChange{{path: "y", entryVersion: waiting, asZeros: true}}, nil, 0, nil)
+	world.commit(refId, protocol.EvsRefMode_EVS_REF_FILE, []*verifyChange{{path: "x", base: 1, entryVersion: world.entryVersion(2, [][32]byte{{2}}, nil)}}, nil, 0, nil)
+	world.writeListFile([]sidecar.Id{dropId}, map[int][][]byte{0: {listed}})
+	world.writeCandidates([]evsservice.DropScanId{evsservice.DropSegmentId(segment), evsservice.DropSlotId(slot)}, nil)
+	drops := []*dropverify.Drop{{DropId: dropId, RefId: refId, Version: 3}}
+	marked, executed := map[sidecar.Id]uint64{refId: 3}, map[sidecar.Id]bool{dropId: true}
+	if result := world.verify(marked, nil, drops, executed, false); result.Disagree || len(result.LateMarks) != 0 || result.Snapshot[refId] != 3 {
+		t.Fatalf("versions held as zeros: %+v", result)
+	}
+	// a version with its bytes that names what the drop lists is found past them
+	world.commit(refId, protocol.EvsRefMode_EVS_REF_FILE, []*verifyChange{{path: "z", entryVersion: world.entryVersion(1, [][32]byte{segment}, nil)}}, nil, 0, nil)
+	if result := world.verify(map[sidecar.Id]uint64{refId: 4}, nil, drops, executed, false); !result.Disagree {
+		t.Fatalf("a kept version past the zeros marked nothing: %+v", result)
 	}
 }
 

@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // The desktop sync engine (DESIGN-DETAILS 8.2.7, 8.2.9, 8.5; EVS1-M2-35): a mount follows every git-mode ref of its
-// repo it learns of (main; a ref a local push creates; a ref a hint names, whose name its creating push's sealed copy
-// gives; a ref a push names as a base or a source, replayed for its objects even before its name is known) and
+// repo it learns of (main; a ref a local push creates; a ref a hint or the store's listing names, whose name its
+// creating push's sealed copy gives; a ref a push names as a base or a source, replayed for its objects even before its name is known) and
 // replays each into the mount's bare repository, one replay at a time:
 //
 //	replay(r, upTo)   on a hint, the hourly resync, a push's answer and a start
@@ -16,6 +16,8 @@
 //	     every ReplayBatchVersionCount versions, at ObjectSinkChunkByteCount, before a source's replay and at the
 //	     end: the sink flushed, then under L_r: the tips log, the tip index, held, born and refs/ur/evs/<r>;
 //	     EvsGitRef {version, chain, tip}; settle(r) (evs_local_apply.go)
+//	  nothing new     a ref whose local ref does not follow its record yet, its last settle cut off or held at the
+//	                  conflict bound, settles again (settleAgain)
 //	  a refused u     evs_alarm (version_rule, or tamper for a hash); stuck_at = u; nothing past u-1 applied, the local
 //	                  ref left alone; every later version is read only for the token paths it changes, which stay
 //	                  tainted, each with whether its last change removed it, until a DELETE, which carries nothing to
@@ -111,6 +113,8 @@ type EvsGitSyncEngine struct {
 	lastGc time.Time
 	// the bare repository was made again and its history is not all back yet (ready)
 	unfilled bool
+	// the repo's push sequence at the last listing whose refs were all replayed, 0 before one (evs_local_serve.go)
+	listedSequence uint64
 }
 
 // The engine of mount, on client's evs.
@@ -192,9 +196,9 @@ func (self *EvsGitSyncEngine) followed(ctx context.Context) ([]Id, error) {
 }
 
 // Runs the engine until ctx ends (the externally driven loop): the restart steps, a replay of every followed ref, then
-// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval;
-// git gc between rounds when its thresholds pass, and a trim pass (evs_local_trim.go). A replay's failure is logged and
-// tried again at the next wake.
+// a replay of each ref a change, a push's answer or a wake names, and of every followed ref each SyncResyncInterval and
+// when the first key of the repo comes; git gc between rounds when its thresholds pass, and a trim pass
+// (evs_local_trim.go). A replay's failure is logged and tried again at the next wake.
 func (self *EvsGitSyncEngine) Run(ctx context.Context) error {
 	if err := self.Start(ctx); err != nil {
 		self.client.log.Warningf("[evs]the sync engine of repo %s did not start clean: %v", self.mount.RepoId, err)
@@ -221,6 +225,8 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 			self.Wake(refId)
 		}
 	}
+	// armed before the first look: a mount made before the device was given the repo's key replays once it is
+	keyTaken := self.client.firstKeyTaken(self.mount.RepoId)
 	wakeAll()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -230,6 +236,12 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 		case <-self.wakeup:
+		case <-keyTaken:
+			if ctx.Err() == nil {
+				keyTaken = self.client.firstKeyTaken(self.mount.RepoId)
+				wakeAll()
+				continue
+			}
 		case <-resync:
 			// a resync's timer taken as ctx ended wakes nothing
 			if ctx.Err() == nil {
@@ -258,16 +270,27 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 }
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
-// lock files removed with no git child of this mount alive, settle for each ref whose applied_tip is not its tip, and
-// each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
+// lock files and half written packs removed with no git child of this mount alive, git's own writes synced from here on,
+// settle for each ref whose applied_tip is not its tip, one that fails holding back no other and settled at its next
+// replay, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
+	}
+	self.mount.removePartialPacks()
+	if err := self.mount.hardenGit(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// as on a full disk, which is no reason to keep the mount from what it does without
+		self.client.log.Warningf("[evs]the git settings of repo %s: %v", self.mount.RepoId, err)
 	}
 	refs, err := self.state.gitRefs()
 	if err != nil {
 		return err
 	}
+	// a ref that does not settle holds back no other: the next replay of it tries again (settleAgain)
+	failures := []error{}
 	for _, ref := range refs {
 		if ref.Mode != protocol.EvsRefMode_EVS_REF_GIT {
 			continue
@@ -277,10 +300,13 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 			continue
 		}
 		if err := self.settle(ctx, ref.RefId); err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failures = append(failures, fmt.Errorf("ref %s: %w", ref.RefId, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // Settles one ref under its L_r, then queues a conflict branch it made.
@@ -304,11 +330,14 @@ func (self *EvsGitSyncEngine) settle(ctx context.Context, refId Id) error {
 	return self.queueConflict(ctx, settled)
 }
 
-// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock (DESIGN-DETAILS 8.2.11): what a git
-// killed mid-update leaves, which would refuse every later update of that ref.
+// Deletes every *.lock under the bare repository's refs/ and its packed-refs.lock, HEAD.lock and config.lock
+// (DESIGN-DETAILS 8.2.11): what a git killed mid-update leaves, which would refuse every later update of that ref, or of
+// the settings. Only while no git child of the mount is alive.
 func (self *EvsLocalRepo) removeStaleLocks() error {
-	if err := os.Remove(filepath.Join(self.BareDir, "packed-refs.lock")); err != nil && !os.IsNotExist(err) {
-		return err
+	for _, name := range []string{"packed-refs.lock", "HEAD.lock", "config.lock"} {
+		if err := os.Remove(filepath.Join(self.BareDir, name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return filepath.WalkDir(filepath.Join(self.BareDir, "refs"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
@@ -383,22 +412,31 @@ func (self *EvsGitSyncEngine) replayWithSlot(ctx context.Context, refId Id, upTo
 		return nil, err
 	}
 	if head.Version == 0 {
-		return ref, nil
+		return self.replayGone(ctx, ref)
 	}
 	if protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
 		// a file-mode ref has no git ref: recorded so it is not asked again
 		ref.Mode = protocol.EvsRefMode_EVS_REF_FILE
 		return ref, self.writeRef(ctx, ref)
 	}
+	if ref, err = self.restartPastImport(ctx, ref, false); err != nil {
+		return nil, err
+	}
+	if ref, err = self.restartPastReseed(ctx, ref, head); err != nil {
+		return nil, err
+	}
 	if head.Version < ref.Version {
-		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied (a re-seed's lowering is not built)", ErrEvsHeadForked, refId)
+		return nil, fmt.Errorf("%w: evs's head of ref %s is below the version this mount applied, and this device took no loss of it", ErrEvsHeadForked, refId)
 	}
 	through := head.Version
 	if upTo != 0 && upTo < through {
 		through = upTo
 	}
 	if through <= ref.Version {
-		return ref, self.reachedHead(ctx, ref, head)
+		if err := self.reachedHead(ctx, ref, head); err != nil {
+			return ref, err
+		}
+		return self.settleAgain(ctx, ref)
 	}
 	replaying[refId] = true
 	defer delete(replaying, refId)
@@ -488,6 +526,24 @@ func (self *EvsGitSyncEngine) reachedHead(ctx context.Context, ref *EvsGitRef, h
 		}
 	}
 	return self.state.writeGitRef(stored)
+}
+
+// Settles a ref whose record stands at a version its local ref does not follow yet: a full disk or a git command cut off
+// ended the settle after the replay that applied it, or the conflict bound held it (evs_local_conflict.go). Nothing else
+// settles it while the daemon runs and evs has no newer version, and git would read the old tip until then. A name git
+// cannot hold beside another, as x/y beside x, holds back that ref alone: the mount serves the others, and a push or a
+// deletion that makes room for it among them.
+func (self *EvsGitSyncEngine) settleAgain(ctx context.Context, ref *EvsGitRef) (*EvsGitRef, error) {
+	if evsOidEqual(ref.AppliedTip, ref.Tip) {
+		return ref, nil
+	}
+	if err := self.settle(ctx, ref.RefId); err != nil {
+		if !evsGitRefused(err) {
+			return nil, err
+		}
+		self.client.log.Warningf("[evs]the local ref of repo %s ref %s stays where it is: %v", self.mount.RepoId, ref.RefId, err)
+	}
+	return self.loadRef(ctx, ref.RefId)
 }
 
 // The ref's record, read under its L_r.
@@ -725,9 +781,9 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 		Held: func(oid EvsGitOid) bool {
 			return self.store.heldCommit(ctx, oid)
 		},
-		Committer: engine.committer(statement.Statement),
-		Import: func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
-			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, statement.Statement)
+		Committer: engine.committer,
+		Import: func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
+			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, statement)
 		},
 		Parents: self.parents,
 		// the prefix line: "first tip" is read from what this reader applied, so a ref whose first push was refused is
@@ -1090,19 +1146,12 @@ func (self *evsGitReplayRun) parents(ctx context.Context, oid EvsGitOid) ([]EvsG
 }
 
 // owner decision 81's rule for a new commit's committer: the client's check, else the push's own client alone.
-func (self *EvsGitSyncEngine) committer(statement *EvsStatement) func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-	return func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-		return self.checkCommitter(ctx, committer, statement)
-	}
-}
-
-// committer for one commit of the statement's.
-func (self *EvsGitSyncEngine) checkCommitter(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
-	push := statement.Push
-	identityKey, err := self.client.verifier.signerIdentityKey(statement)
-	if err != nil {
+func (self *EvsGitSyncEngine) committer(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
+	identityKey, judged, err := self.client.verifier.signerIdentityKey(statement)
+	if err != nil || !judged {
 		return err
 	}
+	push := statement.Push
 	clientId, err := IdFromBytes(push.GetClientId())
 	if err != nil {
 		return err
@@ -1662,19 +1711,23 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	if !passed && gitLargePackCount(self.mount.BareDir, settings.StoreJoinByteCount) < 2 {
 		return nil
 	}
+	pruneAge, err := self.gcPruneAge(ctx)
+	if err != nil {
+		return err
+	}
 	release, err := self.mount.locks.LockUpkeepExclusive(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, self.settings.GcPruneAge
+	settings.StoreLoosePackCount, settings.StorePackCount, settings.StorePruneAge = self.settings.GcLooseObjectCount, self.settings.GcPackCount, pruneAge
 	settings.StoreLockTimeout = 0
 	store, err := openGitStore(self.mount.BareDir, &settings)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.git.packStore, prune: passed, now: passed})
+	_, err = store.upkeep(ctx, &gitStoreUpkeepArgs{packer: self.mount.packStore, prune: passed, now: passed})
 	switch {
 	case errors.Is(err, ErrGitStoreBusy):
 		return nil
@@ -1690,6 +1743,28 @@ func (self *EvsGitSyncEngine) maybeGc(ctx context.Context) error {
 	defer self.stateLock.Unlock()
 	self.lastGc = now
 	return nil
+}
+
+// What git gc prunes of the mount: unreachable objects older than GcPruneAge, and in a repo that keeps git-lfs objects
+// older than its prune window besides, since a git-lfs prune reads every commit pushed within the window, whether or not
+// a ref still reaches it (evs_lfs_prune_pushes.go). A window that cannot be told counts as the longest one.
+func (self *EvsGitSyncEngine) gcPruneAge(ctx context.Context) (time.Duration, error) {
+	store := NewEvsLfsStore(self.repo)
+	kept, err := store.Exists(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !kept {
+		return self.settings.GcPruneAge, nil
+	}
+	window, err := store.Window(ctx, EvsLfsRepoAdmin(self.repo), nil)
+	switch {
+	case errors.Is(err, ErrEvsLfsWindowUnsure):
+		window = EvsLfsWindow(self.settings.LfsWindowMaxDays, self.settings)
+	case err != nil:
+		return 0, err
+	}
+	return self.settings.GcPruneAge + max(window, self.settings.LfsPruneWindowFloor), nil
 }
 
 // EvsGitSourceState and EvsGitSync, which publish, the import and the receive path read (evs_local_commits.go,
@@ -1787,7 +1862,7 @@ func (self *EvsGitSyncEngine) Ref(ctx context.Context, refId Id) (*EvsGitRefStat
 func evsGitRefStateOf(ref *EvsGitRef) *EvsGitRefState {
 	return &EvsGitRefState{
 		Version: ref.Version, Chain: ref.Chain, Tip: ref.Tip, LastTip: ref.LastTip, Deleted: ref.Deleted, Base: ref.Base,
-		StuckAt: ref.StuckAt, Tainted: slices.Clone(ref.Tainted),
+		StuckAt: ref.StuckAt, Tainted: slices.Clone(ref.Tainted), Files: ref.Mode == protocol.EvsRefMode_EVS_REF_FILE,
 	}
 }
 

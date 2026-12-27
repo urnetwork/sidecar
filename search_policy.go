@@ -17,8 +17,11 @@
 //	            fetch of all and again before each read of all, in every round but "search more"'s, so a window or
 //	            foreground round stops fetching all once its link turns metered, its charger is unplugged or Low
 //	            Power Mode turns on, what landed staying staged for the next round the rule allows
-//	caps        a host with Search.AllCacheByteCount keeps all only while the repo's all fits it, else on demand;
-//	            Search.UnusedAllAge evicts all shards no search used that long, search.state kept
+//	caps        a host with Search.AllCacheByteCount keeps a repo's all only while it fits the cap beside every other
+//	            all this device keeps of the network, else on demand; a phone's host moves the cap with its free space
+//	            (Sidecar.SetSearchAllCacheByteCount), and a background window ends by evicting what passes the cap in
+//	            force; Search.UnusedAllAge evicts all shards no search used that long, search.state kept. No background
+//	            round fetches an evicted all again; "search more" does
 //	windows     background index work (merges, roll-ups) runs on a background host always, on a wifi_charging host
 //	            only by the windows rule above, a roll-up only while the device holds all within its cap
 //	budgets     background sync downloads stop at Search.BackgroundByteCount a UTC day a network, what is held back
@@ -58,6 +61,8 @@ type SearchPolicyArgs struct {
 	State *SidecarSearchState
 	// The host's reports, read at each decision. Required.
 	Conditions func() SearchConditions
+	// The cap on all in force, read at each decision, 0 for none; nil reads Settings.AllCacheByteCount.
+	AllCacheByteCount func() int64
 	// Nil is real time.
 	Clock Clock
 }
@@ -67,6 +72,7 @@ type SearchPolicy struct {
 	settings   *SidecarSearchSettings
 	state      *SidecarSearchState
 	conditions func() SearchConditions
+	allCap     func() int64
 	clock      Clock
 
 	stateLock sync.Mutex
@@ -101,10 +107,15 @@ func NewSearchPolicy(args *SearchPolicyArgs) (*SearchPolicy, error) {
 		settings.HeadRefreshInterval <= 0 || settings.AllCacheByteCount < 0 || settings.UnusedAllAge < 0 {
 		return nil, fmt.Errorf("%w: the search policy's budgets", errInvalidSettings)
 	}
+	allCap := args.AllCacheByteCount
+	if allCap == nil {
+		allCap = func() int64 { return settings.AllCacheByteCount }
+	}
 	return &SearchPolicy{
 		settings:    settings,
 		state:       args.State,
 		conditions:  args.Conditions,
+		allCap:      allCap,
 		clock:       clockOrReal(args.Clock),
 		windowsRule: searchWindowsAllow,
 		windows:     map[*searchPolicyWindow]bool{},
@@ -156,12 +167,17 @@ func (self *SearchPolicy) windowsAllow() bool {
 	return windowsRule(conditions, inWindow)
 }
 
+// The most bytes of all this device keeps of its network now (§18.4's caps row), 0 for no cap.
+func (self *SearchPolicy) AllCacheByteCount() int64 {
+	return self.allCap()
+}
+
 // Whether this device keeps repoId's all synced now (the sync engine's keepAll), all being allByteCount bytes as the
-// device's listing knows it (0 where unknown): by the mode in force, within Search.AllCacheByteCount. Each call reads
-// the conditions afresh; a round asks before its fetch of all and again before each read of all (QD-1026), so the
-// answer follows the host's reports through a round.
+// device's listing knows it, with what it keeps of the network's other alls (0 where unknown): by the mode in force,
+// within AllCacheByteCount. Each call reads the conditions afresh; a round asks before its fetch of all and again before
+// each read of all (QD-1026), so the answer follows the host's reports through a round.
 func (self *SearchPolicy) KeepsAll(repoId Id, allByteCount int64) bool {
-	if allCap := self.settings.AllCacheByteCount; 0 < allCap && allCap < allByteCount {
+	if allCap := self.AllCacheByteCount(); 0 < allCap && allCap < allByteCount {
 		// past a cap all is kept on demand (§18.4's caps row)
 		return false
 	}
@@ -199,7 +215,7 @@ func (self *SearchPolicy) MayRollUp(allHeld bool, allByteCount int64) bool {
 	if !self.MayRunBackgroundIndexWork() || !allHeld {
 		return false
 	}
-	allCap := self.settings.AllCacheByteCount
+	allCap := self.AllCacheByteCount()
 	return allCap == 0 || allByteCount <= allCap
 }
 
@@ -282,11 +298,27 @@ func (self *SearchPolicy) MayRefreshHead(repoId Id) bool {
 	return true
 }
 
-// Evicts all shards no search used for Search.UnusedAllAge, where the host sets one; search.state, which is not the
-// cache's, stays. Answers the bytes freed.
+// Evicts all shards no search used for Search.UnusedAllAge, where the host sets one, then what of all passes
+// AllCacheByteCount, as a phone's free space fell since it was fetched; search.state, which is not the cache's, stays.
+// Answers the bytes freed.
 func (self *SearchPolicy) EvictUnused(cache *SearchCache) (int64, error) {
-	if self.settings.UnusedAllAge <= 0 || cache == nil {
+	if cache == nil {
 		return 0, nil
 	}
-	return cache.EvictUnused(self.clock.Now().Add(-self.settings.UnusedAllAge))
+	freed := int64(0)
+	if 0 < self.settings.UnusedAllAge {
+		unused, err := cache.EvictUnused(self.clock.Now().Add(-self.settings.UnusedAllAge))
+		freed += unused
+		if err != nil {
+			return freed, err
+		}
+	}
+	if allCap := self.AllCacheByteCount(); 0 < allCap {
+		past, err := cache.EvictAllPast(allCap)
+		freed += past
+		if err != nil {
+			return freed, err
+		}
+	}
+	return freed, nil
 }

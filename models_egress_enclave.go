@@ -8,6 +8,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -40,6 +41,15 @@ func modelEnclavePair(state *ConfigState, deviceId Id, enclaveId Id, now time.Ti
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(deviceId, member) && acl.EvsMember(enclaveId, member, now)
+}
+
+// Whether the pair stands by the policy of this Sidecar's head, which is one of the two. A statement reaches the device
+// and the enclave at moments of their own, and either's moment before its policy is installed is no answer about the
+// pair: this waits it out (settledPolicy).
+func (self *Sidecar) settledModelEnclavePair(ctx context.Context, deviceId Id, enclaveId Id) bool {
+	state, installed, err := self.settledPolicySnapshot(ctx)
+	return err == nil && (installed.self.Id == deviceId || installed.self.Id == enclaveId) &&
+		modelEnclavePair(state, deviceId, enclaveId, self.clock.Now())
 }
 
 // The sponsor's own name for each running incarnation comes from the
@@ -75,7 +85,7 @@ func (self *Sidecar) modelEnclaveNames(ctx context.Context, state *ConfigState, 
 
 // Report only unambiguous names a choice can actually resolve.
 func (self *Sidecar) modelEnclaveChoices(state *ConfigState, deviceId Id, policy AclComputeModelEgress) []ModelEgressChoice {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultPlanSettings().EgressWaitMax)
+	ctx, cancel := context.WithTimeout(context.Background(), self.planSettings().EgressWaitMax)
 	defer cancel()
 	names, err := self.modelEnclaveNames(ctx, state, deviceId)
 	if err != nil {
@@ -120,10 +130,10 @@ func (self *modelEnclaveDialer) Session(ctx context.Context, args *ServiceEgress
 	if err != nil || peer == nil || peer.Restricted || peer.Admission == nil || peer.SidecarId != self.target {
 		return nil, ErrServiceEgressUnavailable
 	}
-	current := func(host string) bool {
-		state, installed, err := self.sidecar.computePolicySnapshot()
-		return err == nil && dispatcher == self.sidecar.runningSubprotocol() &&
-			modelEnclavePair(state, installed.self.Id, self.target, self.sidecar.clock.Now()) && self.sidecar.modelRelayHost(host)
+	current := func(ctx context.Context, host string) bool {
+		identity := self.sidecar.Identity()
+		return identity != nil && self.sidecar.settledModelEnclavePair(ctx, identity.SidecarId, self.target) &&
+			dispatcher == self.sidecar.runningSubprotocol() && self.sidecar.modelRelayHost(host)
 	}
 	open := func(ctx context.Context, metadata []byte) (net.Conn, error) {
 		stream, err := dispatcher.OpenStream(ctx, clientId, &StreamOpenRequest{Target: enclaveModelTarget, Metadata: metadata})
@@ -139,7 +149,7 @@ func (self *modelEnclaveDialer) Session(ctx context.Context, args *ServiceEgress
 // The addresses live only on the enclave. An address supplied here is refused.
 type modelEnclaveSession struct {
 	choice  ModelEgress
-	current func(string) bool
+	current func(context.Context, string) bool
 	open    func(context.Context, []byte) (net.Conn, error)
 
 	stateLock sync.Mutex
@@ -154,7 +164,7 @@ func (self *modelEnclaveSession) Exit() (Id, string) { return Id{}, "" }
 
 // Verify the signed name before allowing the enclave to resolve it.
 func (self *modelEnclaveSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	if host == "" || ctx.Err() != nil || !self.current(host) {
+	if host == "" || ctx.Err() != nil || !self.current(ctx, host) {
 		return nil, &ModelEgressUnavailable{Choice: self.choice}
 	}
 	self.stateLock.Lock()
@@ -170,7 +180,7 @@ func (self *modelEnclaveSession) Resolve(ctx context.Context, host string) ([]ne
 // verifies the company's name and certificate, just as on other model routes.
 func (self *modelEnclaveSession) DialPinned(ctx context.Context, host string, port uint16, addrs []netip.Addr) (net.Conn, error) {
 	refusal := &ModelEgressUnavailable{Choice: self.choice}
-	if host == "" || port != serviceEgressHttpsPort || len(addrs) != 0 || ctx.Err() != nil || !self.current(host) {
+	if host == "" || port != serviceEgressHttpsPort || len(addrs) != 0 || ctx.Err() != nil || !self.current(ctx, host) {
 		return nil, refusal
 	}
 	if !func() bool {
@@ -192,7 +202,7 @@ func (self *modelEnclaveSession) DialPinned(ctx context.Context, host string, po
 	if err != nil {
 		return nil, refusal
 	}
-	if ctx.Err() != nil || !self.current(host) || !func() bool {
+	if ctx.Err() != nil || !self.current(ctx, host) || !func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.closed {
@@ -249,9 +259,75 @@ type modelEnclaveLocalSession struct {
 // This is the incarnation's route, independent of the person's automatic pin.
 func (self *modelEnclaveLocalSession) Exit() (Id, string) { return Id{}, "" }
 
+// The context key of a modelEnclaveConfigCheck.
+type modelEnclaveConfigCheckKey struct{}
+
+// The sponsor's Harness file as one check on their enclave reads it. A listing of models asks for it at every model and
+// rule, and each read walks the vault's files again.
+type modelEnclaveConfigCheck struct {
+	device    *Sidecar
+	stateLock sync.Mutex
+	read      *MemberHarnessConfigRead
+}
+
+// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
+// next check reads it again, so what the person changed holds from there.
+func (self *Sidecar) withModelEnclaveConfigCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, modelEnclaveConfigCheckKey{}, &modelEnclaveConfigCheck{device: self})
+}
+
+// The check's read, by read where no step has made it. A failed read is no answer for the next step.
+func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+	kept := func() *MemberHarnessConfigRead {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.read
+	}()
+	if kept != nil {
+		return kept, nil
+	}
+	config, err := read()
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.read = config
+	return config, nil
+}
+
 // On the daemon the sponsor's authenticated Harness file is the read source.
 // The ordinary member writer continues to reject the enclave's identity.
 func (self *Sidecar) modelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if check == nil || check.device != self {
+		return self.readModelEnclaveConfig(ctx)
+	}
+	return check.config(func() (*MemberHarnessConfigRead, error) { return self.readModelEnclaveConfig(ctx) })
+}
+
+// See modelEnclaveConfig: the file from the sponsor's vault, under the admission and the incarnation that stand as it is
+// read (readSponsorVaultAgain).
+func (self *Sidecar) readModelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	return readSponsorVaultAgain(ctx, self.settings.ModelsKey, func() (*MemberHarnessConfigRead, error) {
+		return self.readModelEnclaveConfigOnce(ctx)
+	})
+}
+
+// Makes read, one of an agents' enclave's from its sponsor's vault, again where the vault's other writers overtook it. An
+// enclave holds no copy to go on with, as a member's own device does (MemberHarnessConfig.ReadKept), and a batch of
+// agents claims its sessions there at once: a model, a tool or an instruction refused for it ends a run of hours. Any
+// other failure stands, and the last of ConfigReadAttemptCount tries' own.
+func readSponsorVaultAgain[T any](ctx context.Context, settings *ModelsKeySettings, read func() (T, error)) (T, error) {
+	if settings == nil {
+		settings = DefaultModelsKeySettings()
+	}
+	return evsReadAgain(ctx, settings.ConfigReadAttemptCount, read)
+}
+
+// One read, under the admission and the incarnation that stand as it is made. A vault that did not answer it is no
+// refusal: ErrPlanEnclave says that this enclave no longer stands for its sponsor.
+func (self *Sidecar) readModelEnclaveConfigOnce(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
 		return nil, err
@@ -266,10 +342,14 @@ func (self *Sidecar) modelEnclaveConfig(ctx context.Context) (*MemberHarnessConf
 		return nil, ErrPlanEnclave
 	}
 	file, err := self.planEnclaveFile(ctx, admission)
-	if err != nil || !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
+	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+		return nil, err
+	}
+	// a vault that lists no enclave names this one no more than a file of another incarnation does
+	if !planEnclaveIncarnation(file, admission.EnclaveTagId, device) {
 		return nil, ErrPlanEnclave
 	}
-	read, err := self.EnclaveDaemonSponsorReader(file.EnclaveId, device)
+	read, err := self.enclaveDaemonSponsorReadOnce(file.EnclaveId, device)
 	if err != nil {
 		return nil, err
 	}

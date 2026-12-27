@@ -169,6 +169,12 @@ func newSupportReadingFixture(t *testing.T) *supportReadingFixture {
 // Opens the keychain with an identity that the fixture's actual signed config admitted.
 func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time) *supportReadingFixture {
 	t.Helper()
+	return newSupportReadingFixtureWithAttempts(t, net, device, now, supportReadingAttemptCount)
+}
+
+// The same with the scope's attempts a test sets.
+func newSupportReadingFixtureWithAttempts(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time, attemptCount int) *supportReadingFixture {
+	t.Helper()
 	enrollment := &testEnrollment{networkId: net.networkId, sidecarId: device.sidecarId, keys: supportReadingKeys(t, device)}
 	backend := &supportReadingProbe{
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
@@ -176,7 +182,7 @@ func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, devic
 	}
 	settings := DefaultSupportSettings()
 	settings.ScopeRetryInterval = supportReadingRetryInterval
-	settings.ScopeAttemptCount = supportReadingAttemptCount
+	settings.ScopeAttemptCount = attemptCount
 	clock := &supportReadingClock{at: now}
 	_, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -730,6 +736,35 @@ func TestSupportTaggedWriterKeepsItsOwnOutbox(t *testing.T) {
 	}
 }
 
+// A message of a tagged sidecar's agent, which its sponsor's conversation shows, does not name one of their own devices;
+// a member's own device and another surface keep the place they name.
+func TestSupportNamesATaggedSidecarsPlace(t *testing.T) {
+	net, tag, _ := newTestConfigTagNet(t)
+	delegation := net.delegate(net.owner, "support writer", []Id{tag}, 1, net.timeMs+int64(time.Hour/time.Millisecond))
+	device := net.device("tagged support writer", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT,
+		net.agentAdmission(delegation, device, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	tagged := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	for _, place := range []struct {
+		client       *SupportClient
+		named, shown string
+	}{
+		{client: tagged.client, named: supportWhereDevice, shown: supportWhereTagged},
+		{client: tagged.client, named: "mcp", shown: "mcp"},
+		{client: newSupportReadingFixture(t).client, named: supportWhereDevice, shown: supportWhereDevice},
+	} {
+		owner, err := place.client.captureSupportWriteOwner(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if where := owner.where(place.named); where != place.shown {
+			t.Fatalf("a sender in %q is named %q, not %q", place.named, where, place.shown)
+		}
+	}
+}
+
 // A scope a step holds is tried again on the client's clock, ScopeAttemptCount times in all, and then refused
 // ErrSupportUnavailable; a step that ends between two attempts lets the next answer.
 func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
@@ -759,6 +794,24 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 		t.Fatalf("waited %d times for two calls of %d attempts", waited, attemptCount)
 	}
 	fixture.requireBadge(t, 1)
+}
+
+// A client generation's start holds the scope's locks one after another, for longer than one keychain write: with the
+// settings a device runs, a page tries for half a second at least before it says that support is not available.
+func TestSupportPageWaitsOutAStartByDefault(t *testing.T) {
+	net, settings := newTestConfigNet(t), DefaultSupportSettings()
+	fixture := newSupportReadingFixtureWithAttempts(t, net, net.owner, time.Now(), settings.ScopeAttemptCount)
+	fixture.running.enrollLock.Lock()
+	waits := fixture.clock.waits.Load()
+	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{Limit: 1})
+	waited := time.Duration(fixture.clock.waits.Load()-waits) * settings.ScopeRetryInterval
+	fixture.running.enrollLock.Unlock()
+	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("a scope held throughout answered %+v, %v", page, err)
+	}
+	if waited < 500*time.Millisecond {
+		t.Fatalf("a page gave up after %s", waited)
+	}
 }
 
 // A writer's scope is taken as a page's is: a step that ends between two attempts lets Send and the outbox's pass take

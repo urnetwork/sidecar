@@ -365,6 +365,15 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTcbEvaluationLow, check: sidecar.AttestTeeCheckCollateral, collateralCheck: sidecar.AttestCollateralCheckTcbEvaluation},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultReportData, check: sidecar.AttestTeeCheckBinding},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultReplayedNonce, check: sidecar.AttestTeeCheckBinding},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultConfigurationAndSwHardening, check: sidecar.AttestTeeCheckTcb},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultOutOfDateConfiguration, check: sidecar.AttestTeeCheckTcb},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultSwHardening, check: sidecar.AttestTeeCheckTcb},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdRelaunchAdvised, check: sidecar.AttestTeeCheckTcb},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdProfiling, check: sidecar.AttestTeeCheckTdAttributes},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdMigratable, check: sidecar.AttestTeeCheckTdAttributes},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultServiceTd, check: sidecar.AttestTeeCheckMeasurement},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultPageSwap},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultSmt},
 	}
 	for _, signer := range []string{sidecar.AttestSnpSignerVcek, sidecar.AttestSnpSignerVlek} {
 		rollback := &vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultTcbRevoked, check: sidecar.AttestTeeCheckTcb}
@@ -383,6 +392,13 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultTcbEvaluationLow},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultReportData, check: sidecar.AttestTeeCheckBinding},
 			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultReplayedNonce, check: sidecar.AttestTeeCheckBinding},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultServiceTd},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultPageSwap, check: sidecar.AttestTeeCheckGuestPolicy},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultAliasCheck, check: sidecar.AttestTeeCheckPlatformInfo},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultMicrocodeLow, check: sidecar.AttestTeeCheckFirmware},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultMitigationMissing, check: sidecar.AttestTeeCheckFirmware},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultHostRequested, check: sidecar.AttestTeeCheckVmpl},
+			&vector{cpu: sidecar.ComputePolicyCpuSnp, signer: signer, fault: FakeTeeFaultSmt, check: sidecar.AttestTeeCheckPlatformInfo},
 		)
 	}
 	// the evidence of one machine for nonce, with faults

@@ -34,13 +34,14 @@
 //
 // The horizon: folds add no head write. A finished fold's range stays with its process (Horizon), and that process's
 // next commit on the ref raises folded_through over it, every write having landed before. Each write passes the write
-// budget first, rereading repo/ as it issues (§11.13's skip row): a page-out's fold never waits (TryAcquireP2), and
-// every other fold may (AcquireP2).
+// budget first, rereading repo/ as it issues (§11.13's skip row): a page-out's fold and a PATH_EPOCH's never wait on the
+// reply path (TryAcquireP2), and every other fold may (AcquireP2).
 //
 // When (§11.7's when row): the committing process folds the oldest FoldVersionCount (64) after a commit leaving
 // FoldUnfoldedTriggerCount (96) unfolded, at most once per ref per FoldTriggerInterval (10 s), and the rest
 // FoldIdleDelay (10 min) after the ref's last commit (NoteCommit); a page-out first folds what it pages (PageOut, in
-// logpage.go); a PATH_EPOCH's process folds every unfolded version first (FoldAll).
+// logpage.go); a PATH_EPOCH's process folds every unfolded version first (FoldAll). What of the last two the budget, a
+// deadline or a collection window put off, that process finishes off the reply path.
 //
 // Safe for concurrent use. No lock is held across I/O or a barrier.
 
@@ -49,6 +50,7 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -57,6 +59,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -137,7 +141,14 @@ type foldRefState struct {
 	lastTriggerAt time.Time
 	stopIdle      func() bool
 	running       bool
-	// the versions it holds unfolded, as its cluster's sum counts them
+	// Whether the fold a PATH_EPOCH had to leave runs for the ref off the reply path.
+	foldingAhead bool
+	// Whether runPageAhead runs for the ref, and the SHA-256 of the page it last wrote, nil for none.
+	pagingAhead bool
+	aheadPage   *[sha256.Size]byte
+	// the changes of each version up to seenVersion that it holds unfolded, oldest first
+	unfoldedChangeCounts []uint16
+	// their sum, as its cluster's sum counts them
 	unfoldedCount uint64
 	// not in the map, FoldRefStateCount keeping none, so no sum counts it
 	unkept bool
@@ -166,7 +177,7 @@ type Folder struct {
 
 	stateLock sync.Mutex
 	refStates map[foldRef]*foldRefState
-	// by cluster, the versions its refs' states hold unfolded, which the backlog declared to the budget prices
+	// by cluster, the changes its refs' states hold unfolded, which the backlog declared to the budget prices
 	clusterUnfoldedCounts map[string]uint64
 	// background folds finished, for a test to wait on before it reads what they wrote
 	backgroundCount *sidecar.MonitorValue[int]
@@ -192,7 +203,7 @@ func NewFolder(
 	if locator == nil {
 		locator = NewRecordLocator(blobs, nil)
 	}
-	return &Folder{
+	self := &Folder{
 		ctx:                   ctx,
 		clock:                 clock,
 		clockCheck:            clockCheck,
@@ -209,6 +220,21 @@ func NewFolder(
 		refStates:             map[foldRef]*foldRefState{},
 		clusterUnfoldedCounts: map[string]uint64{},
 		backgroundCount:       sidecar.NewMonitorValue(0),
+	}
+	context.AfterFunc(ctx, self.endIdleWaits)
+	return self
+}
+
+// Ends each ref's idle wait with the folder's context, past which nothing folds: one is FoldIdleDelay long, and would
+// hold a closed engine and its stores until then. None is armed afterward.
+func (self *Folder) endIdleWaits() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, state := range self.refStates {
+		if state.stopIdle != nil {
+			state.stopIdle()
+			state.stopIdle = nil
+		}
 	}
 }
 
@@ -254,7 +280,7 @@ func (self *Folder) refStateWithLock(ref foldRef, clusterId string) *foldRefStat
 	}
 	if self.settings.FoldRefStateCount <= len(self.refStates) {
 		for evictedRef, evicted := range self.refStates {
-			if evicted.running {
+			if evicted.running || evicted.foldingAhead || evicted.pagingAhead {
 				continue
 			}
 			if evicted.stopIdle != nil {
@@ -289,8 +315,9 @@ func (self *Folder) finished(ref foldRef, clusterId string, epoch uint64, from u
 	state.foldedThrough = through
 }
 
-// Recounts the versions the ref's state holds unfolded into its cluster's sum: its newest committed version past
-// the horizon its last commit carried, or past this process's folds where they reach it.
+// Recounts the changes the ref's state holds unfolded into its cluster's sum: those of its versions up to the newest
+// committed one, past the horizon its last commit carried, or past this process's folds where they reach it. A version
+// counts at least one, and one whose changes the state does not hold counts one.
 func (self *Folder) countUnfoldedWithLock(state *foldRefState) {
 	if state.unkept {
 		return
@@ -302,6 +329,14 @@ func (self *Folder) countUnfoldedWithLock(state *foldRefState) {
 	unfoldedCount := uint64(0)
 	if horizon < state.seenVersion {
 		unfoldedCount = state.seenVersion - horizon
+		if unfoldedCount < uint64(len(state.unfoldedChangeCounts)) {
+			state.unfoldedChangeCounts = state.unfoldedChangeCounts[uint64(len(state.unfoldedChangeCounts))-unfoldedCount:]
+		}
+		for _, changeCount := range state.unfoldedChangeCounts {
+			unfoldedCount += uint64(max(1, changeCount)) - 1
+		}
+	} else {
+		state.unfoldedChangeCounts = nil
 	}
 	self.clusterUnfoldedCounts[state.clusterId] -= state.unfoldedCount
 	self.clusterUnfoldedCounts[state.clusterId] += unfoldedCount
@@ -339,14 +374,20 @@ func (self *Folder) Fold(ctx context.Context, request *EvsFoldRequest) (*EvsFold
 
 // Every unfolded version through head's: what a PATH_EPOCH's process runs before its step 7, whose head then sets
 // folded_through to head's version by Horizon (§11.7's when row (4)). As a page-out's fold, it never waits for
-// budget and gives up at deadline.
+// budget and gives up at deadline. The process then goes on with it off the reply path, waiting for its turn in the
+// budget at the page-out's rank, since a budget that funds what is queued or declared may never have a share for one
+// that only asks; until that ends, a FoldAll of the ref defers at once rather than fold the same entries beside it.
 func (self *Folder) FoldAll(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *EvsStoredHead, headReadAt time.Time, deadline time.Time) (*EvsFoldResult, error) {
 	return self.foldAll(ctx, cluster, repoId, refId, head, headReadAt, deadline, nil)
 }
 
 // Folds the exact replay's prior head, while each write can still use that arrival.
 func (self *Folder) foldAll(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *EvsStoredHead, headReadAt time.Time, deadline time.Time, arrival *protocol.EvsRepoObject) (*EvsFoldResult, error) {
-	return self.Fold(ctx, &EvsFoldRequest{
+	ref := foldRef{repoId: repoId, refId: refId}
+	if arrival == nil && self.foldsAhead(ref) {
+		return nil, fmt.Errorf("%w: this process folds the ref off the reply path", ErrEvsFoldDeferred)
+	}
+	result, err := self.Fold(ctx, &EvsFoldRequest{
 		Cluster:    cluster,
 		RepoId:     repoId,
 		RefId:      refId,
@@ -358,6 +399,40 @@ func (self *Folder) foldAll(ctx context.Context, cluster sidecar.BlobCluster, re
 		Deadline:   deadline,
 		arrival:    arrival,
 	})
+	if errors.Is(err, ErrEvsFoldDeferred) && arrival == nil {
+		self.startFoldAhead(ref, cluster.ClusterId())
+	}
+	return result, err
+}
+
+// Whether the fold a PATH_EPOCH had to leave runs for the ref.
+func (self *Folder) foldsAhead(ref foldRef) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, ok := self.refStates[ref]
+	return ok && state.foldingAhead
+}
+
+// Starts the fold of every version of the ref a PATH_EPOCH had to leave, unless it runs already. Returns at once.
+func (self *Folder) startFoldAhead(ref foldRef, clusterId string) {
+	start := false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		state := self.refStateWithLock(ref, clusterId)
+		// a state no one keeps can't say that one runs
+		if state.unkept || state.foldingAhead {
+			return
+		}
+		state.foldingAhead = true
+		start = true
+	}()
+	if start {
+		go self.runBackgroundFold(ref, clusterId, sidecar.WriteP2RankPageOutFold, func(state *foldRefState) { state.foldingAhead = false },
+			func(head *EvsStoredHead, horizon uint64) uint64 {
+				return head.Version()
+			})
+	}
 }
 
 // One fold as it runs. Not safe for concurrent use.
@@ -1236,19 +1311,23 @@ func (self *RecordPushSource) pushAt(ctx context.Context, version uint64, entry 
 func (self *Folder) NoteCommit(clusterId string, repoId sidecar.Id, refId sidecar.Id, committed *protocol.EvsHead) {
 	ref := foldRef{repoId: repoId, refId: refId}
 	now := self.clock.Now()
+	changeCounts := evsHeadUnfoldedChangeCounts(committed)
 	trigger := false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		state := self.refStateWithLock(ref, clusterId)
-		state.seenVersion = max(state.seenVersion, committed.GetVersion())
+		if state.seenVersion < committed.GetVersion() {
+			state.seenVersion = committed.GetVersion()
+			state.unfoldedChangeCounts = changeCounts
+		}
 		state.seenFoldedThrough = max(state.seenFoldedThrough, committed.GetFoldedThrough())
 		self.countUnfoldedWithLock(state)
 		if state.stopIdle != nil {
 			state.stopIdle()
 			state.stopIdle = nil
 		}
-		if 0 < self.settings.FoldIdleDelay {
+		if 0 < self.settings.FoldIdleDelay && self.ctx.Err() == nil {
 			state.stopIdle = self.clock.AfterFunc(self.settings.FoldIdleDelay, func() {
 				self.runIdleFold(ref)
 			})
@@ -1264,7 +1343,7 @@ func (self *Folder) NoteCommit(clusterId string, repoId sidecar.Id, refId sideca
 		}
 	}()
 	if trigger {
-		go self.runBackgroundFold(ref, clusterId, func(head *EvsStoredHead, horizon uint64) uint64 {
+		go self.runBackgroundFold(ref, clusterId, sidecar.WriteP2RankFold, triggeredFoldEnded, func(head *EvsStoredHead, horizon uint64) uint64 {
 			return horizon + uint64(self.settings.FoldVersionCount)
 		})
 	}
@@ -1288,9 +1367,11 @@ func (self *Folder) runIdleFold(ref foldRef) {
 		}
 		state.stopIdle = nil
 		if state.running {
-			state.stopIdle = self.clock.AfterFunc(self.settings.FoldTriggerInterval, func() {
-				self.runIdleFold(ref)
-			})
+			if self.ctx.Err() == nil {
+				state.stopIdle = self.clock.AfterFunc(self.settings.FoldTriggerInterval, func() {
+					self.runIdleFold(ref)
+				})
+			}
 			return
 		}
 		state.running = true
@@ -1299,27 +1380,45 @@ func (self *Folder) runIdleFold(ref foldRef) {
 	}()
 	if start {
 		// off the clock's goroutine, which a fold waiting on the clock must not hold
-		go self.runBackgroundFold(ref, clusterId, func(head *EvsStoredHead, horizon uint64) uint64 {
+		go self.runBackgroundFold(ref, clusterId, sidecar.WriteP2RankFold, triggeredFoldEnded, func(head *EvsStoredHead, horizon uint64) uint64 {
 			return head.Version()
 		})
 	}
 }
 
+// Marks a fold of trigger (1) or (2) as ended.
+func triggeredFoldEnded(state *foldRefState) {
+	state.running = false
+}
+
+// Runs run, a fold or a page-out off the reply path, and answers its panic as its error. No request's handler stands
+// over that goroutine to end a panic at its own request, and what one ref's devices wrote must not end the process that
+// serves every other network.
+func runOffReplyPath(run func() error) (err error) {
+	connect.HandleError(func() {
+		err = run()
+	}, func(panicked error) {
+		err = fmt.Errorf("it panicked: %w", panicked)
+	})
+	return err
+}
+
 // One fold off the reply path, through what through gives for the head it reads and this process's horizon over it,
-// paying funded P2 at the fold rank and waiting for it. Errors are logged; the next trigger tries again.
-func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, through func(head *EvsStoredHead, horizon uint64) uint64) {
+// paying funded P2 at rank and waiting for it, then ended on the ref's state. Errors are logged; the next trigger tries
+// again.
+func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, rank sidecar.WriteP2Rank, ended func(state *foldRefState), through func(head *EvsStoredHead, horizon uint64) uint64) {
 	defer func() {
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			if state, ok := self.refStates[ref]; ok {
-				state.running = false
+				ended(state)
 			}
 		}()
 		self.declareBacklog(clusterId)
 		self.backgroundCount.Update(func(count int) int { return count + 1 })
 	}()
-	err := func() error {
+	err := runOffReplyPath(func() error {
 		cluster, err := self.blobs.Cluster(clusterId)
 		if err != nil {
 			return err
@@ -1336,17 +1435,18 @@ func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, through fun
 			Head:       head,
 			HeadReadAt: readAt,
 			Through:    through(head, self.Horizon(ref.repoId, ref.refId, head.Head)),
-			Rank:       sidecar.WriteP2RankFold,
+			Rank:       rank,
 		})
 		return err
-	}()
+	})
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[evs] fold of repo %s ref %s: %v", sidecar.EvsKeyId(ref.repoId), sidecar.EvsKeyId(ref.refId), err)
 	}
 }
 
 // Declares to the budget the folds the cluster's refs owe this process, in priced bytes: one entry overwrite a
-// version not yet folded, an estimate the wallet clamps against (§11.13's wallet row; plan-EVSB-nvb-fields).
+// change not yet folded, an estimate the wallet clamps against (§11.13's wallet row; plan-EVSB-nvb-fields). A push
+// pays for its folds by its changes, so an estimate by versions would let the credit of a push of many paths lapse.
 func (self *Folder) declareBacklog(clusterId string) {
 	var unfoldedCount uint64
 	func() {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 // Two efforts on one session make one task row. A stale session or a
@@ -106,7 +107,7 @@ func testAttachedPicker(t *testing.T, row *InferModelsEntry) {
 	id := "attached+" + row.Attached.Id
 	task := view.Entry(id)
 	if len(view.Rows) != 1 || len(view.Recommendations) != 0 || task == nil || !task.WholeTask ||
-		task.Worker != row || task.Name != row.Attached.Display() || task.Disabled != "" || task.Tag.Recommended ||
+		task.Worker != row || task.Name != row.Attached.Display() || task.Group != "In your harnesses" || task.Disabled != "" || task.Tag.Recommended ||
 		task.Mentor != nil || task.SuggestedMentor != nil || task.Free || task.Own || task.Acknowledge {
 		t.Fatalf("not a distinct reviewed task: %+v", task)
 	}
@@ -159,5 +160,45 @@ func TestAttachedBusyDefaults(t *testing.T) {
 	automatic, queued := choices(HarnessWhenBusyAuto), choices(HarnessWhenBusyQueue)
 	if automatic.Id == queued.Id || queued.busyChoice("") != "queue" || queued.busyChoice("auto") != "auto" {
 		t.Fatal("stored choice not bound")
+	}
+}
+
+// A person's pick outlives a turn of the session, a task that waits there
+// and the device's next refresh, since the task then waits its turn. What
+// the person agreed to still binds it (D-HARN-21, D-HARN-24).
+func TestAttachedChoiceOutlivesTurn(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	vault := testAttachedVault(t, env.phone)
+	updated := env.world.clock.Now()
+	list := func(change func(*attachedOffer)) []*AttachedModelChoice {
+		offer := &attachedOffer{hostId: env.world.laptop, agentId: env.fix.AgentId, device: "laptop", updated: updated, session: testAttachedSession()}
+		change(offer)
+		choices, err := attachedChoices(vault, testConfigId("network"), 1, []*attachedOffer{offer}, nil)
+		if err != nil || len(choices) == 0 {
+			t.Fatalf("list the session: %v, %v", choices, err)
+		}
+		return choices
+	}
+	picked := list(func(*attachedOffer) {})[0]
+	start := &attachedStart{Offer: picked.Id}
+	for name, change := range map[string]func(*attachedOffer){
+		"a turn":         func(offer *attachedOffer) { offer.session.Idle = false },
+		"a waiting task": func(offer *attachedOffer) { offer.session.Queued = 1 },
+		"a refresh":      func(offer *attachedOffer) { offer.updated = updated.Add(30 * time.Minute) },
+	} {
+		current := list(change)
+		if matches, err := start.match(current); err != nil || len(matches) != 1 || matches[0] != current[0] {
+			t.Errorf("%s voided the person's pick: %v", name, err)
+		}
+	}
+	for name, change := range map[string]func(*attachedOffer){
+		"another permission mode": func(offer *attachedOffer) { offer.session.Permissions = "yolo" },
+		"another path":            func(offer *attachedOffer) { offer.session.Path = "acp" },
+		"another project":         func(offer *attachedOffer) { offer.session.Label = "other" },
+		"a closed session":        func(offer *attachedOffer) { offer.stale = true },
+	} {
+		if matches, err := start.match(list(change)); matches != nil || !errors.Is(err, errAttachedStale) {
+			t.Errorf("%s kept the person's pick: %v, %v", name, matches, err)
+		}
 	}
 }
