@@ -175,6 +175,8 @@ type TeamAgentRequest struct {
 
 // A session of this person's own, as its page shows whom it is shared with.
 type TeamAgentPage struct {
+	Name string `json:"name"`
+	// Zero for one on another device that this device doesn't know by its id.
 	AgentId     Id     `json:"agent_id"`
 	HarnessName string `json:"harness_name,omitempty"`
 	// It is on this device, which alone shows it, ends access and sends answers; else on DeviceName.
@@ -208,7 +210,7 @@ type TeamAgentWaitingAnswer struct {
 	// Who asked, and on which device.
 	MemberName string `json:"member_name,omitempty"`
 	DeviceName string `json:"device_name,omitempty"`
-	// What they asked, and the whole answer: untrusted text.
+	// What they asked, and the whole answer: untrusted text, with no character in it that a screen wouldn't show.
 	Task string `json:"task"`
 	Text string `json:"text"`
 	// Names the text that was read, for its sending (TeamAgentAnswerArgs.Digest).
