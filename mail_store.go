@@ -47,6 +47,10 @@
 //	         under mailQueuedVersionBit, which a writer's IfVersion carries back to name the change, and a queued removal
 //	         reads absent. Every other read asks not to wait (EvsReadArgs.NoWait): what the cache cannot answer while the
 //	         holder is away answers EVS_HOLDER_OFFLINE at once
+//	shown    a list of a person's mail and a message he opens read this device's own waiting changes too
+//	         (mailShownStore): what he sent or marked while the holder is away shows at once
+//	listed   his lists and searches read as shown and never wait for the holder (mailListedStore): what this device did
+//	         not read before the holder went away answers EVS_HOLDER_OFFLINE, and the list passes it over (mail_view.go)
 //	list     a listing away from the holder is evs's from the cache (evs_list_offline.go; QD-1886): the listing this
 //	         device verified at the newest head, with its own waiting changes over it, for every reader but the two
 //	         the holder row names. A write held to what it showed meets PATH_CONFLICT at delivery
@@ -90,6 +94,14 @@ var (
 	// which the holder has not had: nothing was read or written.
 	ErrMailStoreQueued = errors.New("mail store: a change of the path waits in this device's write queue")
 )
+
+// Whether err is of a file evs served whose bytes do not open, or run past their reader's bound: every read of that
+// version ends the same, so the mail that waits on it would wait for good, and its reader passes it over as one that
+// does not decode. Never a read that failed, or a key still on its way to this device.
+func mailStoreUnopened(err error) bool {
+	return errors.Is(err, ErrMailStoreTooLarge) || errors.Is(err, ErrEvsSealInvalid) || errors.Is(err, ErrEvsObjectMissing) ||
+		errors.Is(err, ErrEvsEntryRefused) || errors.Is(err, ErrEvsErased)
+}
 
 // The top bit of a mail store version that names a queued change (the file header's read row), which no evs version
 // reaches.
@@ -137,8 +149,9 @@ type MailStoreSettings struct {
 	// ingests and flag writes of one mailbox meet a few times at most; non-positive tries once.
 	WriteRetryCount int
 	// How many times the store over evs plans a write again after evs refused only a parent directory's delta, which
-	// another writer's creation or removal in that directory raced, and none of the write's own paths. Each plan
-	// holds every path to its writer's version again; non-positive tries once.
+	// another writer's creation or removal in that directory raced, and none of the write's own paths, or after the
+	// mailbox's other writers overtook every plan or a read. Each plan holds every path to its writer's version again;
+	// non-positive tries once.
 	DirectoryRetryCount int
 	// The entries a view's page holds when its caller names no limit. Non-positive takes 1.
 	PageEntryCount int
@@ -146,6 +159,10 @@ type MailStoreSettings struct {
 	// time, and two keep a page that crosses a month's end from reading either again. Non-positive keeps the one
 	// being read.
 	CachedMonthCount int
+	// The months a list reads beside the one it is at, once a whole month did not fill the page: a sparse folder spans
+	// years, and each month waits on the store several times. Each holds what a cached month does until the list comes
+	// to it. Non-positive reads one month after another.
+	MonthAheadCount int
 	// The i/ segments a view keeps decoded between pages, each at most 1 MiB. Non-positive keeps none, and each
 	// page reads its segments again.
 	CachedSegmentCount int
@@ -161,6 +178,7 @@ func DefaultMailStoreSettings() *MailStoreSettings {
 		DirectoryRetryCount: 8,
 		PageEntryCount:      50,
 		CachedMonthCount:    2,
+		MonthAheadCount:     3,
 		CachedSegmentCount:  2,
 		SpamScoreThreshold:  DefaultMailSpamSettings().ScoreThreshold,
 	}
@@ -194,6 +212,9 @@ type mailStoreWrite struct {
 	// holder takes both in one push (the file header's join row): an or/ record's o/ entry. "" for none, and where no
 	// change of it waits to be joined the push goes as any other.
 	Joins string
+	// Set by evs's store as the write lands: the ref version of the one push that took it with the writes beside it. 0
+	// where it waits in this device's queue.
+	pushVersion uint64
 }
 
 // What the write puts at its path, as evs reads it: Source, else Content.
@@ -234,6 +255,39 @@ type mailStoreAtHolder interface {
 	listAtHolder(ctx context.Context, directory string) ([]string, error)
 	// The paths under directory that a waiting change of this store's repo and ref writes, none where nothing waits.
 	queuedPaths(ctx context.Context, directory string) ([]string, error)
+}
+
+// What a store tells a reader that keeps a directory's files between its reads (mail_block_store.go). A store without
+// it, an in-memory one, has every file read each time.
+type mailStoreMoves interface {
+	// List, with whether a path may have moved since the mark an earlier call gave, everything without one, and the
+	// mark to ask from next, nil where the next call can tell nothing. The pushes own names by their version, which the
+	// caller made and keeps the files of, move nothing.
+	listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) (names []string, moved func(path string) bool, mark *evsHeadMark, err error)
+}
+
+// What a store gives a reader of hundreds of small files (mail_imap_session.go's FETCH). A store without it, an
+// in-memory one, has each read by itself.
+type mailStoreTogether interface {
+	// A reader of the store's small files, which the caller closes.
+	together() mailTogether
+}
+
+// Reads of small files, one after another. Not for concurrent use.
+type mailTogether interface {
+	// ReadBlob for each of paths, in as few requests as the store takes: nil for one ReadBlob is to be asked for, which
+	// gives its content or its error. The caller closes what it is given.
+	read(ctx context.Context, paths []string, maxByteCount int64) []*Blob
+	close()
+}
+
+// store's List with what moved since a mark: its own answer where it has one, else that everything did.
+func mailStoreListMoves(ctx context.Context, store mailStore, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
+	if moves, ok := store.(mailStoreMoves); ok {
+		return moves.listMoves(ctx, directory, since, own)
+	}
+	names, err := store.List(ctx, directory)
+	return names, func(path string) bool { return true }, nil, err
 }
 
 // store's reads and writes at its holder: its own where it has them, else store's, which is its own holder.
@@ -350,6 +404,10 @@ type mailEvsStore struct {
 	outbox bool
 	// Which reader of the mailbox's vault/ files the store is, "" for none (mail_vault_gate.go).
 	vaultReader mailVaultReader
+	// A store a person's mail is shown from (mailShownStore): the file header's shown row.
+	shown bool
+	// A store a person's lists are read from (mailListedStore): the file header's listed row.
+	listed bool
 	// On one send's private copy only, seal its conflict retry before publishing the waiting change.
 	beforeQueue func(queueId Id, source evsCacheStoreRef) error
 }
@@ -382,6 +440,31 @@ func mailOutboxStore(store mailStore) mailStore {
 	return &outbox
 }
 
+// store as a person's mail is shown from: a *mailEvsStore's copy that reads a path's own waiting change first, as its
+// listings do, and any other path as store does, waiting for a holder that is away; any other store as it is. Nothing is
+// written through it.
+func mailShownStore(store mailStore) mailStore {
+	evs, ok := store.(*mailEvsStore)
+	if !ok || evs.shown {
+		return store
+	}
+	shown := *evs
+	shown.shown = true
+	return &shown
+}
+
+// store as a person's lists read it: mailShownStore's, whose reads never wait for a holder that is away, so a list shows
+// what this device read (mail_view.go).
+func mailListedStore(store mailStore) mailStore {
+	shown, ok := mailShownStore(store).(*mailEvsStore)
+	if !ok || shown.listed {
+		return store
+	}
+	listed := *shown
+	listed.listed = true
+	return &listed
+}
+
 // ReadHead's verified newest version, held to maxByteCount.
 func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	return self.read(ctx, path, maxByteCount, false)
@@ -396,7 +479,7 @@ func (self *mailEvsStore) readFresh(ctx context.Context, path string, maxByteCou
 // (the file header's read row).
 func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, uint64, error) {
 	ctx = self.readContext(ctx)
-	if self.outbox && !fresh {
+	if (self.outbox || self.shown) && !fresh {
 		content, version, queued, err := self.readQueued(ctx, path, int64(maxByteCount))
 		if queued {
 			if err != nil {
@@ -412,7 +495,7 @@ func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount in
 	}
 	out := &mailBoundedBuffer{maxByteCount: maxByteCount}
 	_, _, segment := parseMailIndexPath(path)
-	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh, NoWait: self.outbox}, out, segment)
+	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh, NoWait: self.outbox || self.listed}, out, segment)
 	if err != nil {
 		if errors.Is(err, ErrMailStoreTooLarge) {
 			return nil, 0, ErrMailStoreTooLarge
@@ -431,7 +514,7 @@ func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCoun
 // A fresh read bypasses both the queued change and the head cache.
 func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCount int64, fresh bool) (*Blob, uint64, error) {
 	ctx = self.readContext(ctx)
-	if self.outbox && !fresh {
+	if (self.outbox || self.shown) && !fresh {
 		content, version, queued, err := self.readQueued(ctx, path, maxByteCount)
 		if queued {
 			return content, version, err
@@ -454,9 +537,76 @@ func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCoun
 	return content, info.Version, nil
 }
 
+// See mailStoreTogether: the outbox's queued changes as ReadBlob gives them, the rest by evsTogether.
+type mailEvsTogether struct {
+	*evsTogether
+	store *mailEvsStore
+}
+
+// Reads of small files of this store, the outbox's queued changes among them.
+func (self *mailEvsStore) together() mailTogether {
+	return &mailEvsTogether{evsTogether: self.repo.together(self.refName), store: self}
+}
+
+// The files at paths, nil for one to read alone.
+func (self *mailEvsTogether) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
+	blobs := make([]*Blob, len(paths))
+	asked := make([]int, 0, len(paths))
+	for index, path := range paths {
+		if _, _, segment := parseMailIndexPath(path); segment {
+			continue
+		}
+		if self.store.outbox || self.store.shown {
+			content, _, queued, err := self.store.readQueued(ctx, path, maxByteCount)
+			if queued {
+				if err == nil {
+					blobs[index] = content
+				}
+				continue
+			}
+		}
+		asked = append(asked, index)
+	}
+	for indexes := range slices.Chunk(asked, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		names := make([]string, len(indexes))
+		for at, index := range indexes {
+			names[at] = paths[index]
+		}
+		if err := self.evsTogether.read(ctx, names, max(maxByteCount, 0), func(at int, release func(out io.Writer) (*EvsFileInfo, error)) {
+			content, err := writeBlob(self.repo.client.args.Store, self.repo.client.newBlobBudget(), func(writer *BlobWriter) error {
+				writer.SetLimit(max(maxByteCount, 0))
+				_, err := release(writer)
+				return err
+			})
+			if err == nil {
+				blobs[indexes[at]] = content
+			}
+		}); err != nil {
+			// ReadBlob says what is wrong, for each path it is wrong for
+			break
+		}
+	}
+	return blobs
+}
+
 // The signed erasure notes for readers that serve messages or cached list entries.
 func (self *mailEvsStore) Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error) {
 	return self.repo.ReadErasures(ctx, afterVersion)
+}
+
+// Every erasure this device knows of, as its cache keeps them while the holder is away (offline), or offline itself.
+func (self *mailEvsStore) cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasure, error) {
+	return self.repo.cachedErasures(offline)
+}
+
+// The erasure ref's version this device last verified, 0 where it learned of no ERASE: the evidence the offline cache
+// holds a read against (evs_read_offline.go). It asks no server.
+func (self *mailEvsStore) learnedErasureVersion() (uint64, error) {
+	pin, held, err := self.repo.client.pins.Pin(self.repo.repoId, EvsErasureRefId(self.repo.repoId))
+	if err != nil || !held {
+		return 0, err
+	}
+	return pin.Version, nil
 }
 
 // List's verified children: away from the holder the cache's listing with the queue's changes over it (the file
@@ -467,6 +617,16 @@ func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string,
 		return nil, err
 	}
 	return mailListingNames(listing), nil
+}
+
+// See mailStoreMoves: List's answer, and the paths this ref's pushes touched since since (evs_touched.go).
+func (self *mailEvsStore) listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
+	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	mark := self.repo.headMark(listing)
+	return mailListingNames(listing), self.repo.touchedSince(ctx, since, mark, own).touches, mark, nil
 }
 
 // See mailStoreAtHolder: List's answer where the holder gave it, and the holder's absence where the cache did. The
@@ -519,7 +679,7 @@ func (self *mailEvsStore) Write(ctx context.Context, writes []*mailStoreWrite) (
 	if err != nil {
 		return nil, err
 	}
-	if _, remote := client.cacheHolderOf(endpoint); !remote || !mailStoreQueueable(writes) {
+	if !client.queuesAt(endpoint) || !mailStoreQueueable(writes) {
 		return self.writeOnline(ctx, writes)
 	}
 	source, err := client.queueSource(endpoint)
@@ -556,7 +716,7 @@ func (self *mailEvsStore) waitingWithLock(queue *evsQueue, store SidecarStore, s
 	if err != nil {
 		return nil, err
 	}
-	if waiting == nil || waiting.State != EvsQueueWaiting || waiting.Source == nil || *waiting.Source != source {
+	if waiting == nil || waiting.State != EvsQueueWaiting || waiting.Source == nil || !waiting.Source.sameStore(source) {
 		return nil, nil
 	}
 	queueId := waiting.QueueId
@@ -579,7 +739,7 @@ func (self *mailEvsStore) joinTargetWithLock(queue *evsQueue, store SidecarStore
 		return nil, nil, nil, err
 	}
 	target, err = queue.recordWithLock(store, *note.QueueId, note.Seq)
-	if err != nil || target == nil || target.Source == nil || *target.Source != source {
+	if err != nil || target == nil || target.Source == nil || !target.Source.sameStore(source) {
 		return nil, nil, nil, err
 	}
 	if wait := queue.pickedWithLock(target.QueueId); wait != nil {
@@ -862,17 +1022,21 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 	for attempt := 0; ; attempt += 1 {
 		result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: pathWrites, singlePush: true})
 		if err == nil {
+			for _, write := range writes {
+				write.pushVersion = result.Version
+			}
 			return result.PathVersions, nil
 		}
 		var conflict *EvsPathConflictError
-		if !errors.As(err, &conflict) {
-			return nil, err
-		}
-		if 0 < len(conflict.Paths) {
+		if errors.As(err, &conflict) && 0 < len(conflict.Paths) {
 			return nil, &MailStoreConflictError{Paths: conflict.Paths}
 		}
-		// only a parent directory's delta was refused: no path of the write moved from what its writer read, and the
-		// next plan holds each to its version again
+		if !evsWriteOvertaken(err) && !evsReadOvertaken(err) {
+			return nil, err
+		}
+		// only a parent directory's delta was refused, or the mailbox's other writers moved its index, or overtook a
+		// read, under every plan: no path of the write moved from what its writer read, and the next plan holds each to
+		// its version again
 		if self.settings.DirectoryRetryCount <= attempt {
 			return nil, err
 		}

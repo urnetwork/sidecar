@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -41,10 +42,11 @@ func TestHarnessAgentRepoFallback(t *testing.T) {
 }
 
 // A signed settings change between selection and delivery invalidates
-// even a read whose visible version would still match.
+// even a read whose visible version would still match. The reader hears one
+// answer, and the device's own log says what did not hold.
 func TestHarnessAgentRepoChanged(t *testing.T) {
-	fixture := newTestHarnessHold()
-	repo := &HarnessAgentRepo{repo: &EvsRepo{repoId: fixture.path.RepoId}, hold: fixture.hold}
+	fixture, log := newTestHarnessHold(), &testApprovalLogger{}
+	repo := &HarnessAgentRepo{repo: &EvsRepo{repoId: fixture.path.RepoId}, hold: fixture.hold, log: log}
 	args := &EvsReadArgs{Path: fixture.path.Path, MaxByteCount: 64}
 	fixture.changed = func() { fixture.view.Settings.Version++ }
 	var out bytes.Buffer
@@ -52,6 +54,14 @@ func TestHarnessAgentRepoChanged(t *testing.T) {
 		t.Fatalf("changed settings: %v", err)
 	}
 	fixture.changed = nil
+	fixture.view.Settings.File.Role = "indexer"
+	if _, err := repo.ReadHead(t.Context(), args, &out); err == nil || err.Error() != ErrHarnessHoldUnavailable.Error() || out.Len() != 0 {
+		t.Fatalf("another role's settings: %v", err)
+	}
+	fixture.view.Settings.File.Role = "agents"
+	if len(log.lines) != 2 || !strings.Contains(log.lines[1], "no agents' enclave's") {
+		t.Fatalf("the log says %q", log.lines)
+	}
 	fixture.view.Egress = "none"
 	info, err := repo.ReadHead(t.Context(), args, &out)
 	if err != nil || info.Held || !info.ContainerRead || out.String() != "held text" {

@@ -22,6 +22,6 @@
   "home": "/work/home",
   "transcript": {
     "path": "/work/home/.cursor/transcripts/conf-cursor-0001.jsonl",
-    "content": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"change the greeting, run the tests and mail the report\"}}\n"
+    "content": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"change the greeting, run the tests and name the build's host\"}}\n"
   }
 }

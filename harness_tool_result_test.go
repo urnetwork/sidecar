@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -78,6 +79,49 @@ func TestHarnessResultLinesReadsOn(t *testing.T) {
 	}
 }
 
+// A command's result is one JSON line with its whole output in it. Its lines are its output's, so the view shows whole
+// lines at both ends and result_read reaches every line between them.
+func TestHarnessResultCapReadsACommandsLines(t *testing.T) {
+	lines := []string{}
+	for i := 1; i <= 200; i += 1 {
+		lines = append(lines, fmt.Sprintf(`ok %03d C:\new "quoted"`, i))
+	}
+	outcome := &harnessEnclaveProcessOutcome{stdout: strings.Join(lines, "\n") + "\n"}
+	encoded, err := outcome.result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(encoded)
+	const capByteCount = 600
+	cut := harnessResultCapOf(DefaultHarnessSettings(), text, capByteCount, true)
+	if cut == nil || cut.LineCount != len(lines)+1 || cut.FromLine <= 1 || cut.ToLine <= cut.FromLine {
+		t.Fatalf("the cut of a command's result: %+v", cut)
+	}
+	if shown, _, ok := cut.view(text, "ab12cd34"); !ok || !strings.Contains(shown, "ok 001 ") || strings.Contains(shown, "ok 100 ") || !strings.Contains(shown, "ok 200 ") {
+		t.Fatalf("the view of a command's result: %q", shown)
+	}
+	// each read goes on where the last one said, and together they are the whole result
+	ends, read := harnessResultLineEnds(text), ""
+	for from := int64(1); from <= int64(cut.LineCount); {
+		part := harnessResultLines(text, from, 0, capByteCount)
+		if note := strings.LastIndex(part, "\n[... "); 0 <= note {
+			part = part[:note]
+		}
+		count := int64(harnessResultLinesWithin(ends, len(read)+len(part)) - harnessResultLinesWithin(ends, len(read)))
+		if part == "" || count < 1 || capByteCount < len(part) || !strings.HasPrefix(text[len(read):], part) {
+			t.Fatalf("line %d read as %q", from, part)
+		}
+		read += part
+		from += count
+	}
+	if read != text {
+		t.Fatalf("the reads together hold %d bytes of %d", len(read), len(text))
+	}
+	if got := harnessResultLines(text, 100, 1, capByteCount); !strings.HasPrefix(got, "ok 100 ") || strings.Contains(got, "ok 101 ") {
+		t.Fatalf("line 100: %q", got)
+	}
+}
+
 // CACHE-23 on the device: a test log far past the model's result cap reaches the model as its head, its tail and a
 // notice naming its record id; the request after the call grows by that view, not by the log; the record keeps the
 // whole log; and result_read returns the lines asked for, appended at the tail, with the trust of the log, while an id
@@ -85,7 +129,9 @@ func TestHarnessResultLinesReadsOn(t *testing.T) {
 func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	var log string
 	logTool := &harnessTestTool{name: "test_log", execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: log, Trust: HarnessToolUntrusted}, nil
+		// as a command's result does, the details repeat the output
+		details, err := json.Marshal(map[string]string{"stdout": log})
+		return &HarnessToolResult{Text: log, Details: details, Trust: HarnessToolUntrusted}, err
 	}}
 	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
 		"test_log":            harnessTestSpec(logTool, true, HarnessProfileLocal),
@@ -135,6 +181,10 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	if recorded == nil || recorded.Message().Text() != log {
 		t.Fatal("the record does not keep the whole log")
 	}
+	// the context is measured by what the requests carry, else one long log would call for a summary
+	if tokens := agent.entryTokens(recorded); harnessEstimateTokens(world.harness.settings, 2*capByteCount) < tokens {
+		t.Fatalf("the log counts for %d tokens of the context, its view being %d bytes", tokens, capByteCount)
+	}
 	cut := harnessResultCapRead(recorded.Message())
 	if cut == nil || !strings.Contains(string(result), fmt.Sprintf(`result_read with id \"%s\" and from %d`, recorded.Id(), cut.FromLine)) {
 		t.Fatalf("the notice does not name the record id: %+v", cut)
@@ -152,5 +202,32 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	}
 	if refused == nil || !strings.Contains(refused.Text(), errHarnessResultReadUnknown.Error()) {
 		t.Fatalf("an unknown id answered %+v", refused)
+	}
+}
+
+// A call the harness refuses before its tool sees it says why in the record, for the bench to count, and a call that ran
+// says nothing.
+func TestHarnessRefusedCallIsMarkedInTheRecord(t *testing.T) {
+	scripted := newHarnessScriptedRouter(t)
+	tools := &harnessAffinityTestTools{}
+	world := newHarnessTestWorld(t, scripted, tools.specs(), nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "worker", Tools: []string{"alpha", "beta"}})
+	scripted.script(harnessToolsCall([3]string{"ran", "alpha", `{}`}, [3]string{"lacked", "gamma", `{}`}, [3]string{"unfit", "beta", `[]`}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "Use the tools.")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]string{}
+	func() {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		for _, node := range world.journal.runNodes[agent.(*harnessAgent).run.Id()] {
+			if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleToolResult {
+				marks[message.ToolCallId()] = message.RefusedCall()
+			}
+		}
+	}()
+	if len(marks) != 3 || marks["ran"] != "" || marks["lacked"] != HarnessRefusedCallTool || marks["unfit"] != HarnessRefusedCallArguments {
+		t.Errorf("the results are marked %q", marks)
 	}
 }

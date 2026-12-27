@@ -7,7 +7,8 @@
 //
 //	prepare  POST compute/v1/infer/prepare with InferPrepareRequest: the catalog version the device's remote catalog
 //	         holds (asked again once under a newer one at catalog_stale, as the direct path's authorize is), the
-//	         canonical name, the call's request id, the agent that pays and the signed policy's version. The answer is
+//	         canonical name, the call's request id, the agent that pays and the signed policy's version, and the beacon
+//	         authority where the device asks for the broker's evidence (infer_tee_assignment.go). The answer is
 //	         read on this device's clock at its arrival (inferTeePrepareAnswerOf), with the catalog version it was
 //	         asked under, which the invoke repeats, since the broker grants the nonces to that exact selection.
 //	invoke   POST compute/v1/infer once: the call's ComputeInferHeader in Ur-Compute-Infer, unpadded base64url of its
@@ -22,16 +23,20 @@
 //	           - a buffered call's (stream false) one e2e_buffered event, whose unpadded base64url data is the
 //	             provider's sealed answer whole (QD-1832): the answer's body;
 //	           - a streamed call's provider frames, byte for byte: the answer's body;
+//	           - where the provider refused the call, one ur_provider_status event in place of any answer, whose data
+//	             is its status in decimal digits (QD-1831): the relayed answer's status;
 //	           - the closing ur_usage event, InferInvokeUsage, the broker's charge for the call (Charge), after
 //	             which only the keep-alive may follow.
 //
 // The route: the broker relays only to the invoke route the signed policy pins (computeservice's broker_tee_prepare.go
 // admits nothing else), and its stream names no route, so the relayed answer reports the request's own method and
 // route. What holds the answer to that route on the device is the envelope, which opens only what the verified instance
-// sealed (D-TEEP-4). The broker opens its 200 before the provider answers, so a provider's refusal comes as ur_refused:
-// one at capacity (429, 503 or 529) moves the call to the next instance. A failure the broker can't call a refusal, since
-// the call may have run, reaches the path as an answer with no body, which fails closed there (tee_unverified) and never
-// moves the call.
+// sealed (D-TEEP-4). The provider's headers do not reach the device. A refusal does, since the broker opens its own 200
+// before the provider answers: Invoke reads as far as the stream's first event to know it, so the path sees the status
+// and moves the call where it says at capacity (429, 503 or 529) or gone (404). It comes as ur_refused where the broker
+// says that nothing ran, and as ur_provider_status where only the provider's status is known, which proves nothing of
+// what ran. Any other failure once the stream opened reaches the path as an answer with no body, which fails closed
+// there (tee_unverified) and never moves the call, since it may have run.
 //
 // Bounds: a frame past InferTeeSettings.RelayFrameMaxByteCount, an answer past RelayAnswerMaxByteCount, a broken frame, a
 // second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, a ur_refused after any
@@ -81,6 +86,8 @@ const (
 	inferTeeRefusedEvent = "ur_refused"
 	// A buffered call's one answer.
 	inferTeeBufferedEvent = "e2e_buffered"
+	// The provider's status where it refused the call, its only event.
+	inferTeeStatusEvent = "ur_provider_status"
 )
 
 // The broker's keep-alive: an SSE comment, which carries nothing.
@@ -165,7 +172,7 @@ func newSidecarInferTeeBroker(sidecar *Sidecar, settings *InferSettings) inferTe
 		Catalog: func() (inferTeeCatalogVersions, error) {
 			return sidecar.inferRemoteCatalog()
 		},
-		Clock: sidecar.clock,
+		Clock: sidecar.inferClock(),
 		Log:   sidecar.log,
 	})
 	if err != nil {
@@ -196,6 +203,10 @@ func (self *inferComputeTeeBroker) Prepare(ctx context.Context, request *inferTe
 		return nil, err
 	}
 	wire := &protocol.InferPrepareAnswer{}
+	authority, maxByteCount := protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED, self.settings.ComputeServiceAnswerMaxByteCount
+	if request.NonceAuthority == inferTeeNonceAuthorityBeacon {
+		authority, maxByteCount = protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON, self.teeSettings.PrepareEvidenceMaxByteCount
+	}
 	var version uint64
 	err = catalog.WithVersion(ctx, func(asked uint64) error {
 		version = asked
@@ -205,7 +216,8 @@ func (self *inferComputeTeeBroker) Prepare(ctx context.Context, request *inferTe
 			RequestId:      request.RequestId.Bytes(),
 			AgentId:        inferTeeAgentBytes(request.AgentId),
 			PolicyVersion:  request.PolicyVersion,
-		}, wire, self.settings.ComputeServiceAnswerMaxByteCount)
+			NonceAuthority: authority,
+		}, wire, maxByteCount)
 	})
 	if err != nil {
 		return nil, err
@@ -264,15 +276,12 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 		remaining:      self.teeSettings.RelayAnswerMaxByteCount,
 		log:            self.log,
 	}
-	statusCode, refused := response.StatusCode, false
-	if status := body.begin(); status != 0 {
-		statusCode, refused = status, true
-	}
+	statusCode := body.begin()
 	return &inferTeeRelayedAnswer{
 		Method:     request.Method,
 		Route:      request.Route,
 		StatusCode: statusCode,
-		Refused:    refused,
+		Refused:    body.refused,
 		// the provider's own headers do not cross the broker's stream
 		Header: http.Header{},
 		Body:   body,
@@ -415,12 +424,27 @@ type inferTeeRelayBody struct {
 	tookBuffered bool
 	ended        bool
 	err          error
-	// the status of a ur_refused, 0 for none, and whether anything else came before one could
-	refused int
-	began   bool
+	// whether an event has been taken, and the status where the first was a refusal
+	begun  bool
+	status int
+	// whether that refusal was the broker's, a ur_refused: nothing ran
+	refused bool
 
 	stateLock sync.Mutex
 	charged   *inferTeeCharge
+}
+
+// Reads as far as the stream's first event, past any keep-alive, and answers the status the provider or the broker
+// refused the call with, or 200 for a stream that starts any other way, whose bytes or error the reads after it give.
+// Before the first Read.
+func (self *inferTeeRelayBody) begin() int {
+	for !self.begun && self.err == nil {
+		self.err = self.next()
+	}
+	if self.status != 0 {
+		return self.status
+	}
+	return http.StatusOK
 }
 
 // See io.Reader.
@@ -434,15 +458,6 @@ func (self *inferTeeRelayBody) Read(out []byte) (int, error) {
 	count := copy(out, self.pending)
 	self.pending = self.pending[count:]
 	return count, nil
-}
-
-// Reads to the stream's first event, past any keep-alive, and answers the status where that is a ur_refused, 0 for an
-// answer. What it read of an answer, or the error it met, stays for Read.
-func (self *inferTeeRelayBody) begin() int {
-	for !self.began && self.refused == 0 && self.err == nil {
-		self.err = self.next()
-	}
-	return self.refused
 }
 
 // See io.Closer.
@@ -463,23 +478,34 @@ func (self *inferTeeRelayBody) next() error {
 	if err != nil {
 		return err
 	}
-	if self.ended && !bytes.Equal(frame, inferTeeKeepAlive) {
-		// nothing but the stream's keep-alive follows the charge
-		return fmt.Errorf("%w: data after the charge", errInferTeeRelayStream)
-	}
 	if bytes.Equal(frame, inferTeeKeepAlive) {
 		return nil
 	}
-	first := !self.began
-	self.began = true
+	if self.ended {
+		// nothing but the stream's keep-alive follows the charge or the provider's refusal
+		return fmt.Errorf("%w: data after the stream's last event", errInferTeeRelayStream)
+	}
+	first := !self.begun
+	self.begun = true
 	switch {
+	case event == inferTeeStatusEvent && first:
+		data, ok := inferTeeEventData(frame)
+		status, err := strconv.Atoi(string(data))
+		if !ok || err != nil || string(data) != strconv.Itoa(status) || status < 100 || 599 < status || status == http.StatusOK {
+			return fmt.Errorf("%w: a provider's status that does not read", errInferTeeRelayStream)
+		}
+		self.status = status
+		self.ended = true
+		return nil
+	case event == inferTeeStatusEvent:
+		return fmt.Errorf("%w: a provider's status after an answer", errInferTeeRelayStream)
 	case event == inferTeeRefusedEvent:
 		status, ok := inferTeeRefusedStatus(frame)
 		if !first || !ok {
 			return fmt.Errorf("%w: a refusal out of place", errInferTeeRelayStream)
 		}
+		self.status, self.refused = status, true
 		self.ended = true
-		self.refused = status
 		return nil
 	case event == inferTeeUsageEvent:
 		self.ended = true

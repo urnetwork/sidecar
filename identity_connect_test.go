@@ -20,7 +20,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 )
@@ -384,6 +387,85 @@ func TestFailedConnectIdentityRecordLocksAndIsKept(t *testing.T) {
 	}
 	if sidecar.runningGeneration() != nil {
 		t.Error("a generation runs on a failed connect identity record")
+	}
+}
+
+// A medium on a disk another program may fill, which takes no new file while it is full.
+type connectIdentityTestDisk struct {
+	SidecarStoreBackend
+	full atomic.Bool
+	// the files it did not take
+	refusedCount atomic.Int64
+}
+
+func (self *connectIdentityTestDisk) CreateTemp() (SidecarStoreBackendFile, error) {
+	if self.full.Load() {
+		self.refusedCount.Add(1)
+		return nil, syscall.ENOSPC
+	}
+	return self.SidecarStoreBackend.CreateTemp()
+}
+
+// A daemon that starts on a full disk can't keep its generation's new connect identity. Its keychain reads, so the
+// client runs on the identity it drew: it does not lock the network with an alarm, as for a keychain that is damaged.
+func TestGenerationStartsOnAFullDiskThoughItsConnectIdentityIsNotKept(t *testing.T) {
+	disk := &connectIdentityTestDisk{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance, enrollment := newTestEnrolledInstanceOn(t, disk)
+	disk.full.Store(true)
+	platform := newTestSidecarPlatform()
+	events := &alarmTestEvents{}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	sidecar.AddEventCallback(events.add)
+	// a pass after the callback, whatever the first one raised before it
+	sidecar.wake()
+	// the status names the generation before it runs, and no event follows once it does: its number is what tells
+	deadline := time.After(sidecarTestTimeout)
+	for {
+		number, changed := sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("a full disk kept the network's client from running: %+v", sidecar.Status())
+		}
+	}
+	if refused := events.of(SidecarEventRefused); len(refused) != 0 {
+		t.Fatalf("a full disk raised an alarm: %+v", refused)
+	}
+	if disk.refusedCount.Load() == 0 {
+		t.Fatal("the start wrote nothing to the full disk")
+	}
+	if identity := connectIdentityTestOpened(t, platform.awaitOpened(t, 1)); len(identity.provideSecretKeys) == 0 {
+		t.Fatal("the client has no connect identity")
+	}
+	if seed, err := loadSidecarConnectIdentitySeed(enrollment.secrets, &SidecarIdentity{ClientId: enrollment.clientId, Generation: 1}); err != nil || seed != nil {
+		t.Fatalf("the full disk kept a seed: %v", err)
+	}
+}
+
+// Core's raise of the secure floor reaches the running generation's own dispatcher, which holds every Hello to it, and a
+// raise past this release shows in Status until core drops it (§6.4).
+func TestCoresSecureFloorReachesTheRunningDispatcher(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.awaitOpened(t, 1)
+	awaitTestRunningGeneration(sidecar, 1)
+	generation := sidecar.runningGeneration()
+	dispatcher := generation.leg.(*sidecarConnectGeneration).subprotocol
+	for _, step := range []struct {
+		floor uint32
+		due   bool
+	}{{floor: SecureVersion}, {floor: SecureVersion + 1, due: true}, {floor: 0}} {
+		generation.takeSecureFloor(&SidecarSyncCore{MinSecureVersion: step.floor})
+		if raised := dispatcher.raisedSecureFloor.Load(); raised != step.floor {
+			t.Errorf("core asserts %d and the dispatcher holds %d", step.floor, raised)
+		}
+		if due := sidecar.Status().SecureUpdateDue; due != step.due {
+			t.Errorf("core asserts %d: an update due %t, want %t", step.floor, due, step.due)
+		}
 	}
 }
 

@@ -30,6 +30,8 @@ type RgRepoReader interface {
 // current path again, including paths supplied by the stored listing.
 type RgRepo struct {
 	Remote EvsRepoRemote
+	// The same remote by its network's canonical id (EvsRepoIdUrl), which git takes for it too; empty for none.
+	IdUrl  string
 	Reader RgRepoReader
 	// An authorized marked node requires the private mark before any lookup.
 	Private bool
@@ -44,8 +46,16 @@ type RgAccess struct {
 	Repos    []*RgRepo
 	Taint    func(context.Context) error
 	Mark     func(context.Context, HarnessMark) error
-	Secret   func([]byte) bool
-	Now      time.Time
+	// What refuses the whole result, as it was read.
+	Secret func([]byte) bool
+	// What refuses it as the live check leaves it, nil where Secret already finds every token form. The check marks only
+	// ur's own forms where the person keeps no redaction list, and a token it leaves is shown to nobody.
+	Shown func([]byte) bool
+	Now   time.Time
+	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
+	Mobile bool
+	// The caller prints on a terminal, where rg's diagnostics have their own output (RgResult.Errors).
+	Apart bool
 }
 
 // Device read budgets. A zero budget refuses a content search.
@@ -92,21 +102,27 @@ type rgEvsName struct {
 
 // One ref at one head. A changed head aborts the search before delivery.
 type rgEvsRef struct {
-	frame      *rgEvsFrame
-	repo       *RgRepo
-	access     *RgAccess
-	ref        []byte
-	refId      Id
-	head       uint64
-	listed     map[string][]rgWalkEntry
-	names      map[string]rgEvsName
-	coverage   string
+	frame    *rgEvsFrame
+	repo     *RgRepo
+	access   *RgAccess
+	ref      []byte
+	refId    Id
+	head     uint64
+	listed   map[string][]rgWalkEntry
+	names    map[string]rgEvsName
+	coverage string
+	// The listing is the device's last pin, since its store is away: coverage says from when.
+	offline    bool
 	filesOnly  bool
 	negative   bool
 	include    bool
 	query      *SearchQuery
 	candidates *rgIndexCandidates
 	withheld   int
+	// The search's own arguments, which say how a file's text is read.
+	args *rgArgs
+	// The facts of files a flag asked for (versionsOf).
+	versions map[string]*RgFileVersion
 }
 
 // Directory handles borrow immutable verified rows from the invocation.
@@ -134,12 +150,11 @@ func (self *RgAccess) operand(text string) (*rgEvsRef, rgWalkOperand, error) {
 		if repo == nil || repo.Reader == nil || repo.Allow == nil || repo.Remote.Url == "" {
 			continue
 		}
-		rest, ok := strings.CutPrefix(text, repo.Remote.Url)
+		root, rest, ok := cutEvsRepoUrl(text, repo.Remote.Url, repo.IdUrl)
 		if !ok {
 			continue
 		}
 		ref := ""
-		root := repo.Remote.Url
 		if named, ok := strings.CutPrefix(rest, "@"); ok {
 			var inside string
 			ref, inside, _ = strings.Cut(named, "/")
@@ -213,13 +228,14 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	self.negative = args.Mode == rgArgsModeFilesWithoutMatch
 	self.include = args.IncludeUntrusted
 	self.query = query
+	self.args = args
 	if self.filesOnly {
 		source, ok := self.repo.Reader.(rgNamesSource)
 		if !ok {
 			return errors.New("rg: names index unavailable")
 		}
 		id, version, coverage, err := source.RgFileNames(ctx, self.ref, self.repo.Remote.RefMode == "git", func(name, kind string, version uint64, untrusted, ignored bool) {
-			if ignored && !args.NoIgnore {
+			if ignored && !args.NoIgnore && !args.choosesIgnores() {
 				return
 			}
 
@@ -247,9 +263,18 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	if err := self.retainFrame(); err != nil {
 		return err
 	}
-	if !query.Empty() && self.coverage == "" {
+	if !query.Empty() && (self.coverage == "" || self.offline) {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
-			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git")
+			// the remote's mode is what this device knew before the search, nothing on its first search of a repo or
+			// its first after a push; the listing above read the head's own
+			git := self.repo.Remote.RefMode == "git"
+			if mode := repo.client.heldRefMode(repo.repoId, self.refId, self.head); mode != protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED {
+				git = mode == protocol.EvsRefMode_EVS_REF_GIT
+			}
+			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, git, self.offline)
+			if self.candidates != nil {
+				self.candidates.ahead = self.filesAfter
+			}
 		}
 	}
 	return ctx.Err()
@@ -269,7 +294,13 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		return errRgWalkWithheld
 	}
 	args := &EvsReadArgs{RefName: self.ref, Path: name, Fresh: dir == ".", NoWait: true}
-	listing, err := self.repo.Reader.List(ctx, args)
+	var listing *EvsListing
+	var err error
+	if repo, ok := self.repo.Reader.(*EvsRepo); ok && dir != "." && !self.offline {
+		listing, err = repo.listAt(ctx, self.refId, self.head, args)
+	} else {
+		listing, err = self.repo.Reader.List(ctx, args)
+	}
 	if _, offline := EvsHolderOfflineOf(err); offline && args.Fresh {
 		args.Fresh = false
 		listing, err = self.repo.Reader.List(ctx, args)
@@ -286,14 +317,28 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		}
 		self.refId, self.head = listing.RefId, listing.HeadVersion
 		if listing.Offline != nil {
-			age := max(0, self.access.Now.Sub(listing.Offline.CachedAt)).Round(time.Second)
-			self.coverage = fmt.Sprintf("offline, last pin %d (%s old)", listing.HeadVersion, age)
+			at := listing.Offline.CachedAt.In(self.access.Now.Location())
+			self.coverage = fmt.Sprintf("as of %s, %s", at.Format("15:04"), rgAgoText(self.access.Now.Sub(at)))
+			self.offline = true
 		}
 	}
 	if listing.RefId != self.refId || listing.HeadVersion != self.head {
 		return &rgWalkSourceError{cause: ErrSearchCursorExpired}
 	}
 	self.listed[dir] = nil
+	versions := map[string]*RgFileVersion{}
+	if self.args != nil && self.args.FollowLinks {
+		// a listing does not tell a link from a file
+		names := []string{}
+		for _, child := range listing.Entries {
+			if child != nil && child.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE && rgEvsPathAllowed(string(child.Name)) {
+				names = append(names, path.Join(dir, string(child.Name)))
+			}
+		}
+		if versions, err = self.versionsOf(ctx, names); err != nil {
+			return err
+		}
+	}
 	for _, child := range listing.Entries {
 		if child == nil || !utf8.Valid(child.Name) {
 			continue
@@ -307,6 +352,9 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		case protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY:
 			mode = fs.ModeDir
 		case protocol.EvsEntryKind_EVS_ENTRY_FILE:
+			if version := versions[path.Join(dir, base)]; version != nil && version.Link {
+				mode = fs.ModeSymlink
+			}
 		default:
 			continue
 		}
@@ -369,7 +417,7 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 		return rgWalkRead{}, err
 	}
 	full := path.Join(self.dir, name)
-	if _, ok := ref.names[full]; ref.filesOnly || !ok {
+	if _, ok := ref.names[full]; ref.filesOnly && !ref.args.choosesIgnores() || !ok {
 		return rgWalkRead{}, fs.ErrNotExist
 	}
 	if limit <= 0 {
@@ -378,9 +426,21 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	if !ref.repo.Allow(string(ref.ref), full) {
 		return rgWalkRead{}, errRgWalkWithheld
 	}
+	// A head that moved also takes the index from the search, so the next file may be one it would have ruled out: start
+	// over before a body is fetched for an answer that is dropped.
+	if err := ref.checkFrame(); err != nil {
+		return rgWalkRead{}, &rgWalkSourceError{cause: err}
+	}
 	sink := &rgEvsGuardedBuffer{harnessLimitedBuffer: harnessLimitedBuffer{limit: limit}, ref: ref, path: full}
-	info, err := ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)
-	read := rgWalkRead{byteCount: int64(sink.buffer.Len())}
+	text, info, held := ref.heldText(full)
+	var err error
+	if !held {
+		info, err = ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)
+	} else if err = sink.admitEvsContent(ctx, info); err == nil {
+		// the sink takes a copy of it, within the limit
+		_, err = sink.Write(text)
+	}
+	read := rgWalkRead{byteCount: int64(sink.buffer.Len()), cached: held}
 	if errors.Is(err, ErrEvsReadTooLarge) || sink.over {
 		return read, errRgWalkReadLimit
 	}
@@ -392,6 +452,9 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	if info.Offline != nil {
 		read.cached = true
+	}
+	if !held {
+		ref.keepVersion(full, info)
 	}
 	if info.Mode == 0o120000 {
 		return read, errRgWalkWithheld
@@ -405,7 +468,7 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 		if !ref.include {
 			matched := false
 			if ref.query.regex != nil {
-				data, err := harnessRgDecodeText(sink.buffer.Bytes())
+				data, err := ref.args.searchText(sink.buffer.Bytes())
 				if err != nil {
 					return read, errRgWalkWithheld
 				}
@@ -425,6 +488,58 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	read.content = sink.buffer.Bytes()
 	return read, nil
+}
+
+// The head this search holds, as the client keeps what was checked under it; nil for a reader that pins none.
+func (self *rgEvsRef) versionHead() *evsFileVersionHead {
+	if self.frame == nil || self.frame.pin == nil {
+		return nil
+	}
+	return &evsFileVersionHead{repoId: self.frame.repo.repoId, refId: self.refId, version: self.head, chain: self.frame.pin.Chain}
+}
+
+// Keeps what a read of full showed of its version and of who wrote it, for the next search at this head (heldText).
+func (self *rgEvsRef) keepVersion(full string, info *EvsFileInfo) {
+	head := self.versionHead()
+	if head == nil || info.Provenance == nil || info.Offline != nil {
+		return
+	}
+	client := self.frame.repo.client
+	version, kept := client.fileVersions.get(*head, full)
+	if !kept {
+		version = evsFileVersion{
+			file: true, version: info.Version, byteCount: int(info.Size), mode: info.Mode, gitOid: info.GitOid, signerSidecarId: info.SignerSidecarId,
+		}
+	}
+	if !version.file || version.version != info.Version {
+		return
+	}
+	version.provenance = info.Provenance
+	client.fileVersions.put(*head, full, version, client.settings.FileVersionCacheCount)
+}
+
+// The text of full at the held head, where a search read it there before and this device still has it in memory
+// (evs_search_text.go), with what that read showed of the version and of who wrote it; false where the store is to be
+// asked. The searches of a run open the same files again and again, and what the device holds costs nothing
+// (DESIGN-COMPUTE §32.4).
+func (self *rgEvsRef) heldText(full string) ([]byte, *EvsFileInfo, bool) {
+	head := self.versionHead()
+	if head == nil || self.offline {
+		return nil, nil, false
+	}
+	repo := self.frame.repo
+	version, kept := repo.client.fileVersions.get(*head, full)
+	if !kept || !version.file || version.provenance == nil {
+		return nil, nil, false
+	}
+	text, held := repo.searchTextHeld(self.refId, full, version.version)
+	if !held {
+		return nil, nil, false
+	}
+	return text, &EvsFileInfo{
+		RefId: self.refId, Path: full, HeadVersion: self.head, Version: version.version, Mode: version.mode, GitOid: version.gitOid, Size: uint64(len(text)),
+		SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
+	}, true
 }
 
 // Limited-use provenance applies even to a path-only result.
@@ -457,6 +572,11 @@ func (self *rgEvsDirectory) gitRoot() bool {
 	return self.dir == "." && self.ref.repo.Remote.RefMode == "git"
 }
 
+// Globs over a ref count from its root: its displayed names begin with its address, whose slashes no glob means.
+func (self *rgEvsDirectory) globsFromRoot() bool {
+	return true
+}
+
 // A listing borrows its ref state and holds no descriptor.
 func (self *rgEvsDirectory) close() {
 	if frame := self.ref.frame; self.dir == "." && frame != nil && frame.release != nil {
@@ -466,6 +586,24 @@ func (self *rgEvsDirectory) close() {
 }
 
 // The budget applies to the entire invocation, including mixed roots.
-func rgEvsReadBudget(args *rgArgs) (int64, error) {
-	return DefaultRgReadSettings().budget(runtime.GOOS, args.MaxReadByteCount)
+func (self *RgAccess) readBudget(args *rgArgs) (int64, error) {
+	platform := runtime.GOOS
+	if self.Mobile {
+		platform = "ios"
+	}
+	return DefaultRgReadSettings().budget(platform, args.MaxReadByteCount)
+}
+
+// The files listed after name in its directory, in the order the walk visits them, at most count: what the index's
+// check of name reads ahead. Only listed names this caller may read are here (add).
+func (self *rgEvsRef) filesAfter(name string, count int) []string {
+	parent, base := path.Dir(name), path.Base(name)
+	files := []string{}
+	for _, entry := range self.listed[parent] {
+		if entry.mode.IsRegular() && base < entry.name {
+			files = append(files, path.Join(parent, entry.name))
+		}
+	}
+	slices.Sort(files)
+	return files[:min(count, len(files))]
 }

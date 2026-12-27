@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"time"
 )
 
 // The device resolves this scope from the member's verified current program
@@ -32,7 +33,14 @@ type ProgramImportNoticeHost interface {
 type ProgramImportNotice struct {
 	Withdrawal ProgramFeaturedDelisting `json:"withdrawal"`
 	Commit     string                   `json:"commit"`
-	Digest     ProgramSha256            `json:"digest"`
+	// The warning's one line, as each surface shows it.
+	Line string `json:"line"`
+	// The commit a later release features in place of the pulled one, which Update opens. Empty offers no Update. It
+	// is outside the digest, so a release that brings a fix never repeats a warning the person kept.
+	Update string        `json:"update,omitempty"`
+	Digest ProgramSha256 `json:"digest"`
+	// What the warning waits for, in the person's words (Appendix K's K-127); the import runs on meanwhile.
+	Waits string `json:"waits"`
 }
 
 // Bind the local receipt to this installation, its verified program version,
@@ -62,7 +70,8 @@ func (self *ProgramImportNoticeScope) notice(ref *ProgramImportReference, warnin
 	if err != nil {
 		return nil, nil, err
 	}
-	return &ProgramImportNotice{Withdrawal: *warning, Commit: ref.Fields.Commit, Digest: sha256.Sum256(raw)}, store, nil
+	waits := heldWaitOn(&HarnessWait{Row: "K-127", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "you to remove, update or keep it"}, time.Time{})
+	return &ProgramImportNotice{Withdrawal: *warning, Commit: ref.Fields.Commit, Line: warning.Line(), Digest: sha256.Sum256(raw), Waits: waits}, store, nil
 }
 
 // Any damaged, partial or unavailable member store leaves the warning visible.
@@ -118,6 +127,10 @@ func (self *ProgramSettings) importNotice(ctx context.Context, name string) (*Pr
 	notice, store, err := scope.notice(ref, warning)
 	if err != nil {
 		return nil, nil, false, err
+	}
+	// The warning stands without a fix. A release or a policy this device can't verify now offers none.
+	if fixed, err := currentFeaturedReview(self.ImportHost, ref.Name); err == nil && fixed.Pin.Commit != ref.Fields.Commit {
+		notice.Update = fixed.Pin.Commit
 	}
 	return notice, store, scope.CanApprove, nil
 }

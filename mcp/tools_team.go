@@ -240,7 +240,9 @@ func mcpAclTargetText(target *protocol.AclTarget) string {
 		for _, token := range target.GetSocketTokens() {
 			tokens = append(tokens, hex.EncodeToString(token))
 		}
-		text := "sock-token:" + strings.Join(tokens, "/")
+		// not named a token, which the redactor reads as a secret's name and the hex after it as the secret, so that the
+		// tool would refuse its own answer
+		text := "sock-path:" + strings.Join(tokens, "/")
 		if target.GetSocketPrefix() {
 			text += "/*"
 		}

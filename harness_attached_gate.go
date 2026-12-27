@@ -52,6 +52,11 @@ func (self *AttachedModelRefusal) Error() string {
 	return "model_refused: " + self.reason()
 }
 
+// Whether a run's stop reason is such a refusal, met after the run had started.
+func attachedPolicyStop(reason string) bool {
+	return strings.HasPrefix(reason, "model_refused: ")
+}
+
 // Preserve the ordinary model gate's typed refusal and sentinel.
 func (self *AttachedModelRefusal) Unwrap() error {
 	return &ComputeModelRefusedError{Rule: self.rule, Reason: self.reason()}

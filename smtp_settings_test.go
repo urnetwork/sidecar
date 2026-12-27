@@ -31,9 +31,13 @@ func TestDefaultSmtpSenderSettingsMatchDesign(t *testing.T) {
 		OutboxTakeoverTimeout:      10 * time.Minute,
 		DkimRotateTimeout:          90 * 24 * time.Hour,
 		DkimRetiredKeepTimeout:     7 * 24 * time.Hour,
+		DkimRepostRetireMaxCount:   31,
+		DkimRetireMaxCount:         32,
 		// QD-1130's lookup of a custom domain's answer
 		DkimAnswerLookupTimeout: 15 * time.Second,
 		DkimAnswerRetryInterval: 10 * time.Minute,
+		DkimServeRetryTimeout:   5 * time.Second,
+		DkimServeHoldTimeout:    5 * time.Minute,
 		DkimExpireTimeout:       7 * 24 * time.Hour,
 		// DESIGN-DETAILS 3.2.8
 		HeaderHeadMaxByteCount:  720,

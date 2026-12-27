@@ -1,0 +1,111 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"path"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The member's secret repos as an enclave's keeper reads them, each with one record, and the repos whose record was read.
+type testEnclaveKeeperStore struct {
+	repoIds       []Id
+	repoIdRecords map[Id][]byte
+	readIds       []Id
+}
+
+func (self *testEnclaveKeeperStore) secretRepos(memberId Id) ([]Id, error) {
+	return self.repoIds, nil
+}
+
+func (self *testEnclaveKeeperStore) readFile(ctx context.Context, repoId Id, name string, maxByteCount int) (*deviceSealFile, error) {
+	if name != connectionFileName {
+		return nil, nil
+	}
+	self.readIds = append(self.readIds, repoId)
+	return &deviceSealFile{Content: self.repoIdRecords[repoId], Version: 1}, nil
+}
+
+func (self *testEnclaveKeeperStore) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
+	return nil, nil
+}
+
+func (self *testEnclaveKeeperStore) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {
+	return errors.New("this keeper has nothing to write")
+}
+
+// The daemon of the person's agents' enclave holds what their devices seal to it: it answers their connections' states, and
+// its keeper goes through every record. Their choice whether the enclave holds the login of a plan is asked for that login
+// alone, so one that it may not hold is passed over, and neither keeps the keeper from the rest nor fails its pass.
+func TestEnclaveDaemonHoldsTheMembersConnections(t *testing.T) {
+	world := newTestEnclaveSponsorWorld(t)
+	core, net := world.core, world.net
+	store, err := newSidecarConnectionStore(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	components := newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchEnclaveComponentName, func(*Sidecar) (*fetchEnclaveComponent, error) {
+			return &fetchEnclaveComponent{installed: &testFetchEnclaveEgress{}}, nil
+		}, nil),
+		newSidecarComputeRegistration(connectionComponentName, func(*Sidecar) (*ConnectionStore, error) { return store, nil }, nil),
+	})
+	core.compute.Store(components)
+	t.Cleanup(components.close)
+	if statuses, err := core.ConnectionStatuses(t.Context()); err != nil || statuses == nil || len(statuses) != 0 {
+		t.Errorf("the enclave reads its member's connections as %v, %v", statuses, err)
+	}
+
+	connections, _, _, desktop := newTestConnectionWorld(t)
+	saved, err := desktop.store.Save(t.Context(), testConnectionGoogleSave(t, "personal", []byte("synthetic-refresh")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, _, _, planDesktop := newTestPlanWorld(t)
+	plan, err := planDesktop.plans.Save(t.Context(), testPlanChatGptSave("synthetic-plan-refresh", "synthetic-plan-access", testPlanHostIdDesktop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeperStore := &testEnclaveKeeperStore{repoIdRecords: map[Id][]byte{}}
+	for _, record := range [][]byte{plans.file(plan.RepoId, connectionFileName), connections.file(saved.RepoId, connectionFileName)} {
+		repoId := NewId()
+		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+		keeperStore.repoIds, keeperStore.repoIdRecords[repoId] = append(keeperStore.repoIds, repoId), record
+	}
+	core.ConfigFollower().Client().configLog.Store(net.log)
+	sealer, err := newSidecarDeviceSealer(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
+		Sealer: sealer, Store: keeperStore, Kinds: []*DeviceSealRecordKind{testConnectionKind(t)}, Clock: core.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the enclave runs with a provider whose copy of a login the person has to allow, and they have not
+	running := world.file.Incarnations[0]
+	running.Step, running.SidecarId, world.file.Provider = EnclaveStepRunning, &world.incarnation.sidecarId, "cathedral"
+	data, err := MarshalEnclaveSettingsFile(world.file, core.settings.Enclave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := EnclaveSettingsPath(world.file.EnclaveId)
+	world.vault.push(
+		&evsTestChange{path: path.Dir(settingsPath), children: []string{path.Base(settingsPath)}},
+		&evsTestChange{path: settingsPath, content: data, segment: true},
+	)
+	if err := keeper.Sync(t.Context()); err != nil {
+		t.Errorf("the pass beside a login that the enclave may not hold: %v", err)
+	}
+	if !slices.Equal(keeperStore.readIds, keeperStore.repoIds) {
+		t.Errorf("the keeper read the records of %v, want %v", keeperStore.readIds, keeperStore.repoIds)
+	}
+}

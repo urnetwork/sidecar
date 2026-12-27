@@ -5,6 +5,8 @@
 //   - A creation writes the GroupForm, then epoch/0, then gen/1, each If-None-Match, equal bytes answering success,
 //     so KF1 resumes after a crash (QD-464). gkm writes epoch/0's uploader, time and network itself, from the token
 //     and its clock, so a retry's epoch/0 is judged by the fields the request sets: equal ones are the same creation.
+//     What stands is not judged again: a form or gen/1 that gkm holds with these bytes passed its time and pin rows as
+//     it landed, so a creator whose answer was lost resumes however long it was away and however far the log moved.
 //     A creation is a repo's first form; a repo that has one re-forms through the forms route.
 //   - A form is Signed by the sidecar that files it, whose admin scope on the repo the newest verified state honors:
 //     §10.6's signer rule as gkm can judge it, since AclState.EvsAccess gives admin only to a repo admin's device and,
@@ -104,7 +106,8 @@ func (self *GkmEngine) readFormUpload(request *GkmRequest, signed *bridge.Signed
 // §10.6's form signer rule, as gkm judges it: the form is the token's own sidecar's, signed under the identity key
 // the log admits for it, without enclave capability bit 3, and the guard has honored its admin scope on the repo.
 // The form carries the signer's auth pin when it signed (QD-643). Gkm's newest state checks that the pin is on the
-// chain and not ahead, as for claims. false once it has answered: 403, 400 for a missing pin, 503 for a future pin.
+// chain and not ahead, as for claims, but for a pin that state no longer holds of a form filed already with these
+// bytes, a retry's. false once it has answered: 403, 400 for a missing pin, 503 for a future pin.
 func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload) bool {
 	if request.Sidecar.Enclave || !bytes.Equal(form.signed.GetSignerId(), request.SidecarId.Bytes()) ||
 		!request.Rights.Has(sidecar.AclEvsAdmin) {
@@ -115,6 +118,16 @@ func (self *GkmEngine) checkFormSigner(request *GkmRequest, form *gkmFormUpload)
 	if err != nil {
 		request.Forbidden()
 		return false
+	}
+	if self.pinRefused(request, form.body.GetAuth()) {
+		newest, err := readGkmLatestForm(request.Ctx, request.Cluster, form.repoId, self.settings, self.settings.ObjectMaxByteCount)
+		if err != nil {
+			self.answerStoreError(request, err)
+			return false
+		}
+		if newest != nil && bytes.Equal(newest.Raw, form.raw) {
+			return true
+		}
 	}
 	return self.checkPin(request, form.body.GetAuth())
 }
@@ -185,7 +198,8 @@ func answerGkmAuth(request *GkmRequest, answer GkmAuthAnswer) {
 
 // gen/1 of a creation, held to the claim checks a first generation can meet: it verifies under its signer's admitted
 // identity key, names the form's group and repo, generation 1 with no parent, a signer in standing, a time within
-// gkm's clock skew and an auth pin gkm's state judges. false once it has answered.
+// gkm's clock skew and an auth pin gkm's state judges, the last two but for a gen/1 that stands with these bytes, a
+// retry's. false once it has answered.
 func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUpload, signed *bridge.Signed) ([]byte, *sidecar.GkmGeneration, bool) {
 	if signed == nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_GEN_ROTATE) {
 		request.BadRequest()
@@ -218,6 +232,16 @@ func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUp
 		request.BadRequest()
 		return nil, nil, false
 	}
+	if !gkmStatementTimely(request, generation.Rotate.GetTimeMs()) || self.pinRefused(request, generation.Rotate.GetAuth()) {
+		held, err := readGkmGeneration(request.Ctx, request.Cluster, form.groupId, 1, self.settings.StatementMaxByteCount)
+		if err != nil && !errors.Is(err, sidecar.ErrBlobNotFound) {
+			self.answerStoreError(request, err)
+			return nil, nil, false
+		}
+		if err == nil && bytes.Equal(held, raw) {
+			return raw, generation, true
+		}
+	}
 	if !self.checkStatementTime(request, generation.Rotate.GetTimeMs()) {
 		return nil, nil, false
 	}
@@ -229,13 +253,24 @@ func (self *GkmEngine) checkFirstGeneration(request *GkmRequest, form *gkmFormUp
 
 // §10.6's time rows: a statement's time_ms within 10 minutes of gkm's clock. false once it has answered 403.
 func (self *GkmEngine) checkStatementTime(request *GkmRequest, timeMs int64) bool {
-	now := request.Now()
-	at := time.UnixMilli(timeMs)
-	if at.Before(now.Add(-sidecar.GkmClockSkew)) || now.Add(sidecar.GkmClockSkew).Before(at) {
+	if !gkmStatementTimely(request, timeMs) {
 		request.Forbidden()
 		return false
 	}
 	return true
+}
+
+// Whether a statement's time_ms is within 10 minutes of gkm's clock.
+func gkmStatementTimely(request *GkmRequest, timeMs int64) bool {
+	now := request.Now()
+	at := time.UnixMilli(timeMs)
+	return !at.Before(now.Add(-sidecar.GkmClockSkew)) && !now.Add(sidecar.GkmClockSkew).Before(at)
+}
+
+// Whether gkm's newest state refuses a whole pin: one off its chain, or before what it retains of it.
+func (self *GkmEngine) pinRefused(request *GkmRequest, pin *bridge.AuthPin) bool {
+	return pin != nil && 0 < pin.GetVersion() && len(pin.GetChain()) == 32 &&
+		self.deps.AuthState.CheckPin(request.Principal, pin) == GkmAuthDenied
 }
 
 // §10.6's auth rows: the pin is at or past the previous base and agrees with the log there, as gkm's newest state
@@ -528,8 +563,7 @@ func (self *GkmEngine) serveReform(request *GkmRequest) {
 	if !ok {
 		return
 	}
-	if len(form.body.GetMoved()) != 0 && seq != 1 {
-		request.Forbidden()
+	if !retry && 1 < seq && !self.checkMovedFormFollows(request, form.body) {
 		return
 	}
 	if !self.createGroupOwner(request, form) {

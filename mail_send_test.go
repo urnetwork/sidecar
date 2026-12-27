@@ -40,8 +40,10 @@ type mailSendTestParts struct {
 	// each repo's deposit outcome; a repo not here is delivered
 	repoOutcomes map[Id]MailSendOutcome
 	// repos whose deposit fails
-	failing  map[Id]bool
-	deposits []*mailSendTestDeposit
+	failing map[Id]bool
+	// repos the device may not write
+	unwritable map[Id]bool
+	deposits   []*mailSendTestDeposit
 	// what other device signs the world's mailbox deposits; zero for the client's own
 	signer Id
 }
@@ -66,7 +68,9 @@ func (self *mailSendTestParts) MayDeposit(senderSidecarId Id, repoId Id) MailSen
 }
 
 func (self *mailSendTestParts) Writes(senderSidecarId Id, repoId Id) bool {
-	return true
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.unwritable[repoId]
 }
 
 func (self *mailSendTestParts) depositRepo(repoId Id) mailSendDepositRepo {
@@ -291,6 +295,46 @@ func TestMailSendMixedListDepositsItsLocalPartAndQueuesTheRest(t *testing.T) {
 	}
 	if count := len(testMailSendOutbox(t, world)); count != 2 {
 		t.Fatalf("%d entries for two sends", count)
+	}
+}
+
+// The forms of an outside address RFC 5322 lets a person type and §14's RCPT carries none of, each of which net/mail
+// itself reads.
+func testMailUnsendableRecipients() []string {
+	return []string{
+		"a%b@outside.example",
+		"other.example!bob@outside.example",
+		"caf\u00e9@outside.example",
+		"bob@b\u00fccher.example",
+		"bob@under_score.example",
+		strings.Repeat("a", 65) + "@outside.example",
+	}
+}
+
+// A recipient outside the network whose address no RCPT of §14's carries is refused as the message is written, the
+// others of the list with it: nothing asks a person, is deposited, kept or queued. Queued, it would answer queued and
+// then go nowhere, taking a message's good recipients with it.
+func TestMailSendRefusesARecipientInternetMailCannotCarry(t *testing.T) {
+	world, parts, _ := newMailSendTestWorld(t)
+	actionsBefore, _ := world.gate.counts()
+	for _, address := range testMailUnsendableRecipients() {
+		for _, args := range []*MailSendArgs{
+			{From: testMailSendFrom, To: []string{testMailIngestRecipient, "someone@outside.example"}, Cc: []string{address}, Text: "x"},
+			{From: testMailSendFrom, To: []string{address}, Text: "x"},
+		} {
+			if result, err := world.client.Send(t.Context(), args); !errors.Is(err, ErrMailSendInvalid) {
+				t.Errorf("%q: %+v, %v", address, result, err)
+			}
+		}
+		message := testMailSendFrom + "\r\nSubject: x\r\n\r\nx\r\n"
+		if _, err := world.client.SubmitMessage(t.Context(), &MailSubmitArgs{
+			Message: []byte("From: " + message), Recipients: []string{address},
+		}); !errors.Is(err, ErrMailSendInvalid) {
+			t.Errorf("a submission to %q: %v", address, err)
+		}
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore || len(parts.snapshot()) != 0 || len(testMailSendOutbox(t, world)) != 0 {
+		t.Fatal("a refused recipient asked, deposited or queued")
 	}
 }
 

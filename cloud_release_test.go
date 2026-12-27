@@ -13,6 +13,7 @@ import (
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -30,7 +31,7 @@ func TestCloudReleaseManifestSumCoversExactArtifact(t *testing.T) {
 	hash := sha256.Sum256(manifest)
 	sums := fmt.Appendf(nil, "%x  copy.json\n%x  ur-cloud-images.json\n%x  ur-release.json\n",
 		hash, hash, sha256.Sum256([]byte("release inventory")))
-	if err := verifyCloudReleaseManifestSum(sums, manifest); err != nil {
+	if err := cloudReleaseSumsHold(sums, cloudReleaseManifestName, manifest); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -48,7 +49,7 @@ func TestCloudReleaseManifestSumRefusesMissingOrChangedArtifact(t *testing.T) {
 		{name: "same name with different bytes", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", manifestHash), manifest: []byte("other bytes")},
 		{name: "empty artifact", sums: fmt.Appendf(nil, "%x  ur-cloud-images.json\n", sha256.Sum256(nil)), manifest: nil},
 	} {
-		if err := verifyCloudReleaseManifestSum(test.sums, test.manifest); !errors.Is(err, errCloudReleaseManifestHash) {
+		if err := cloudReleaseSumsHold(test.sums, cloudReleaseManifestName, test.manifest); !errors.Is(err, errCloudReleaseManifestHash) {
 			t.Errorf("%s: got %v, want manifest checksum refusal", test.name, err)
 		}
 	}
@@ -71,7 +72,7 @@ func TestCloudReleaseManifestSumRefusesMalformedInventory(t *testing.T) {
 		{name: "noncanonical artifact name", sums: line + fmt.Sprintf("%x  ../ur-release.json\n", manifestHash)},
 		{name: "out of order", sums: fmt.Sprintf("%x  ur-release.json\n", manifestHash) + line},
 	} {
-		if err := verifyCloudReleaseManifestSum([]byte(test.sums), manifest); !errors.Is(err, errCloudReleaseManifestHash) {
+		if err := cloudReleaseSumsHold([]byte(test.sums), cloudReleaseManifestName, manifest); !errors.Is(err, errCloudReleaseManifestHash) {
 			t.Errorf("%s: got %v, want manifest checksum refusal", test.name, err)
 		}
 	}
@@ -251,9 +252,56 @@ func newTestCloudReleaseOf(t testing.TB, version string, manifest string) *testC
 // Writes the sums for manifest and signs them with both keys.
 func (self *testCloudRelease) sign(t testing.TB, manifest []byte) {
 	t.Helper()
-	sums := fmt.Appendf(nil, "%x  ur-%s-linux-amd64.tar.gz\n%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n",
+	self.signWith(t, manifest, nil)
+}
+
+// sign with measurements as the release's enclave-measurements.json, no such file where it is nil.
+func (self *testCloudRelease) signWith(t testing.TB, manifest []byte, measurements []byte) {
+	t.Helper()
+	sums := []byte{}
+	if measurements != nil {
+		sums = fmt.Appendf(sums, "%x  enclave-measurements.json\n", sha256.Sum256(measurements))
+	}
+	sums = fmt.Appendf(sums, "%x  ur-%s-linux-amd64.tar.gz\n%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n",
 		sha256.Sum256([]byte("archive")), self.version, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), self.version)
 	self.files = self.signed(t, sums, manifest)
+	self.files.Measurements = measurements
+}
+
+// testCloudReleaseManifestText as release version's.
+func testCloudReleaseManifestOf(version string, measurement string) string {
+	return strings.ReplaceAll(testCloudReleaseManifestText(measurement), testCloudReleaseVersion, version)
+}
+
+// enclave-measurements.json of that release: Google's enclave image measured on machineType at vcpus, with exactly what
+// profile pins.
+func testCloudReleaseMeasurements(t testing.TB, version string, profile *ComputePolicyProfile, machineType string, vcpus uint32) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(&CloudReleaseMeasurements{
+		Format: cloudReleaseMeasurementsFormat, Version: version, SidecarCommit: strings.Repeat("c", 40),
+		Gcp: &CloudReleaseGcpMeasurements{
+			ImageSha256: strings.Repeat("2", 64), PayloadRootSha256: profile.PayloadRootSha256,
+			Machines: []*CloudReleaseGcpMachine{{
+				MachineType: machineType, Vcpus: vcpus, Cpu: profile.Cpu, Replayed: profile.Replayed,
+				Rtmr0: profile.Rtmr0, Rtmr1: profile.Rtmr1, Rtmr2: profile.Rtmr2, Rtmr3: profile.Rtmr3,
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// The signed files, under release's own keys, of the release whose version profile's guest is of, measured as
+// testCloudReleaseMeasurements has it.
+func (self *testCloudRelease) filesOf(t testing.TB, profile *ComputePolicyProfile, machineType string, vcpus uint32) *CloudReleaseFiles {
+	t.Helper()
+	release := *self
+	release.version = profile.GuestVersion
+	release.signWith(t, []byte(testCloudReleaseManifestOf(release.version, strings.Repeat("55", 48))),
+		testCloudReleaseMeasurements(t, release.version, profile, machineType, vcpus))
+	return release.files
 }
 
 // The files of manifest and sums, whatever they list, signed by both keys.

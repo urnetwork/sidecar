@@ -9,10 +9,13 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The plans a test's store signs in to: the plans line of plan_definition_test.go, at a policy version.
@@ -458,4 +461,146 @@ func TestStrictServiceRenewalUnchanged(t *testing.T) {
 		t.Fatalf("a plan's note stays after it is forgotten: %+v %v", read, err)
 	}
 	attempt.forget()
+}
+
+// The errors a read of another device's repo meets while that device makes or deletes it, as the clients word them.
+func testPlanRepoErrors() (unformed error, unkeyed error, keying error, deleted error) {
+	unformed = fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, errGkmGroupUnformed)
+	unkeyed = fmt.Errorf("%w: no generation of the repo is held: %w", ErrGkmUnavailable, ErrGkmKeyMissing)
+	keying = &EvsError{Status: 409, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING}
+	deleted = &EvsError{Status: 409, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED}
+	return unformed, unkeyed, keying, deleted
+}
+
+// Two devices sign in at once: a login is saved while the other device's repo for its own is half made or being
+// deleted. A repo that can hold no login is passed over, one that is settling is read again, and this device's login
+// stands. A repo that stays unreadable ends the sign-in, since it may hold a login, and leaves none of this device's.
+func TestPlanSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
+	unformed, unkeyed, keying, deleted := testPlanRepoErrors()
+	for _, c := range []struct {
+		name string
+		// what each read of the other repo answers in turn, the last from then on
+		answers []error
+		// the waits the sign-in's store spends on it
+		waits int
+		fails bool
+	}{
+		{name: "no group yet", answers: []error{unformed}},
+		{name: "deleted", answers: []error{deleted}},
+		{name: "a repo the key client has not heard of", answers: []error{fmt.Errorf("%w: repo", ErrGkmNoRepo), unformed}, waits: 1},
+		{name: "a group whose key is on its way", answers: []error{unkeyed, unkeyed, nil}, waits: 2},
+		{name: "not activated yet", answers: []error{keying, nil}, waits: 1},
+		{name: "a key that never comes", answers: []error{unkeyed}, waits: 3, fails: true},
+	} {
+		world, member, _, desktop := newTestPlanWorld(t)
+		world.clock.firesWaits = true
+		desktop.plans.settings.SignInRepoWaitCount = 3
+		// the other device files its repo after this one wrote its login and before it lists the logins again
+		var other Id
+		reads := 0
+		world.beforeWrite = func(Id, Id) {
+			if other != (Id{}) {
+				return
+			}
+			other = world.newRepo(member)
+			desktop.repos.failReads(func(repoId Id) error {
+				if repoId != other {
+					return nil
+				}
+				answer := c.answers[min(reads, len(c.answers)-1)]
+				reads += 1
+				return answer
+			})
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
+			done <- err
+		}()
+		for wait := range c.waits {
+			world.clock.awaitWaitCount(wait + 1)
+			world.clock.Advance(desktop.plans.settings.SignInRepoWait)
+		}
+		err := <-done
+		if waitCount := world.clock.waitCount.Value(); waitCount != c.waits {
+			t.Fatalf("%s: %d waits, want %d", c.name, waitCount, c.waits)
+		}
+		desktop.repos.failReads(nil)
+		standing, getErr := desktop.plans.Get(t.Context(), PlanIdGrok)
+		if c.fails {
+			if !errors.Is(err, ErrGkmKeyMissing) || !errors.Is(getErr, ErrPlanNotConnected) || len(desktop.repos.deleted) != 1 {
+				t.Fatalf("%s: %v, then %v, with %d repos deleted", c.name, err, getErr, len(desktop.repos.deleted))
+			}
+			continue
+		}
+		if err != nil || getErr != nil || len(desktop.repos.deleted) != 0 || standing.RepoId != desktop.repos.created[0] {
+			t.Fatalf("%s: %v, then %v, with %d repos deleted", c.name, err, getErr, len(desktop.repos.deleted))
+		}
+	}
+}
+
+// The same before the login is written: a sign-in that finds the other device's repo with its key on the way waits for it.
+func TestPlanSaveAfterAnotherDevicesHalfMadeRepo(t *testing.T) {
+	_, unkeyed, _, _ := testPlanRepoErrors()
+	world, member, _, desktop := newTestPlanWorld(t)
+	world.clock.firesWaits = true
+	other, reads := world.newRepo(member), 0
+	desktop.repos.failReads(func(repoId Id) error {
+		if repoId != other {
+			return nil
+		}
+		if reads += 1; reads == 1 {
+			return unkeyed
+		}
+		return nil
+	})
+	_, waits := world.clock.waitCount.Get()
+	done := make(chan error, 1)
+	go func() {
+		_, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
+		done <- err
+	}()
+	select {
+	case <-waits:
+		world.clock.Advance(desktop.plans.settings.SignInRepoWait)
+	case err := <-done:
+		t.Fatalf("the sign-in waited for no repo: %v", err)
+	}
+	if err := <-done; err != nil || reads < 2 {
+		t.Fatalf("after %d reads of the other repo: %v", reads, err)
+	}
+}
+
+// A sign-in that stopped before its repo's group formed leaves the person's other logins and connections readable, and
+// a repo whose key this device lacks still refuses the listing, at once, as it may hold a login.
+func TestPlanListPassesOverARepoThatHoldsNone(t *testing.T) {
+	unformed, unkeyed, _, deleted := testPlanRepoErrors()
+	world, member, _, desktop := newTestPlanWorld(t)
+	ctx := t.Context()
+	entry, err := desktop.plans.Save(ctx, testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := world.newRepo(member)
+	for _, c := range []struct {
+		answer error
+		fails  bool
+	}{{answer: unformed}, {answer: deleted}, {answer: unkeyed, fails: true}} {
+		desktop.repos.failReads(func(repoId Id) error {
+			if repoId == other {
+				return c.answer
+			}
+			return nil
+		})
+		entries, err := desktop.plans.List(ctx)
+		if c.fails {
+			if !errors.Is(err, ErrGkmKeyMissing) {
+				t.Fatalf("a repo that answers %v: %v", c.answer, err)
+			}
+			continue
+		}
+		if err != nil || len(entries) != 1 || entries[0].RepoId != entry.RepoId {
+			t.Fatalf("a repo that answers %v: %d logins, %v", c.answer, len(entries), err)
+		}
+	}
 }

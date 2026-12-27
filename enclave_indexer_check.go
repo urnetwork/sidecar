@@ -8,7 +8,9 @@
 //	          Owner's or Admin's device under that enclave's own tag, for the indexer's role alone
 //	answers   this device asks the incarnation itself, over its own private connection, and the one that answers holds the
 //	          key that the admission names
-//	role      what it answers names this network, this enclave and the indexer's role
+//	role      what it answers names this network, this enclave and the indexer's role, whose two services run
+//
+// The look itself is enclave_indexer_verify.go's; this file keeps what each incarnation last answered, and says it.
 //
 // That says which computer it is, never what runs in it. A room at Cathedral gives no evidence of that, so nothing here or
 // in an app calls one checked or genuine, and the notice names who else can read its mail (owner decision 1499). An
@@ -18,7 +20,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -26,10 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What an incarnation last answered this device.
@@ -64,11 +62,11 @@ func newEnclaveIndexerCheck(device *Sidecar) *enclaveIndexerCheck {
 // What every Sidecar installs for itself.
 func (self *enclaveIndexerCheck) verification() *EnclaveIndexerVerification {
 	return &EnclaveIndexerVerification{Services: self.services, Receives: self.receives, Verify: self.verify,
-		Checks: func(provider string) bool { return provider == EnclaveProviderCathedral }}
+		Checks: enclaveIndexerChecks}
 }
 
 // The designation's services, opened with the keys this device's mail reads them with, or while its mail isn't open with
-// the installed config keys; false while it has neither.
+// the installed config keys, else with those it holds itself; false while it has none.
 func (self *enclaveIndexerCheck) services(indexer ConfigIndexer) ([]protocol.IndexerService, bool) {
 	if mail, ok := self.device.mail.Load().(*MailClient); ok && mail != nil {
 		if binding, _, err := mail.bound(); err == nil && binding.IndexerServices != nil {
@@ -77,7 +75,7 @@ func (self *enclaveIndexerCheck) services(indexer ConfigIndexer) ([]protocol.Ind
 	}
 	keys := self.device.configKeys()
 	if keys == nil {
-		return nil, false
+		return self.device.heldIndexerServices()(indexer)
 	}
 	return ConfigIndexerServicesOpener(keys.ConfigKeyAt)(indexer)
 }
@@ -120,61 +118,18 @@ func (self *enclaveIndexerCheck) keep(answer enclaveIndexerAnswer, incarnations 
 	self.answers[answer.sidecarId] = answer
 }
 
-// Asks the incarnation now (EnclaveIndexerVerification.Verify). A refusal wraps ErrEnclaveIndexerGrant.
+// Asks the incarnation now (EnclaveIndexerVerification.Verify, verifyEnclaveIndexer), and keeps its answer. A refusal
+// wraps ErrEnclaveIndexerGrant.
 func (self *enclaveIndexerCheck) verify(ctx context.Context, enclaveId Id, sidecarId Id) (EnclaveIndexerConsent, error) {
 	none := EnclaveIndexerConsent{}
-	refused := func(why string) (EnclaveIndexerConsent, error) {
-		return none, fmt.Errorf("%w: %s", ErrEnclaveIndexerGrant, why)
-	}
-	if !self.admitted(enclaveId, sidecarId) {
-		return refused("no Owner or Admin let this computer in as the network's indexer")
-	}
-	link := self.device.runningSubprotocol()
-	if link == nil {
-		return none, ErrEnclaveSettingsUnavailable
-	}
-	clientId, err := self.device.listenersHostClient(ctx, link, sidecarId)
+	consent, result, err := self.device.verifyEnclaveIndexer(ctx, enclaveId, sidecarId)
 	if err != nil {
 		return none, err
 	}
-	if err := link.EnsureHello(ctx, clientId); err != nil {
-		return none, err
+	if !enclaveIndexerChecks(consent.Provider) {
+		return none, fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveUnattested)
 	}
-	verifier, err := self.device.EnclaveVerifier()
-	if err != nil {
-		return none, err
-	}
-	nonce, err := verifier.Nonce()
-	if err != nil {
-		return none, err
-	}
-	request, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.EnclaveEvidenceRequest{Nonce: nonce})
-	if err != nil {
-		return none, err
-	}
-	peer, ok := link.PeerIdentity(clientId)
-	if !ok || peer == nil {
-		return none, ErrEnclaveSettingsUnavailable
-	}
-	raw, err := link.Call(ctx, clientId, protocol.MessageType_EVIDENCE, request, nil)
-	if err != nil {
-		return none, err
-	}
-	after, ok := link.PeerIdentity(clientId)
 	state, err := self.device.verifiedConfigState()
-	if err != nil {
-		return none, err
-	}
-	// the same computer before and after the answer, and still the one that was let in
-	if !ok || !samePeerIdentity(peer, after) || peer.SidecarId != sidecarId || !self.admitted(enclaveId, sidecarId) ||
-		!state.IdentityKeyMatches(sidecarId, peer.IdentityPublicKey) {
-		return refused("another computer answered")
-	}
-	result := &protocol.EnclaveEvidenceResult{}
-	if !enclaveReadCanonical(raw, result) {
-		return refused("its answer can't be read")
-	}
-	provider, err := enclaveIndexerAnswerOf(result, state.NetworkId(), enclaveId, peer.IdentityPublicKey, self.device.enclaveSettings().Formats)
 	if err != nil {
 		return none, err
 	}
@@ -182,46 +137,25 @@ func (self *enclaveIndexerCheck) verify(ctx context.Context, enclaveId Id, sidec
 	if indexer, ok := state.EnclaveIndexer(self.device.clock.Now().UnixMilli(), 0, nil); ok && indexer.EnclaveId == enclaveId {
 		incarnations = append(incarnations, indexer.Incarnations...)
 	}
-	self.keep(enclaveIndexerAnswer{enclaveId: enclaveId, sidecarId: sidecarId, provider: provider, receiving: result.MailReceiving,
+	self.keep(enclaveIndexerAnswer{enclaveId: enclaveId, sidecarId: sidecarId, provider: consent.Provider, receiving: result.MailReceiving,
 		at: self.device.clock.Now()}, incarnations)
-	return EnclaveIndexerConsent{EnclaveId: enclaveId, Provider: provider}, nil
+	return consent, nil
+}
+
+// Whether a member's device can look at a reader at provider: a broker's room is at the one seller whose rooms this build
+// takes. An enclave in a person's own cloud is refused (the file's header).
+func enclaveIndexerChecks(provider string) bool {
+	return provider == EnclaveProviderCathedral
 }
 
 // Whether the log holds sidecarId standing as an incarnation of the enclave, for the indexer's role.
 func (self *enclaveIndexerCheck) admitted(enclaveId Id, sidecarId Id) bool {
 	state, err := self.device.verifiedConfigState()
-	if err != nil || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
+	if err != nil {
 		return false
 	}
-	row, standing := state.standingSidecar(sidecarId, self.device.clock.Now().UnixMilli())
-	admission, ok := ConfigRowEnclaveAdmission(row)
-	return standing && ok && !admission.Agents && admission.EnclaveTagId == EnclaveIdTagAtom(enclaveId) &&
-		!state.Suspended(sidecarId) && !state.Parked(sidecarId)
-}
-
-// Where the incarnation runs, by an answer that names this network's enclave as an indexer and the key of the peer that
-// gave it. A broker's room is at the one seller whose rooms this build takes. An enclave in a person's own cloud is
-// refused (the file's header).
-func enclaveIndexerAnswerOf(result *protocol.EnclaveEvidenceResult, networkId Id, enclaveId Id, identity []byte, formats *EnclaveFormatSettings) (string, error) {
-	refused := func(why string) (string, error) {
-		return "", fmt.Errorf("%w: %s", ErrEnclaveIndexerGrant, why)
-	}
-	bootstrap, err := ParseEnclaveBootstrap(result.GetBootstrap(), formats)
-	if err != nil {
-		return refused("its answer names no enclave")
-	}
-	if !bytes.Equal(bootstrap.GetNetworkId(), networkId.Bytes()) || !bytes.Equal(bootstrap.GetEnclaveId(), enclaveId.Bytes()) ||
-		bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER || result.GetHarnessServing() || result.GetCardsTakenOver() {
-		return refused("it answers for another enclave or another role")
-	}
-	if bootstrap.GetCloud() != "" {
-		return "", fmt.Errorf("%w: %w", ErrEnclaveIndexerGrant, ErrEnclaveUnattested)
-	}
-	key := bridge.SigningKeyHash(identity)
-	if !enclaveRoomAnswer(result.GetAnswer(), false) || !bytes.Equal(result.GetAnswer().GetKeys().GetIdentityPublicKey(), key[:]) {
-		return refused("its answer holds another computer's key")
-	}
-	return EnclaveProviderCathedral, nil
+	_, err = enclaveIndexerAdmitted(state, enclaveId, sidecarId, self.device.clock.Now())
+	return err == nil
 }
 
 // What this device's member is told of the network's indexer enclave, nil for a network that has none. It asks nothing

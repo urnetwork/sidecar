@@ -131,7 +131,7 @@ func (self *EnclaveTools) stop(ctx context.Context, name string, call *HarnessCa
 			return false
 		}
 		fresh, err := controls.Keeper.Card(ctx, read.EnclaveId)
-		return err == nil && fresh != nil && !fresh.Indexer && fresh.CanStop && fresh.Target == target && self.scope.Current()
+		return err == nil && fresh != nil && !fresh.Indexer && fresh.CanStop && fresh.Target == target && self.stands(ctx, self.scope)
 	}
 	return controls.stopReviewed(ctx, target, card, reason, current)
 }

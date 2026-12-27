@@ -32,6 +32,9 @@
 //	cursor    a cursor lives in the control session that gave it, and each ur command has its own, so one that another
 //	          command printed is refused with what to ask instead
 //
+// A subcommand's name with a flag the subcommand does not take is refused: it would read as a query for that word, and
+// the search would answer instead of the status asked for. The word itself is searched for in quotes: '"status"'.
+//
 // A query starting with "-" is taken as a flag: quote it with another term. A query is never logged (I-13).
 
 package cli
@@ -92,6 +95,9 @@ func runUrSearch(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return urSearchError(runUrSearchStatus(ctx, cli, options))
 	case urOptionBool(options, "sync"):
 		return urSearchError(runUrSearchSync(ctx, cli, options))
+	}
+	if query := urOptionString(options, "<query>"); query == "status" || query == "sync" {
+		return urSearchError(fmt.Errorf("ur search %s does not take one of these flags; to search for the word %s, quote it: ur search '\"%s\"'", query, query, query))
 	}
 	return runUrSearchQuery(ctx, cli, options)
 }

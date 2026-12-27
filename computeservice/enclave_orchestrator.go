@@ -93,9 +93,15 @@ type EnclaveChainStop interface {
 type EnclaveLaunchRequest struct {
 	// Derived solely from a verified start, independent of the month reserve choice.
 	keeperRestart bool
-	// The launch of an agent-only network, which has nobody to approve one: its agent's call is the approval
-	// (DESIGN-MCP.md §51.6). Set by McpEnclaveBroker alone, once it knows the network for one.
-	agentOnly bool
+	// The agent's call a birth stands for, or the running incarnation's for
+	// its successor (DESIGN-MCP.md §51.6), which the MCP enclave's broker
+	// alone sets, in an agent-only network. Zero for every other launch,
+	// whose ApprovedAction is a stored approval.
+	birthKey [sha256.Size]byte
+	// For a successor, the running incarnation whose call birthKey is, as
+	// it was authenticated. Its network's policy holds it to what a
+	// device's launch is held to. Nil for a birth, which has no policy yet.
+	successorOf *ComputeCaller
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
@@ -111,15 +117,15 @@ type EnclaveLaunchRequest struct {
 	AccountCpuMaxCount int
 	// A keeper will restart this enclave.
 	Kept bool
-	// What the incarnation's charges are made by and the chip it starts on, written with its row. The stored attribution
-	// charges nothing without them.
-	Terms *EnclaveTerms
 	// The exact, transient bytes previously authorized by the caller.
 	// Stored records keep just the approval id, use and effect key.
 	ApprovedAction []byte
 	// Optional redundant request value. If supplied it must match the
 	// authorized fields. A nil choice leaves the signed choice intact.
 	ReserveMonth *bool
+	// What the incarnation's charges name, kept on its row
+	// (enclave_charge_terms.go). Nil keeps none.
+	Charge *EnclaveChargeTerms
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -144,20 +150,28 @@ type enclaveLifecycleStore interface {
 	claimFence(context.Context, *enclaveLease) error
 	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
 	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
+	seen(context.Context, EnclaveIncarnation, time.Time) error
 }
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
 type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
-	installation  *enclaveBrokerInstallation
+	installation *enclaveBrokerInstallation
+	// Which report an agent-only network's born enclave may bring itself,
+	// and what ends its replacement (enclave_mcp_agent.go). Nil takes a
+	// sponsor's device's reports alone.
+	agentReports enclaveAgentReports
+	// Whether an incarnation of the enclave is still admitted, true where this broker cannot tell. Nil keeps no
+	// stopping room for its own revocation.
+	admitted      func(context.Context, EnclaveIncarnation) bool
 	store         enclaveLifecycleStore
 	retention     *EnclaveStore
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
 	holdCursor    *atomic.Pointer[EnclaveIncarnation]
-	upkeepCursor  *atomic.Pointer[EnclaveIncarnation]
-	closedCursor  *atomic.Pointer[EnclaveIncarnation]
+	reviewCursor  *atomic.Pointer[EnclaveIncarnation]
+	unknownRooms  *enclaveUnknownRooms
 	redis         sidecar.Redis
 	provider      ComputeProvider
 	firstHold     EnclaveFirstHold
@@ -182,7 +196,10 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.Tiers.Community == nil || settings.Enclave.Tiers.Pro == nil || settings.Enclave.Tiers.Team == nil ||
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
-		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 || settings.UpkeepInterval <= 0 {
+		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
+		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 ||
+		settings.RoomListInterval <= 0 || settings.LostRoomWait <= settings.ProviderTimeout ||
+		settings.SeenInterval < 0 || settings.Enclave.UnreachableAfter <= settings.SeenInterval {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -209,8 +226,9 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	}
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
-		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), holdCursor: new(atomic.Pointer[EnclaveIncarnation]), upkeepCursor: new(atomic.Pointer[EnclaveIncarnation]),
-		closedCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), holdCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		reviewCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		unknownRooms: &enclaveUnknownRooms{},
 		redis:        args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, deviceRoom: args.DeviceRoom, clock: clock, settings: settings,
 	}, nil
@@ -269,7 +287,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: spec.EnclaveId, Incarnation: spec.Incarnation}
 	if !ref.valid() || request.SidecarId == (sidecar.Id{}) || start != (1 < ref.Incarnation) ||
 		(!start && request.Authorization == nil) || request.AccountCpuMaxCount < 0 || request.PricePerHourNanoUsd <= 0 ||
-		request.Terms != nil && !request.Terms.valid() || request.Shape.ShapeId == "" || spec.ShapeId != request.Shape.ShapeId || request.Shape.GpuCount != 0 ||
+		request.Shape.ShapeId == "" || spec.ShapeId != request.Shape.ShapeId || request.Shape.GpuCount != 0 ||
 		request.Shape.Label != sidecar.ComputeLabelNone || len(spec.SetupSshPublicKey) != 0 ||
 		len(spec.VmToken) == 0 || bytes.IndexFunc(spec.VmToken, func(c rune) bool { return c <= ' ' || '~' < c }) >= 0 {
 		return nil, ErrEnclaveInvalid
@@ -306,8 +324,16 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		Ref: ref, SponsorSidecarId: request.SidecarId, ShapeId: spec.ShapeId, Provider: ComputeProviderIdCathedral,
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
-		CreatedTime: now, stateSequence: 1, tryCount: 1, terms: request.Terms,
+		CreatedTime: now, stateSequence: 1, tryCount: 1,
 	}
+	if request.Charge != nil {
+		if !request.Charge.valid() {
+			return nil, ErrEnclaveInvalid
+		}
+		charge := *request.Charge
+		requested.charge = &charge
+	}
+	requested.ChipId = self.installation.chipId()
 	if self.paused(ctx) {
 		// A transport replay can recover a committed answer. A request
 		// awaiting dispatch cannot claim a hold or a new room.
@@ -317,16 +343,20 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		}
 		return nil, ErrEnclavePaused
 	}
-	if !self.installation.accepts(ctx, request) {
-		return nil, ErrEnclaveProvider
+	if err := self.installation.unaccepted(ctx, request); err != nil {
+		return nil, errors.Join(ErrEnclaveProvider, err)
 	}
 	devices, devicesTime := self.devices(ctx, ref.NetworkId)
-	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
+	limits := enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
 		indexerKeeperStartMaxCount: self.settings.IndexerKeeperStartMaxCount, indexerKeeperStartWindow: self.settings.IndexerKeeperStartWindow,
 		devices: devices, devicesTime: devicesTime,
-	})
+	}
+	if authorization != nil {
+		limits.monthOff = new(!reserveMonth)
+	}
+	record, err := self.store.accept(ctx, requested, start, limits)
 	if err != nil || record.State != enclaveRequested {
 		return record, err
 	}
@@ -409,7 +439,11 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
 				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
 			}
-			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
+			var refused *enclaveHoldRefusedError
+			if errors.As(holdErr, &refused) {
+				return failed, errors.Join(refused, failErr)
+			}
+			return failed, errors.Join(ErrEnclaveFirstHold, holdErr, failErr)
 		}
 
 		creating, claimErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {
@@ -527,17 +561,19 @@ func (self *EnclaveOrchestrator) transition(ctx context.Context, ref EnclaveInca
 	})
 }
 
-// Updates a running incarnation's liveness from its authenticated device.
-func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
-	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		return self.store.change(ctx, lease, func(record *EnclaveRecord) error {
-			if record.State != enclaveRunning {
-				return ErrEnclaveConflict
-			}
-			record.LastSeenTime = maxEnclaveTime(self.clock.Now().UTC(), record.LastSeenTime)
-			return nil
-		})
-	})
+// Keeps the time a running incarnation was last heard from, from its authenticated device. It takes no lease, since a
+// stop or a review that met a room's routine read holding one would be refused, and it changes nothing but the time.
+func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) error {
+	if !ref.valid() {
+		return ErrEnclaveInvalid
+	}
+	return self.store.seen(ctx, ref, self.clock.Now().UTC())
+}
+
+// Whether a running room's own read is far enough from the last one kept to be written.
+func (self *EnclaveOrchestrator) seenDue(record *EnclaveRecord) bool {
+	return record != nil && record.State == enclaveRunning &&
+		!self.clock.Now().Before(record.LastSeenTime.Add(self.settings.SeenInterval))
 }
 
 // The effect's stored row, including its time for liveness. A silent running room stays charged.

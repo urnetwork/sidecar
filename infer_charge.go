@@ -14,13 +14,14 @@
 //
 //   - raises charge_mismatch, a SidecarEvent naming the call's request id, which the apps show (§6.7);
 //   - keeps it, the newest ChargeMismatchKeepMaxCount for ChargeMismatchKeepMaxAge, for `ur status`'s inference lines
-//     (cli/cmd_infer_status.go) and Sidecar.InferChargeMismatches, which the apps' compute view reads;
+//     (infer_charge_daemon.go) and the apps' compute view (infer_charge_view.go);
 //   - reports the request id with both numbers and the provider to POST compute/v1/infer/dispute (InferDispute), which
 //     holds the charge for review: a claim, never a refund.
 //
 // The direct path's refused receipts (INFER-M12-03's InferDirectReporter) go to the same route, the request id with
 // no numbers of their own, so the review holds the call's charge; the broker counts the receipt itself at settlement.
-// Sidecar.InferDispute files a dispute for other areas, web search's surplus charges among them (SRCH-M13-12's seam).
+// A web search charge with no search behind it (§21.8's Check row; SRCH-M13-12), which websearch_charges.go finds, is
+// raised, kept and filed here too, by DisputeSearch: its two sides count searches, not tokens.
 //
 // Nothing here logs or keeps a prompt, a receipt, a hash or a tag: a mismatch names the model, the provider, the request
 // id and counts. Safe for concurrent use: the kept mismatches sit under stateLock, and each dispute is filed on a
@@ -71,7 +72,9 @@ type InferChargeMismatch struct {
 	// The usage the device saw, and the usage the charge was made from, with the charge.
 	Device  InferUsage
 	Charged InferUsage
-	At      time.Time
+	// For a web search charge, which counts no tokens: the searches charged; the member's records hold none of them.
+	ChargedSearches uint64
+	At              time.Time
 	// Whether the broker recorded the dispute; and why not, where it did not or has not answered yet.
 	Disputed     bool
 	DisputeError string
@@ -186,6 +189,39 @@ func (self *InferChargeWatch) CheckCharge(requestId Id, name string, provider st
 	return true
 }
 
+// Raises charge_mismatch for one web search charge no search stands behind (§21.8's Check row), once by its request id,
+// and files its dispute on ctx: the searches charged against none the member's records hold. A surplus raised before,
+// its dispute refused, is only filed again. The broker's refusal is the error.
+func (self *InferChargeWatch) DisputeSearch(ctx context.Context, requestId Id, chargeId Id, provider string, chargedSearches uint64) error {
+	mismatch, first := self.keepSearch(&InferChargeMismatch{
+		RequestId:       requestId,
+		Name:            WebSearchToolName,
+		Provider:        provider,
+		ChargedSearches: chargedSearches,
+		At:              self.clock.Now(),
+		DisputeError:    "not answered yet",
+	})
+	if first {
+		self.log.Warningf("[infer]charge_mismatch on %s: charged %d searches, and this member's records hold none of them", WebSearchToolName, chargedSearches)
+		if self.emit != nil {
+			self.emit(SidecarEvent{Kind: SidecarEventChargeMismatch, RequestId: &requestId})
+		}
+	}
+	_, err := self.disputes.Dispute(ctx, &protocol.InferDispute{
+		RequestId:     requestId.Bytes(),
+		Provider:      provider,
+		ChargeId:      chargeId.Bytes(),
+		DeviceUsage:   &protocol.InferDisputeUsage{},
+		ProviderUsage: &protocol.InferDisputeUsage{Searches: chargedSearches},
+	})
+	if err != nil {
+		self.note(mismatch, false, err.Error())
+		return err
+	}
+	self.note(mismatch, true, "")
+	return nil
+}
+
 // See InferDirectReporter: a receipt the device refused, reported with its request id so the review holds the call's
 // charge. It carries no numbers of its own.
 func (self *InferChargeWatch) ReportReceipt(ctx context.Context, report *InferDirectReceiptReport) {
@@ -205,6 +241,24 @@ func (self *InferChargeWatch) ReportReceipt(ctx context.Context, report *InferDi
 func (self *InferChargeWatch) keep(mismatch *InferChargeMismatch) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.keepWithLock(mismatch)
+}
+
+// Keeps a web search's mismatch unless its request's stands: the one that stands, and whether it is mismatch.
+func (self *InferChargeWatch) keepSearch(mismatch *InferChargeMismatch) (*InferChargeMismatch, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, kept := range self.mismatches {
+		if 0 < kept.ChargedSearches && kept.RequestId == mismatch.RequestId {
+			return kept, false
+		}
+	}
+	self.keepWithLock(mismatch)
+	return mismatch, true
+}
+
+// See keep; stateLock held.
+func (self *InferChargeWatch) keepWithLock(mismatch *InferChargeMismatch) {
 	self.mismatches = append(self.mismatches, mismatch)
 	if keepCount := max(self.settings.ChargeMismatchKeepMaxCount, 1); keepCount < len(self.mismatches) {
 		self.mismatches = slices.Clone(self.mismatches[len(self.mismatches)-keepCount:])
@@ -318,17 +372,6 @@ func (self *Sidecar) InferChargeMismatches() ([]*InferChargeMismatch, error) {
 		return nil, err
 	}
 	return watch.Mismatches(), nil
-}
-
-// Files dispute on POST compute/v1/infer/dispute through this Sidecar's compute service client (§6.7): for an area
-// whose charges the device checks itself, web search's surplus among them (§21.8). The broker's answer, or its
-// refusal, rate_limited past a network's day of disputes, as a *ComputeServiceError.
-func (self *Sidecar) InferDispute(ctx context.Context, dispute *protocol.InferDispute) (*protocol.InferDisputeAnswer, error) {
-	settings := self.settings.Infer
-	if settings == nil {
-		settings = DefaultInferSettings()
-	}
-	return (&inferSidecarDisputeBroker{sidecar: self, settings: settings}).Dispute(ctx, dispute)
 }
 
 // The dispute route over a Sidecar's compute service client.

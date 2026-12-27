@@ -5,9 +5,10 @@
 // desktop app in remote mode reaches the same Harness through the same methods (HARN-M11-10). Each acts on one network
 // (Network), that network's Sidecar's Harness behind it, and ur's daemon serves them through urDaemonMethodExtensions.
 //
-//	harness.agent       {agent?, name?, model?}: the open agent of that id, else the open one of that registered name,
-//	                    else a new agent of the local profile on model, the catalog's recommended local model where none
-//	                    is named. A model given for an open agent is a SetModel, the person's alone. Answers the agent's
+//	harness.agent       {agent?, name?, model?, instructions?}: the open agent of that id, else the open one of that
+//	                    registered name, else a new agent of the local profile on model, the catalog's recommended
+//	                    local model where none is named, its first message opening with instructions, the person's
+//	                    alone since the agent reads them as its person's words. A model given for an open agent is a SetModel, the person's alone. Answers the agent's
 //	                    id, name, run and model, whether it was made, and whether it runs a prompt now
 //	harness.prompt      {agent, text, mode}: mode prompt (the default), steer or follow_up. The daemon sets the origin,
 //	                    never the caller: the person's where the caller confirmed the call, ur having read the text from
@@ -92,11 +93,15 @@ type HarnessAgentParams struct {
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
-	Name                    string `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// The folder the person runs the command in, whose open threads a new agent of theirs starts with (§36.14).
+	Folder                  string `json:"folder,omitempty"`
 	Model                   string `json:"model,omitempty"`
 	Mentor                  string `json:"mentor,omitempty"`
 	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
 	Fallback                string `json:"fallback,omitempty"`
+	// What a new agent's first message opens with, the person's alone.
+	Instructions string `json:"instructions,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
@@ -106,6 +111,8 @@ type HarnessAgentParams struct {
 	// The outside git repositories the person chooses for a new session, by name (harness_git_host.go). From the person
 	// alone, as the mentor is.
 	GitRepositories []string `json:"git_repositories,omitempty"`
+	// A new agent's tools, which narrow its profile's, the person's to set as the fields above.
+	Tools []string `json:"tools,omitempty"`
 }
 
 // harness.agent's reply.
@@ -139,6 +146,9 @@ type HarnessPromptReply struct {
 	Disposition string `json:"disposition"`
 	// The text came from an origin that is not trusted, so it tainted the run and reaches the model fenced.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Where the prompt started: the seq of the agent's last event before the prompt's own. An agent_settled past it is
+	// this prompt's, one at or before it an earlier prompt's.
+	After uint64 `json:"after,omitempty"`
 }
 
 // harness.events' params.
@@ -158,7 +168,9 @@ type HarnessEventsParams struct {
 // harness.events' reply.
 type HarnessEventsReply struct {
 	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
-	Events      []json.RawMessage   `json:"events"`
+	// The model the run is on now, which a fallback or another view may have changed since this view opened the agent.
+	Model  string            `json:"model,omitempty"`
+	Events []json.RawMessage `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -246,6 +258,8 @@ type harnessDaemonSource struct {
 	lostNetwork  func(context.Context, *DaemonCall) *Id
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
+	// What files the statements of an act the call's person confirmed (Sidecar.ConfirmedStatements).
+	statements func(call *DaemonCall) EvsFileStatementFunction
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
@@ -276,7 +290,7 @@ func harnessDaemonSourceOver(hosted ...func() []DaemonNetwork) *harnessDaemonSou
 	if len(hosted) == 1 {
 		networks = hosted[0]
 	}
-	return &harnessDaemonSource{
+	source := &harnessDaemonSource{
 		hosted: networks,
 		harness: func(call *DaemonCall) (*Harness, error) {
 			if call.Sidecar == nil {
@@ -288,6 +302,14 @@ func harnessDaemonSourceOver(hosted ...func() []DaemonNetwork) *harnessDaemonSou
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
 		},
 	}
+	source.statements = func(call *DaemonCall) EvsFileStatementFunction {
+		var check SidecarPresenceCheck
+		if source.presence != nil {
+			check = source.presence(call.Sidecar)
+		}
+		return call.Sidecar.ConfirmedStatements(check)
+	}
+	return source
 }
 
 // Reports a Harness ancestor on any hosted network, failing closed if the peer's network binding cannot be verified.
@@ -345,16 +367,26 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 	return agent, nil
 }
 
-// The open agent of the registered name, or nil.
+// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
+// the one that began last.
 func (self *Harness) agentNamed(name string) HarnessAgent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	var named *harnessAgent
+	atWork := false
 	for _, agent := range self.agents {
-		if agent.name == name && !agent.isClosed() {
-			return agent
+		if agent.name != name || agent.isClosed() {
+			continue
+		}
+		running := agent.Running()
+		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
+			named, atWork = agent, running
 		}
 	}
-	return nil
+	if named == nil {
+		return nil
+	}
+	return named
 }
 
 // The reply naming agent.
@@ -592,7 +624,8 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				case params.Name != "":
 					agent = harness.agentNamed(params.Name)
 				}
-				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" || 0 < len(params.GitRepositories) {
+				if params.Mentor != "" || params.Fallback != "" || params.MentorLabelAcknowledged || params.PlanFirst || params.SingleAttempt || params.Hedge != "" ||
+					0 < len(params.GitRepositories) || 0 < len(params.Tools) || params.Instructions != "" {
 					if !person(ctx, call) {
 						return nil, ErrHarnessPersonOnly
 					}
@@ -630,9 +663,17 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
-					GitHostRepositories: params.GitRepositories})
+				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback,
+					GitHostRepositories: params.GitRepositories}
+				if params.Folder != "" && person(ctx, call) {
+					spec.Folder = threadSessionFolder(ctx, params.Folder)
+				}
+				if source.statements != nil && person(ctx, call) {
+					// the agent's repos are made by the person's own command, or by nobody (§5.8, §16.6)
+					spec.fileStatement = source.statements(call)
+				}
+				agent, err = harness.NewAgent(ctx, spec)
 				if err != nil {
 					return nil, err
 				}
@@ -666,7 +707,13 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				reply := &HarnessPromptReply{Untrusted: !origin.Trusted()}
 				switch params.Mode {
 				case "", HarnessPromptModePrompt:
-					if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
+					if native, ok := agent.(*harnessAgent); ok {
+						start, err := native.startPrompt(ctx, origin, params.Text, nil)
+						if err != nil {
+							return nil, err
+						}
+						reply.After = start.after
+					} else if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
 						return nil, err
 					}
 					reply.Disposition = HarnessPromptStarted
@@ -773,6 +820,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
 								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
+								reply.Model = HarnessAgentModel(agent)
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {
@@ -1003,8 +1051,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
+	methods = append(methods, harnessConsoleSessionMethod(source))
 	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
-	return slices.Concat(methods, threadDaemonMethods(source), runActDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source))
+	return slices.Concat(methods, threadDaemonMethods(source), runActDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source), assistantDaemonMethods(source))
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

@@ -183,6 +183,10 @@ type SmtpEdgeSettings struct {
 	// The most sends one join reads back from the store. Default 64: a join keys on a network, an address
 	// and a 20 min window, or on a Message-ID's hash, and past this the join is too wide to name one send.
 	ReportJoinSendMaxCount int `yaml:"-"`
+	// How long a person's report of a message that just came waits between looks for a send whose record the edge has
+	// not written yet, up to one look past SendBatchInterval (JoinSigned). Default 2 s, so at the default batch a
+	// report waits 12 s at most, within a device's 20 s for its answer.
+	ReportJoinRetryInterval time.Duration `yaml:"-"`
 	// The plaintext of each chunk of a sealed report copy but the last (§14.8's sealed_report, owner decision
 	// 437). Default 65,536, the format's: a copy opens only at the size it was sealed at, so this is never a
 	// deployment's to change.
@@ -208,6 +212,10 @@ type SmtpEdgeSettings struct {
 	MailEnableDelay time.Duration `yaml:"mail_enable_delay"`
 	// retry_after while a fact the gate needs is not loaded, its load asked for (I-12). Default 60 s.
 	GateRetryTimeout time.Duration `yaml:"gate_retry_timeout"`
+	// A QUOTA whose wait is past GateRetryTimeout rests on limits read after its preamble came, since the sender
+	// holds the message that long and the person may just have bought a plan. A network's reads for this begin at
+	// least this far apart, and a preamble waits for the next. Default 1 s.
+	RefusalRereadInterval time.Duration `yaml:"refusal_reread_interval"`
 	// retry_after for a spent network's QUOTA. Default 1 h.
 	SpentRetryTimeout time.Duration `yaml:"spent_retry_timeout"`
 	// retry_after while §21.5's breaker pauses a network's tier. Default 1 h.
@@ -349,6 +357,7 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		ReportDnsTimeout:           30 * time.Second,
 		ReportJoinWindow:           10 * time.Minute,
 		ReportJoinSendMaxCount:     64,
+		ReportJoinRetryInterval:    2 * time.Second,
 		ReportSealChunkByteCount:   report.ChunkBytes,
 
 		ReportAggregateValueMaxByteCount: report.ValueBytes,
@@ -363,6 +372,7 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		PreambleMessageIdMaxByteCount: 998,
 		MailEnableDelay:               24 * time.Hour,
 		GateRetryTimeout:              60 * time.Second,
+		RefusalRereadInterval:         time.Second,
 		SpentRetryTimeout:             time.Hour,
 		BreakerRetryTimeout:           time.Hour,
 		SuspendedRetryTimeout:         time.Hour,

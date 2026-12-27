@@ -181,6 +181,57 @@ func TestBudgetLedgerUtcRollover(t *testing.T) {
 	}
 }
 
+// A daemon that ends between a call's hold and its settlement leaves a hold nobody ends. While its windows are read it
+// stands, so a budget never reads as roomier than it may be; past the retention it is settled at its worst case and gone.
+// Left for good, each such hold took one of LedgerHoldMaxCount places, and the last of them refused every priced call of
+// this device for ever.
+func TestBudgetLedgerEndsHoldsNoCallWillEnd(t *testing.T) {
+	_, store, clock := newTestBudgetLedger(t)
+	settings := DefaultBudgetSettings()
+	settings.LedgerHoldMaxCount = 2
+	restarted := func() *BudgetLedger {
+		ledger, err := NewBudgetLedger(&BudgetLedgerArgs{Store: store, Settings: settings, Clock: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ledger
+	}
+	device, agent, run := NewId(), NewId(), NewId()
+	runBudget := &ComputeBudget{Name: ComputeBudgetNameRun, Period: ComputeBudgetPeriodRun, SubjectId: run, CapNanoUsd: testBudgetUsd(5), DeviceCounts: true}
+	budgets := func() []*ComputeBudget {
+		return append(testBudgetAgentCall(device, agent, clock.Now()), runBudget)
+	}
+	for range 2 {
+		if err := restarted().Hold(NewId(), budgets(), testBudgetUsd(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// within the retention they stand: full, and the month they were held in keeps their amounts
+	clock.advance(settings.LedgerRetention)
+	if err := restarted().Hold(NewId(), budgets(), testBudgetUsd(1)); !errors.Is(err, ErrBudgetLedgerFull) {
+		t.Fatalf("past the most holds: %v", err)
+	}
+	clock.advance(time.Minute)
+	ledger := restarted()
+	call := NewId()
+	if err := ledger.Hold(call, budgets(), testBudgetUsd(1)); err != nil {
+		t.Fatalf("past the retention: %v", err)
+	}
+	// what the two may have spent of the run's budget is spent, and only the new call is held
+	if room := ledger.Room(runBudget); room != testBudgetUsd(2) {
+		t.Errorf("the run's room: %d", room)
+	}
+	if err := ledger.Release(call); err != nil {
+		t.Fatal(err)
+	}
+	if room := restarted().Room(runBudget); room != testBudgetUsd(3) {
+		t.Errorf("the run's room after the call: %d", room)
+	}
+	if room := restarted().Room(testBudgetAgentCall(device, agent, clock.Now())[0]); room != testBudgetUsd(5) {
+		t.Errorf("the agent's day: %d", room)
+	}
+}
+
 // A ledger whose file does not read refuses, so no restart resets a tally to nothing.
 func TestBudgetLedgerUnreadableRefuses(t *testing.T) {
 	_, store, clock := newTestBudgetLedger(t)
@@ -197,5 +248,28 @@ func TestBudgetLedgerUnreadableRefuses(t *testing.T) {
 	writer.Close()
 	if _, err := NewBudgetLedger(&BudgetLedgerArgs{Store: store, Clock: clock}); !errors.Is(err, ErrBudgetLedgerUnreadable) {
 		t.Errorf("an unreadable ledger: %v", err)
+	}
+}
+
+// The router's refusal carries the budget and the period that ran out, which the raise the person is offered asks
+// about; a ledger that does not read names neither.
+func TestBudgetRefusalNamesThePeriod(t *testing.T) {
+	ledger, _, clock := newTestBudgetLedger(t)
+	device, agent := NewId(), NewId()
+	budgets := testBudgetAgentCall(device, agent, clock.Now())
+	call := NewId()
+	if err := ledger.Hold(call, budgets, testBudgetUsd(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Settle(call, testBudgetUsd(4)); err != nil {
+		t.Fatal(err)
+	}
+	refusal := computeBudgetRefusal("a-remote-model", ledger.Check(budgets, testBudgetUsd(2)))
+	if refusal.Code != InferErrorInsufficientQuota || refusal.Reason != InferQuotaReasonBudget || refusal.Model != "a-remote-model" ||
+		refusal.Budget != ComputeBudgetNameAgent || refusal.Period != "day" {
+		t.Errorf("the day's refusal: %+v", refusal)
+	}
+	if refusal := computeBudgetRefusal("a-remote-model", ErrBudgetLedgerUnreadable); refusal.Budget != "" || refusal.Period != "" {
+		t.Errorf("an unreadable ledger's refusal: %+v", refusal)
 	}
 }

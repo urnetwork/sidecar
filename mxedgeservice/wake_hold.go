@@ -10,13 +10,14 @@
 //	        /48 or /24; past any a miss closes in the handshake at once, as M7's does. A held session stays in its
 //	        sender's session caps, so the sender's bounds, half of those, keep one that writes to many sleeping devices
 //	        from spending the sessions it needs for receivers that are there, and from filling the process alone
-//	hint    a network's first hold hints its receivers: a forced MailHint{RECEIVER_NEEDED, host} on topic mail, its
-//	        version the clock's milliseconds (plan-MAIL-hints #3), through ServiceHost.Push.HintSidecars on a goroutine
-//	        of its own, within WakeHintTimeout and at most WakeHintCount in flight, past which the hint is dropped and
-//	        counted. The hold never waits on it, and nothing on the path reads Postgres (I-12): the host resolves each
-//	        sidecar to its client as plan-KEYS-hint-addressing settles, then §18.7's enqueue, due now since the hint is
-//	        forced, and §19's push sender wake a lapsed desktop receiver; an app's wake only resyncs (owner decision
-//	        197). A miss with sockets unavailable hints no one, since its receivers may well be online
+//	hint    a network's holds hint its receivers once, at the first Find that answers no listener: a forced
+//	        MailHint{RECEIVER_NEEDED, host} on topic mail, its version the clock's milliseconds (plan-MAIL-hints #3),
+//	        through ServiceHost.Push.HintSidecars on a goroutine of its own, within WakeHintTimeout and at most
+//	        WakeHintCount in flight, past which the hint is dropped and counted. The hold never waits on it, and nothing
+//	        on the path reads Postgres (I-12): the host resolves each sidecar to its client as plan-KEYS-hint-addressing
+//	        settles, then §18.7's enqueue, due now since the hint is forced, and §19's push sender wake a lapsed desktop
+//	        receiver; an app's wake only resyncs (owner decision 197). A miss with sockets unavailable hints no one,
+//	        since its receivers may well be online; a retry in the hold that then finds no listener does
 //	retry   the Find and open again every WakeHoldFindInterval (2 s), each bounded by what is left of the hold
 //	end     a stream opens: the session splices as any does. WakeHoldTimeout (30 s) passing, a busy, denied or spent
 //	        answer, a drain or the engine's close: it closes in the handshake as M7's does, the closed-handshake memory
@@ -89,6 +90,8 @@ type mxWakeHolds struct {
 	networkIdCounts map[sidecar.Id]int
 	// by mxSenderPrefixes' two prefixes, whose lengths differ
 	senderCounts map[netip.Prefix]int
+	// the networks whose holds now have hinted, each until its last hold ends
+	networkIdHinted map[sidecar.Id]bool
 }
 
 // Holds on settings' bounds, their hints through push, which may be nil, on ctx.
@@ -104,33 +107,33 @@ func newMxWakeHolds(ctx context.Context, push sidecar.Push, settings *MxEdgeSett
 		holdCount:       sidecar.NewMonitorValue(0),
 		networkIdCounts: map[sidecar.Id]int{},
 		senderCounts:    map[netip.Prefix]int{},
+		networkIdHinted: map[sidecar.Id]bool{},
 	}
 }
 
-// Takes one hold for networkId's session from sender: false past a bound or once a drain has begun. first is whether it
-// is the network's only hold now, whose session hints.
-func (self *mxWakeHolds) acquire(networkId sidecar.Id, sender netip.Addr) (first bool, ok bool) {
+// Takes one hold for networkId's session from sender: false past a bound or once a drain has begun.
+func (self *mxWakeHolds) acquire(networkId sidecar.Id, sender netip.Addr) bool {
 	senderPrefix, aggregatePrefix := mxSenderPrefixes(sender)
 	select {
 	case <-self.draining:
-		return false, false
+		return false
 	default:
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	count := self.holdCount.Value()
 	if self.settings.WakeHoldCount <= count || self.settings.WakeHoldNetworkCount <= self.networkIdCounts[networkId] {
-		return false, false
+		return false
 	}
 	if self.settings.WakeHoldSenderCount <= self.senderCounts[senderPrefix] ||
 		self.settings.WakeHoldSenderAggregateCount <= self.senderCounts[aggregatePrefix] {
-		return false, false
+		return false
 	}
 	self.senderCounts[senderPrefix] += 1
 	self.senderCounts[aggregatePrefix] += 1
 	self.networkIdCounts[networkId] += 1
 	self.holdCount.Set(count + 1)
-	return self.networkIdCounts[networkId] == 1, true
+	return true
 }
 
 // Gives back a hold acquire took.
@@ -139,9 +142,26 @@ func (self *mxWakeHolds) release(networkId sidecar.Id, sender netip.Addr) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	mxCapDecrement(self.networkIdCounts, networkId)
+	if self.networkIdCounts[networkId] == 0 {
+		delete(self.networkIdHinted, networkId)
+	}
 	mxCapDecrement(self.senderCounts, senderPrefix)
 	mxCapDecrement(self.senderCounts, aggregatePrefix)
 	self.holdCount.Update(func(count int) int { return count - 1 })
+}
+
+// Hints route's receivers unless a hold of its network now has. Called by a hold whose Find found no listener.
+func (self *mxWakeHolds) hintOnce(route *MailRoute) {
+	hinted := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		hinted := self.networkIdHinted[route.NetworkId]
+		self.networkIdHinted[route.NetworkId] = true
+		return hinted
+	}()
+	if !hinted {
+		self.hint(route)
+	}
 }
 
 // Ends every hold, at a drain's start. Safe more than once.
@@ -225,15 +245,14 @@ func (self *MxEdgeService) holdForReceiver(route *MailRoute, sender netip.Addr, 
 	if !self.settings.WakeHold || holds == nil || len(route.ReceiverSidecarIds) == 0 || !mxWakeHoldMiss(missErr) {
 		return nil, 0, missErr
 	}
-	first, ok := holds.acquire(route.NetworkId, sender)
-	if !ok {
+	if !holds.acquire(route.NetworkId, sender) {
 		self.metrics.wakeHolds.Add(1, mxWakeHoldResultFull)
 		return nil, 0, missErr
 	}
 	defer holds.release(route.NetworkId, sender)
 	testHookBarrier("mxedge.wake_hold.begin", "")
-	if first && errors.Is(missErr, sidecar.ErrSocketNoListener) {
-		holds.hint(route)
+	if errors.Is(missErr, sidecar.ErrSocketNoListener) {
+		holds.hintOnce(route)
 	}
 	deadline := self.clock.Now().Add(self.settings.WakeHoldTimeout)
 	lastErr := missErr
@@ -275,6 +294,10 @@ func (self *MxEdgeService) holdForReceiver(route *MailRoute, sender netip.Addr, 
 		if !mxWakeHoldMiss(err) {
 			self.metrics.wakeHolds.Add(1, mxWakeHoldResultRefused)
 			return nil, 0, err
+		}
+		if errors.Is(err, sidecar.ErrSocketNoListener) {
+			// the first Find may have met sockets unavailable, which said nothing of the receivers
+			holds.hintOnce(route)
 		}
 		lastErr = err
 	}

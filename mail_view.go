@@ -16,9 +16,16 @@
 // Within a month the order is time, newest first, then id as bytes, highest first (MAIL-FORMAT.md). A message id
 // has one entry: of two, the view keeps the mailbox's own over a group's, then the first in segment order, so a group
 // cannot shadow a mailbox's message and a writer's lost answer cannot show a message twice. An entry whose time is not
-// its segment's month, a record that does not parse, a reference that does not match its path, and an op that breaks
-// MAIL-FORMAT.md are passed over and counted in Unreadable, never shown and never an error: they are what a broken or
-// hostile writer leaves, and one must not hide the rest.
+// its segment's month, a record that does not parse, a reference that does not match its path, an op that breaks
+// MAIL-FORMAT.md, and a segment or a reference that does not open (mailStoreUnopened) are passed over and counted in
+// Unreadable, never shown and never an error: they are what a broken or hostile writer leaves, and one must not hide the
+// rest.
+//
+// Away from the store's holder (§11.11's list row; D-EVS-76) a view a person reads (PassAway) lists what this device
+// read: an i/ or f/ segment or a reference that a listing shows and the cache cannot give, one another device wrote as
+// the holder went away, is passed over and counted in Unreadable too, so one the device had no time to read does not
+// hide the mail it did. A message such a segment may hold is on the holder, not absent, and a page that would show
+// nothing says the holder is away.
 //
 // On every leg. Safe for concurrent use.
 
@@ -29,6 +36,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -49,6 +57,9 @@ const mailGroupRefReadMaxByteCount = 1024
 var (
 	// No entry for that id in that month.
 	ErrMailViewEntryAbsent = errors.New("mail view: no such entry")
+	// No entry for that id in what reads of that month, a part of which does not: absent for a person's screen, and no
+	// proof that the message is gone.
+	errMailViewMonthPart = fmt.Errorf("%w in what reads of its month", ErrMailViewEntryAbsent)
 	// A list asked for a folder the view does not have, or a label folder with no label.
 	ErrMailViewArgsInvalid = errors.New("mail view: invalid list")
 )
@@ -89,6 +100,8 @@ type MailListArgs struct {
 	After *MailListCursor
 	// At most this many; non-positive takes PageEntryCount.
 	Limit int
+	// The months to list alone, for a caller that holds the others' entries as they stand; nil lists every month.
+	reads func(month MailYearMonth) bool
 }
 
 // One message as a list shows it.
@@ -99,8 +112,8 @@ type MailViewEntry struct {
 	Flags  *MailFlags
 	// spam by the person's verdict, else by spam_score against SpamScoreThreshold.
 	Spam bool
-	// A deposit waiting in a read-only repo, a downgrade's grace's (mail_grace.go): built as ingest would write it and
-	// written nowhere yet, so it holds no flags and sits in no folder (MailWaitingViewEntries).
+	// A deposit waiting in a read-only repo, a downgrade's grace's (mail_grace.go): built as ingest would write it, its
+	// flags those ingest would set, and written nowhere yet (MailWaitingViewEntries).
 	Waiting bool
 }
 
@@ -121,7 +134,10 @@ type MailViewArgs struct {
 	// A group repo's store, by repo id: where an r/ reference's message is. nil passes every reference over.
 	Groups func(ctx context.Context, repoId Id) (mailStore, error)
 	// The mailbox's clock on this device, which sees every op the view reads; nil when nothing here writes flags.
-	Hlc      *MailHlc
+	Hlc *MailHlc
+	// Whether a month passes over what only the store's holder, away, can give (the file header), for a list a person
+	// reads. An IMAP session leaves it false: its client takes a message missing from a folder as expunged.
+	PassAway bool
 	Settings *MailStoreSettings
 }
 
@@ -154,6 +170,8 @@ type mailViewMonth struct {
 	// nil elsewhere.
 	files  map[Id]*mailFileRow
 	sentTo map[uint64]bool
+	// Why a segment or a reference was passed over that only the store's holder, away, can give; nil where none was.
+	away error
 }
 
 // The key of id, false where the month has none.
@@ -173,6 +191,20 @@ type mailViewSegment struct {
 	month   MailYearMonth
 	n       uint32
 	content []byte
+	// Each record's bytes, which alias content, so an entry is decoded without walking the records before it: a mail
+	// app reads a whole folder at each of its commands.
+	records [][]byte
+}
+
+// source's segment n of month, holding content.
+func newMailViewSegment(source Id, month MailYearMonth, n uint32, content []byte) *mailViewSegment {
+	self := &mailViewSegment{source: source, month: month, n: n, content: content}
+	// what stands before bytes that do not parse
+	mailSegmentRecords(content, func(index int, record []byte) error {
+		self.records = append(self.records, record)
+		return nil
+	})
+	return self
 }
 
 // A mailbox's list. See the file header.
@@ -225,21 +257,32 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 	if args.After == nil {
 		self.Invalidate()
 	}
+	reads := args.reads
+	if reads == nil {
+		reads = func(MailYearMonth) bool { return true }
+	}
 	monthNames, err := self.listMonths(ctx)
 	if err != nil {
 		return nil, err
 	}
 	page := &MailListPage{Entries: []*MailViewEntry{}}
+	var away error
 	masks := map[Id]*mailErasedView{}
+	listed := []MailYearMonth{}
 	for _, monthName := range monthNames {
-		if args.After != nil && MailYearMonthOf(args.After.Time) < monthName {
-			continue
+		if (args.After == nil || monthName <= MailYearMonthOf(args.After.Time)) && reads(monthName) {
+			listed = append(listed, monthName)
 		}
-		month, err := self.month(ctx, monthName)
+	}
+	ahead := newMailMonthsAhead(ctx, self, listed)
+	defer ahead.close()
+	for index, monthName := range listed {
+		month, err := ahead.month(index)
 		if err != nil {
 			return nil, err
 		}
 		page.Unreadable += month.unreadable
+		away = cmp.Or(away, month.away)
 		position := 0
 		if args.After != nil && MailYearMonthOf(args.After.Time) == monthName {
 			// the first key past the cursor in the list's order
@@ -297,6 +340,9 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 			break
 		}
 	}
+	if len(page.Entries) == 0 && away != nil {
+		return nil, away
+	}
 	return page, nil
 }
 
@@ -326,8 +372,36 @@ func (self *MailView) Flags(ctx context.Context, month MailYearMonth, id Id) (*M
 	return viewMonth.flags.flags(key.id), nil
 }
 
+// The repo of one message, for what asks only whether it still stands. ErrMailViewEntryAbsent where it does not: its month
+// read whole without it, or a tombstone of the mailbox's or of seenIn's, the repo it was last seen in, zero for none, names
+// it. errMailViewMonthPart, which is one too, where part of the month does not read and nothing says that it was erased.
+func (self *MailView) entryRepo(ctx context.Context, month MailYearMonth, id Id, seenIn Id) (Id, error) {
+	viewMonth, key, err := self.find(ctx, month, id)
+	if err == nil {
+		return viewMonth.sources[key.source], nil
+	}
+	if !errors.Is(err, errMailViewMonthPart) {
+		return Id{}, err
+	}
+	for _, repoId := range []Id{self.args.MailboxId, seenIn} {
+		if repoId == (Id{}) {
+			continue
+		}
+		mask, maskErr := self.readErased(ctx, repoId)
+		if maskErr != nil || mask == nil {
+			// it does not read either, which says nothing of the message
+			continue
+		}
+		if _, erased := mask.erased(id); erased {
+			return Id{}, ErrMailViewEntryAbsent
+		}
+	}
+	return Id{}, err
+}
+
 // The month holding id, read again once when a kept month does not.
 func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*mailViewMonth, mailViewKey, error) {
+	var away, absent error
 	for attempt := 0; attempt < 2; attempt += 1 {
 		viewMonth, err := self.month(ctx, month)
 		if err != nil {
@@ -351,9 +425,13 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 			}
 			return viewMonth, key, nil
 		}
+		away, absent = viewMonth.away, ErrMailViewEntryAbsent
+		if viewMonth.unreadable != 0 {
+			absent = errMailViewMonthPart
+		}
 		self.InvalidateMonth(month)
 	}
-	return nil, mailViewKey{}, ErrMailViewEntryAbsent
+	return nil, mailViewKey{}, cmp.Or(away, absent)
 }
 
 // Whether a message is in the list's folder.
@@ -431,31 +509,105 @@ func (self *MailView) listMonths(ctx context.Context) ([]MailYearMonth, error) {
 
 // A month's order and flags, kept or built.
 func (self *MailView) month(ctx context.Context, month MailYearMonth) (*mailViewMonth, error) {
-	kept := func() *mailViewMonth {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		for index, viewMonth := range self.months {
-			if viewMonth.month == month {
-				self.months = append(append(self.months[:index:index], self.months[index+1:]...), viewMonth)
-				return viewMonth
-			}
-		}
-		return nil
-	}()
-	if kept != nil {
+	if kept := self.keptMonth(month); kept != nil {
 		return kept, nil
 	}
 	built, err := self.buildMonth(ctx, month)
 	if err != nil {
 		return nil, err
 	}
+	self.keepMonth(built)
+	return built, nil
+}
+
+// The month as kept, now the most recently used; nil where the view keeps none.
+func (self *MailView) keptMonth(month MailYearMonth) *mailViewMonth {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.months = append(slices.DeleteFunc(self.months, func(viewMonth *mailViewMonth) bool { return viewMonth.month == month }), built)
+	for index, viewMonth := range self.months {
+		if viewMonth.month == month {
+			self.months = append(append(self.months[:index:index], self.months[index+1:]...), viewMonth)
+			return viewMonth
+		}
+	}
+	return nil
+}
+
+// Keeps built as the most recently used month, in place of one of its name.
+func (self *MailView) keepMonth(built *mailViewMonth) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.months = append(slices.DeleteFunc(self.months, func(viewMonth *mailViewMonth) bool { return viewMonth.month == built.month }), built)
 	if keep := max(1, self.args.Settings.CachedMonthCount); keep < len(self.months) {
 		self.months = slices.Clone(self.months[len(self.months)-keep:])
 	}
-	return built, nil
+}
+
+// One list's months in its order. The first two are read alone: a page seldom ends where a month does, and a whole
+// month that did not fill it says that the folder is sparse. From the third on, MonthAheadCount more are read beside
+// the one the list is at. For the one goroutine that lists.
+type mailMonthsAhead struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	view    *MailView
+	names   []MailYearMonth
+	reads   []chan *mailMonthRead
+	running sync.WaitGroup
+}
+
+// What a read ahead ended with: the month, or why it could not be read.
+type mailMonthRead struct {
+	month *mailViewMonth
+	err   error
+}
+
+// Reads nothing until month is called. The caller calls close once its list ends.
+func newMailMonthsAhead(ctx context.Context, view *MailView, names []MailYearMonth) *mailMonthsAhead {
+	aheadCtx, cancel := context.WithCancel(ctx)
+	return &mailMonthsAhead{ctx: aheadCtx, cancel: cancel, view: view, names: names, reads: make([]chan *mailMonthRead, len(names))}
+}
+
+// The month at index, which the list calls for in order.
+func (self *mailMonthsAhead) month(index int) (*mailViewMonth, error) {
+	count := self.view.args.Settings.MonthAheadCount
+	if index < 2 || count <= 0 {
+		return self.view.month(self.ctx, self.names[index])
+	}
+	for next := index; next < len(self.names) && next <= index+count; next += 1 {
+		if self.reads[next] == nil {
+			self.start(next)
+		}
+	}
+	read := <-self.reads[index]
+	if read.err != nil {
+		return nil, read.err
+	}
+	// kept as the list comes to it, so months read ahead push out none it is still at
+	self.view.keepMonth(read.month)
+	return read.month, nil
+}
+
+// Reads the month at index on a goroutine of its own, from the kept months where it is one of them. The answer waits in
+// reads until the list comes to it.
+func (self *mailMonthsAhead) start(index int) {
+	read := make(chan *mailMonthRead, 1)
+	self.reads[index] = read
+	self.running.Add(1)
+	go func() {
+		defer self.running.Done()
+		month := self.view.keptMonth(self.names[index])
+		var err error
+		if month == nil {
+			month, err = self.view.buildMonth(self.ctx, self.names[index])
+		}
+		read <- &mailMonthRead{month: month, err: err}
+	}()
+}
+
+// Ends the reads the list has no more use for, and waits for them.
+func (self *mailMonthsAhead) close() {
+	self.cancel()
+	self.running.Wait()
 }
 
 // Reads a month: its i/ segments, its r/ references and their group repos' segments, then the f/ ops of each.
@@ -550,6 +702,16 @@ func (self *MailView) buildMonth(ctx context.Context, month MailYearMonth) (*mai
 	return viewMonth, nil
 }
 
+// Whether err says that only the store's holder, away, can give what was read, and the month passes it over (the file
+// header), which is then noted.
+func (self *MailView) passAway(viewMonth *mailViewMonth, err error) bool {
+	if !self.args.PassAway || !errors.Is(err, ErrEvsHolderOffline) {
+		return false
+	}
+	viewMonth.away = err
+	return true
+}
+
 // Adds the keys of store's i/ segments of the month that accept takes, every one when nil.
 func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, store mailStore, source uint16, accept func(id Id) bool) error {
 	numbers, err := mailListSegments(ctx, store, MailIndexDirectory(viewMonth.month))
@@ -565,7 +727,7 @@ func (self *MailView) readKeys(ctx context.Context, viewMonth *mailViewMonth, st
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) {
+		if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}
@@ -661,7 +823,7 @@ func (self *MailView) readReferences(ctx context.Context, viewMonth *mailViewMon
 			if errors.Is(err, ErrEvsPathAbsent) {
 				continue
 			}
-			if errors.Is(err, ErrMailStoreTooLarge) {
+			if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 				viewMonth.unreadable += 1
 				continue
 			}
@@ -691,7 +853,7 @@ func (self *MailView) readOps(ctx context.Context, viewMonth *mailViewMonth, sto
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue
 		}
-		if errors.Is(err, ErrMailStoreTooLarge) {
+		if mailStoreUnopened(err) || self.passAway(viewMonth, err) {
 			viewMonth.unreadable += 1
 			continue
 		}
@@ -723,19 +885,15 @@ func (self *MailView) decode(ctx context.Context, viewMonth *mailViewMonth, key 
 }
 
 // Decodes the exact record of a previously read key. The segment is immutable.
-func mailViewDecodeEntry(segment []byte, key mailViewKey) *protocol.IndexEntry {
-	var entry *protocol.IndexEntry
-	mailSegmentRecords(segment, func(index int, record []byte) error {
-		if index != int(key.record) {
-			return nil
-		}
-		decoded := &protocol.IndexEntry{}
-		if proto.Unmarshal(record, decoded) == nil && bytes.Equal(decoded.GetId(), key.id[:]) && decoded.GetTime() == key.time {
-			entry = decoded
-		}
-		return errMailViewRecordFound
-	})
-	return entry
+func mailViewDecodeEntry(segment *mailViewSegment, key mailViewKey) *protocol.IndexEntry {
+	if len(segment.records) <= int(key.record) {
+		return nil
+	}
+	decoded := &protocol.IndexEntry{}
+	if proto.Unmarshal(segment.records[key.record], decoded) != nil || !bytes.Equal(decoded.GetId(), key.id[:]) || decoded.GetTime() != key.time {
+		return nil
+	}
+	return decoded
 }
 
 // A search can use an entry the list kept. Never fill a cache, touch its eviction order, refresh flags or ask the
@@ -758,7 +916,7 @@ func (self *MailView) retainedEntry(repoId Id, month MailYearMonth, id Id) *prot
 		}
 		for _, segment := range segments {
 			if segment.source == repoId && segment.month == month && segment.n == key.segment {
-				return mailViewDecodeEntry(segment.content, key)
+				return mailViewDecodeEntry(segment, key)
 			}
 		}
 		return nil
@@ -791,15 +949,15 @@ func (self *MailView) retainedEntry(repoId Id, month MailYearMonth, id Id) *prot
 var errMailViewRecordFound = errors.New("mail view: record found")
 
 // A key's segment, kept or read.
-func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key mailViewKey) ([]byte, error) {
+func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key mailViewKey) (*mailViewSegment, error) {
 	repoId := viewMonth.sources[key.source]
-	kept := func() []byte {
+	kept := func() *mailViewSegment {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		for index, segment := range self.segments {
 			if segment.source == repoId && segment.month == viewMonth.month && segment.n == key.segment {
 				self.segments = append(append(self.segments[:index:index], self.segments[index+1:]...), segment)
-				return segment.content
+				return segment
 			}
 		}
 		return nil
@@ -812,32 +970,36 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 		// a group this device cannot read now leaves its message out of the page, as buildMonth does
 		var err error
 		if self.args.Groups == nil {
-			return []byte{}, nil
+			return &mailViewSegment{}, nil
 		}
 		if store, err = self.args.Groups(ctx, repoId); err != nil {
-			return []byte{}, nil
+			return &mailViewSegment{}, nil
 		}
 	}
 	content, _, err := store.Read(ctx, MailIndexPath(viewMonth.month, uint64(key.segment)), mailIndexSegmentReadMaxByteCount)
-	if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrMailStoreTooLarge) || (err != nil && key.source != 0) {
-		return []byte{}, nil
+	if errors.Is(err, ErrEvsPathAbsent) || mailStoreUnopened(err) || (err != nil && key.source != 0) {
+		return &mailViewSegment{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	segment := newMailViewSegment(repoId, viewMonth.month, key.segment, content)
 	if keep := self.args.Settings.CachedSegmentCount; 0 < keep {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.segments = append(self.segments, &mailViewSegment{source: repoId, month: viewMonth.month, n: key.segment, content: content})
+		self.segments = append(self.segments, segment)
 		if keep < len(self.segments) {
 			self.segments = slices.Clone(self.segments[len(self.segments)-keep:])
 		}
 	}
-	return content, nil
+	return segment, nil
 }
 
 // The verified tombstones of one source, brought up to date even for a cached page.
 // A transient read error withholds the page. Memory-only stores without an erasure ref have no tombstones.
+// Away from the store's holder (D-EVS-76) the page is masked by the tombstones this view read before, or else by those
+// this device's cache keeps from an earlier read, the app's last run's among them, and is withheld where neither holds
+// every one the device has learned of.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
 	store, err := self.sourceStore(ctx, repoId)
 	if err != nil {
@@ -857,7 +1019,32 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 	}
 	self.stateLock.Unlock()
 	_, err = mask.refresh(ctx, reader.Erasures)
-	return mask, err
+	if !errors.Is(err, ErrEvsHolderOffline) {
+		return mask, err
+	}
+	learner, ok := store.(interface{ learnedErasureVersion() (uint64, error) })
+	if !ok {
+		return mask, err
+	}
+	holds := func() bool {
+		learned, learnErr := learner.learnedErasureVersion()
+		return learnErr == nil && mask.holdsThrough(learned)
+	}
+	if holds() {
+		return mask, nil
+	}
+	offline, isOffline := EvsHolderOfflineOf(err)
+	cache, caches := store.(interface {
+		cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasure, error)
+	})
+	if !isOffline || !caches {
+		return mask, err
+	}
+	kept := func(context.Context, uint64) ([]*EvsErasure, error) { return cache.cachedErasures(offline) }
+	if _, cacheErr := mask.refresh(ctx, kept); cacheErr != nil || !holds() {
+		return mask, err
+	}
+	return mask, nil
 }
 
 // Whether a committed ERASE names a message: in the mailbox, or in a group's repo that its month, as this device reads it

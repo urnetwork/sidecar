@@ -816,6 +816,55 @@ func TestAssembleReencodesAMultipartPart(t *testing.T) {
 	}
 }
 
+// A message enclosed in another goes byte for byte where it is 7-bit, its signatures whole, and with its own parts made
+// 7-bit where it is not, since a message/rfc822 part itself may take no encoding. One no 7-bit form exists of is refused.
+func TestAssembleMakesAnEnclosedMessageSevenBit(t *testing.T) {
+	assemble := func(encoding string, enclosed ...string) ([]byte, error) {
+		lines := append([]string{
+			"From: a@n1.root.example", "Message-ID: <" + testAssembleMessageId + ">", "MIME-Version: 1.0",
+			"Content-Type: multipart/report; boundary=\"b1\"", "", "--b1", "Content-Type: message/rfc822", "Content-Transfer-Encoding: " + encoding, "",
+		}, enclosed...)
+		args := testAssembleArgs(testAssembleCrlf(append(lines, "--b1--", "")...))
+		wire, err := AssembleSmtpMessage(args)
+		if err != nil {
+			return nil, err
+		}
+		wire.Close()
+		_, signed := testAssembleSigned(t, args)
+		_, body := testAssembleSplit(t, signed)
+		return body, nil
+	}
+	plain := []string{"DKIM-Signature: v=1;  b=abc", "Subject:  Offers", "", "a  body ", "last"}
+	body, err := assemble("7bit", plain...)
+	if err != nil || !bytes.Contains(body, testAssembleCrlf(plain...)) {
+		t.Errorf("a 7-bit enclosed message changed: %v\n%s", err, body)
+	}
+	body, err = assemble("8bit", "Subject: caf\xc3\xa9", "Content-Type: multipart/alternative; boundary=\"b2\"", "", "--b2",
+		"Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: 8bit", "", "caf\xc3\xa9", "--b2--")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.ContainsFunc(body, func(r rune) bool { return 0x7f < r }) {
+		t.Errorf("an 8-bit octet on the wire:\n%s", body)
+	}
+	for _, want := range []string{"Content-Type: message/rfc822\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSubject: =?", "Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=C3=A9\r\n--b2--\r\n--b1--\r\n"} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("no %q in\n%s", want, body)
+		}
+	}
+	for what, enclosed := range map[string][]string{
+		"a header in no character set": {"Subject: caf\xe9", "", "text"},
+		"an 8-bit structured field":    {"Received: from caf\xc3\xa9", "", "text"},
+	} {
+		if _, err := assemble("8bit", enclosed...); !errors.Is(err, ErrSmtpAssemble) {
+			t.Errorf("%s was taken: %v", what, err)
+		}
+	}
+	if _, err := assemble("x-other", "Subject: a", "", "caf\xc3\xa9"); !errors.Is(err, ErrSmtpAssemble) {
+		t.Errorf("an enclosed message in an unknown encoding was taken: %v", err)
+	}
+}
+
 // The edge is untrusted, so an issued value outside its exact form never reaches a header, and a
 // signer for another domain or a time past ten digits signs nothing.
 func TestSmtpDkimSignRefusesWhatItCannotTrust(t *testing.T) {

@@ -10,17 +10,19 @@
 //	order      a device takes its address by the first role it holds that has a range, so it is a list
 //	own        an id, which stays when the role is renamed, a name, and at least one of the group whose people hold it
 //	           and the tag whose devices do, each the document's own and in one role only
-//	built in   one of DESIGN §7.5's roles, once, with a range and nothing else
+//	built in   one of DESIGN §7.5's roles, once, with a range, a directory's group, or both
 //	range      <c>.<d>/<n>, the host bits of the network's /16, so that it stays when an admin renumbers: 18 to 28 bits,
 //	           aligned, in the lower /17 beside the services' 0.0/24, no two overlapping
-//	directory  the provider's group that the page compares the role's group with. Nothing follows it by itself
+//	directory  the group at the company's sign-in provider that the role follows. Nobody gets the role by it, and
+//	           somebody who leaves it loses the role where the log says so too (config_role_follow.go). Never Owner's
 //	rights     none: what a role lets its people manage is a signed statement of the Owners and Admins (config_rights.go)
 //
 // Two readers that disagree on whether a document is valid split the log, so nothing here depends on a Unicode table of
 // this Go version: the name's rule is a list of code points. Names that look alike are for the writer's plan to warn of.
 //
-// The block enters no row. It compiles under the team_roles feature alone, into AclLocalPolicy.Roles, which
-// BridgeAddressPlan draws by. An address says nothing about who somebody is: every device may choose its own.
+// The block enters no row. It compiles under the team_roles feature alone, into AclLocalPolicy.Roles, by which
+// teamBridgeAddressPolicy draws, holds and moves addresses. An address says nothing about who somebody is, since access goes
+// by device.
 
 package sidecar
 
@@ -43,6 +45,8 @@ const (
 	// A range's prefix length, the shortest and the longest.
 	AclRoleRangeMinBits = 18
 	AclRoleRangeMaxBits = 28
+	// The size that a role's range is given room to grow to, where the block has it.
+	aclRoleRangeGrowBits = 20
 	// The lower half of the network's /16 ends before these host bits (D-BRIDGE-2).
 	aclRoleHostEnd = 0x8000
 )
@@ -63,8 +67,16 @@ type AclOwnRole struct {
 	Tag       string `json:"tag,omitempty"`
 	Range     string `json:"range,omitempty"`
 	Directory string `json:"directory,omitempty"`
-	// A built-in role's name in place of the rest but Range.
+	// A built-in role's name in place of the rest but Range and Directory.
 	BuiltIn string `json:"built_in,omitempty"`
+}
+
+// The name a person knows the role by: its own, or a built-in role's.
+func (self *AclOwnRole) shown() string {
+	if self.BuiltIn != "" {
+		return self.BuiltIn
+	}
+	return self.Name
 }
 
 // A role's host bits, first to last.
@@ -148,31 +160,75 @@ func aclRoleRangeText(first uint32, bits int) string {
 // No range of the length asked is left, or none can be that long.
 var ErrAclRoleRangeNone = errors.New("no range of this size is free in the network's block")
 
-// The first range of bits that no role of policy holds, as the document writes it, else ErrAclRoleRangeNone. It reads the
-// roles alone. The first from 16.0 on, which leaves the addresses below to devices in no role's range as long as it can.
-func AclRoleRangeFree(policy *AclPolicy, bits int) (string, error) {
+// Whether a role's range may lie at hosts beside others: in the lower /17, past the services' /24, over none of them.
+func (self aclRoleRange) fits(others []aclRoleRange) bool {
+	return 0x100 <= self.first && self.last < aclRoleHostEnd && !slices.ContainsFunc(others, self.overlaps)
+}
+
+// The range of bits around hosts, or the first one in it where it is longer.
+func (self aclRoleRange) around(bits int) aclRoleRange {
+	size := uint32(1) << (32 - bits)
+	first := self.first &^ (size - 1)
+	return aclRoleRange{first: first, last: first + size - 1}
+}
+
+// The prefix length that a role's range of bits at hosts may grow to beside others, counted to aclRoleRangeGrowBits.
+func (self aclRoleRange) growsTo(bits int, others []aclRoleRange) int {
+	for aclRoleRangeGrowBits < bits && self.around(bits-1).fits(others) {
+		bits -= 1
+	}
+	return bits
+}
+
+// The range of bits for a role beside others, as the document writes it, else ErrAclRoleRangeNone. own is the one that
+// the role has, "" for none, and held counts the addresses in a range that are held or were in the last 30 days, nil for
+// a caller that knows none.
+//
+//	another size   the range of that size around its own, where that is free, so that nobody who stands in it moves; of a
+//	               smaller size the part of its own that most stand in
+//	else           of the free ones where nobody stands, or where the fewest do, one with the most room to grow, the lowest
+//	               of these: a device that stands there and has not the role moves out once addresses move, and a range that
+//	               grows around its own moves nobody
+func aclRoleRangeFree(others []*AclOwnRole, bits int, own string, held func(hosts aclRoleRange) int) (string, error) {
 	if bits < AclRoleRangeMinBits || AclRoleRangeMaxBits < bits {
 		return "", ErrAclRoleRangeNone
 	}
-	held := []aclRoleRange{}
-	if policy != nil {
-		for _, role := range policy.Roles {
-			if hosts, err := parseAclRoleRange(role.Range); err == nil {
-				held = append(held, hosts)
-			}
+	if held == nil {
+		held = func(hosts aclRoleRange) int { return 0 }
+	}
+	ranges := []aclRoleRange{}
+	for _, role := range others {
+		if hosts, err := parseAclRoleRange(role.Range); err == nil {
+			ranges = append(ranges, hosts)
 		}
 	}
 	size := uint32(1) << (32 - bits)
-	const above = uint32(16 << 8)
-	for _, span := range [][2]uint32{{above, aclRoleHostEnd}, {0, above}} {
-		for first := span[0]; first+size <= aclRoleHostEnd && first < span[1]; first += size {
-			hosts := aclRoleRange{first: first, last: first + size - 1}
-			if first%size == 0 && 0x100 <= first && !slices.ContainsFunc(held, hosts.overlaps) {
-				return aclRoleRangeText(first, bits), nil
+	if stands, err := parseAclRoleRange(own); err == nil {
+		chosen, chosenCount := stands.around(bits), -1
+		for part := chosen; part.last <= stands.last; part.first, part.last = part.first+size, part.last+size {
+			if count := held(part); chosenCount < count {
+				chosen, chosenCount = part, count
 			}
 		}
+		if chosen.fits(ranges) {
+			return aclRoleRangeText(chosen.first, bits), nil
+		}
 	}
-	return "", ErrAclRoleRangeNone
+	chosen, chosenCount, chosenGrowsTo := aclRoleRange{}, -1, 0
+	for first := uint32(0); first < aclRoleHostEnd; first += size {
+		hosts := aclRoleRange{first: first, last: first + size - 1}
+		if !hosts.fits(ranges) {
+			continue
+		}
+		count, growsTo := held(hosts), hosts.growsTo(bits, ranges)
+		if chosenCount < 0 || count < chosenCount || count == chosenCount && growsTo < chosenGrowsTo {
+			chosen, chosenCount, chosenGrowsTo = hosts, count, growsTo
+		}
+	}
+	if chosenCount < 0 {
+		return "", ErrAclRoleRangeNone
+	}
+	return aclRoleRangeText(chosen.first, bits), nil
 }
 
 // The own roles that before names, that after no longer does, and that still give rights at state: their rights are taken
@@ -243,13 +299,14 @@ func parseAclRoleGroup(directory bool) func(text string) (string, error) {
 	}
 }
 
-// A tag's selector. The mail indexer's and the enclaves' tags are no role's.
+// A tag's selector. The tags that mean something by themselves are no role's: a member's agents' (§8.5's R-ACL-3), the mail
+// indexer's and the enclaves'.
 func parseAclRoleTag(text string) (string, error) {
 	tag, err := parseAclSelector(text, aclPositionSrc)
 	if err != nil {
 		return "", err
 	}
-	if tag.Kind != AclSelectorTag || tag.Name == aclMailIndexerTag || tag.Name == "enclave" || strings.HasPrefix(tag.Name, "enclave-") {
+	if tag.Kind != AclSelectorTag || tag.Name == "sidecar" || aclImplicitTagReservedName(tag.Name) {
 		return "", aclPolicyRefusal("a tag that no role can have")
 	}
 	return tag.String(), nil
@@ -304,14 +361,16 @@ func (self *aclPolicyReader) readRoles() ([]*AclOwnRole, error) {
 			return err
 		}
 		// no field reads as empty, so an empty one was left out
-		switch rest := (AclOwnRole{BuiltIn: role.BuiltIn, Range: role.Range}); {
-		case role.BuiltIn != "" && (*role != rest || role.Range == ""):
-			return self.refuse(aclPolicyRefusal("a built-in role takes a range and nothing else"))
+		switch rest := (AclOwnRole{BuiltIn: role.BuiltIn, Range: role.Range, Directory: role.Directory}); {
+		case role.BuiltIn != "" && (*role != rest || role.Range == "" && role.Directory == ""):
+			return self.refuse(aclPolicyRefusal("a built-in role takes a range, a directory's group, and nothing else"))
+		case role.BuiltIn != "" && role.Directory != "" && !ConfigRoleCanFollow(aclRoleBuiltIns[role.BuiltIn]):
+			return self.refuse(aclPolicyRefusal("a built-in role that follows no directory's group"))
 		case role.BuiltIn == "" && (role.Id == (Id{}) || role.Name == ""):
 			return self.refuse(aclPolicyRefusal("a role with no id or no name"))
 		case role.BuiltIn == "" && role.Group == "" && role.Tag == "":
 			return self.refuse(aclPolicyRefusal("a role of no group and no tag"))
-		case role.Directory != "" && role.Group == "":
+		case role.BuiltIn == "" && role.Directory != "" && role.Group == "":
 			return self.refuse(aclPolicyRefusal("a role with a directory's group and none of its own"))
 		}
 		roles = append(roles, role)

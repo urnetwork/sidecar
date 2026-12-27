@@ -30,6 +30,11 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 	if err != nil {
 		return err
 	}
+	if source == nil && len(journal.Updates) == 1 && update.State == EvsJournalReceived {
+		// the last change that waited for this device's own store went in since the receive asked: with none left to go
+		// behind, this one goes to the store at once
+		journal.Source = nil
+	}
 	if err := journal.checkSource(source); err != nil {
 		return err
 	}
@@ -100,7 +105,7 @@ func (self *evsQueue) gitRecord(repoId Id, refId Id, journal *EvsJournalRef, upd
 	if err != nil {
 		return nil, err
 	}
-	if record.Source == nil || journal.Source == nil || *record.Source != *journal.Source {
+	if record.Source == nil || journal.Source == nil || !record.Source.sameStore(*journal.Source) {
 		return nil, errEvsQueueStoreChanged
 	}
 	if record.Kind != EvsQueueKindGit || record.Git == nil || record.Git.RefId != refId ||
@@ -250,8 +255,9 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 		if err != nil {
 			return nil, err
 		}
-		if r.Source == nil || *r.Source != *first.Source || r.Seq < first.Seq {
-			// another store's, or an older change of a repo that is held
+		if r.setAside() || r.Source == nil || !r.Source.sameStore(*first.Source) || r.Seq < first.Seq {
+			// another store's, or an older change of a repo that is held; what an import set aside is delivered nowhere,
+			// so nothing waits behind it
 			continue
 		}
 		if r.Kind != EvsQueueKindGit || r.Git == nil || r.Git.RefId != first.Git.RefId ||
@@ -276,6 +282,12 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 	return last, nil
 }
 
+// Whether the newest verified state has the mount's repo deleted and not restored.
+func (self *EvsGitReceiver) repoDeleted() bool {
+	state, err := self.client.verifier.config()
+	return err == nil && teamRepoDeleted(state.Repo(self.mount.RepoId))
+}
+
 // A mounted ref's own timer may run first. Both loops take the same delivery lock before touching a queued ref.
 func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
@@ -297,6 +309,11 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		return err
 	}
 	if source == nil {
+		if self.repoDeleted() {
+			// evs takes no push until the repo is restored, and each try builds and seals the whole of it
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
 		return self.publishPrefix(ctx, refId, nil)
 	}
 	queue := self.client.writeQueue()
@@ -329,11 +346,17 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 		return self.publishPrefix(ctx, refId, nil)
 	}
 	if first.Kind != EvsQueueKindGit || first.Git == nil || first.RepoId != self.mount.RepoId || first.Git.RefId != refId {
+		if queue.waitsForRoom.Load() {
+			// a wake would seal and send the change before it whole again, which the delivery loop does by itself
+			self.queue(refId, self.settings.QueueRetryInterval)
+			return nil
+		}
 		self.queue(refId, self.settings.QueueInterval)
 		queue.wakeDelivery()
 		return nil
 	}
 	_, err = self.deliverGit(ctx, first)
+	queue.noteRoom(err)
 	return err
 }
 
@@ -358,7 +381,7 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 	if err != nil {
 		return false, err
 	}
-	if source == nil || *source != *first.Source {
+	if source == nil || !first.Source.sameStore(*source) {
 		return false, errEvsQueueStoreChanged
 	}
 	if err := self.engine.stand(ctx); err != nil {
@@ -498,6 +521,7 @@ func (self *EvsGitReceiver) releaseGit(ctx context.Context, online *evsQueueOnli
 		}
 		delete(queue.foreground, record.QueueId)
 		queue.leaveLaneWithLock(record)
+		queue.countSourceWithLock(record, -1)
 		follow = !current.Git.retired()
 		return nil
 	})
@@ -767,7 +791,7 @@ func (self *EvsGitSyncEngine) transferGit(from Id, original *EvsJournalRef, to I
 		if err != nil {
 			return true, err
 		}
-		if record.Source == nil || *record.Source != *original.Source {
+		if record.Source == nil || !record.Source.sameStore(*original.Source) {
 			return true, errEvsQueueStoreChanged
 		}
 		if record.QueueId != u.Queue.Id || record.RepoId != self.mount.RepoId || record.Kind != EvsQueueKindGit ||

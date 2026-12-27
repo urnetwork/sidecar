@@ -153,6 +153,9 @@ func (self *codexConfigFile) block(template *harnessTemplate) string {
 	return text.String()
 }
 
+// The block, which the uninstall takes out again.
+func (self *codexConfigFile) ownTables(template *harnessTemplate) string { return self.block(template) }
+
 // The exporter's settings an earlier install wrote for pair, as one object (QD-822): otel's otlp-http exporter naming
 // the listener's logs endpoint and the bearer, and log_user_prompt false.
 func codexEarlierOtel(pair *HarnessTelemetry) map[string]any {

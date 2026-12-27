@@ -330,18 +330,25 @@ func TestUrSearchExitCodes(t *testing.T) {
 	if line := urSearchCoverageLine(mailGap); !strings.Contains(line, "your mail is not in it (ur mail search searches it)") || strings.Contains(line, "a coverage gap") {
 		t.Errorf("mail that a search left out: %q", line)
 	}
+	behind := testUrSearchResult()
+	behindCount := 1
+	behind.Coverage[0].Uncovered = &behindCount
+	away := testUrSearchResult()
+	away.Status.StoreAway = true
 	cases := []struct {
 		result *sidecar.SearchToolResult
 		err    error
 		code   int
 	}{
 		{result: testUrSearchResult(), code: urExitOk},
+		{result: away, code: urSearchExitPartial},
 		{result: none, code: urSearchExitNone},
 		{result: testUrSearchResult(), err: errors.New("the engine is not installed"), code: urSearchExitError},
 		{result: waited, code: urSearchExitPartial},
 		{result: broad, code: urSearchExitPartial},
 		{result: gap, code: urSearchExitPartial},
 		{result: mailGap, code: urSearchExitPartial},
+		{result: behind, code: urSearchExitPartial},
 	}
 	for _, c := range cases {
 		fake, cli, _, stderr := testUrSearchWorld(t, false)
@@ -349,6 +356,16 @@ func TestUrSearchExitCodes(t *testing.T) {
 		if code := testUrRun(cli, "search", "rotate keys"); code != c.code {
 			t.Errorf("exit %d, want %d: %s", code, c.code, stderr.String())
 		}
+	}
+	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 1 recent change not yet searchable") {
+		t.Errorf("a search behind the ref ends %q", line)
+	}
+	behindCount = 12
+	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 12 recent changes not yet searchable") {
+		t.Errorf("a search far behind the ref ends %q", line)
+	}
+	if line := urSearchCoverageLine(away); !strings.HasSuffix(line, "; partial: this device can't reach its store") {
+		t.Errorf("a search with the store away ends %q", line)
 	}
 	_, cli, _, _ := testUrSearchWorld(t, false)
 	if code := testUrRun(cli, "search", "rotate", "--latest", "--more"); code != urExitUsage {
@@ -470,10 +487,17 @@ func TestUrAgents(t *testing.T) {
 	if code := testUrRun(emptyCli, "agents", "task"); code != urSearchExitNone {
 		t.Errorf("no group: exit %d", code)
 	}
+	// an index that could not be looked in whole is no answer that nobody works on it
+	gap, gapCli, gapStdout, _ := testUrSearchWorld(t, false)
+	one := 1
+	gap.agents = &sidecar.SearchAgentsToolResult{Complete: true, Coverage: []*sidecar.SearchToolCoverage{{RepoId: "repo-a", RefId: "ref-a", State: "searched", Uncovered: &one}}}
+	if code := testUrRun(gapCli, "agents", "task"); code != urSearchExitPartial || !strings.Contains(gapStdout.String(), "partial: 1 recent change not yet searchable") {
+		t.Errorf("no group beside a gap: exit %d, %q", code, gapStdout.String())
+	}
 }
 
 // A search that ended says complete only where the changes not yet searchable were counted and are none; where nobody
-// counted them, the coverage line and the status say so and give no 0. The exit codes stay.
+// counted them, the coverage line and the status say so and give no 0. A search behind its ref ends partial.
 func TestUrSearchSaysWhatNobodyCounted(t *testing.T) {
 	none, two := 0, 2
 	for _, c := range []struct {
@@ -481,15 +505,16 @@ func TestUrSearchSaysWhatNobodyCounted(t *testing.T) {
 		uncovered *int
 		search    string
 		status    string
+		code      int
 	}{
 		{name: "not counted", search: "; not known whether every file is in the index", status: "  not known whether every file is in the index"},
 		{name: "counted, none", uncovered: &none, search: "; complete", status: "  0 changes not yet searchable"},
-		{name: "counted, two", uncovered: &two, search: "; 2 changes not yet searchable", status: "  2 changes not yet searchable"},
+		{name: "counted, two", uncovered: &two, search: "; partial: 2 recent changes not yet searchable", status: "  2 changes not yet searchable", code: urSearchExitPartial},
 	} {
 		fake, cli, stdout, stderr := testUrSearchWorld(t, false)
 		fake.results[0].Coverage[0].Uncovered = c.uncovered
 		fake.status.Repos[0].Uncovered = c.uncovered
-		if code := testUrRun(cli, "search", "rotate keys"); code != urExitOk {
+		if code := testUrRun(cli, "search", "rotate keys"); code != c.code {
 			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
 		}
 		if !strings.HasSuffix(stdout.String(), c.search+"\n") {
@@ -537,6 +562,34 @@ func TestUrSearchStatusAndSync(t *testing.T) {
 	}
 	if code := testUrRun(cli, "search", "sync", "--policy", "sometimes"); code != urSearchExitError {
 		t.Errorf("an unknown policy: exit %d", code)
+	}
+}
+
+// A flag a subcommand does not take leaves its name no query: the command is refused, and nothing is asked of the
+// daemon. The quoted word is one.
+func TestUrSearchSubcommandWithAnotherFlagIsNoQuery(t *testing.T) {
+	fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+	for _, args := range [][]string{
+		{"search", "status", "--format=json"},
+		{"search", "--format=json", "status"},
+		{"search", "sync", "--limit", "5"},
+	} {
+		stderr.Reset()
+		if code := testUrRun(cli, args...); code != urSearchExitError {
+			t.Errorf("%q: exit %d", args, code)
+		}
+		if stdout.Len() != 0 || !strings.Contains(stderr.String(), "does not take one of these flags") {
+			t.Errorf("%q printed %q and %q", args, stdout.String(), stderr.String())
+		}
+	}
+	if asked := testUrSearchParams[urSearchParams](t, fake, sidecar.DaemonMethodSearch); len(asked) != 0 {
+		t.Fatalf("a refused subcommand searched for %+v", asked)
+	}
+	if code := testUrRun(cli, "search", `"status"`, "--format=json"); code != urExitOk {
+		t.Fatalf("the quoted word: exit %d: %s", code, stderr.String())
+	}
+	if asked := testUrSearchParams[urSearchParams](t, fake, sidecar.DaemonMethodSearch); len(asked) != 1 || asked[0].Query != `"status"` {
+		t.Fatalf("the quoted word asked %+v", asked)
 	}
 }
 

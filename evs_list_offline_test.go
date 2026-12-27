@@ -57,6 +57,12 @@ func TestEvsListOfflineServesTheCachedListingWhileTheHolderIsAway(t *testing.T) 
 	if away.Offline == nil || away.Offline.HolderId != writer.holder.holderId || away.Offline.Holder != "desk" || away.Offline.CachedAt.IsZero() {
 		t.Fatalf("notes away is not named the cache's: %+v", away.Offline)
 	}
+	// a device that knows it is out shows no names either
+	writer.test.client.args.Out = func() bool { return true }
+	if gone, err := repo.List(ctx, &EvsReadArgs{Path: "notes"}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || gone != nil {
+		t.Fatalf("a removed device lists %+v: %v", gone, err)
+	}
+	writer.test.client.args.Out = nil
 	kinds := map[string]protocol.EvsEntryKind{}
 	for _, entry := range away.Entries {
 		kinds[string(entry.Name)] = entry.Kind
@@ -108,6 +114,48 @@ func TestEvsListOfflineServesTheCachedListingWhileTheHolderIsAway(t *testing.T) 
 	evsListOfflineTestRequireOffline(t, "an absence the refused root showed", err, writer.holder)
 }
 
+// A path the holder said is not there stays so while it is away, with no listing of its parent held: a mailbox's list
+// asks for families the mailbox may never have had. A later listing that shows the name takes that back, as this
+// device's own push does.
+func TestEvsListOfflineKeepsAVerifiedAbsence(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	ctx := t.Context()
+	repo := writer.repo
+	writer.commit(t, "i/202612/0", []byte("entry"))
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "i"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("i online: %+v %v", listing, err)
+	}
+	if _, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("r online: %v", err)
+	}
+
+	writer.holder.goAway()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "i"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("i away: %+v %v", listing, err)
+	}
+	if _, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("r away: %v", err)
+	}
+	_, err := repo.List(ctx, &EvsReadArgs{Path: "f"})
+	evsListOfflineTestRequireOffline(t, "a path never asked for", err, writer.holder)
+
+	writer.holder.comeBack()
+	writer.commit(t, "r/202612/0", []byte("reference"))
+	writer.holder.goAway()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" || listing.Offline == nil {
+		t.Fatalf("r away, an absence this device's own push ended: %+v %v", listing, err)
+	}
+
+	writer.holder.comeBack()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("r online again: %+v %v", listing, err)
+	}
+	writer.holder.goAway()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" || listing.Offline == nil {
+		t.Fatalf("r away again: %+v %v", listing, err)
+	}
+}
+
 // A listing made from one store is not another's: a holder can serve a different store after a move, under the same
 // sidecar_id.
 func TestEvsListOfflineDoesNotServeAnotherStoresListing(t *testing.T) {
@@ -127,6 +175,80 @@ func TestEvsListOfflineDoesNotServeAnotherStoresListing(t *testing.T) {
 	evsListOfflineTestRequireOffline(t, "another store's listing", err, moved)
 }
 
+// The files this device's own pushes wrote and removed since a directory was listed lie over its listing while the holder
+// is away, and a push to one directory leaves another's to be read. A listing made before a push the client does not
+// remember, or before one whose paths it was not told, is the holder's to give.
+func TestEvsListOfflineLaysThisDevicesOwnPushesOverTheCachedListing(t *testing.T) {
+	for _, bounded := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		client := writer.test.client
+		ctx := t.Context()
+		if bounded {
+			client.settings.OwnChangeCount = 1
+		}
+		writer.server.know("none")
+		for _, path := range []string{"notes/a.txt", "notes/b.txt", "mail/x.txt"} {
+			writer.commit(t, path, []byte(path))
+		}
+		requireListed := func(what string, path string, names string, offline bool) {
+			t.Helper()
+			listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: path})
+			if err != nil || evsTestListedNames(listing) != names || (listing.Offline != nil) != offline {
+				t.Fatalf("bounded %t, %s, %s: %+v %v", bounded, what, path, listing, err)
+			}
+		}
+		requireListed("online", "notes", "a.txt,b.txt", false)
+		requireListed("online", "mail", "x.txt", false)
+		if _, err := writer.repo.List(ctx, &EvsReadArgs{Path: "none"}); !errors.Is(err, ErrEvsPathAbsent) {
+			t.Fatalf("none online: %v", err)
+		}
+		// more past the listings than the bounded client remembers
+		writer.commit(t, "notes/c.txt", []byte("c"))
+		writer.commit(t, "notes/a.txt", nil)
+		writer.commit(t, "notes/sub/d.txt", []byte("d"))
+		writer.commit(t, "none/e.txt", []byte("e"))
+		writer.holder.goAway()
+		if bounded {
+			for _, path := range []string{"notes", "mail", "none"} {
+				_, err := writer.repo.List(ctx, &EvsReadArgs{Path: path})
+				evsListOfflineTestRequireOffline(t, path+", listed before a push the client does not remember", err, writer.holder)
+			}
+			continue
+		}
+		requireListed("away", "notes", "b.txt,c.txt,sub", true)
+		requireListed("away", "mail", "x.txt", true)
+		// one listed as absent, and one that only this device's own push made
+		requireListed("away", "none", "e.txt", true)
+		requireListed("away", "notes/sub", "d.txt", true)
+
+		// another device's file, which this one learned of as it wrote its own beside it and has not listed
+		writer.holder.comeBack()
+		requireListed("back online", "notes", "b.txt,c.txt,sub", false)
+		remembered := client.epochs.ownChanges
+		client.epochs.ownChanges = map[evsRefKey]*evsOwnChanges{}
+		writer.commit(t, "notes/f.txt", []byte("f"))
+		client.epochs.ownChanges = remembered
+		writer.commit(t, "notes/g.txt", []byte("g"))
+		writer.commit(t, "notes/h.txt", []byte("h"))
+		writer.holder.goAway()
+		_, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"})
+		evsListOfflineTestRequireOffline(t, "a listing made before another device's file", err, writer.holder)
+		requireListed("away again", "mail", "x.txt", true)
+
+		// a push whose paths are not told
+		version := client.epochs.committedVersion(writer.world.repoId, writer.world.refId)
+		client.epochs.noteCommitted(writer.world.repoId, writer.world.refId, version+1)
+		_, err = writer.repo.List(ctx, &EvsReadArgs{Path: "mail"})
+		evsListOfflineTestRequireOffline(t, "a listing made before a push of paths not told", err, writer.holder)
+
+		// a reseed below it takes both the push and the files past the reseed's head
+		client.epochs.forgetAbove(writer.world.repoId, writer.world.refId, version-1)
+		if own, ok := client.epochs.ownChangesAfter(writer.world.repoId, writer.world.refId, version-1); !ok || len(own) != 0 {
+			t.Fatalf("past a reseed the client remembers %d own changes, %t", len(own), ok)
+		}
+	}
+}
+
 // The queue row (see the file header).
 func TestEvsListOfflineLaysTheQueueOverTheCachedListing(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
@@ -137,13 +259,7 @@ func TestEvsListOfflineLaysTheQueueOverTheCachedListing(t *testing.T) {
 	if listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); err != nil || evsTestListedNames(listing) != "a.txt,b.txt" {
 		t.Fatalf("notes online: %+v %v", listing, err)
 	}
-	// a push of this device's own after the listing: the listing is stale by it, and the holder's to give
 	writer.commit(t, "notes/c.txt", []byte("c"))
-	writer.holder.goAway()
-	if _, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); !SmtpMailboxHolderAway(err) {
-		t.Fatalf("notes away, listed before this device's own push: %v", err)
-	}
-	writer.holder.comeBack()
 	if listing, err := writer.repo.List(ctx, &EvsReadArgs{Path: "notes"}); err != nil || evsTestListedNames(listing) != "a.txt,b.txt,c.txt" {
 		t.Fatalf("notes online again: %+v %v", listing, err)
 	}

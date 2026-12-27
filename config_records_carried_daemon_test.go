@@ -91,8 +91,10 @@ func TestAdminFilingsInUrDaemonsShapeReplaceTheCarriedRecords(t *testing.T) {
 	testCarriedRecordsAre(t, "the hosted device after its rules", listing("after the rules"))
 
 	workers := protocol.DirectoryWorkersMode_DIRECTORY_WORKERS_MODE_OFF
-	if _, err := running.SaveDirectoryServiceSettings(ctx, &sidecar.DirectoryServiceSettingsChange{Workers: &workers}, sidecar.SidecarActConfirmed); err != nil {
-		t.Fatalf("ur admin directory in ur daemon's shape: %v", err)
+	// the change says nothing of runs, which the answer names as every device honors it
+	honored, err := running.SaveDirectoryServiceSettings(ctx, &sidecar.DirectoryServiceSettingsChange{Workers: &workers}, sidecar.SidecarActConfirmed)
+	if err != nil || honored.Workers != workers || honored.Runs != protocol.DirectoryRunsMode_DIRECTORY_RUNS_MODE_AUTO {
+		t.Fatalf("ur admin directory in ur daemon's shape: %+v, %v", honored, err)
 	}
 	if _, err := running.SaveTeamScope(ctx, &sidecar.TeamScopeBinding{Label: "crew", MemberId: owner.MemberId}, sidecar.SidecarActConfirmed); err != nil {
 		t.Fatalf("ur admin scopes in ur daemon's shape: %v", err)

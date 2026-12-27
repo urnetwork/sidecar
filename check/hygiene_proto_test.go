@@ -58,6 +58,15 @@ func (self *repository) protocolFiles(suffix string) ([]string, error) {
 	return files, nil
 }
 
+// Everything the root module builds on this host, which the registry probe links the registering packages
+// of. It is no leg of the table, whose rules it answers to none of.
+func hostRegistryLeg() *buildLeg {
+	return &buildLeg{
+		name: "host registry", moduleName: ".", goos: runtime.GOOS, goarch: runtime.GOARCH,
+		patterns: allPatterns, class: classTest,
+	}
+}
+
 // The packages that register descriptors, as import paths: this repository's, connect's protocol,
 // which every consumer links beside them, and any other package a host build reaches that imports
 // protobuf's runtime.
@@ -77,11 +86,7 @@ func (self *repository) registeringPackages(t testing.TB) []string {
 			packages[require.Path+"/protocol"] = true
 		}
 	}
-	host := &buildLeg{
-		name: "host registry", moduleName: ".", goos: runtime.GOOS, goarch: runtime.GOARCH,
-		patterns: allPatterns, class: classTest,
-	}
-	for _, listed := range self.closure(t, host) {
+	for _, listed := range self.closure(t, hostRegistryLeg()) {
 		if !listed.Standard && slices.Contains(listed.Imports, protobufBasePath+"/runtime/protoimpl") {
 			packages[listed.ImportPath] = true
 		}
@@ -266,7 +271,7 @@ func (self *repository) unregeneratedFindings(t testing.TB) []string {
 	}
 	supportLogFiles := map[string]bool{}
 	if registry, findings := self.supportLogRegistry(); registry != nil && len(findings) == 0 {
-		for _, name := range registry.generatedPaths() {
+		for _, name := range registry.GeneratedPaths() {
 			supportLogFiles[name] = true
 		}
 	}
@@ -318,10 +323,15 @@ func releaseRewriteExact(content string, modulePath string, suffix string) strin
 // already carrying /vN. smtpproof's and coretest's paths take this pass alone, ahead of their roots',
 // so a line naming one is skipped by the root's that follows.
 func releaseRewriteSubpackages(content string, modulePath string, suffix string) string {
-	quotedPathPattern := regexp.MustCompile(`"` + regexp.QuoteMeta(modulePath) + `([^"]*)"`)
+	// a line without the path stays as it is, and so does a file, which is most of them
+	quotedPath := `"` + modulePath
+	if !strings.Contains(content, quotedPath) {
+		return content
+	}
+	quotedPathPattern := regexp.MustCompile(regexp.QuoteMeta(quotedPath) + `([^"]*)"`)
 	lines := strings.Split(content, "\n")
 	for index, line := range lines {
-		if !releaseVersionedLinePattern.MatchString(line) {
+		if strings.Contains(line, quotedPath) && !releaseVersionedLinePattern.MatchString(line) {
 			lines[index] = quotedPathPattern.ReplaceAllString(line, `"`+modulePath+suffix+`$1"`)
 		}
 	}

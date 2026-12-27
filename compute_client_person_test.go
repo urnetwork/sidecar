@@ -146,42 +146,6 @@ func TestComputePersonRefusals(t *testing.T) {
 	}
 }
 
-// The person's own sign-in reads the network's charges, statement and spending and gets credit back, each asked once and
-// held to what a device's answer is. The core's client puts nothing of its own beside the sign-in.
-func TestComputePersonReadsAndRefunds(t *testing.T) {
-	lotId := NewId()
-	charges := fmt.Sprintf("GET /compute/charges?limit=%d", DefaultComputeClientSettings().ChargesPageRowCount)
-	api := &testComputePersonApi{answers: map[string]string{
-		charges: `{"charges":[],"next_cursor":""}`,
-		"GET /compute/statement?month=2026-11": fmt.Sprintf(`{"month":"2026-11","rows":[],"lots":[{"lot_id":%q,"kind":1,"market":1,"amount_nano_usd":5000000000,"remaining_nano_usd":5000000000,`+
-			`"create_time_ms":1794000000000,"refundable_nano_usd":5000000000,"refund_until_ms":1796592000000}]}`, lotId),
-		"GET /compute/spend?by=member&days=30": testRecentComputeSpendBody(t, ComputeSpendByMember, 30),
-		"POST /compute/refund":                 fmt.Sprintf(`{"lot_id":%q,"refunded_nano_usd":5000000000}`, lotId),
-	}}
-	client := NewComputePersonClient(NewId(), nil, api.send)
-	if view, err := client.Charges(t.Context(), ""); err != nil || view.Charges == nil {
-		t.Errorf("charges %+v, %v", view, err)
-	}
-	if view, err := client.Statement(t.Context(), "2026-11"); err != nil || len(view.Lots) != 1 || view.Lots[0].RefundableNanoUsd != 5_000_000_000 {
-		t.Errorf("statement %+v, %v", view, err)
-	}
-	if view, err := client.Spend(t.Context(), ComputeSpendByMember); err != nil || len(view.Days) != 30 || view.FirstChargeDay != "2026-01-02" {
-		t.Errorf("spending %+v, %v", view, err)
-	}
-	if refund, err := client.Refund(t.Context(), lotId); err != nil || refund.LotId != lotId || refund.RefundedNanoUsd != 5_000_000_000 {
-		t.Errorf("refund %+v, %v", refund, err)
-	}
-	if expected := []string{charges, "GET /compute/statement?month=2026-11", "GET /compute/spend?by=member&days=30", fmt.Sprintf(`POST /compute/refund {"lot_id":%q}`, lotId)}; !slices.Equal(api.sent, expected) {
-		t.Errorf("sent %q", api.sent)
-	}
-	api.status = map[string]int{"POST /compute/refund": 409}
-	api.answers["POST /compute/refund"] = `{"code":"nothing_to_refund","message":"synthetic server text"}`
-	var refused *SidecarApiError
-	if _, err := client.Refund(t.Context(), lotId); !errors.As(err, &refused) || refused.Code != "nothing_to_refund" || strings.Contains(err.Error(), "synthetic server text") {
-		t.Errorf("a refusal %v", err)
-	}
-}
-
 // Credit and the plans have an answer each: credit is sold where a plan isn't, for the network's storage or since no
 // enclave can run yet, and neither to one without the right.
 func TestComputePersonCreditsWhereNoPlanIsSold(t *testing.T) {

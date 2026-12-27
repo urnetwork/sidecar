@@ -205,7 +205,7 @@ func (self *evsMirrorRun) reconcileCacheCancels(
 				return err
 			}
 		}
-		if err := evidence.keep(walked, checked.Drop, target); err != nil {
+		if err := evidence.keepWalked(walked, checked.Drop, target); err != nil {
 			return err
 		}
 	}
@@ -249,7 +249,9 @@ func (self *evsMirrorRun) cacheCancelTarget(
 	if target == nil || target.Push.GetFlags() != uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) {
 		return nil, nil
 	}
-	target, err := self.mirror.client.verifier.verifyAlone(ctx, target.Bytes, head.RepoId, head.RefId, version)
+	// the chain above placed it, a merged ref's at or below its EvsMoved among them
+	client := self.mirror.client
+	target, err := client.verifier.verifyWalked(ctx, target.Bytes, head.RepoId, head.RefId, version, client.MovedBoundary(head.RepoId, head.RefId))
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +301,7 @@ func (self *evsMirrorRun) observeCacheDrop(
 			return err
 		}
 	}
-	return evidence.keep(walked, checked.Drop, target)
+	return evidence.keepWalked(walked, checked.Drop, target)
 }
 
 // Checks the held records for a statement already placed by the mirror's verified walk.
@@ -371,8 +373,9 @@ func (self *evsMirrorRun) cacheDropExact(
 				return false, err
 			}
 			pathVersion := entry.GetVersion()
-			if change.Elided() {
-				pathVersion = change.elidedVersion(statement.Push)
+			if change.Elided {
+				// an earlier drop's, its hash in its statement still
+				pathVersion = evsElidedVersion(statement, change)
 			}
 			for _, index := range entryPaths {
 				if pathVersion >= paths[index].GetThroughVersion() {
@@ -752,7 +755,8 @@ func (self *evsMirrorCache) upgradeCacheCancel(
 		if old.Version != 0 && (!bytes.Equal(statement.Bytes, old.Statement) || !bytes.Equal(checked.Drop.Body, old.Body)) {
 			return nil, nil
 		}
-		if statement, err = client.verifier.verifyAlone(ctx, statement.Bytes, repoId, pin.RefId, at); err != nil {
+		statement, err = client.verifier.verifyWalked(ctx, statement.Bytes, repoId, pin.RefId, at, client.MovedBoundary(repoId, pin.RefId))
+		if err != nil {
 			return nil, err
 		}
 		if err := evsDropSignedBy(client.verifier, statement, repoId, true); err != nil {
@@ -976,6 +980,15 @@ func (self *evsMirrorCacheDropStore) cancelRecord(
 		evsCachedMirrorDrop: evsCachedMirrorDrop{Version: walked.Version, Statement: walked.Statement.Bytes, Body: drop.Body},
 		Source:              self.source, ReseedId: evsCacheReseedOf(self.head), TargetSha256: hex.EncodeToString(target.Sha256[:]),
 	}
+}
+
+// Keeps what a sync's walk verified, and says of a cancel that it is one, and which DROP it took back, where the cache holds
+// versions back for DROPs whose lists it has not read (evs_mirror_cache_destroyed.go).
+func (self *evsMirrorCacheDropStore) keepWalked(walked *EvsVerifiedStatement, drop *EvsCheckedDrop, target *EvsStatement) error {
+	if err := self.keep(walked, drop, target); err != nil || !drop.Cancel() {
+		return err
+	}
+	return self.cache.noteCancel(self.head.RepoId, self.head.RefId, evsCacheReseedOf(self.head), walked, drop.History.GetCancelsVersion(), target)
 }
 
 // Keeps a verified DROP or cancel under the source of the mirror's pinned head.

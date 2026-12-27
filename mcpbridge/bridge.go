@@ -197,8 +197,10 @@ func (self *bridgeTls) config() *tls.Config {
 	echConfigList := self.echConfigList
 	self.stateLock.Unlock()
 	return &tls.Config{
-		ServerName:                     self.serverName,
-		MinVersion:                     tls.VersionTLS13,
+		ServerName: self.serverName,
+		MinVersion: tls.VersionTLS13,
+		// the hybrid alone (D-PROTO-29, decision 821): an enclave or a path that has only X25519 is refused, never carried
+		CurvePreferences:               []tls.CurveID{tls.X25519MLKEM768},
 		RootCAs:                        self.rootCAs,
 		NextProtos:                     []string{"http/1.1"},
 		EncryptedClientHelloConfigList: echConfigList,

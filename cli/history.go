@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -449,9 +450,12 @@ func runUrHistoryDrop(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	drop := &urHistoryDropParams{RepoId: params.RepoId, PreviewId: preview.PreviewIds[0], Now: urOptionBool(options, "--now")}
 	drop.ConfirmPath = urHistoryOption(options, "--confirm")
 	if drop.ConfirmPath == "" {
-		typed, err := readLineOnTty(cli, fmt.Sprintf("type %s to drop its history: ", preview.ConfirmText))
+		typed, err := readLineOnTty(cli, fmt.Sprintf("type %s to drop its history: ", urTypedName(preview.ConfirmText)))
 		if err != nil {
 			return err
+		}
+		if typed == urTypedName(preview.ConfirmText) {
+			typed = preview.ConfirmText
 		}
 		drop.ConfirmPath = typed
 	}
@@ -467,6 +471,16 @@ func runUrHistoryDrop(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	return urHistoryPrint(cli, options, reply.Lines, reply)
+}
+
+// name as a person reads it and types it to confirm: itself, or quoted where it holds what a terminal does not show or a
+// typed line cannot carry, or reads as quoted already. So it never passes for another name, and nothing is past
+// confirming for what it is called.
+func urTypedName(name string) string {
+	if name != "" && !strings.HasPrefix(name, `"`) && urSearchSafe(name) == name && strings.TrimSpace(name) == name {
+		return name
+	}
+	return strconv.Quote(name)
 }
 
 // One line typed on the terminal, prompt first: what a drop's confirmation reads. Never stdin.

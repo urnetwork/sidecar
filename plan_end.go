@@ -12,6 +12,8 @@
 //	            such page yet: the screen words it until a policy carries one (§30.4)
 //	no copy     a device that holds no copy of the login refuses to end it and names the devices that can
 //	            (PlanEndNoCopyError), changing nothing, as the landed Disconnect does
+//	renewing    a login whose renewal is out is not ended until that has settled, StrictAttemptWait at most: the company
+//	            may be giving it a new token, which this device does not hold. A renewal whose answer was lost stops no end
 //	Disconnect  the login marked removed first, so every device stops using it at once; then ended at the company; then
 //	            its repo deleted. A revocation that fails keeps the repo, the record removed, for the person to try
 //	            again (Disconnect takes up a removed record) or to go on anyway, told that the login lapses unused
@@ -90,6 +92,8 @@ type PlanEnded struct {
 	Revoked bool `json:"revoked"`
 	// Whether the login's repo was deleted.
 	Deleted bool `json:"deleted"`
+	// This device holds no copy of the login yet, so nothing was done to it: another of the person's devices ends it.
+	NoCopy bool `json:"no_copy,omitempty"`
 }
 
 // How entry's login ends at its company.
@@ -119,6 +123,15 @@ type planEnder struct {
 	store *PlanStore
 	http  PlanHttpSource
 	clock Clock
+}
+
+// Whether a renewal of connection's login may still bring a token this device does not hold (see the file header's
+// renewing row).
+func (self *planEnder) renewing(connection *Connection) bool {
+	if connection.Refresh == nil || connection.State != ConnectionStateActive && connection.State != ConnectionStateLimited {
+		return false
+	}
+	return connection.Refresh.underWay(self.clock.Now(), self.store.connections.settings.StrictAttemptWait)
 }
 
 // This device's copy of entry's renewal token, which the caller clears: PlanEndNoCopyError where none is sealed to it.
@@ -191,7 +204,7 @@ func (self *planEnder) end(ctx context.Context, entry *ConnectionEntry, me *devi
 	}
 	// every device stops using it before anything ends at the company
 	if _, err := self.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
-		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || connection.Refresh != nil {
+		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || self.renewing(connection) {
 			return nil, ErrConnectionDisconnectChanged
 		}
 		if connection.State == ConnectionStateRemoved {
@@ -348,8 +361,10 @@ func (self *PlanEnd) Disconnect(ctx context.Context, args *PlanEndArgs) (*PlanEn
 }
 
 // Disconnects each of the person's plan logins, for their own Leave (oauth_leave.go): what came of each, and
-// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway.
-func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway bool) ([]*PlanEnded, error) {
+// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway. With shown, the repos
+// the person's confirmation listed, a login it did not list stands, ErrConnectionDisconnectChanged joined for it: one
+// made while the act was ending others.
+func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, shown []Id, anyway bool) ([]*PlanEnded, error) {
 	me, memberId, err := self.who(origin)
 	if err != nil {
 		return nil, err
@@ -361,6 +376,10 @@ func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway 
 	ended := []*PlanEnded{}
 	failed := []error{}
 	for _, entry := range entries {
+		if shown != nil && !slices.Contains(shown, entry.RepoId) {
+			failed = append(failed, ErrConnectionDisconnectChanged)
+			continue
+		}
 		result, err := self.ender.end(ctx, entry, me, anyway)
 		if result != nil {
 			ended = append(ended, result)
@@ -368,6 +387,10 @@ func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway 
 		if err != nil {
 			if !errors.Is(err, ErrPlanNotRevoked) && !errors.Is(err, ErrPlanEndNoCopy) {
 				return ended, err
+			}
+			if errors.Is(err, ErrPlanEndNoCopy) {
+				planned := planEndPlanOf(entry)
+				ended = append(ended, &PlanEnded{PlanId: planned.PlanId, RepoId: planned.RepoId, Account: planned.Account, How: planned.How, NoCopy: true})
 			}
 			failed = append(failed, err)
 		}
@@ -428,6 +451,10 @@ func (self *PlanEnd) Replace(ctx context.Context, args *PlanReplaceArgs) (*PlanR
 		return nil, err
 	}
 	connection := entry.Connection
+	if self.ender.renewing(connection) {
+		// before anything ends at the company
+		return nil, ErrConnectionDisconnectChanged
+	}
 	opened, err := self.ender.open(entry, me)
 	if err != nil {
 		return nil, err
@@ -473,12 +500,13 @@ func (self *PlanEnd) Replace(ctx context.Context, args *PlanReplaceArgs) (*PlanR
 	replacing.Ended.Revoked = replacing.Ended.How == PlanEndRevoked
 	// every device stops using the ended login, and asks to sign in again until this sign-in writes the next generation
 	if _, err := self.ender.store.Update(ctx, entry.RepoId, func(connection *Connection) (*Connection, error) {
-		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation || connection.Refresh != nil {
+		if connection.Tokens[0].Generation != entry.Connection.Tokens[0].Generation {
 			return nil, ErrConnectionDisconnectChanged
 		}
 		if connection.State == ConnectionStateRemoved {
 			return nil, nil
 		}
+		// a renewal begun since presents a token the company has just ended
 		connection.State, connection.Reason, connection.Refresh = ConnectionStateRejected, ConnectionReasonInvalidGrant, nil
 		connection.Plan.LimitedUntilMs = 0
 		return connection, nil

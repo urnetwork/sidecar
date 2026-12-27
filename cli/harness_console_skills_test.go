@@ -33,7 +33,7 @@ func (self *testSkillTty) chooseSkill(ctx context.Context, cli *urCli, network s
 func TestUrImportSkillsConsole(t *testing.T) {
 	ctx := t.Context()
 	var imports, acknowledged, opens atomic.Int32
-	var changed, empty, unprovided atomic.Bool
+	var changed, empty, unpriced atomic.Bool
 	skill := sidecar.ProgramFeaturedSkill{
 		Name: "superpowers", Category: "Engineering", Summary: "Review a change", Detail: "Synthetic description.\x1b[2J",
 		Repo: "obra/superpowers", Commit: strings.Repeat("a", 40), TreeSha256: strings.Repeat("00", 32), Harness: "claude",
@@ -61,7 +61,7 @@ func TestUrImportSkillsConsole(t *testing.T) {
 					}
 					other := skill
 					other.Name = "spec-kit"
-					if unprovided.Load() {
+					if unpriced.Load() {
 						return []sidecar.ProgramImportCard{{Skill: skill}, {Skill: other}}, nil
 					}
 					return []sidecar.ProgramImportCard{{Skill: skill, PricePerHour: price}, {Skill: other, PricePerHour: price}}, nil
@@ -106,6 +106,9 @@ func TestUrImportSkillsConsole(t *testing.T) {
 				}
 				fields := &protocol.ImportFields{Source: "https://github.com/" + skill.Repo, Harness: skill.Harness, Featured: &protocol.FeaturedRef{Name: skill.Name},
 					Commit: skill.Commit, TreeSha256: make([]byte, 32)}
+				if unpriced.Load() {
+					offer = nil
+				}
 				return &sidecar.ProgramPackReview{Reference: &sidecar.ProgramImportReference{Name: skill.Name, Task: "build", Fields: fields}, Offer: offer}, nil
 			}})
 			if err != nil {
@@ -215,18 +218,26 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal(imports.Load(), menu.message)
 	}
 	testFeaturedInstallRequest(t, started.socketPath, skill, &imports)
-	unprovided.Store(true)
-	var err error
-	if menu, err = openUrSkillConsole(ctx, view); err != nil {
+
+	// with no enclave provider the list and the page still show, and neither offers to import
+	unpriced.Store(true)
+	menu, err := openUrSkillConsole(ctx, view)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if text := draw(); !strings.Contains(text, "superpowers · Engineering · Review a change") || strings.Contains(text, "/hour") {
+	if text := draw(); !strings.Contains(text, "› superpowers · Engineering · no enclave provider on this device · Review a change") || strings.Contains(text, "/hour") {
 		t.Fatal("a price without a provider", text)
 	}
 	key(urHarnessKeyEnter, "")
-	if !strings.Contains(draw(), urNoCloudComputer) || menu.review != nil || imports.Load() != 2 {
-		t.Fatal("reviewed without a provider", draw())
+	size.columns = 80
+	if text := draw(); !strings.Contains(text, "https://github.com/obra/superpowers") || strings.Contains(text, "[y/N]") || menu.ask || menu.message != "" {
+		t.Fatal(text, menu.message)
 	}
+	key(urHarnessKeyText, "y")
+	if imports.Load() != 2 {
+		t.Fatal("imported with no provider", imports.Load())
+	}
+	unpriced.Store(false)
 	empty.Store(true)
 	reopen()
 	if !strings.Contains(draw(), "no featured skills") || imports.Load() != 2 {
@@ -235,5 +246,14 @@ func TestUrImportSkillsConsole(t *testing.T) {
 	view.person = false
 	if _, err := openUrSkillConsole(ctx, view); !errors.Is(err, errUrNoTty) {
 		t.Fatal("agent reached gallery")
+	}
+}
+
+// The list and the preview name one price: a machine at $0.024 an hour never reads as $0.02.
+func TestSkillPriceKeepsEveryDigit(t *testing.T) {
+	for nanoUsd, want := range map[uint64]string{24_000_000: "$0.024/hour", 120_000_000: "$0.12/hour", 0: "no enclave provider on this device"} {
+		if text := urSkillPrice(sidecar.ProgramImportCard{PricePerHour: nanoUsd}); text != want {
+			t.Fatalf("%d nano-USD an hour: %q, want %q", nanoUsd, text, want)
+		}
 	}
 }

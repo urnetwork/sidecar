@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -645,6 +646,119 @@ func TestForwardingSetupWaitsForConfirmAfterAForeignRevocation(t *testing.T) {
 	}
 }
 
+// A device that joined another store of its network (owner decision 816) follows a log that holds nothing of the setup its
+// record tells of: that is no other signer's revocation to ask the person about, the setup starts over there, also for the
+// key set the record names, which a component keeps while the first log's state never reached it, and the component is
+// handed no wrap of the Delegation left behind. A record an earlier version kept names no Genesis: one of another log is
+// told by the Delegation the log lacks, and one of this log goes on as it was.
+func TestForwardingSetupStartsOverInAnotherStoresLog(t *testing.T) {
+	ctx := context.Background()
+	keys := testForwardingKeys("left")
+	island := newTestForwardingWorld(t)
+	if _, err := island.sidecar.SetUpForwarding(ctx, island.networkId(), keys); err != nil {
+		t.Fatal(err)
+	}
+	left := island.record()
+	if !bytes.Equal(left.GenesisSha256, island.net.log.State().GenesisSha256()) || left.DelegationAtN == 0 {
+		t.Fatalf("the record names no log: %+v", left)
+	}
+	for _, c := range []struct {
+		name    string
+		genesis []byte
+		atN     uint64
+	}{
+		{name: "named", genesis: bytes.Repeat([]byte{0x5a}, sha256.Size), atN: left.DelegationAtN},
+		{name: "named, past the log's tip", genesis: bytes.Repeat([]byte{0x5a}, sha256.Size), atN: left.DelegationAtN + 1000},
+		{name: "unnamed", atN: 1},
+	} {
+		world := newTestForwardingWorld(t)
+		setup, identity, err := world.sidecar.forwardingSetupFor(world.networkId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := *left
+		kept.GenesisSha256, kept.DelegationAtN = c.genesis, c.atN
+		if err := world.sidecar.saveForwardingSetupRecord(setup, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := world.sidecar.ForwardingSetupDue(world.networkId()); err != nil || due != ForwardingSetupNoneLive {
+			t.Errorf("%s: due as %q, %v", c.name, due, err)
+		}
+		run := &forwardingCommunityRun{sidecar: world.sidecar, identity: identity, setup: setup, state: world.net.log.State()}
+		if ids, err := run.delegationIds(); err != nil || len(ids) != 0 {
+			t.Errorf("%s: wraps of %x are handed on, %v", c.name, ids, err)
+		}
+		handOff, err := world.sidecar.SetUpForwarding(ctx, world.networkId(), keys)
+		if err != nil {
+			t.Errorf("%s: the setup in the log joined: %v", c.name, err)
+			continue
+		}
+		live, _, ok := world.net.log.State().ForwardingKey(identity.SidecarId)
+		if !ok || !bytes.Equal(live, handOff.GetPending().GetForwardDelegationId()) || !bytes.Equal(handOff.GetPending().GetGenesisSha256(), world.net.log.State().GenesisSha256()) {
+			t.Errorf("%s: the hand-off names %x, %x is live", c.name, handOff.GetPending().GetForwardDelegationId(), live)
+		}
+
+		// the same log's record as an earlier version kept it
+		kept = *world.record()
+		kept.GenesisSha256 = nil
+		if err := world.sidecar.saveForwardingSetupRecord(setup, &kept); err != nil {
+			t.Fatal(err)
+		}
+		if due, err := world.sidecar.ForwardingSetupDue(world.networkId()); err != nil || due != ForwardingSetupNotDue {
+			t.Errorf("%s: this log's own unnamed record: due as %q, %v", c.name, due, err)
+		}
+		again, err := world.sidecar.SetUpForwarding(ctx, world.networkId(), keys)
+		if err != nil || !bytes.Equal(again.GetPending().GetForwardDelegationId(), live) || len(world.record().GenesisSha256) == 0 {
+			t.Errorf("%s: a repeat over this log's own unnamed record: %v", c.name, err)
+		}
+	}
+}
+
+// Every page a role hands a Community network's component names the log of the store it reads: the store's own Genesis
+// chain, which a device that has just joined it knows before its config follows it, and the verified state's where the
+// store's is not known yet (owner decision 816).
+func TestForwardingCommunityPagesNameTheirStoresLog(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	setup, identity, err := world.sidecar.forwardingSetupFor(world.networkId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracker := world.sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	tracker.initialized, tracker.selection, tracker.inUse = true, 1, StorageStoreRef{Mode: StorageModeNetwork}
+	tracker.stateLock.Unlock()
+	state := world.net.log.State()
+	joined := bytes.Repeat([]byte{0x5a}, sha256.Size)
+	for _, c := range []struct {
+		name  string
+		known []byte
+		want  []byte
+	}{
+		{name: "the store's is known", known: joined, want: joined},
+		{name: "the store's is not known", want: state.GenesisSha256()},
+	} {
+		var handed []*ForwarderCommunityPage
+		run := &forwardingCommunityRun{
+			sidecar: world.sidecar, networkId: world.networkId(), identity: identity, setup: setup, state: state,
+			handle:   &StorageStoreHandle{ref: StorageStoreRef{Mode: StorageModeNetwork, GenesisSha256: c.known}, selection: 1},
+			settings: DefaultForwardingCommunityHandSettings(), result: &ForwardingCommunityHandResult{},
+			hand: func(ctx context.Context, page *ForwarderCommunityPage) (*ForwarderCommunityStanding, error) {
+				handed = append(handed, page)
+				return &ForwarderCommunityStanding{Community: true, PageByteCount: 1024 * 1024}, nil
+			},
+		}
+		for _, page := range []*ForwarderCommunityPage{{}, {Entries: [][]byte{[]byte("entry")}}} {
+			if err := run.send(t.Context(), page); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			last := handed[len(handed)-1]
+			if !bytes.Equal(last.GenesisSha256, c.want) || !slices.EqualFunc(last.Entries, page.Entries, bytes.Equal) || last.Empty() != page.Empty() {
+				t.Errorf("%s: a page names %x, want %x", c.name, last.GenesisSha256, c.want)
+			}
+		}
+	}
+}
+
 // Keys a setup cannot take, a second set under a recorded key_set_id, a sidecar with no setup installed and another
 // network are refused, with nothing signed.
 func TestForwardingSetupRefusesKeysItCannotTake(t *testing.T) {
@@ -772,5 +886,58 @@ func TestForwardingWitnessNamesTheRefusedBase(t *testing.T) {
 	}
 	if got, err := witness(false, nil); !errors.Is(err, ErrForwardingSetupUnavailable) {
 		t.Errorf("neither: %+v %v", got, err)
+	}
+}
+
+// A verified config whose log the test applies an entry to.
+type testForwardingEntriesConfig struct {
+	testForwardingConfig
+	callbacks *CallbackList[SidecarAuthorityEntryFunction]
+}
+
+// Hands the test's entries to callback until it is removed.
+func (self testForwardingEntriesConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
+	callbackId := self.callbacks.Add(callback)
+	return func() { self.callbacks.Remove(callbackId) }
+}
+
+// The callbacks hear of a setup's installing and of each entry a Community network's log applies, which nobody else
+// tells the VPN component of; not of a hosted network's entries, which api tells it of, nor of a removed setup's.
+func TestForwardingCallbackHearsOfTheSetupAndACommunityLog(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	calls := 0
+	remove := world.sidecar.AddForwardingCallback(func() { calls += 1 })
+	defer remove()
+	config := testForwardingEntriesConfig{
+		testForwardingConfig: testForwardingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}},
+		callbacks:            &CallbackList[SidecarAuthorityEntryFunction]{},
+	}
+	removeSetup := world.sidecar.InstallForwardingSetup(&ForwardingSetupSources{Config: config, Store: world.store})
+	apply := func() {
+		for _, callback := range config.callbacks.Get() {
+			callback(&SidecarAuthorityEntry{})
+		}
+	}
+	setTier := func(tier string) {
+		world.sidecar.storage.stateLock.Lock()
+		defer world.sidecar.storage.stateLock.Unlock()
+		world.sidecar.storage.limits.limits = &QuotaLimits{Tier: tier}
+	}
+	if calls != 1 {
+		t.Fatalf("installing a setup told the callbacks %d times", calls)
+	}
+	setTier(storageTierTeam)
+	apply()
+	if calls != 1 {
+		t.Error("a hosted network's entry told the callbacks")
+	}
+	setTier(storageTierCommunity)
+	apply()
+	if calls != 2 {
+		t.Errorf("a Community network's entry told the callbacks %d times", calls-1)
+	}
+	removeSetup()
+	if apply(); calls != 2 || len(config.callbacks.Get()) != 0 {
+		t.Error("a removed setup still follows its log")
 	}
 }

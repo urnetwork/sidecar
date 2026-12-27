@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// A mirror's newest-version rule (EVS2-M10-13): of a replaced versionless version the mirror drops only its unstaged
-// kind-5 segments that the replacing push names nowhere; a staged one rides in its record, an adopted one is named, and
+// A mirror's newest-version rule (EVS2-M10-13): of a replaced versionless version the mirror drops its kind-5 segments
+// that the replacing push names nowhere, a staged one that lies apart from its record too; an adopted one is named, and
 // a kind-1 one stays.
 
 package sidecar
@@ -23,7 +23,7 @@ func TestEvsMirrorReplacedSegmentIds(t *testing.T) {
 		{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: kept},
 	}}
 	ids := EvsMirrorReplacedSegmentIds(replaced, map[string]bool{string(adopted): true})
-	if len(ids) != 1 || !bytes.Equal(ids[0], dropped) {
+	if len(ids) != 2 || !bytes.Equal(ids[0], dropped) || !bytes.Equal(ids[1], staged) {
 		t.Fatalf("the mirror drops %d segments", len(ids))
 	}
 }

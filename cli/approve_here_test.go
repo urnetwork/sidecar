@@ -25,7 +25,7 @@ type testUrApproveHereTarget struct {
 	decided []string
 }
 
-func (self *testUrApproveHereTarget) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
+func (self *testUrApproveHereTarget) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
 	if 0 < self.unlisted {
 		self.unlisted -= 1
 		return nil, nil
@@ -33,13 +33,21 @@ func (self *testUrApproveHereTarget) pendingRequests(ctx context.Context) ([]*si
 	return self.requests, nil
 }
 
-func (self *testUrApproveHereTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+func (self *testUrApproveHereTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
 	self.decided = append(self.decided, approvalId.String()+" "+decision.Decision)
 	return nil
 }
 
-func (self *testUrApproveHereTarget) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
+func (self *testUrApproveHereTarget) cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error {
 	return errors.New("nothing is cancelled here")
+}
+
+func (self *testUrApproveHereTarget) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	return nil, errors.New("no request here names a file")
+}
+
+func (self *testUrApproveHereTarget) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return false
 }
 
 // The request approvalId of this computer, which channel approves.

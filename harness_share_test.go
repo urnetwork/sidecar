@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+// A harness share admits a member of its Team, or the one member it names, until it expires or is revoked, and nobody
+// else.
 func TestHarnessShareAdmitsWithinItsTeamOnly(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	team, otherTeam, dana, sam, lee := NewId(), NewId(), NewId(), NewId(), NewId()

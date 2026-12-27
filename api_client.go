@@ -136,6 +136,11 @@ func (self *SidecarApiError) localStoreMoved() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
 }
 
+// api's answer that a local store holds the network's log and api does not (§7.9; D-TEAM-36).
+func (self *SidecarApiError) localStore() bool {
+	return self.Status == http.StatusConflict && self.Code == "local_store"
+}
+
 // The route, status and code: nothing the server wrote but its code. A limit's refusal is the
 // sentence a person reads of it (quota_refusal_text.go), since ur prints it as it is.
 func (self *SidecarApiError) Error() string {
@@ -175,6 +180,33 @@ type SidecarApi struct {
 	transport http.RoundTripper
 	// the sockets service token the /socket/* routes present, nil for none yet (api_routes_socket.go)
 	socketsToken *sidecarApiServiceToken
+	// api refused an entry with local_store: its log of the network takes none until it is handed back
+	// (storage_log_handback.go)
+	logStopped bool
+}
+
+// Whether api refused an entry since the log was last handed back.
+func (self *SidecarApi) hostedLogStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.logStopped
+}
+
+// Notes whether api's log of the network is stopped, which logStopped keeps.
+func (self *SidecarApi) setHostedLogStopped(stopped bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.logStopped = stopped
+}
+
+// Keeps that api's log takes no entry, where an append's error says so, and answers whether it did.
+func (self *SidecarApi) noteHostedLogStopped(err error) bool {
+	refused := &SidecarApiError{}
+	if !errors.As(err, &refused) || !refused.localStore() {
+		return false
+	}
+	self.setHostedLogStopped(true)
+	return true
 }
 
 // A service token this api exchanged, and for whom: the sockets token its /socket/* routes keep
@@ -243,6 +275,20 @@ func (self *SidecarApi) currentByJwt() string {
 	return token
 }
 
+// A client of api on the same settings and transport presenting byJwt, with no proof signer: an enrollment's calls
+// for a client this sidecar does not keep yet, or one it is leaving.
+func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &SidecarApi{
+		settings:  self.settings,
+		log:       self.log,
+		now:       self.now,
+		byJwt:     byJwt,
+		transport: self.transport,
+	}
+}
+
 // The token and its installation epoch. Live authenticated state can detect replacement without retaining a bearer.
 func (self *SidecarApi) currentBearer() (string, uint64) {
 	self.stateLock.Lock()
@@ -293,10 +339,21 @@ func (self *SidecarApi) apiNow() time.Time {
 
 // Dates statements using the sequencer's clock offset at receipt, or local time before the first sample.
 func (self *SidecarApi) statementTime() time.Time {
-	now := self.now()
+	return self.now().Add(self.statementOffset())
+}
+
+// The sequencer's clock less this device's as statementTime adds it, zero before the first sample.
+func (self *SidecarApi) statementOffset() time.Duration {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return now.Add(self.apiClockLowerOffset)
+	return self.apiClockLowerOffset
+}
+
+// Whether an answer of api's has given its clock, which statementOffset then goes by.
+func (self *SidecarApi) clockRead() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !self.apiDateReceivedAt.IsZero()
 }
 
 // Whether requestUrl is on one of api's own origins, whose answers give api's clock. Another
@@ -312,7 +369,8 @@ func (self *SidecarApi) isApiOrigin(requestUrl string) bool {
 // 1 s low, far inside §7.4's window. An answer with no Date, or one that is not an HTTP-date, as a
 // page Worker's fetch hides it unless api exposes it, changes nothing.
 func (self *SidecarApi) keepApiClock(response *http.Response, sentAt time.Time, receivedAt time.Time) {
-	roundTrip := receivedAt.Sub(sentAt)
+	// by the wall clock, as the monotonic one leaves out a sleep that api's reading may lie on either side of
+	roundTrip := receivedAt.Round(0).Sub(sentAt.Round(0))
 	if roundTrip < 0 || self.settings.ApiClockMaxRoundTrip < roundTrip {
 		return
 	}
@@ -439,12 +497,13 @@ type sidecarApiBeforeSendKey struct{}
 // failure before any answer is the transport's error, named by the route and without the url.
 //
 // One request, except where a proof was refused for its iat (§7.4, QD-757): a request carrying a
-// proof, refused as api refuses a proof, whose refusal's Date moved the api's clock at least
-// ApiClockRetryShift from the reading the proof was signed by, is sent once more, with a new proof
-// signed by the newer reading. A refusal that moved the clock less was not for iat, or cannot be
+// proof, refused as api refuses a proof, is sent once more, with a new proof, where that proof's iat
+// would lie at least ApiClockRetryShift from the refused one's. Either the refusal's Date moved the
+// api's clock from the reading the proof was signed by, or the proof grew old on its way, as it does in
+// a laptop that slept before api had it. A refusal that leaves iat nearer was not for iat, or cannot be
 // mended by signing again, and stands; so does the second request's answer, whatever it is.
 func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([]byte, error) {
-	signedOffset := self.currentApiClockOffset()
+	signedTime := self.apiNow()
 	responseBody, err := self.sendOnce(ctx, request)
 	if err == nil || !request.dpop {
 		return responseBody, err
@@ -453,15 +512,13 @@ func (self *SidecarApi) send(ctx context.Context, request *sidecarApiRequest) ([
 	if !errors.As(err, &apiErr) || !isSidecarApiProofRefusal(apiErr) {
 		return nil, err
 	}
-	shift := self.currentApiClockOffset() - signedOffset
-	if shift < 0 {
-		shift = -shift
-	}
+	// by the wall clock, which iat is signed by: the monotonic clock stands still while a device sleeps
+	shift := self.apiNow().Round(0).Sub(signedTime.Round(0)).Abs()
 	if shift < self.settings.ApiClockRetryShift {
 		return nil, err
 	}
 	if self.log.V(1).Enabled() {
-		self.log.Infof("[api]%s: the proof was signed %s off the api's clock, signing once more\n", request.route, shift)
+		self.log.Infof("[api]%s: the proof was signed %s from the api's time now, signing once more\n", request.route, shift)
 	}
 	testHookBarrier("api.send.iat_retry", request.operation)
 	return self.sendOnce(ctx, request)

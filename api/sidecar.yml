@@ -893,6 +893,68 @@ paths:
         "503":
           description: Teams or the authorization log are not available.
 
+  /sidecar/directory-groups:
+    get:
+      tags:
+        - Devices
+      summary: The groups at the team's sign-in provider, for the devices that give or end a role by them
+      description: |
+        The groups that the team's identity provider told of, by its directory
+        sync or by people's own sign-ins, each with the members in it and
+        those who left it, in `group_id` order, at most `limit` (200 when
+        absent or larger) at a time: `more` says others follow, and `after`
+        reads from the last one. A person of a group who is no member of the
+        team is counted in `outside_count` and not named.
+
+        The server says what the provider told it and gives nobody a role by
+        it. Which role follows which group is in the team's signed access
+        policy, which the server doesn't read. A device of an Owner or Admin
+        gives a role after a person confirmed each member by name, and ends
+        one of somebody who left, by its own signature. So a breached server
+        can have a role ended that follows a group, and can't give one.
+
+        Only the current client token of a standing device of an Owner or
+        Admin reads it, and that of the sidecar that
+        `ServiceSettings.scim_signer` names, by the newest authorization log
+        rows. Every other credential is refused 403. No tier is asked. 503
+        while teams or the authorization log are not available.
+      operationId: sidecarDirectoryGroups
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: udid. The `group_id` to read after.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: The most groups to answer, at most 200.
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SidecarDirectoryGroupsResult"
+        "400":
+          description: "`after` is not a group id, or `limit` is not a positive count."
+        "403":
+          description: |
+            The caller is not the current client of a standing device of an
+            Owner or Admin, nor of the sidecar `ServiceSettings.scim_signer`
+            names.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
+        "503":
+          description: Teams or the authorization log are not available.
+
   /sidecar/push-token:
     post:
       tags:
@@ -941,18 +1003,21 @@ paths:
         - Devices
       summary: Summon another device of the caller's member
       description: |
-        A sidecar asks for another admitted device of its own member, an app
-        host that has gone silent, to be woken, so it can check the network's
-        state with its peers again. The server writes a content-free hint to
-        that device's current client, which wakes the app only if it holds a
-        wake token. One device is summoned at most once an hour, whoever
-        asks; past that the answer is 429.
+        A sidecar asks for another admitted device of its own member to be
+        woken: an app host that has gone silent, so it can check the
+        network's state with its peers again, or one with a result to show.
+        The server writes a content-free hint to that device's current
+        client, which wakes the app only if it holds a wake token. One device
+        is summoned at most once an hour, whoever asks and for whatever; past
+        that the answer is 429 with the time left.
 
         The caller must be a sidecar's client, and `sidecar_id` must name
         another device of the caller's member that the network's verified
-        state holds admitted, neither revoked nor parked. Any other
-        `sidecar_id` is refused with 403, which says nothing of the device.
-        503 with Retry-After while wakes are not enabled.
+        state holds admitted, neither revoked nor parked. For a network whose
+        own device holds its log, it must name another sidecar whose active
+        client signs in for the caller's member. Any other `sidecar_id` is
+        refused with 403, which says nothing of the device. 503 with
+        Retry-After while wakes are not enabled.
       operationId: sidecarWake
       security:
         - BearerAuth: []
@@ -981,7 +1046,7 @@ paths:
             An agent key is refused with 403 too, with the plain text
             message of `AgentKeyRefused`.
         "429":
-          description: The device was summoned within the hour.
+          description: The device was summoned within the hour. The body gives `retry_after_ms`, how long until it may be summoned again, and Retry-After the same in whole seconds.
         "503":
           description: Wakes are not enabled, or the network's state is not available; see Retry-After.
 
@@ -1638,6 +1703,57 @@ paths:
         "503":
           description: The store is unavailable; retry the same body.
 
+  /network/config/release:
+    post:
+      x-internal: true
+      tags:
+        - Storage
+      summary: Stop the hosted authorization log for a store that takes it over
+      description: |
+        The hosted store of a network whose plan keeps its store on its own
+        devices, Community's or a Pro one's with no compute plan, moves down
+        whole into a store one of its Owner's devices holds. Before that store
+        continues the log, the
+        device has the server stop its own copy at `n` and `chain`, its tip.
+        From then on the server appends nothing, whatever the network pays,
+        until the log is handed back past that tip or at it
+        (`/network/config/adopt`). The caller is an untagged, lasting
+        top-level client whose sidecar the log admits as an Owner's at the
+        tip, neither read_only nor paired. The same call again answers the
+        same pin.
+      operationId: networkConfigRelease
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NetworkConfigPinResult"
+      responses:
+        "200":
+          description: The tip the hosted log stopped at.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkConfigPinResult"
+        "400":
+          description: A malformed pin.
+        "403":
+          description: A pin the hosted log does not end at, or a caller that is no Owner's device.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkConfigRefusal"
+        "409":
+          description: A network whose plan keeps its log at the server (`config_adopted`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NetworkConfigRefusal"
+        "503":
+          description: The store is unavailable; retry the same body.
+
   /network/config/delta:
     post:
       tags:
@@ -1823,8 +1939,7 @@ paths:
         "403":
           description: |
             Not a sidecar's client token, a plan without network shares (code
-            share_plan), a network whose own devices hold its log (code
-            share_own_storage), or a standing that allows no outbound share (code
+            share_plan), or a standing that allows no outbound share (code
             share_standing).
 
             An agent key is refused with 403 too, with the plain text
@@ -1880,8 +1995,7 @@ paths:
         "403":
           description: |
             Not a sidecar's client token, a plan without network shares (code
-            share_plan), a network whose own devices hold its log (code
-            share_own_storage), or, for a claim, a sharing network whose standing
+            share_plan), or, for a claim, a sharing network whose standing
             allows no outbound share.
 
             An agent key is refused with 403 too, with the plain text
@@ -2010,6 +2124,55 @@ paths:
         "503":
           description: Shares are not available on this server yet, or the network's verified state is not loaded; ask again.
 
+  /network/bridge/share/{shareId}/statement:
+    put:
+      tags:
+        - Approvals
+      summary: File what a network signed of its side of a cross-network share
+      description: |
+        Which of the caller's network's devices have a part in the share now, and
+        until when: a statement that the calling device signs with its identity
+        key. Where a network's own devices hold its log, the server goes by it when
+        two devices connect over the share. It replaces the one before, and goes
+        with the share. It names ids and times alone, never what is shared. Only a
+        device of an Owner or Admin of the caller's network, never an agent's or a
+        worker's. A sidecar's client token only, on the sidecar allowlist.
+      operationId: putNetworkBridgeShareStatement
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/NetworkBridgeShareId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutNetworkShareStatementArgs"
+      responses:
+        "200":
+          description: The statement stands. The same bytes again answer the same.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PutNetworkShareStatementResult"
+        "400":
+          description: The share id is invalid.
+        "403":
+          description: |
+            Not a sidecar's client token, or not a device of an Owner or Admin.
+
+            An agent key is refused with 403 too, with the plain text
+            message of `AgentKeyRefused`.
+        "404":
+          description: No such share, or none of the caller's network.
+        "409":
+          description: |
+            With the code `share_statement_refused`: not a statement of the calling
+            device about its network's side of the share as it stands. With
+            `share_statement_old`: one read from a later state is there already.
+        "503":
+          description: Shares are not available on this server, or the network's verified state is not loaded; ask again.
+
   /network/bridge/shares:
     get:
       tags:
@@ -2022,6 +2185,14 @@ paths:
       operationId: getNetworkBridgeShares
       security:
         - BearerAuth: []
+      parameters:
+        - name: statements
+          in: query
+          required: false
+          description: "`false` leaves out what the networks signed of each share."
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: OK.
@@ -2052,6 +2223,16 @@ paths:
       operationId: networkStorageMoveGet
       security:
         - BearerAuth: []
+      parameters:
+        - name: devices
+          in: query
+          description: |
+            `all` answers with when each device of the account holder was last
+            heard, to a device of theirs alone.
+          required: false
+          schema:
+            type: string
+            enum: [all]
       responses:
         "200":
           description: OK.
@@ -5163,6 +5344,77 @@ paths:
   /gkm/repos/{repo_id}/migrate:
     servers:
       - url: https://gkm.bringyour.com
+    get:
+      tags:
+        - Keys
+      summary: Read a moving repo's gkm objects
+      description: |
+        The source's side of a store migration's copy, for a mover that does not
+        hold the source store. Needs `admin`, only while the repo is moving under
+        `migration`. With neither `prefix` nor `key` it answers an
+        `EvsRepoObject` holding the repo's id, state, migration and moved gkm
+        floor. With `prefix` it answers a page of that prefix, ascending, as an
+        `EvsObjectsReply` with each object's size and SHA-256. With `key` it
+        answers one object's bytes as stored. The prefixes and keys are the
+        repo's own: its GroupForms; a group's objects, where a form of the repo
+        and the group's owner marker both name it; and a member's recovery wraps
+        of such a group. A sidecar's KeyPackages, ReaderKey and welcomes are
+        never served.
+      operationId: gkmRepoMigrateSource
+      security:
+        - ServiceTokenAuth: []
+      parameters:
+        - name: repo_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: migration
+          in: query
+          required: true
+          description: The migration that stopped the repo.
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{32}$"
+        - name: prefix
+          in: query
+          description: The prefix to list. Not with key.
+          schema:
+            type: string
+        - name: after
+          in: query
+          description: The previous page's `after`; none for the first page.
+          schema:
+            type: string
+        - name: key
+          in: query
+          description: The object to read. Not with prefix.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The repo's state, the page, or the object's bytes.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: A malformed query, or a key or prefix that is not the repo's.
+        "403":
+          description: |
+            Out of scope, the repo is not moving under this migration, or the
+            group is not the repo's.
+        "404":
+          description: The repo or the object is missing.
+        "503":
+          description: |
+            gkm cannot answer now: its gate is closed to the token's network, it
+            is draining, or a write admitted before the repo stopped may still
+            land. No body. The same request goes again after `Retry-After`.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/GkmRetryAfter"
     post:
       tags:
         - Keys
@@ -8457,6 +8709,9 @@ paths:
         device's client JWT. The answer to an untagged device then has
         `buys_signed_in: true`: a person at it buys with their own account
         sign-in in place of the device's token.
+        `owner_sign_in` is told to a device alone, where the network's log
+        is on its own devices: `may_buy` is then false for the device, and
+        its owner's own sign-in reads, buys and refunds in its place.
       operationId: computeBalance
       security:
         - BearerAuth: []
@@ -8518,6 +8773,14 @@ paths:
         keeps its files on its own devices only the person's own account
         sign-in buys: no client JWT and no API key does. Send one JSON
         object of at most 64 KiB and no query parameters.
+
+        Where api knows no device of the network, on Community and on a Pro
+        network whose log is on its own devices, a purchase takes its owner's
+        own sign-in: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network` and the
+        act, as strings. A tier's body also names the price and the plan its
+        person confirmed, and `409` `plan_changed` answers it once either
+        differs.
       operationId: computeCheckout
       security:
         - BearerAuth: []
@@ -8817,6 +9080,12 @@ paths:
         and step count against the reviewed purchase. The only response
         fields are the display values below. No status token, payment
         status or refund code is sent to the device.
+
+        Where api knows no device of the network, on Community and on a Pro
+        network whose log is on its own devices, an invoice takes its owner's
+        own sign-in: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network` and the
+        act, as strings.
       operationId: computeCreditsCrypto
       security:
         - BearerAuth: []
@@ -9029,6 +9298,12 @@ paths:
         device which that sign-in brought; never to a device that an auth
         key or an API key brought, a tagged or ephemeral one, or a sidecar's
         own child.
+
+        There the token of any other device is refused, and the network's
+        credential reads this, or its owner's one-command admin token with
+        the `all` scope, once (`ur` presents it). An admin token takes no
+        query: its JSON body names `network` and the query's fields, as
+        strings.
       operationId: computeCharges
       security:
         - BearerAuth: []
@@ -9254,6 +9529,12 @@ paths:
         one's `start_time_ms`, `end_time_ms` and `day_count`, the days the
         credit's end moved. They are those that ended in the month, or with
         `part=lots` in the months answered. Absent for none.
+
+        On Community, where api knows no device of the network, a sidecar's
+        token is refused and the network's credential reads this, or its
+        owner's one-command admin token with the `all` scope, once (`ur`
+        presents it). An admin token takes no query: its JSON body names
+        `network` and the query's fields, as strings.
       operationId: computeStatement
       security:
         - BearerAuth: []
@@ -9314,8 +9595,13 @@ paths:
         decision 126): refused to tagged sidecars, enclaves included, to
         ephemeral and Delegation-admitted ones and to the network's
         credential, and then to the callers `GET /compute/charges` refuses.
-        On a network that keeps its own storage, to its owner's sign-in,
-        no API key, and to each device `GET /compute/charges` answers there.
+
+        On Community, and on a Pro network whose log is on its own devices,
+        only its owner's own sign-in reads this, no API key, and each device
+        that `GET /compute/charges` answers there: signed in, or once by the
+        one-command admin token `ur` presents with the `all` scope, which
+        takes no query; its JSON body names `network` and the query's fields,
+        as strings.
       operationId: computeSpend
       security:
         - BearerAuth: []
@@ -9367,6 +9653,12 @@ paths:
         available. With `amount_nano_usd`, the amount the person confirmed,
         it returns that or answers `409` `refund_changed`. A lot refunded
         before answers its first refund.
+
+        Where api knows no device of the network, on Community and on a Pro
+        network whose log is on its own devices, a refund takes its owner's
+        own sign-in: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network` and the
+        act, as strings.
       operationId: computeRefund
       security:
         - BearerAuth: []
@@ -9420,6 +9712,12 @@ paths:
         `429` `rate_limited` until the next UTC midnight. Takes a caller who
         may buy, as `POST /compute/checkout` does, and the code in a JSON
         body, never a query.
+
+        Where api knows no device of the network, on Community and on a Pro
+        network whose log is on its own devices, a redemption takes its owner's
+        own sign-in: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network` and a
+        commitment to the code, which the `Ur-Compute-Promo-Opening` header opens.
       operationId: computePromoRedeem
       security:
         - BearerAuth: []
@@ -9610,6 +9908,11 @@ paths:
         The compute terms' version and the clauses the network accepted, by
         whom and when (`compute_terms`, §21.9). Takes any member device's
         sidecar, untagged, or the network's credential.
+
+        On Community, and on a Pro network whose log is on its own devices,
+        where api knows no device of the network, only its owner's own sign-in
+        reads this: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network`.
       operationId: computeTerms
       security:
         - BearerAuth: []
@@ -9649,6 +9952,12 @@ paths:
         then carries; a checkout records the same with a first purchase. Takes
         an Owner or an Admin, from an untagged sidecar or the network's
         credential, and a JSON object of at most 64 KiB with no query.
+
+        On Community, and on a Pro network whose log is on its own devices,
+        where api knows no device of the network, only its owner's own sign-in
+        accepts: signed in, or once by the one-command admin token `ur`
+        presents with the `all` scope, whose JSON body names `network`
+        and the clause and its version, as strings.
       operationId: computeAcceptTerms
       security:
         - BearerAuth: []
@@ -10027,6 +10336,34 @@ paths:
           $ref: "#/components/responses/ComputeUnauthenticated"
         "403":
           $ref: "#/components/responses/ComputeScope"
+        "503":
+          $ref: "#/components/responses/ComputeUnavailable"
+
+  /v1/search/admission:
+    servers:
+      - url: https://compute.bringyour.com
+    get:
+      tags:
+        - Compute and models
+      summary: Whether the broker takes the device's web searches
+      description: |
+        Asked before a search's query leaves the device: the operator's
+        pause, the policy's search line, the network's compute policy, the
+        web search clause and a review (§21.5). It has no body, holds and
+        signs nothing and writes no log line, only metrics; each refusal is
+        the one that /v1/search/authorize gives for the same reason.
+      operationId: computeSearchAdmission
+      security:
+        - ServiceTokenAuth: []
+      responses:
+        "200":
+          description: The broker takes the device's searches.
+        "401":
+          $ref: "#/components/responses/ComputeUnauthenticated"
+        "403":
+          $ref: "#/components/responses/ComputeScope"
+        "451":
+          $ref: "#/components/responses/ComputeRegionRefused"
         "503":
           $ref: "#/components/responses/ComputeUnavailable"
 
@@ -12860,6 +13197,9 @@ components:
               requested_ms:
                 type: integer
                 format: int64
+        owner_sign_in:
+          type: boolean
+          description: Told to a device alone, where the network's log is on its own devices and its owner's own sign-in reads the charges and the terms, buys, redeems, refunds and accepts the web search clause.
 
     ComputePlan:
       type: object
@@ -13446,6 +13786,12 @@ components:
           type: integer
           format: int64
           minimum: 0
+        owner_sign_in:
+          description: |
+            Told to a client of the network bound to no sidecar, such as an
+            app's own, where the network's log is on its own devices: the
+            owner's own sign-in is taken in its place.
+          type: boolean
 
     ComputeRefusal:
       description: |
@@ -15139,6 +15485,25 @@ components:
         acme_challenge_target:
           description: The name `<acme_token>.acme.<root>`, with no final dot.
           type: string
+        mail_zone:
+          description: |
+            The zone by which the domain hands every signing name over at
+            once, in place of `dkim_cnames`. Absent where the network's name
+            servers don't answer it.
+          type: object
+          required: [name, name_servers]
+          properties:
+            name:
+              description: The zone, with no final dot, which the customer delegates.
+              type: string
+            name_servers:
+              description: The value of each NS record, with no final dot.
+              type: array
+              items:
+                type: string
+            set:
+              description: The last check found the zone here.
+              type: boolean
         dkim_cnames:
           description: The per-selector DKIM CNAMEs the domain owes at this read; absent when it owes none.
           type: array
@@ -15899,6 +16264,54 @@ components:
             code:
               type: string
               enum: [used, no_access, signed_out, team_sso_required]
+    SidecarDirectoryGroupsResult:
+      type: object
+      properties:
+        connected:
+          description: A provider or the directory sync is connected.
+          type: boolean
+        sync_on:
+          type: boolean
+        domain:
+          description: A domain that the team has proved, absent for none.
+          type: string
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              group_id:
+                description: udid
+                type: string
+              name:
+                description: As the provider calls it.
+                type: string
+              source:
+                description: sync or sign_in.
+                type: string
+              outside_count:
+                description: How many of its people are no members of the team.
+                type: integer
+                format: int64
+              people:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    member_id:
+                      description: udid
+                      type: string
+                    email:
+                      type: string
+                    in:
+                      description: false for a member who left the group.
+                      type: boolean
+                    since_millis:
+                      description: When the provider said so, ms since the epoch.
+                      type: integer
+                      format: int64
+        more:
+          type: boolean
     SidecarWaitingRefuseArgs:
       type: object
       required: [sidecar_id]
@@ -16508,7 +16921,7 @@ components:
           items:
             $ref: "#/components/schemas/NetworkBridgeShareListItem"
         cut:
-          description: There are more shares, or more granted hosts of one network, than an answer holds.
+          description: There are more shares, or more signed of them, than an answer holds.
           type: boolean
 
     NetworkBridgeShareListItem:
@@ -16553,34 +16966,44 @@ components:
         use_count:
           description: To the sharing network, the uses left of an open invite.
           type: integer
-        granted:
+        given_statement:
           description: |
-            To the invited network, the sharing network's hosts that let it in
-            now, empty for none. Absent while that is not known.
-          type: array
-          items:
-            $ref: "#/components/schemas/NetworkBridgeShareGrantedHost"
+            What the sharing network signed of the share: which of its hosts serve
+            it, and until when. Absent while it said nothing.
+          type: string
+          format: byte
+        taken_statement:
+          description: |
+            To the invited network alone, what it signed itself: which of its
+            devices use the share. Absent while it said nothing.
+          type: string
+          format: byte
         paused:
           description: |
             Why the share carries nothing now, though it stands: the caller's own
-            plan, its own standing, its own devices holding its log, or the other
-            network, whose reason is not told. Absent while it is not paused.
+            plan, its own standing, or the other network, whose reason is not told.
+            Absent while it is not paused.
           type: string
-          enum: [own_plan, own_storage, own_standing, other_network]
+          enum: [own_plan, own_standing, other_network]
 
-    NetworkBridgeShareGrantedHost:
+    PutNetworkShareStatementArgs:
       type: object
       required:
-        - sidecar_id
-        - expires_ms
+        - statement
       properties:
-        sidecar_id:
+        statement:
+          description: The signed statement (sidecar's protocol/bridge/share_statement.proto), at most 128 KiB.
+          type: string
+          format: byte
+
+    PutNetworkShareStatementResult:
+      type: object
+      required:
+        - share_id
+      properties:
+        share_id:
           type: string
           format: uuid
-        expires_ms:
-          description: When its access ends, in milliseconds since the epoch; 0 for never.
-          type: integer
-          format: int64
 
     NetworkBridgeShareResult:
       type: object

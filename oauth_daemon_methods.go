@@ -19,6 +19,12 @@
 //	connections.disconnect       a Confirm method: the plan the person confirmed, carried out by the repo id and the
 //	                             links it named (ConnectionDisconnect.Disconnect); not_revoked, with each token's outcome,
 //	                             where one could not be ended and the person did not go on anyway
+//	connections.leave.plan       what the person's own Leave does (ConnectionLeave.Plan, §25.7's Leave and removal row): each
+//	                             connection as its disconnect would go, each plan's login, and the calendar links whose app
+//	                             passwords the person revokes at their providers
+//	connections.leave            a Confirm method: the plan the person confirmed, carried out over the connections, the
+//	                             logins and the links it listed (ConnectionLeave.Leave); not_revoked or no_copy, with what
+//	                             came of each, where a login was not ended. It ends no membership
 //	connections.connect.check    a person's own definition found from its issuer's metadata (ServiceDefinitionDiscover)
 //	                             through the egress, writing nothing: the issuer, hosts and scopes ur shows before the
 //	                             flow (§15.1's --issuer row); refused off a desktop and where the network lets its
@@ -37,19 +43,22 @@
 //	connections.egress           a Confirm method that sets a connection's route, auto or direct (Q-CONN-16), the
 //	                             person's confirmed act (Sidecar.SetConnectionEgress); refused where the network's policy
 //	                             sets every connection's route
+//	connections.answer           a Confirm method: the person's answer to the connection_request card of an agent
+//	                             (ServiceComponent.AnswerConnectionRequest)
 //	connections.replace.ls       what the member's removed devices could still sign in to (ConnectionReplaceViews): the
 //	                             connections and the calendars offered on this device. connections.connect with the
-//	                             purpose replace ends a connection's old sign-ins and signs in anew
+//	                             purpose replace ends a connection's old sign-ins and signs in anew, its page sent with
+//	                             the pages where the person removes the app first at a provider that ends no single token
 //	connections.replace.dismiss  a Confirm method: the person's word that one need not be replaced, or that they ended the
 //	                             old one themselves (DismissConnectionReplace)
 //
-// ur daemon registers them (cli/cmd_connections_methods.go), with connections.connect.check, connections.connect,
-// connections.disconnect, connections.egress and connections.replace.dismiss refused to a caller with a harness process
-// among its ancestors, so an agent's shell can neither connect, disconnect nor reroute a service, nor hide from the person
-// what a removed device could still sign in to; ur native-host relays none. Every act's origin is
-// the call's: a person's confirmed control call alone connects or disconnects (§25.5's Who), whatever the method says. A
-// refusal is the reply {"refusal": {...}} (NewDaemonConnectionRefusalReply), naming no token, code or secret. A session
-// that says it acts as an agent, and one from a container, is no person's, confirmed or not. Safe for concurrent use.
+// ur daemon registers them (cli/cmd_connections_methods.go), with connections.connect.check and every Confirm method
+// refused to a caller with a harness process among its ancestors, so an agent's shell can neither connect, disconnect,
+// replace nor reroute a service, nor hide from the person what a removed device could still sign in to; ur native-host
+// relays none. Every act's origin is the call's: a person's confirmed control call alone connects or disconnects (§25.5's
+// Who), whatever the method says. A refusal is the reply {"refusal": {...}} (NewDaemonConnectionRefusalReply), naming no
+// token, code or secret. A session that says it acts as an agent, and one from a container, is no person's, confirmed or
+// not. Safe for concurrent use.
 
 package sidecar
 
@@ -86,6 +95,9 @@ func DaemonConnectionMethods() []*DaemonMethod {
 			if disconnected, ok := result.(*ConnectionDisconnected); ok && disconnected != nil {
 				reply.Disconnected = disconnected
 			}
+			if left, ok := result.(*ConnectionLeaving); ok && left != nil {
+				reply.Left = left
+			}
 			return reply, nil
 		}
 		return nil, err
@@ -108,7 +120,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionViews(ctx))
+				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionViews))
 			},
 		},
 		{
@@ -119,7 +131,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionServices(ctx))
+				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionServices))
 			},
 		},
 		{
@@ -130,7 +142,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return sidecar.ConnectionStatuses(ctx)
+				return SettledConnectionRead(ctx, sidecar, sidecar.ConnectionStatuses)
 			},
 		},
 		{
@@ -142,7 +154,9 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return sidecar.ConnectionServicesWithDisclosures(ctx, params.Locale)
+				return SettledConnectionRead(ctx, sidecar, func(ctx context.Context) ([]*ConnectionServiceWithDisclosure, error) {
+					return sidecar.ConnectionServicesWithDisclosures(ctx, params.Locale)
+				})
 			},
 		},
 		{
@@ -154,7 +168,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionViewByLabel(ctx, params.Label))
+				return answer(daemonConnectionView(ctx, sidecar, params.Label))
 			},
 		},
 		{
@@ -180,6 +194,34 @@ func DaemonConnectionMethods() []*DaemonMethod {
 					return nil, err
 				}
 				return answer(daemonConnectionDisconnect(ctx, call, sidecar, params))
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsLeavePlan,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				sidecar, err := sidecarOf(call, &DaemonConnectionsParams{})
+				if err != nil {
+					return nil, err
+				}
+				leave, err := sidecar.ConnectionLeave()
+				if err != nil {
+					return answer(nil, err)
+				}
+				return answer(SettledConnectionRead(ctx, sidecar, leave.Plan))
+			},
+		},
+		{
+			Name:    DaemonMethodConnectionsLeave,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonConnectionLeaveParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				return answer(daemonConnectionLeave(ctx, call, sidecar, params))
 			},
 		},
 		{
@@ -226,6 +268,24 @@ func DaemonConnectionMethods() []*DaemonMethod {
 			},
 		},
 		{
+			Name:    DaemonMethodConnectionsAnswer,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonConnectionAnswerParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				component, err := sidecar.ServiceComponent()
+				if err != nil {
+					return answer(nil, err)
+				}
+				return answer(&DaemonConnectionAnswered{RequestId: params.RequestId},
+					component.AnswerConnectionRequest(ctx, daemonConnectionOrigin(call), params.RequestId, &params.Answer))
+			},
+		},
+		{
 			Name:    DaemonMethodConnectionsReplaceLs,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -233,7 +293,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionReplaceViews(ctx))
+				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionReplaceViews))
 			},
 		},
 		{
@@ -271,9 +331,16 @@ func daemonConnectionOrigin(call *DaemonCall) SidecarActOrigin {
 	return SidecarActUnconfirmed
 }
 
+// The member's connection labeled label.
+func daemonConnectionView(ctx context.Context, sidecar *Sidecar, label string) (*ConnectionView, error) {
+	return SettledConnectionRead(ctx, sidecar, func(ctx context.Context) (*ConnectionView, error) {
+		return sidecar.ConnectionViewByLabel(ctx, label)
+	})
+}
+
 // The plan for the member's connection labeled label, its repo found by the consenting member's read.
 func daemonConnectionDisconnectPlan(ctx context.Context, sidecar *Sidecar, label string) (*ConnectionDisconnectPlan, error) {
-	view, err := sidecar.ConnectionViewByLabel(ctx, label)
+	view, err := daemonConnectionView(ctx, sidecar, label)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +364,24 @@ func daemonConnectionDisconnect(ctx context.Context, call *DaemonCall, sidecar *
 	return disconnect.Disconnect(ctx, &ConnectionDisconnectRunArgs{
 		Origin:      daemonConnectionOrigin(call),
 		RepoId:      params.RepoId,
+		LinkRepoIds: slices.Clone(params.LinkRepoIds),
+		Anyway:      params.Anyway,
+	})
+}
+
+// The person's own Leave of the plan they confirmed: refused but for their confirmed act, where the confirmation lists
+// nothing it was shown, and where a connection, a login or a link stands that it did not show.
+func daemonConnectionLeave(ctx context.Context, call *DaemonCall, sidecar *Sidecar, params *DaemonConnectionLeaveParams) (*ConnectionLeaving, error) {
+	if params.RepoIds == nil {
+		return nil, fmt.Errorf("%w: no confirmation of what would end", errDaemonConnectionParams)
+	}
+	leave, err := sidecar.ConnectionLeave()
+	if err != nil {
+		return nil, err
+	}
+	return leave.Leave(ctx, &ConnectionLeaveArgs{
+		Origin:      daemonConnectionOrigin(call),
+		RepoIds:     slices.Clone(params.RepoIds),
 		LinkRepoIds: slices.Clone(params.LinkRepoIds),
 		Anyway:      params.Anyway,
 	})
@@ -438,8 +523,7 @@ func daemonConnectionCallerContext(ctx context.Context, call *DaemonCall) (conte
 	return ctx, cancel
 }
 
-// One sign-in the person confirmed: begun, its page sent to the caller to open, its loopback's one redirect awaited as
-// the person's time, and completed (see the file header).
+// One sign-in the person confirmed, begun and run to its end (see the file header).
 func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sidecar, attempts *daemonConnectionAttempts, params *DaemonConnectionConnectParams, secret []byte) (*DaemonConnectionConnected, error) {
 	origin := daemonConnectionOrigin(call)
 	if origin != SidecarActConfirmed {
@@ -447,6 +531,7 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 		return nil, ErrConnectRefused
 	}
 	if call.Notify == nil {
+		// before the policy and the issuer are read
 		return nil, errDaemonConnectionNoBrowser
 	}
 	connector, err := sidecar.Connector()
@@ -498,7 +583,7 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 			args.RepoId = *params.RepoId
 			break
 		}
-		view, err := sidecar.ConnectionViewByLabel(ctx, params.Label)
+		view, err := daemonConnectionView(ctx, sidecar, params.Label)
 		if err != nil {
 			return nil, err
 		}
@@ -506,14 +591,25 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 	default:
 		return nil, fmt.Errorf("%w: a purpose ur connect does not ask", ErrConnectRefused)
 	}
-	flow, oldEnded, err := daemonConnectionBegin(ctx, sidecar, connector, args)
+	return daemonConnectionRun(ctx, call, sidecar, connector, sidecar.ConnectionReplace, attempts, args)
+}
+
+// args' sign-in begun and run to its end: its page sent to the caller to open, its loopback's one redirect awaited as the
+// person's time, and completed. Without a caller to open the page nothing begins, and a Replace ends nothing.
+func daemonConnectionRun(ctx context.Context, call *DaemonCall, sidecar *Sidecar, connector *Connector, replace func() (*ConnectionReplace, error),
+	attempts *daemonConnectionAttempts, args *ConnectArgs) (*DaemonConnectionConnected, error) {
+	if call.Notify == nil {
+		return nil, errDaemonConnectionNoBrowser
+	}
+	begun, err := daemonConnectionBegin(ctx, connector, replace, args)
 	if err != nil {
 		return nil, err
 	}
+	flow := begun.Flow
 	defer flow.Close()
-	result, err := daemonConnectionSignIn(ctx, call, sidecar, connector, attempts, flow, oldEnded)
+	result, err := daemonConnectionSignIn(ctx, call, sidecar, connector, attempts, begun)
 	if err != nil {
-		if oldEnded {
+		if begun.Ended {
 			err = connectionReplaceEnded(err)
 		}
 		return nil, err
@@ -536,9 +632,10 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 	return connected, nil
 }
 
-// The page of a begun flow sent to the caller, its redirect awaited, and the sign-in completed. oldEnded is what the page
-// says of a Replace.
-func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Sidecar, connector *Connector, attempts *daemonConnectionAttempts, flow *ConnectFlow, oldEnded bool) (*ConnectResult, error) {
+// The page of a begun flow sent to the caller, with what the page says of a Replace and the pages where the person
+// removes the app first where there are any, its redirect awaited, and the sign-in completed.
+func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Sidecar, connector *Connector, attempts *daemonConnectionAttempts, begun *ConnectionReplacing) (*ConnectResult, error) {
+	flow := begun.Flow
 	if flow.Loopback() == nil {
 		return nil, errDaemonConnectionNoLoopback
 	}
@@ -548,7 +645,8 @@ func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Side
 		Url:         flow.AuthorizationUrl(),
 		RedirectUri: flow.RedirectUri(),
 		ExpiresAtMs: flow.request.expiresAt.UnixMilli(),
-		OldEnded:    oldEnded,
+		OldEnded:    begun.Ended,
+		Pages:       begun.Pages,
 	}); err != nil {
 		return nil, errDaemonConnectionNoBrowser
 	}
@@ -561,24 +659,27 @@ func daemonConnectionSignIn(ctx context.Context, call *DaemonCall, sidecar *Side
 }
 
 // Begins args' sign-in. A Replace ends the connection's old sign-ins at the provider first, once the new one is begun, and
-// begins nothing where one could not be ended (ConnectionReplace.Begin): whether they have ended.
-func daemonConnectionBegin(ctx context.Context, sidecar *Sidecar, connector *Connector, args *ConnectArgs) (*ConnectFlow, bool, error) {
+// begins nothing where one could not be ended (ConnectionReplace.Begin): the answer says whether they have ended.
+func daemonConnectionBegin(ctx context.Context, connector *Connector, replace func() (*ConnectionReplace, error), args *ConnectArgs) (*ConnectionReplacing, error) {
 	if args.Purpose != ConnectPurposeReplace {
 		flow, err := connector.Begin(ctx, args)
-		return flow, false, err
+		if err != nil {
+			return nil, err
+		}
+		return &ConnectionReplacing{Flow: flow}, nil
 	}
-	replace, err := sidecar.ConnectionReplace()
+	replaces, err := replace()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	replacing, err := replace.Begin(ctx, &ConnectionReplaceArgs{Origin: args.Origin, RepoId: args.RepoId, MemberId: args.MemberId})
+	replacing, err := replaces.Begin(ctx, &ConnectionReplaceArgs{Origin: args.Origin, RepoId: args.RepoId, MemberId: args.MemberId})
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if replacing.Flow == nil {
-		return nil, false, errDaemonConnectionNoLoopback
+		return nil, errDaemonConnectionNoLoopback
 	}
-	return replacing.Flow, replacing.Ended, nil
+	return replacing, nil
 }
 
 // The loopback's one redirect, awaited as the person's time: refused once the request's FlowLifetime has passed, once
@@ -586,27 +687,32 @@ func daemonConnectionBegin(ctx context.Context, sidecar *Sidecar, connector *Con
 func daemonConnectionRedirect(ctx context.Context, call *DaemonCall, connector *Connector, flow *ConnectFlow, replaced <-chan struct{}) (*url.URL, error) {
 	resume := daemonPersonWait(ctx)
 	defer resume()
-	remaining := flow.request.expiresAt.Sub(connector.clock.Now())
-	if remaining <= 0 {
+	if !connector.clock.Now().Before(flow.request.expiresAt) {
 		return nil, ErrConnectFlowExpired
 	}
-	expired := make(chan struct{})
-	stop := connector.clock.AfterFunc(remaining, func() { close(expired) })
-	defer stop()
-	select {
-	case redirect := <-flow.loopback.Taken():
+	waitCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		select {
+		case <-replaced:
+			cancel(ErrConnectReplaced)
+		case <-waitCtx.Done():
+		}
+	}()
+	redirect, err := flow.awaitRedirect(waitCtx, connector.clock, call.SessionDone)
+	if err == nil {
 		return redirect, nil
-	case <-flow.ended:
-		return nil, ErrConnectFlowSpent
-	case <-expired:
-		return nil, ErrConnectFlowExpired
-	case <-replaced:
-		return nil, ErrConnectReplaced
-	case <-call.SessionDone:
-		return nil, errDaemonConnectionCallerLeft
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
+	select {
+	case <-call.SessionDone:
+		// its context ends with it, whichever the wait saw first
+		return nil, errDaemonConnectionCallerLeft
+	default:
+	}
+	if errors.Is(err, context.Canceled) && context.Cause(waitCtx) == ErrConnectReplaced {
+		return nil, ErrConnectReplaced
+	}
+	return nil, err
 }
 
 // Every feature definition names, in its order.

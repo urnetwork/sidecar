@@ -25,8 +25,8 @@ const (
 var (
 	// Instructions that are malformed or past the byte limit.
 	ErrHarnessInstructionsInvalid = errors.New("invalid standing instructions")
-	// The vault or its instructions changed since the editor opened.
-	ErrHarnessInstructionsChanged = errors.New("standing instructions changed while you were editing them")
+	// The vault, its instructions or its parallel or deadline defaults changed since the editor opened.
+	ErrHarnessInstructionsChanged = errors.New("these agent settings changed while you were editing them: look at them again, then save")
 )
 
 // The member's current text and the vault to which an edit applies. A zero
@@ -64,7 +64,13 @@ type harnessInstructionsReadBinding struct {
 
 // Reads the current text on a member's device, including on a read-only device.
 // A missing key or vault supplies empty instructions. A vault read must still
-// belong to the same active owner and authority when it returns.
+// belong to the same active owner and authority when it returns. The network's
+// config moves on with every statement any of its devices posts, this one's own
+// included, so a read it moved under starts over, whole, under the new one.
+// An agents' enclave, a tagged sidecar with no member store, goes by its
+// sponsor's config as its daemon verified it (DESIGN-COMPUTE §11.4), as its
+// models key does: without it no agent there had the person's instructions,
+// deadline defaults or mentor.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
 	return self.harnessInstructions(ctx, false)
 }
@@ -77,41 +83,63 @@ func (self *Sidecar) harnessStartInstructions(ctx context.Context) (*HarnessInst
 
 // Reads the member's instructions, from a held copy when orHeld allows it and the store doesn't answer.
 func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*HarnessInstructions, error) {
+	if source := self.enclaveInferenceSponsor(); source != nil {
+		config, err := source.sponsorConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return harnessInstructionsFromConfig(config, harnessInstructionsMaxByteCount(self.settings.ModelsKey))
+	}
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return nil, err
 	}
-	place, defaults, err := store.place()
-	if err != nil {
-		return nil, err
+	for attempt := 1; ; attempt += 1 {
+		place, defaults, err := store.place()
+		if err != nil {
+			return nil, err
+		}
+		maxByteCount := harnessInstructionsMaxByteCount(self.settings.ModelsKey)
+		if defaults != nil {
+			return harnessInstructionsFromConfig(defaults, maxByteCount)
+		}
+		read := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+			return self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath, false)
+		}
+		var config *MemberHarnessConfigRead
+		if orHeld {
+			config, err = store.readOrHeld(ctx, place, read)
+		} else {
+			config, err = read(ctx)
+		}
+		if err == nil {
+			return harnessInstructionsFromConfig(config, maxByteCount)
+		}
+		if store.settings.ConfigReadAttemptCount <= attempt || ctx.Err() != nil || !store.movedOn(place) {
+			return nil, err
+		}
 	}
-	maxByteCount := harnessInstructionsMaxByteCount(self.settings.ModelsKey)
-	if defaults != nil {
-		return harnessInstructionsFromConfig(defaults, maxByteCount)
-	}
-	read := func(ctx context.Context) (*MemberHarnessConfigRead, error) {
-		return self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
-	}
-	var config *MemberHarnessConfigRead
-	if orHeld {
-		config, err = store.readOrHeld(ctx, place, read)
-	} else {
-		config, err = read(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return harnessInstructionsFromConfig(config, maxByteCount)
 }
 
 // Both standing instruction sources use the same verified owner, ACL,
-// active sidecar and member vault before and after the EVS read.
-func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
-	return self.readHarnessMemberFileBelow(ctx, store, place, path, 0)
+// active sidecar and member vault before and after the EVS read. An optional file is one a run goes on without where
+// the store has not answered in time (MemberHarnessConfig.readKeptFileAt).
+func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, optional bool) (*MemberHarnessConfigRead, error) {
+	return self.readBoundHarnessMemberFile(ctx, place, func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return store.readKeptFileAt(ctx, place, path, optional)
+	})
 }
 
-// The same for the file as it stood below a version: see MemberHarnessConfig.readFileBelow.
+// The same for the file as it stands in the vault below a version, 0 for the newest, and never as it was last read: see
+// MemberHarnessConfig.readFileBelow.
 func (self *Sidecar) readHarnessMemberFileBelow(ctx context.Context, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, below uint64) (*MemberHarnessConfigRead, error) {
+	return self.readBoundHarnessMemberFile(ctx, place, func(ctx context.Context) (*MemberHarnessConfigRead, error) {
+		return store.readFileBelow(ctx, place, path, below)
+	})
+}
+
+// One read of a file in the member's vault, under the binding that readHarnessMemberFile names.
+func (self *Sidecar) readBoundHarnessMemberFile(ctx context.Context, place *memberHarnessConfigPlace, read func(ctx context.Context) (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
 	binding, err := self.harnessInstructionsReadBinding(ctx)
 	if err != nil {
 		return nil, err
@@ -130,7 +158,7 @@ func (self *Sidecar) readHarnessMemberFileBelow(ctx context.Context, store *Memb
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readFileBelow(binding.ctx, place, path, below)
+	config, readErr := read(binding.ctx)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
@@ -236,9 +264,36 @@ type harnessInstructionsNetwork interface {
 	HarnessInstructions(ctx context.Context) (*HarnessInstructions, error)
 }
 
-// Reads the member's instructions through the network's existing config store.
+// Reads the member's instructions through the network's existing config store, for a run that starts. The first chat on a
+// device let into its network a moment ago waits for the first key of its member's vault (evs_first_key.go).
 func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
-	return self.sidecar.harnessStartInstructions(ctx)
+	waits, err := self.sidecar.awaitMemberVaultKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instructions, err := self.sidecar.harnessStartInstructions(ctx)
+	if err != nil && waits && gkmKeyOnItsWay(err) {
+		return nil, fmt.Errorf("%w: %w", ErrEvsFirstKeyWaits, err)
+	}
+	return instructions, err
+}
+
+// Waits for the first key of this device's member's vault. True where none came in EvsSettings.FirstKeyTimeout. With no
+// vault to read there is nothing to wait for, and the read that follows says why.
+func (self *Sidecar) awaitMemberVaultKey(ctx context.Context) (bool, error) {
+	client := self.EvsClient()
+	if client == nil || self.enclaveInferenceSponsor() != nil {
+		return false, nil
+	}
+	store, err := self.MemberHarnessConfig()
+	if err != nil {
+		return false, nil
+	}
+	place, _, err := store.place()
+	if err != nil || place == nil {
+		return false, nil
+	}
+	return client.awaitFirstKey(ctx, place.vaultId, client.clock, client.settings.FirstKeyTimeout)
 }
 
 // Takes one snapshot at the start of a new run. A standalone Harness with no

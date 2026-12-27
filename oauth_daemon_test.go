@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -578,8 +579,11 @@ type testConnectionServiceHead struct {
 
 // The configuration writer and the independently verified member and admission readers for Browse.
 type testConnectionServiceWorld struct {
-	t           *testing.T
-	net         *testConfigNet
+	t        *testing.T
+	features AuthFeature
+	net      *testConfigNet
+	// the member's first device, which signs for them
+	consented   testConfigDevice
 	device      testConfigDevice
 	core        *Sidecar
 	replica     *MemberReplica
@@ -596,6 +600,12 @@ type testConnectionServiceWorld struct {
 // A real signed, read-only, paused member with no connection repositories or provider transport.
 func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
 	t.Helper()
+	return newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy)
+}
+
+// newTestConnectionServiceWorld on a network whose signed settings turn these features on.
+func newTestConnectionServiceWorldOf(t *testing.T, features AuthFeature) *testConnectionServiceWorld {
+	t.Helper()
 	net := newTestConfigNet(t)
 	memberId, consented := net.consentedMember("catalogue member")
 	device := net.device("catalogue read-only device", memberId)
@@ -607,7 +617,9 @@ func newTestConnectionServiceWorld(t *testing.T) *testConnectionServiceWorld {
 	connections.sealer.host = &testConnectionServiceMember{host: &deviceSealSidecarHost{sidecar: core}}
 	fixture := &testConnectionServiceWorld{
 		t:           t,
+		features:    features,
 		net:         net,
+		consented:   consented,
 		device:      device,
 		core:        core,
 		replica:     replica,
@@ -748,7 +760,7 @@ func (self *testConnectionServiceWorld) signedConfig(connect string) []byte {
 	state := net.log.State()
 	base := state.Base()
 	version := base.GetConfigVersion() + 1
-	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureComputePolicy)}
+	settings := &protocol.ServiceSettings{AuthFeatures: uint32(self.features)}
 	var head *ConfigHead
 	var err error
 	if version == 2 {
@@ -1620,19 +1632,224 @@ func TestConnectionServicesFencesNarrowedACL(t *testing.T) {
 	fixture.requireJSON(testConnectionAlphaJSON)
 }
 
-// A running legacy transport can still serve List. Browse requires the registered replica's verified snapshot.
-func TestConnectionServicesRequiresStandingReplica(t *testing.T) {
+// A running legacy transport can still serve List. Browse requires a verified snapshot, the registered replica's or a
+// follower's, and a closed replica is no way around to the follower.
+func TestConnectionServicesRequiresAStandingFollower(t *testing.T) {
 	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true})
 	core.memberReplica = nil
 	statuses, err := core.ConnectionStatuses(t.Context())
 	if err != nil || statuses == nil || len(statuses) != 0 {
 		t.Fatalf("the local legacy List gave %v, %v", statuses, err)
 	}
+	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	services, err := core.ConnectionServices(t.Context())
-	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if services != nil || err == nil || errors.Is(err, errConnectionReadMoved) {
+		t.Fatalf("a device that follows nothing browsed %v, %v", services, err)
+	}
 
+	core.configFollower.Store(replica.follower)
 	core.memberReplica = replica
 	replica.cancel()
 	services, err = core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}
+
+// ur daemon opens no member replica: the follower of its network answers Browse in the replica's place, under the same
+// checks of the installed admission and the confirmed policy (DESIGN-COMPUTE §15.1's ur connect <service>).
+func TestConnectionServicesReadsADaemonsFollower(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(1, testConnectionServiceDefinitions())
+	fixture.core.memberReplica = nil
+	fixture.requireJSON(testConnectionServiceJSON)
+
+	entry := fixture.extend(`{"services":["alpha"],"generic":false}`)
+	services, err := fixture.readAfterProjection(t.Context(), func() {
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+	})
+	requireTestConnectionServiceRefusal(t, services, err, errConnectionReadMoved)
+	fixture.requireJSON(testConnectionAlphaJSON)
+
+	fixture.core.InstallAuthority(nil)
+	fixture.requireRefusal(ErrConnectionRefused)
+}
+
+// A person's read is made again where the catalogue moved under it, and answers what stands then.
+func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		if reads == 1 {
+			return fixture.readAfterProjection(ctx, func() {
+				fixture.apply(fixture.member, entry)
+				fixture.apply(fixture.admission, entry)
+			})
+		}
+		if reads == 2 {
+			// the log stands at the new entry, and the device has not compiled its policy yet
+			services, err := fixture.core.ConnectionServices(ctx)
+			requireTestConnectionServiceRefusal(t, services, err, ErrComputePolicyUnread)
+			fixture.compileACL()
+			return services, err
+		}
+		return fixture.core.ConnectionServices(ctx)
+	})
+	if err != nil || reads != 3 || len(services) != 1 || services[0].Id != "alpha" {
+		t.Fatalf("after %d reads the person got %+v, %v", reads, services, err)
+	}
+}
+
+// A device the network removed is refused at once.
+func TestSettledConnectionReadRefusesARemovedDeviceAtOnce(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	net := fixture.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(fixture.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	entry := net.entries[len(net.entries)-1]
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads != 1 {
+		t.Fatalf("a removed device's read was made %d times", reads)
+	}
+}
+
+// What never settles is answered as it stands once the wait has passed.
+func TestSettledConnectionReadEnds(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	settings := *fixture.connections.settings
+	settings.ConnectionReadMovedTimeout, settings.ConnectionReadMovedInterval = 20*time.Millisecond, time.Millisecond
+	fixture.connections.settings = &settings
+	fixture.core.enrollLock.Lock()
+	defer fixture.core.enrollLock.Unlock()
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads < 2 {
+		t.Fatal("a held device was read once")
+	}
+}
+
+// A clock whose first wait ends once change has been made: what a read waits for comes with the wait itself.
+type testConnectionWaitClock struct {
+	Clock
+	now    time.Time
+	waits  int
+	change func()
+}
+
+func (self *testConnectionWaitClock) Now() time.Time {
+	return self.now
+}
+
+func (self *testConnectionWaitClock) After(timeout time.Duration) <-chan time.Time {
+	self.waits += 1
+	self.now = self.now.Add(timeout)
+	if change := self.change; change != nil {
+		self.change = nil
+		change()
+	}
+	ended := make(chan time.Time, 1)
+	ended <- self.now
+	return ended
+}
+
+// The service component a Sidecar runs tells a policy that is being installed from none, so its agents' calls wait for
+// the one a statement has just moved.
+func TestSidecarServiceComponentWaitsForAnInstallingPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(1, testConnectionServiceDefinitions())
+	clock := &testConnectionWaitClock{Clock: RealClock{}, now: testAttestNow, change: fixture.compileACL}
+	fixture.core.clock = clock
+	component, err := newSidecarServiceComponent(fixture.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.close()
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	if view, connect, err := component.connectPolicy(t.Context(), false); err != nil || view == nil || connect == nil || clock.waits != 1 {
+		t.Fatalf("a call beside a statement was judged by %v after %d waits: %v", connect, clock.waits, err)
+	}
+}
+
+// A clock that moves only as its test's reads take time and as its waits, which end at once, are over.
+type settledReadClock struct {
+	RealClock
+	passed time.Duration
+	waits  int
+}
+
+func (self *settledReadClock) Now() time.Time {
+	return time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC).Add(self.passed)
+}
+
+func (self *settledReadClock) After(timeout time.Duration) <-chan time.Time {
+	self.passed += timeout
+	self.waits += 1
+	over := make(chan time.Time, 1)
+	over <- self.Now()
+	return over
+}
+
+// What a read takes itself is not held against it. On a device where one read is longer than ConnectionReadMovedTimeout,
+// a read that a single statement moved under was never made again, and the person got the refusal although the state stood
+// still from then on. One that never stands still ends all the same, after a bounded number of reads.
+func TestSettledConnectionReadReadsAgainAfterASlowRead(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	store, err := fixture.core.ConnectionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, interval := store.settings.ConnectionReadMovedTimeout, store.settings.ConnectionReadMovedInterval
+	quick := time.Millisecond
+	clock := &settledReadClock{}
+	fixture.core.clock = clock
+	for name, test := range map[string]struct {
+		took  time.Duration
+		moved int
+		reads int
+	}{
+		"a slow read of a still state":   {took: timeout, moved: 0, reads: 1},
+		"moved under a quick read":       {took: quick, moved: 1, reads: 2},
+		"moved under a slow read":        {took: timeout, moved: 1, reads: 2},
+		"moved under a far slower read":  {took: 10 * timeout, moved: 1, reads: 2},
+		"never still under slow reads":   {took: timeout, moved: math.MaxInt, reads: 2},
+		"never still under quick reads":  {took: quick, moved: math.MaxInt, reads: 1 + int((timeout+quick+interval-1)/(quick+interval))},
+		"never still under halved reads": {took: timeout / 2, moved: math.MaxInt, reads: 3},
+	} {
+		for _, moved := range []error{errConnectionReadMoved, ErrComputePolicyUnread} {
+			reads := 0
+			clock.passed, clock.waits = 0, 0
+			answer, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) (string, error) {
+				reads += 1
+				clock.passed += test.took
+				if reads <= test.moved {
+					return "", moved
+				}
+				return "what stands", nil
+			})
+			if reads != test.reads || clock.waits != reads-1 {
+				t.Errorf("%s: %d reads and %d waits, not %d reads", name, reads, clock.waits, test.reads)
+			}
+			if settled := test.moved < test.reads; settled && (err != nil || answer != "what stands") || !settled && !errors.Is(err, moved) {
+				t.Errorf("%s: the person got %q, %v", name, answer, err)
+			}
+		}
+	}
 }

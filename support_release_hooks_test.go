@@ -4,6 +4,8 @@
 package sidecar
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -21,5 +23,34 @@ func TestSupportSwitchListsTheSkillInAnEnabledRelease(t *testing.T) {
 		if settings.Support.ServiceEnabled != enabled || present(settings) != enabled {
 			t.Fatalf("with the release's switch %t the settings say %t and the skill is listed %t", enabled, settings.Support.ServiceEnabled, present(settings))
 		}
+	}
+}
+
+// A case's page takes a release's manifest with no test binary around it, and one a release could not carry changes
+// nothing.
+func TestSetInferReleaseManifestForTestTakesOnlyAReleasesOwn(t *testing.T) {
+	previous := inferReleaseManifestForTest.Load()
+	t.Cleanup(func() { inferReleaseManifestForTest.Store(previous) })
+	supported := func() bool {
+		t.Helper()
+		manifest, err := InferReleaseManifest(DefaultInferSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return manifest.Support
+	}
+	data, err := json.Marshal(&InferManifest{Version: inferManifestVersion, Support: true, Engines: []*InferManifestEngine{}, Models: []*InferManifestModel{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetInferReleaseManifestForTest([]byte(`{"version":0}`)); !errors.Is(err, ErrInferManifestInvalid) || supported() {
+		t.Fatalf("a manifest no release carries: %v", err)
+	}
+	if err := SetInferReleaseManifestForTest(data); err != nil || !supported() {
+		t.Fatalf("the case's manifest: %v", err)
+	}
+	clear(data)
+	if err := SetInferReleaseManifestForTest([]byte(`{}`)); err == nil || !supported() {
+		t.Fatalf("a refused manifest replaced the case's: %v", err)
 	}
 }

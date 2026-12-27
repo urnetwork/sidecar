@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -32,6 +33,10 @@ func (self *Sidecar) localProgramScheduleHost() *ProgramScheduleHost {
 	return &ProgramScheduleHost{
 		CheckModel: self.checkProgramScheduledModel,
 		Report: func(notice ProgramScheduleNotice) {
+			if words := programScheduleRefusalWords(notice); words != "" {
+				// the list holds outcomes alone, and a refused occurrence has none, so its reason is only here
+				self.log.Warningf("[programs]schedule %s starts no run: %s", notice.ScheduleId, words)
+			}
 			if notice.Tell != "" {
 				finishes, err := self.ProgramFinishNotifier()
 				if err == nil {
@@ -48,6 +53,26 @@ func (self *Sidecar) localProgramScheduleHost() *ProgramScheduleHost {
 			}
 		},
 	}
+}
+
+// Why a schedule's timer started nothing, in words of our own, since an error may hold more than a log may. Empty for a
+// notice that says how a run ended, and for one about all of a device's schedules, which its host logs.
+func programScheduleRefusalWords(notice ProgramScheduleNotice) string {
+	switch err := notice.Err; {
+	case err == nil || notice.Result.Outcome != "" || notice.ScheduleId == (Id{}):
+		return ""
+	case errors.Is(err, ErrProgramScheduleLimit):
+		return "its member has as many active schedules as one may have"
+	case errors.Is(err, ErrProgramVaultUnavailable):
+		return "its member's vault does not open on this device"
+	case errors.Is(err, ErrProgramStandingHistoryUnproved):
+		return "the program's history since its approval cannot be proved"
+	case errors.Is(err, ErrProgramStandingNotCovered):
+		return "its approval does not cover the program as it is now"
+	case errors.Is(err, ErrProgramScheduleRefused):
+		return "its approval, its model or its device does not hold now; a new approval of the schedule starts it again"
+	}
+	return "its state could not be read; it is tried again"
 }
 
 // The scheduler supplies both the selected model and the claim. Check

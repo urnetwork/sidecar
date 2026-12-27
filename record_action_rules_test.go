@@ -18,7 +18,7 @@ import (
 )
 
 // An action's stored bytes, as a daemon writes them.
-func testRecordStored(t *testing.T, message proto.Message) []byte {
+func testRecordStored(t testing.TB, message proto.Message) []byte {
 	t.Helper()
 	stored, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
 	if err != nil {

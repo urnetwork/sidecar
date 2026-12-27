@@ -233,7 +233,8 @@ func (self *GkmEngine) readGenerations(ctx context.Context, cluster sidecar.Blob
 }
 
 // GET /gkm/groups/<id>/gen?since=<g>: a GkmGenerationsReply, the GenRotates after g in order, up to
-// GenerationsReplyMaxCount; the client asks again after its last (QD-526 row 7).
+// GenerationsReplyMaxCount; the client asks again after its last (QD-526 row 7). pinned=1 has it answered over a repo
+// held whole alone (pinned_read.go).
 func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 	// URL.Query can drop a malformed cursor or limit and start a full page at the first generation.
 	query, err := url.ParseQuery(request.Http.URL.RawQuery)
@@ -260,7 +261,15 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 			count = int(limit)
 		}
 	}
+	pinned, ok := request.pinnedRead(query)
+	if !ok || pinned && !request.checkRepoWhole() {
+		return
+	}
 	groupId := *request.GroupId
+	if arriving, err := self.wholeArriving(request); err != nil || arriving {
+		self.answerStoreError(request, err)
+		return
+	}
 	count = min(count, self.settings.GenerationListMaxCount)
 	generations, err := listGkmGenerationKeys(request.Ctx, request.Cluster, groupId, since, self.settings.ListPageCount, count, true)
 	if err != nil {
@@ -279,7 +288,25 @@ func (self *GkmEngine) serveGenerationsRead(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
+	if pinned && !request.checkRepoWhole() {
+		return
+	}
 	request.Reply(&protocol.GkmGenerationsReply{Generations: signeds})
+}
+
+// Whether a whole move (§11.13.1) still copies the repo here. Its forms arrive before its generations, so until the repo
+// is active a listing can end below the generation a device pinned, which that device takes for a fork and seals no
+// more on. The state is read before the listing, and read again past the cache unless it is active: the store may have
+// given the same repo away moments before.
+func (self *GkmEngine) wholeArriving(request *GkmRequest) (bool, error) {
+	repo, err := self.repos.read(request.Ctx, request.Cluster, request.RepoId)
+	if err == nil && repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
+		repo, err = self.repos.readFresh(request.Ctx, request.Cluster, request.RepoId)
+	}
+	if errors.Is(err, errGkmRepoNotFound) {
+		return false, nil
+	}
+	return err == nil && sidecar.EvsRepoWholeArrival(repo.GetState()), err
 }
 
 // POST /gkm/groups/<id>/gen/<g>: a Signed GenRotate, the claim of generation g, where alone it is created (D-KEYS-15),

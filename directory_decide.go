@@ -19,7 +19,17 @@
 // with the same signed bytes and the same push id, filing, appending or rewriting only what is missing, until the
 // notice names the decision or is gone; a journal is kept until not_after + 1 d. The decision entry's DecisionRef
 // names its header's hash, which this device reads back from its own stream, so the rewrite waits for the entry to
-// land and a sync to read it.
+// land and a sync to read it. A grant whose filing went unanswered is posted again by itself (identity_pending.go), and
+// its decision goes on as soon as that post is answered (takeUpGrant): on a host with no loop, an app's, nothing else
+// would until its person asks it something. Such a host also takes up what its last run left (FollowDirectory).
+//
+//	refused      a grant the log refuses, or one whose not_after passed before it landed, never lands: a refused row
+//	             ends the decision that signed it, nothing files those bytes again, and the person is asked about the
+//	             request anew, to approve it with another grant or to deny it
+//	unsigned     a decision of which nothing was signed yet binds nobody: what the person decides next, the other way or
+//	             on other terms, takes its place, after the same row. An approval whose presence check was refused or
+//	             missing, or of an access this device never gives, ends with that row at once, so no resume signs what the
+//	             person did not confirm
 //
 //	duplicates   a decision on a decided notice signs nothing. Racing deciders meet at the rewrite, each rereading on
 //	             a conflict: a denial that finds it decided is void, shown superseded; an approval that finds it
@@ -59,6 +69,9 @@ const (
 	DirectoryDecideStepStatement = 2
 	DirectoryDecideStepEntry     = 3
 	DirectoryDecideStepNotice    = 4
+	// The log refused the decision's grant, the person did not confirm it, or they decided anew before anything was
+	// signed: the rows before this one count no more.
+	DirectoryDecideStepRefused = 5
 )
 
 // How a journal ended at its notice.
@@ -106,15 +119,23 @@ type DirectoryDecideArgs struct {
 	Role uint32
 	// Prose, at most 512 B.
 	Note string
-	// The person's presence check, where the log covers the statement an approval signs. Nil brings none, so such an
-	// approval signs nothing. Never kept: a later run of the journal has none.
+	// The person's presence check, where the network's log or an own request takes one; nil where the host holds no
+	// presence key, which signs nothing that needs one. Never kept: a later run of the journal has none.
 	Check SidecarPresenceCheck
 }
 
-// The person's presence check, in the context a DirectoryStatements signs with.
+// The context key of a decision's presence check.
 type directoryDecideCheckKey struct{}
 
-// The check of the person who decides now, nil for none.
+// ctx carrying the presence check a decision's statements are signed under.
+func withDirectoryDecideCheck(ctx context.Context, check SidecarPresenceCheck) context.Context {
+	if check == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, directoryDecideCheckKey{}, check)
+}
+
+// The presence check of the decision ctx carries, nil for none.
 func directoryDecideCheckOf(ctx context.Context) SidecarPresenceCheck {
 	check, _ := ctx.Value(directoryDecideCheckKey{}).(SidecarPresenceCheck)
 	return check
@@ -224,7 +245,13 @@ func (self *DirectoryDecideJournal) append(requestId Id, step int, payload any, 
 	return self.ledger.Append(requestId, &DirectoryDecideRow{RequestId: requestId, Step: step, Payload: encoded, PushId: pushId, Millis: millis})
 }
 
-// A request's journal folded, nil when the ledger holds no decide row for it.
+// Whether something of the decision is signed: its statement, or its entry, which a denial's is alone.
+func (self *directoryDecideState) signed() bool {
+	return self.statement != nil || self.entry != nil || self.ended != ""
+}
+
+// A request's journal folded, nil when the ledger holds no decide row for it, or none since its last decision ended
+// with nothing filed (DirectoryDecideStepRefused).
 func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, error) {
 	ledgerState, err := self.ledger.State(requestId)
 	if err != nil {
@@ -278,6 +305,9 @@ func (self *DirectoryDecideJournal) state(requestId Id) (*directoryDecideState, 
 				continue
 			}
 			state.ended = ended
+		case DirectoryDecideStepRefused:
+			// the rows after it, where the person decided again, are another decision's
+			state = nil
 		}
 	}
 	if state != nil && state.intent == nil {
@@ -349,6 +379,34 @@ func (self *DirectoryAccessRequests) journal() *DirectoryDecideJournal {
 	return NewDirectoryDecideJournal(self.bound().Journal)
 }
 
+// Whether this device's decision on the request is signed and appended, or the grant it signed goes again by itself: the
+// person has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before
+// its entry otherwise can be made again, and so can one whose journal does not read; one whose grant was refused is none.
+func (self *DirectoryAccessRequests) answered(requestId Id) bool {
+	journal := self.journal()
+	if journal == nil {
+		return false
+	}
+	state, err := journal.state(requestId)
+	if err != nil || state == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return state.entry != nil || state.statement != nil && !state.intent.Reach && !self.unfiled[requestId]
+}
+
+// Notes how the last filing of a request's grant ended (answered).
+func (self *DirectoryAccessRequests) noteFiling(requestId Id, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil || errors.Is(err, ErrSidecarActPending) {
+		delete(self.unfiled, requestId)
+	} else {
+		self.unfiled[requestId] = true
+	}
+}
+
 // Holds a worker approval to the services its worker announces: the request's ports each a bridge port of the
 // worker's item, and the action's sealed detail open to exactly those ports of that worker.
 func (self *DirectoryAccessRequests) checkWorkerServices(view *DirectoryRequestView) error {
@@ -383,17 +441,20 @@ func (self *DirectoryAccessRequests) checkWorkerServices(view *DirectoryRequestV
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(action.Action.GetGrantDst(), []string{worker}) || !bytes.Equal(action.Action.GetTargetSidecarId(), target.GetSidecarId()) {
+	// a grant names its worker in grant_dst alone, an access_request in its target too
+	named := SidecarActionKind(action.Action.GetKind()) == SidecarActionForward ||
+		bytes.Equal(action.Action.GetTargetSidecarId(), target.GetSidecarId())
+	if !slices.Equal(action.Action.GetGrantDst(), []string{worker}) || !named {
 		return fmt.Errorf("%w: the action names another worker", ErrDirectoryDecideServices)
 	}
 	detail, err := opener.OpenActionDetail(action)
 	if err != nil {
 		return err
 	}
-	named := slices.Clone(detail.GetGrantDst())
-	slices.Sort(named)
+	opened := slices.Clone(detail.GetGrantDst())
+	slices.Sort(opened)
 	slices.Sort(wanted)
-	if detail == nil || !slices.Equal(named, wanted) || len(detail.GetCidrs()) != 0 {
+	if detail == nil || !slices.Equal(opened, wanted) || len(detail.GetCidrs()) != 0 {
 		return fmt.Errorf("%w: the action's detail names other ports", ErrDirectoryDecideServices)
 	}
 	return nil
@@ -420,33 +481,24 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 			return nil, err
 		}
 	}
-	ctx = context.WithValue(ctx, directoryDecideCheckKey{}, args.Check)
+	ctx = withDirectoryDecideCheck(ctx, args.Check)
+	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	journal := self.journal()
 	if journal == nil {
 		return nil, ErrDirectoryJournalUnbound
 	}
-	// a decision this device already journaled is taken up, never made again, but for an approval of which nothing is signed
+	// a decision this device already signed is taken up, never made again
 	state, err := journal.state(args.RequestId)
 	if err != nil {
 		return nil, err
 	}
-	if state != nil {
-		unsigned := state.ended == "" && state.statement == nil && state.entry == nil
-		if approved := DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved; approved && unsigned {
-			// an approval cut short before anything was signed: the person denies it now, or approves it as they choose now,
-			// which can be for less time
-			if err := self.withdrawDecision(journal, state); err != nil {
-				return nil, err
-			}
-			state = nil
-		} else if approved != args.Approve {
+	if state != nil && state.signed() {
+		if (DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved) != args.Approve {
 			return nil, fmt.Errorf("%w: this device decided it otherwise", ErrDirectoryRequestDecided)
 		}
-	}
-	if state != nil {
-		return self.decideNow(ctx, journal, state)
+		return self.advanceDecided(ctx, journal, state)
 	}
 
 	fold, err := self.fold(ctx)
@@ -544,6 +596,12 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if err != nil {
 		return nil, err
 	}
+	if state != nil {
+		// an earlier decision that stopped before it signed anything: this one is what the person says
+		if err := journal.append(args.RequestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis); err != nil {
+			return nil, err
+		}
+	}
 	hookKey := recordChainIdText(args.RequestId)
 	testHookBarrier("directory.decide.intent.before", hookKey)
 	err = journal.append(args.RequestId, DirectoryDecideStepIntent, intent, noticePushId, nowMillis)
@@ -551,26 +609,30 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if err != nil {
 		return nil, err
 	}
-	return self.decideNow(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
+	return self.advanceDecided(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
 }
 
-// advance for the person who decides now, and for a sync that takes their decision up. A check they put away or that a
-// sync cannot ask them, or an access this device never gives, ends the journal with nothing signed, so no later sync
-// signs what they turned away from and they can still decide.
-func (self *DirectoryAccessRequests) decideNow(ctx context.Context, journal *DirectoryDecideJournal, state *directoryDecideState) (*DirectoryDecided, error) {
+// advance for a decision a person made, whose notice takes its entry read back from this device's own stream. A
+// host with no loop reads that back here, since nothing would until the person next asks it something, and the
+// requester would go on reading pending; a loop is asked for its next sync. The caller holds writeLock.
+func (self *DirectoryAccessRequests) advanceDecided(ctx context.Context, journal *DirectoryDecideJournal, state *directoryDecideState) (*DirectoryDecided, error) {
+	client := self.client
 	decided, err := self.advance(ctx, journal, state)
-	if err == nil || state.statement != nil || !(errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrDirectoryAccessNotGiven)) {
+	if err != nil || decided.Finished() {
 		return decided, err
 	}
-	if withdrawErr := self.withdrawDecision(journal, state); withdrawErr != nil {
-		return nil, errors.Join(err, withdrawErr)
+	if !client.syncsOnAsk() {
+		client.ViewSync()
+		return decided, nil
 	}
-	return nil, err
-}
-
-// Ends a journal that signed nothing.
-func (self *DirectoryAccessRequests) withdrawDecision(journal *DirectoryDecideJournal, state *directoryDecideState) error {
-	return journal.append(state.requestId, DirectoryDecideStepNotice, DirectoryDecideWithdrawn, Id{}, self.client.clock.Now().UnixMilli())
+	if err := client.Sync(ctx); err != nil {
+		client.log.Infof("[directory]a decision's notice waits for its entry to be read back: %s", err)
+		return decided, nil
+	}
+	if state, err = journal.state(state.requestId); err != nil || state == nil {
+		return decided, err
+	}
+	return self.advance(ctx, journal, state)
 }
 
 // Takes one journal up from its last row: the statement signed and filed, the entry appended, the notice rewritten,
@@ -630,6 +692,11 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			testHookBarrier("directory.decide.statement.after", hookKey)
 			if err != nil {
 				state.statement = nil
+				if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrApprovalOwnRequest) || errors.Is(err, ErrDirectoryAccessNotGiven) {
+					// the person let the check go, this host has none, or it never gives such an access: they decided nothing,
+					// and are asked anew
+					err = errors.Join(err, journal.append(requestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis))
+				}
 				return decided, err
 			}
 			signedSha256 := sha256.Sum256(state.statement.Signed)
@@ -641,9 +708,14 @@ func (self *DirectoryAccessRequests) advance(ctx context.Context, journal *Direc
 			if err == nil && position == 0 {
 				err = fmt.Errorf("%w: a filed statement with no position", ErrDirectoryStatementsUnbound)
 			}
-			if err == nil {
+			self.noteFiling(requestId, err)
+			switch {
+			case err == nil:
 				state.statement = &directoryDecideStatement{Signed: state.statement.Signed, Position: position}
 				err = journal.append(requestId, DirectoryDecideStepStatement, state.statement, Id{}, nowMillis)
+			case errors.Is(err, ErrSidecarActRefused):
+				// the person hears of the refusal and may deny the request next: the same grant must not go again
+				err = errors.Join(err, journal.append(requestId, DirectoryDecideStepRefused, nil, Id{}, nowMillis))
 			}
 			testHookBarrier("directory.decide.file.after", hookKey)
 			if err != nil {
@@ -836,25 +908,76 @@ func (self *DirectoryAccessRequests) rewriteNotice(ctx context.Context, state *d
 	return DirectoryDecideWritten, nil
 }
 
+// Every unfinished journal still inside not_after + NoticeGrace.
+func (self *DirectoryAccessRequests) unfinishedDecisions(journal *DirectoryDecideJournal) ([]*directoryDecideState, error) {
+	states, err := journal.states()
+	if err != nil {
+		return nil, err
+	}
+	nowMillis := self.client.clock.Now().UnixMilli()
+	grace := self.settings().NoticeGrace.Milliseconds()
+	return slices.DeleteFunc(states, func(state *directoryDecideState) bool {
+		return state.ended != "" || state.intent.NotAfterMillis+grace < nowMillis
+	}), nil
+}
+
+// Goes on with the decision that signed grant, once another post of it was answered: the log holds it, or refused it.
+// Nothing for a grant no unfinished decision signed.
+func (self *DirectoryAccessRequests) takeUpGrant(ctx context.Context, grant []byte) error {
+	return self.takeUp(ctx, func(state *directoryDecideState) bool {
+		return state.statement != nil && bytes.Equal(state.statement.Signed, grant)
+	})
+}
+
+// Goes on with each unfinished decision that takes names, as its person's own act would, with nobody asked. The
+// directory is read first, and nothing goes on where that fails: a copy that was not read since a start may hold no
+// request, and a decision on one that is gone ends there. Nothing is read where no decision waits. No caller stands
+// between a panic in it and the process, so it ends as the loop's does (endPanickedSync).
+func (self *DirectoryAccessRequests) takeUp(ctx context.Context, takes func(state *directoryDecideState) bool) (err error) {
+	client, journal := self.client, self.journal()
+	defer client.endPanickedSync(&err)
+	if journal == nil || client.readOnly {
+		return nil
+	}
+	states, err := self.unfinishedDecisions(journal)
+	if err != nil {
+		return err
+	}
+	states = slices.DeleteFunc(states, func(state *directoryDecideState) bool { return !takes(state) })
+	if len(states) == 0 {
+		return nil
+	}
+	if err := client.Sync(ctx); err != nil {
+		return err
+	}
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	errs := []error{}
+	for _, state := range states {
+		// a sync's upkeep, or the person, may have gone on with it since
+		standing, err := journal.state(state.requestId)
+		if err == nil && standing != nil {
+			_, err = self.advanceDecided(ctx, journal, standing)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
 // Takes up every unfinished journal still inside not_after + NoticeGrace. The caller holds writeLock.
 func (self *DirectoryAccessRequests) resumeDecisionsWithLock(ctx context.Context) (int, error) {
 	journal := self.journal()
 	if journal == nil || self.client.readOnly {
 		return 0, nil
 	}
-	states, err := journal.states()
+	states, err := self.unfinishedDecisions(journal)
 	if err != nil {
 		return 0, err
 	}
-	nowMillis := self.client.clock.Now().UnixMilli()
-	grace := self.settings().NoticeGrace.Milliseconds()
 	finished := 0
 	var firstErr error
 	for _, state := range states {
-		if state.ended != "" || state.intent.NotAfterMillis+grace < nowMillis {
-			continue
-		}
-		decided, err := self.decideNow(ctx, journal, state)
+		decided, err := self.advance(ctx, journal, state)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("directory decide: resume: %w", err)
@@ -882,6 +1005,7 @@ func (self *DirectoryAccessRequests) Cancel(ctx context.Context, requestId Id) e
 			return err
 		}
 	}
+	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	view, err := self.viewOf(ctx, requestId)

@@ -11,6 +11,8 @@ import (
 	"context"
 	"iter"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Versions of one path that follow one another by number, or a removal.
@@ -25,17 +27,19 @@ type storageMigrateVersions struct {
 	// newest first
 	runs  []storageMigrateRun
 	count int
-	// versions a reader ignores, or whose content evs no longer serves: none of the runs hold them
+	// versions a reader ignores, whose content evs no longer serves, or that made a directory of the path: none of the
+	// runs hold them
 	passedOverCount int
+	// how many of the runs' versions are newer than the oldest one passed over
+	passedOverAt int
 	// the version standing at the fork, 0 for none
 	atFork uint64
 	// the walk came to the fork or to the path's first version, so none is missing
 	isWhole bool
 }
 
-// Walks path's versions committed past since, no further than maxCount of them where that isn't 0. ErrEvsPathAbsent
-// where the path never stood.
-func storageMigrateVersionsPast(ctx context.Context, repo *EvsRepo, refName []byte, path string, since uint64, maxCount int) (*storageMigrateVersions, error) {
+// Walks path's versions committed past since. ErrEvsPathAbsent where the path never stood.
+func storageMigrateVersionsPast(ctx context.Context, repo *EvsRepo, refName []byte, path string, since uint64) (*storageMigrateVersions, error) {
 	past := &storageMigrateVersions{}
 	for args := (&EvsReadArgs{RefName: refName, Path: path}); ; {
 		history, err := repo.History(ctx, args)
@@ -50,8 +54,9 @@ func storageMigrateVersionsPast(ctx context.Context, repo *EvsRepo, refName []by
 				past.isWhole = true
 				return past, nil
 			}
-			if version.Ignored || version.State == "collected" || version.State == "dropped" {
+			if version.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY || version.Ignored || version.State == "collected" || version.State == "dropped" {
 				past.passedOverCount += 1
+				past.passedOverAt = past.count
 				continue
 			}
 			past.add(version.Version, version.Removed)
@@ -60,11 +65,13 @@ func storageMigrateVersionsPast(ctx context.Context, repo *EvsRepo, refName []by
 			past.isWhole = history.Whole
 			return past, nil
 		}
-		if 0 < maxCount && maxCount < past.count+past.passedOverCount {
-			return past, nil
-		}
 		args.After = history
 	}
+}
+
+// Whether its first count versions past the fork are all there, with none passed over among or before them.
+func (self *storageMigrateVersions) startsWhole(count int) bool {
+	return self.isWhole && (self.passedOverCount == 0 || count <= self.count-self.passedOverAt)
 }
 
 // Notes the next older version.

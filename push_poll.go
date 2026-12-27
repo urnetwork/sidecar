@@ -91,9 +91,20 @@ type SidecarSyncCore struct {
 	// To an Owner's or Admin's device alone, nil to any other and from an api that names none: the network's sidecars
 	// whose last stated features lack one of AuthFeatures, each to pause at a turning-on it lacks until it updates.
 	AuthFeaturesLacking *SidecarSyncCoreLacking
+	// The devices api holds bound under this device's member that it does not know to be admitted, each to be checked
+	// against the log before its person is asked (identity_waiting_devices.go). None from an api that names none.
+	MemberDevices []SidecarSyncCoreDevice
 	// Local to the authenticated request. Neither value is supplied in the core reply or persisted.
 	bearerEpoch   uint64
 	bearerExpires time.Time
+}
+
+// One device a core answer names as bound under a member: where to look, never authority.
+type SidecarSyncCoreDevice struct {
+	SidecarId Id
+	MemberId  Id
+	// The invite it joined by, nil for none.
+	InviteId *Id
 }
 
 // The sidecars a core answer lists as lacking a feature the services implement (DESIGN-COMPUTE §16.6's turn on row).
@@ -113,12 +124,42 @@ type SidecarStatedAuthFeatures struct {
 // What core's JSON carries: the version as a decimal string, since it passes what a JSON number holds. Features cross
 // as their names, which an older api omits.
 type sidecarSyncCoreReply struct {
-	Version             string                       `json:"version"`
-	MinSecureVersion    *uint32                      `json:"min_secure_version"`
-	Gates               []string                     `json:"gates"`
-	Revoked             *bool                        `json:"revoked"`
-	AuthFeatures        []string                     `json:"auth_features"`
-	AuthFeaturesLacking *sidecarSyncCoreLackingReply `json:"auth_features_lacking"`
+	Version             string                        `json:"version"`
+	MinSecureVersion    *uint32                       `json:"min_secure_version"`
+	Gates               []string                      `json:"gates"`
+	Revoked             *bool                         `json:"revoked"`
+	AuthFeatures        []string                      `json:"auth_features"`
+	AuthFeaturesLacking *sidecarSyncCoreLackingReply  `json:"auth_features_lacking"`
+	MemberDevices       []*sidecarSyncCoreDeviceReply `json:"member_devices"`
+}
+
+// One of member_devices' JSON.
+type sidecarSyncCoreDeviceReply struct {
+	SidecarId string `json:"sidecar_id"`
+	MemberId  string `json:"member_id"`
+	InviteId  string `json:"invite_id"`
+}
+
+// The named devices as the client reads them: an entry with an id that does not parse is dropped, since it names
+// nothing.
+func (self *sidecarSyncCoreReply) memberDevices() []SidecarSyncCoreDevice {
+	var devices []SidecarSyncCoreDevice
+	for _, entry := range self.MemberDevices {
+		if entry == nil {
+			continue
+		}
+		sidecarId, sidecarErr := ParseId(entry.SidecarId)
+		memberId, memberErr := ParseId(entry.MemberId)
+		if sidecarErr != nil || memberErr != nil {
+			continue
+		}
+		device := SidecarSyncCoreDevice{SidecarId: sidecarId, MemberId: memberId}
+		if inviteId, err := ParseId(entry.InviteId); err == nil {
+			device.InviteId = &inviteId
+		}
+		devices = append(devices, device)
+	}
+	return devices
 }
 
 // auth_features_lacking's JSON.
@@ -210,6 +251,7 @@ func (self *SidecarApi) syncCore(ctx context.Context, identity *SidecarIdentity)
 		Revoked:             *reply.Revoked,
 		AuthFeatures:        authFeaturesOfNames(reply.AuthFeatures),
 		AuthFeaturesLacking: reply.AuthFeaturesLacking.lacking(),
+		MemberDevices:       reply.memberDevices(),
 		bearerEpoch:         epoch,
 		bearerExpires:       sidecarJwtExpiration(token),
 	}, nil
@@ -220,6 +262,32 @@ type sidecarCoreRequest struct {
 	online   bool
 	revision uint64
 	version  uint64
+	// What the log made of this device as core was asked. A change asks again, and the answer held stands meanwhile,
+	// since it withdraws no gate.
+	standing sidecarCoreStanding
+}
+
+// What the log makes of a device, as far as core's answer turns on it: api keeps the features a device states only once
+// the log admits it, and lists the devices that lack one only to an Owner's or Admin's.
+type sidecarCoreStanding struct {
+	admitted bool
+	signer   bool
+}
+
+// A device's standing at its newest verified state, on the legs that hear of the log's entries (push_core_standing.go),
+// and nil on the others, which ask again at the hourly read.
+var sidecarCoreStandingAt func(sidecar *Sidecar, sidecarId Id) sidecarCoreStanding
+
+// Has core asked again where the log makes something else of this device than it did as core was asked last.
+func (self *sidecarGeneration) noteCoreStanding() {
+	if sidecarCoreStandingAt == nil || self.identity == nil {
+		return
+	}
+	standing := sidecarCoreStandingAt(self.sidecar, self.identity.SidecarId)
+	self.core.requests.Update(func(request sidecarCoreRequest) sidecarCoreRequest {
+		request.standing = standing
+		return request
+	})
 }
 
 // A core answer lives only in the generation that authenticated it, through the next notice or hourly resync.
@@ -263,6 +331,12 @@ func (self *sidecarGeneration) startCoreSyncWithLock() {
 	}
 }
 
+// Whether api is asked for core now, and its answer stands: while the client is connected, and on a page while it is not
+// too, as its requests may pass where its socket is refused. A page that is truly offline gets no answer.
+func (self *sidecarGeneration) asksCore(request sidecarCoreRequest) bool {
+	return request.online || self.coreByRequests
+}
+
 // Reconnects, resets and hourly versions pages request the latest gates. A failed fetch leaves them unknown and
 // retries on the push client's backoff. A late answer cannot undo an intervening notice or disconnect.
 func (self *sidecarGeneration) runCoreSync() {
@@ -272,9 +346,11 @@ func (self *sidecarGeneration) runCoreSync() {
 	interval := self.sidecar.settings.ProtocolSettings.SyncRefetchInterval
 	var backoff time.Duration
 	for self.ctx.Err() == nil {
+		// noted before the request is read, so what stood already as core is asked asks no second time
+		self.noteCoreStanding()
 		request, changed := self.core.requests.Get()
 		var retry <-chan time.Time
-		if request.online {
+		if self.asksCore(request) {
 			start := clock.Now()
 			ctx, cancel := context.WithCancel(self.ctx)
 			stop := clock.AfterFunc(self.sidecar.settings.ProtocolSettings.DefaultCallTimeout, cancel)
@@ -283,13 +359,18 @@ func (self *sidecarGeneration) runCoreSync() {
 			valid := err == nil && ctx.Err() == nil && core.Version >= request.version
 			cancel()
 			if valid {
+				self.takeSecureFloor(core)
 				self.core.answer.Store(&sidecarCoreAnswer{revision: request.revision, fetched: start, core: core})
 				backoff = 0
 				testHookBarrier("sidecar.core_sync.accepted", self.networkId.String())
+				self.sidecar.notifySidecarCoreListeners(core)
 				// the refetch is due interval after this one started, a wait for that time itself (QD-1425)
 				retry = ClockAfterAt(clock, start.Add(interval))
 			} else {
-				self.core.answer.Store(nil)
+				// an answer that still holds was asked for again for the device's standing alone
+				if self.currentCore() == nil {
+					self.core.answer.Store(nil)
+				}
 				if backoff == 0 {
 					backoff = settings.RetryMinInterval
 				} else {
@@ -307,11 +388,25 @@ func (self *sidecarGeneration) runCoreSync() {
 	}
 }
 
+// Applies the secure floor an accepted answer asserts (§6.4), on this generation alone and kept nowhere: the next answer
+// replaces it, so the raise ends once core stops asserting it. A fetch that failed asserts nothing and leaves it.
+func (self *sidecarGeneration) takeSecureFloor(core *SidecarSyncCore) {
+	if self.applySecureFloor != nil {
+		self.secureUpdateDue.Store(self.applySecureFloor(core.MinSecureVersion))
+	}
+}
+
+// Whether core asserts a secure floor past this release's own secure_version, which only an update meets.
+func (self *Sidecar) secureUpdateDue() bool {
+	generation := self.runningGeneration()
+	return generation != nil && generation.secureUpdateDue.Load()
+}
+
 // A superseded answer stays inaccessible even while its replacement is still in flight.
 func (self *sidecarGeneration) currentCore() *SidecarSyncCore {
 	answer := self.core.answer.Load()
 	request := self.core.requests.Value()
-	if answer == nil || self.ctx.Err() != nil || !request.online || answer.revision != request.revision {
+	if answer == nil || self.ctx.Err() != nil || !self.asksCore(request) || answer.revision != request.revision {
 		return nil
 	}
 	age := self.sidecar.clock.Now().Sub(answer.fetched)

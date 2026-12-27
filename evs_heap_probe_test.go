@@ -21,7 +21,6 @@
 package sidecar
 
 import (
-	"flag"
 	"os"
 	"os/exec"
 	"runtime"
@@ -50,6 +49,9 @@ const evsHeapProbeDebugEnv = "SIDECAR_EVS_HEAP_PROBE_DEBUG"
 // buffer f holds across a sample counts, and one it holds for less than this may not.
 const evsHeapProbeSampleWait = time.Millisecond
 
+// The most of the parent's time left that a child leaves it, to report a child that ran out of its own.
+const evsHeapProbeChildMargin = 30 * time.Second
+
 // In the parent, runs the calling test again in a child whose collector stops the world, fails t with the child's
 // output if the child fails, and answers true, so the caller returns at once; in the child, answers false. Call it
 // first in a top-level working-set test, before anything the test sets up.
@@ -75,9 +77,30 @@ func evsHeapProbeCaseInChild(t *testing.T, names []string) (string, bool) {
 		return name, false
 	}
 	for _, name := range names {
+		// a child that ran out of time left only the margin: end here, so its output is reported before the parent's limit
+		if deadline, ok := t.Deadline(); ok && t.Failed() && time.Until(deadline) <= evsHeapProbeChildMargin {
+			t.Fatalf("no time is left for the case %q", name)
+		}
 		evsHeapProbeRunChild(t, name)
 	}
 	return "", true
+}
+
+// The arguments of a child that runs the calling test alone, bounded by what the test process has left.
+func evsHeapProbeChildArgs(t *testing.T) []string {
+	t.Helper()
+	args := []string{"-test.run=^" + t.Name() + "$", "-test.count=1", "-test.v"}
+	if deadline, ok := t.Deadline(); ok {
+		args = append(args, "-test.timeout="+evsHeapProbeChildTimeout(time.Until(deadline)).String())
+	}
+	return args
+}
+
+// How long a child may run when its parent has remaining left: a tenth less, and at most evsHeapProbeChildMargin less,
+// so a child that hangs or is late ends first, and its goroutines are in the parent's failure. A child given the
+// parent's whole limit outlived it, and what it was at was lost with the parent. Never 0, which bounds nothing.
+func evsHeapProbeChildTimeout(remaining time.Duration) time.Duration {
+	return max(time.Second, remaining-min(remaining/10, evsHeapProbeChildMargin))
 }
 
 // Runs the calling test in a stopped-world child, caseName's where it has cases, and fails t with the child's output if
@@ -87,15 +110,11 @@ func evsHeapProbeRunChild(t *testing.T, caseName string) {
 	if testing.Short() {
 		t.Skip("a working-set test streams many times the bound in a child of its own")
 	}
-	args := []string{"-test.run=^" + t.Name() + "$", "-test.count=1", "-test.v"}
-	if timeout := flag.Lookup("test.timeout"); timeout != nil {
-		args = append(args, "-test.timeout="+timeout.Value.String())
-	}
 	godebug := "gcstoptheworld=2"
 	if inherited := os.Getenv("GODEBUG"); inherited != "" {
 		godebug = inherited + "," + godebug
 	}
-	command := exec.Command(os.Args[0], args...)
+	command := exec.Command(os.Args[0], evsHeapProbeChildArgs(t)...)
 	command.Env = append(os.Environ(), evsHeapProbeChildEnv+"=1", evsHeapProbeCaseEnv+"="+caseName, "GODEBUG="+godebug)
 	output, err := command.CombinedOutput()
 	switch {
@@ -192,4 +211,44 @@ func evsHeapGrowth(t *testing.T, f func(), held bool) uint64 {
 		t.Logf("the marked bytes passed the heap's objects by %d bytes at most, a double count left out", clamped)
 	}
 	return peak
+}
+
+// A child ends before the parent that waits for it, however late it starts, and never runs unbounded under a parent that
+// is bounded.
+func TestEvsHeapProbeChildEndsBeforeItsParent(t *testing.T) {
+	cases := []struct {
+		remaining time.Duration
+		want      time.Duration
+	}{
+		{remaining: 30 * time.Minute, want: 30*time.Minute - evsHeapProbeChildMargin},
+		{remaining: 5 * time.Minute, want: 5*time.Minute - evsHeapProbeChildMargin},
+		{remaining: 10 * time.Second, want: 9 * time.Second},
+		{remaining: time.Millisecond, want: time.Second},
+		{remaining: 0, want: time.Second},
+		{remaining: -time.Minute, want: time.Second},
+	}
+	for _, c := range cases {
+		if timeout := evsHeapProbeChildTimeout(c.remaining); timeout != c.want {
+			t.Errorf("a parent with %v left: a child of %v, want %v", c.remaining, timeout, c.want)
+		}
+	}
+
+	deadline, bounded := t.Deadline()
+	limits := []time.Duration{}
+	for _, arg := range evsHeapProbeChildArgs(t) {
+		if value, ok := strings.CutPrefix(arg, "-test.timeout="); ok {
+			limit, err := time.ParseDuration(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			limits = append(limits, limit)
+		}
+	}
+	remaining := time.Until(deadline)
+	switch {
+	case !bounded && len(limits) != 0:
+		t.Errorf("an unbounded parent's child is bounded by %v", limits)
+	case bounded && (len(limits) != 1 || limits[0] <= 0 || remaining <= limits[0]):
+		t.Errorf("a parent with %v left bounds its child by %v", remaining, limits)
+	}
 }

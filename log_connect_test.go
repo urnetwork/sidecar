@@ -3,8 +3,10 @@
 package sidecar
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/connect"
@@ -106,6 +108,27 @@ func TestVerboseLevelsPassThroughTheAdapter(t *testing.T) {
 	}
 	if log.V(2).Enabled() {
 		t.Error("level 2 enabled")
+	}
+}
+
+// A panic that connect recovers from is said by its process-wide logger, which no settings reach.
+func TestProcessLoggerTakesWhatConnectRecovers(t *testing.T) {
+	lines, laterLines := []string{}, []string{}
+	recovered := func() {
+		connect.HandleError(func() {
+			panic(errors.New("planted"))
+		})
+	}
+	restoreOuter := SetProcessLogger(recordingLogger{recordingConnectLogger: recordingConnectLogger{lines: &laterLines}})
+	defer restoreOuter()
+	restore := SetProcessLogger(recordingLogger{recordingConnectLogger: recordingConnectLogger{lines: &lines}})
+	recovered()
+	restore()
+	recovered()
+	for name, said := range map[string][]string{"the logger set": lines, "the one before it, once restored": laterLines} {
+		if len(said) != 1 || !strings.HasPrefix(said[0], "warningf Unexpected error: ") || !strings.Contains(said[0], "planted") {
+			t.Errorf("%s took %q", name, said)
+		}
 	}
 }
 

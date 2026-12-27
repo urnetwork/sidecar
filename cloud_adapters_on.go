@@ -5,6 +5,11 @@
 
 package sidecar
 
+import (
+	"context"
+	"time"
+)
+
 // The AWS adapter over this Sidecar's keychain, with hardware as its key store where the host has one: what ur's daemon
 // and the apps register for the wizard (cli/cloud_aws.go).
 func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
@@ -17,7 +22,12 @@ func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	if err != nil {
 		return nil, err
 	}
-	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Now: self.clock.Now, Settings: settings})
+	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{
+		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Client: cloudTestClient(settings.awsTransport),
+		Now: self.clock.Now, Settings: settings, Wait: func(ctx context.Context, delay time.Duration) error {
+			return waitCloudDelay(ctx, self.clock, delay)
+		},
+	})
 }
 
 // The GCP adapter on this Sidecar: its keys and credentials in the core keychain namespace, as the wizard's
@@ -42,6 +52,7 @@ func (self *Sidecar) NewCloudGcpAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	}
 	adapter, err := NewCloudGcpAdapter(&CloudGcpAdapterArgs{
 		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), SidecarId: sidecarId, Clock: self.clock,
+		HttpClient: cloudTestClient(settings.gcpTransport), MtlsTransport: settings.gcpMtlsTransport,
 		Oauth: self.settings.Oauth, Settings: settings,
 	})
 	if err != nil {

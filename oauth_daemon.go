@@ -101,12 +101,40 @@ func readConnectionRecords[T any](self *Sidecar, ctx context.Context, project fu
 	}()
 	current, err := self.connectionStatusScope(store)
 	if err != nil || !scope.matches(current) {
-		return nil, ErrConnectionRefused
+		return nil, errConnectionReadMoved
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return rows, readErr
+}
+
+// Runs one of this file's reads for a person, again while only what it read under moved: each read refuses whole where
+// the network's log, its policy or a lock of theirs moves under it, as one does for a moment after every statement, the
+// member's own last connection's among them, and that moment is no answer about the person. A refusal of the device
+// itself is answered at once, and what still moves after ConnectionReadMovedTimeout as it stands. What a read takes itself
+// is not held against it: one longer than that, as a busy phone's can be, is made again all the same where it began within
+// it, so their number stays bounded by the pause between two.
+func SettledConnectionRead[T any](ctx context.Context, sidecar *Sidecar, read func(ctx context.Context) (T, error)) (T, error) {
+	store, err := sidecar.ConnectionStore()
+	if err != nil {
+		// the read says what is missing
+		return read(ctx)
+	}
+	clock := clockOrReal(sidecar.clock)
+	first := clock.Now()
+	for began := first; ; began = clock.Now() {
+		result, err := read(ctx)
+		if !errors.Is(err, errConnectionReadMoved) && !errors.Is(err, ErrComputePolicyUnread) ||
+			store.settings.ConnectionReadMovedTimeout <= began.Sub(first) {
+			return result, err
+		}
+		select {
+		case <-clock.After(store.settings.ConnectionReadMovedInterval):
+		case <-ctx.Done():
+			return result, err
+		}
+	}
 }
 
 // A connection as ur connections and the daemon show it (DESIGN-COMPUTE §15.1's rows, §25.6): ConnectionStatus's
@@ -225,7 +253,7 @@ func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, loca
 			return nil, err
 		}
 		if snapshot.policy != policy {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		for _, service := range services {
 			disclosure, err := snapshot.disclosure(serviceDisclosurePrefix + service.Id)
@@ -233,7 +261,7 @@ func (self *Sidecar) ConnectionServicesWithDisclosures(ctx context.Context, loca
 				return nil, err
 			}
 			if disclosure.PolicyVersion != policy.Version {
-				return nil, ErrConnectionRefused
+				return nil, errConnectionReadMoved
 			}
 			view := NewComputeDisclosureView(disclosure, locale)
 			rows = append(rows, &ConnectionServiceWithDisclosure{
@@ -293,12 +321,12 @@ func readConnectionServices[T any](self *Sidecar, ctx context.Context, anywhere 
 	if err != nil || !scope.matches(current) || scope.configState != current.configState ||
 		scope.installedConfig != current.installedConfig || scope.installedState != current.installedState ||
 		scope.followerChanged != current.followerChanged || !self.connectionServicePolicyCurrent(policyStore, policy) {
-		return nil, ErrConnectionRefused
+		return nil, errConnectionReadMoved
 	}
 	currentInstall, err := current.connectionServiceACL()
 	if err != nil || currentInstall != installed || !self.connectionServicePolicyCurrent(policyStore, policy) ||
 		!self.connectionServiceOwnerCurrent(current) {
-		return nil, ErrConnectionRefused
+		return nil, errConnectionReadMoved
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -375,15 +403,19 @@ type connectionServiceConfig struct {
 // can arrive before either follow starts. None of these locks encloses a file read or an authority callback.
 func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, error) {
 	replicaState, installedState := self.configState, self.installedState
-	if self.owner.replica == nil || self.config == nil || self.installedConfig == nil ||
+	if self.follower == nil {
+		// nothing on this device reads the network's log, so no later read finds a policy either
+		return nil, ErrConnectionRefused
+	}
+	if self.config == nil || self.installedConfig == nil ||
 		replicaState == nil || installedState == nil || replicaState.Base() == nil || installedState.Base() == nil ||
 		replicaState.NetworkId() != self.owner.identity.NetworkId || installedState.NetworkId() != replicaState.NetworkId() ||
 		replicaState.n == 0 || installedState.n != replicaState.n || installedState.chain != replicaState.chain {
-		return nil, ErrConnectionRefused
+		return nil, errConnectionReadMoved
 	}
-	engine, config := self.owner.replica.follower.StandingPolicy()
+	engine, config := self.follower.StandingPolicy()
 	if config != self.config {
-		return nil, ErrConnectionRefused
+		return nil, errConnectionReadMoved
 	}
 	acl, err := replicaState.Acl()
 	if err != nil {
@@ -396,19 +428,19 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 	configs := readers[:]
 	if self.config == self.installedConfig {
 		if replicaState != installedState {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		configs = configs[:1]
 	}
 	for _, reader := range configs {
 		if !reader.client.followLock.TryLock() {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		defer reader.client.followLock.Unlock()
 	}
 	for _, reader := range configs {
 		if !reader.client.stateLock.TryLock() {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		defer reader.client.stateLock.Unlock()
 	}
@@ -419,15 +451,15 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 		if log == nil || log.rowsOnly || log.State() != state || client.ctx == nil || client.ctx.Err() != nil ||
 			client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.stoppedAtStart() ||
 			client.hinted > state.n || !client.withheldSince.IsZero() {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		if floor := client.floor; floor != nil &&
 			(floor.GetVersion() > state.n || (floor.GetVersion() == state.n && !bytes.Equal(floor.GetChain(), state.chain[:]))) {
-			return nil, ErrConnectionRefused
+			return nil, errConnectionReadMoved
 		}
 		if log != previousLog {
 			if !log.stateLock.TryLock() {
-				return nil, ErrConnectionRefused
+				return nil, errConnectionReadMoved
 			}
 			defer log.stateLock.Unlock()
 			if log.fork != nil || log.rederive != nil {
@@ -449,6 +481,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 // The member, platform and live instance owning a metadata read.
 type connectionStatusScope struct {
 	owner            connectionStatusOwner
+	follower         *SidecarConfigFollower
 	config           *ConfigClient
 	configState      *ConfigState
 	installedConfig  *ConfigClient
@@ -463,7 +496,7 @@ type connectionStatusScope struct {
 // A successful scan and a storage refusal both belong to their original scope.
 func (self connectionStatusScope) matches(other connectionStatusScope) bool {
 	return self.memberId == other.memberId && self.platform == other.platform &&
-		self.instanceChanged == other.instanceChanged && self.config == other.config &&
+		self.instanceChanged == other.instanceChanged && self.follower == other.follower && self.config == other.config &&
 		self.authorityChanges == other.authorityChanges && self.owner.matches(other.owner)
 }
 
@@ -474,10 +507,11 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	if err != nil {
 		return connectionStatusScope{}, err
 	}
+	follower := self.connectionStatusFollower(owner)
 	var installedConfig *ConfigClient
 	var installedState *ConfigState
 	var authorityChanges uint64
-	if owner.replica != nil {
+	if follower != nil {
 		// The follower installs a ConfigAuthority. Its admission state may differ from the replica's
 		// standing config, so keep both snapshots current through the read check.
 		authority, changes := func() (*ConfigAuthority, uint64) {
@@ -497,7 +531,7 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 		authorityChanges = changes
 	}
 	if !self.enrollLock.TryLock() {
-		return connectionStatusScope{}, ErrConnectionRefused
+		return connectionStatusScope{}, errConnectionReadMoved
 	}
 	defer self.enrollLock.Unlock()
 	if self.instance == nil {
@@ -532,13 +566,17 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	var config *ConfigClient
 	var state *ConfigState
 	var followerChanged <-chan struct{}
-	if owner.replica != nil {
-		followerState, changed := owner.replica.follower.state.Get()
+	if follower != nil {
+		followerState, changed := follower.state.Get()
 		if followerState != SidecarConfigFollowerStanding {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 		followerChanged = changed
-		config = owner.replica.Config()
+		if owner.replica != nil {
+			config = owner.replica.Config()
+		} else {
+			config = follower.Client()
+		}
 		if config == nil {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
@@ -548,7 +586,7 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 		acl, err := state.Acl()
-		if err != nil || !acl.ConsentedFor(identity.SidecarId, memberId) {
+		if err != nil || !deviceSealHolder(acl, identity.SidecarId, memberId, clockOrReal(self.clock).Now()) {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 	}
@@ -556,26 +594,27 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	// After the getters have finished, refuse a retired owner or a replica whose verified state has moved.
 	current, err := self.connectionStatusOwner()
 	if err != nil || !owner.matches(current) {
-		return connectionStatusScope{}, ErrConnectionRefused
+		return connectionStatusScope{}, errConnectionReadMoved
 	}
 	if config != nil {
 		if !self.authorities.stateLock.TryLock() {
-			return connectionStatusScope{}, ErrConnectionRefused
+			return connectionStatusScope{}, errConnectionReadMoved
 		}
 		currentChanges := self.authorities.changes
 		self.authorities.stateLock.Unlock()
 		if currentChanges != authorityChanges || config.State() != state || installedConfig.State() != installedState {
-			return connectionStatusScope{}, ErrConnectionRefused
+			return connectionStatusScope{}, errConnectionReadMoved
 		}
 	}
 	select {
 	case <-instanceChanged:
-		return connectionStatusScope{}, ErrConnectionRefused
+		return connectionStatusScope{}, errConnectionReadMoved
 	case <-followerChanged:
-		return connectionStatusScope{}, ErrConnectionRefused
+		return connectionStatusScope{}, errConnectionReadMoved
 	default:
 		return connectionStatusScope{
 			owner:            owner,
+			follower:         follower,
 			config:           config,
 			configState:      state,
 			installedConfig:  installedConfig,
@@ -675,9 +714,12 @@ const (
 	DaemonMethodConnectionsShow           = "connections.show"
 	DaemonMethodConnectionsDisconnectPlan = "connections.disconnect.plan"
 	DaemonMethodConnectionsDisconnect     = "connections.disconnect"
+	DaemonMethodConnectionsLeavePlan      = "connections.leave.plan"
+	DaemonMethodConnectionsLeave          = "connections.leave"
 	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
+	DaemonMethodConnectionsAnswer         = "connections.answer"
 	DaemonMethodConnectionsReplaceLs      = "connections.replace.ls"
 	DaemonMethodConnectionsReplaceDismiss = "connections.replace.dismiss"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
@@ -691,6 +733,7 @@ const (
 	DaemonConnectionCodeUnconfirmed  = "unconfirmed"
 	DaemonConnectionCodeChanged      = "changed"
 	DaemonConnectionCodeNotRevoked   = "not_revoked"
+	DaemonConnectionCodeNoCopy       = "no_copy"
 	DaemonConnectionCodeMaxCount     = "max_count"
 	DaemonConnectionCodeLabelTaken   = "label_taken"
 	DaemonConnectionCodeNoService    = "no_service"
@@ -706,7 +749,7 @@ const (
 	DaemonConnectionCodeReplaced = "replaced"
 )
 
-// connections.ls's params.
+// connections.ls's, connections.services', connections.leave.plan's and connections.replace.ls's params.
 type DaemonConnectionsParams struct {
 	Network string `json:"network,omitempty"`
 }
@@ -736,6 +779,28 @@ type DaemonConnectionDisconnectParams struct {
 type DaemonConnectionReplaceDismissParams struct {
 	Network string `json:"network,omitempty"`
 	RepoId  Id     `json:"repo_id"`
+}
+
+// connections.leave's params: the connections, the plan logins and the calendar links the plan the person confirmed listed,
+// and whether the person goes on though a token could not be ended at its provider.
+type DaemonConnectionLeaveParams struct {
+	Network     string `json:"network,omitempty"`
+	RepoIds     []Id   `json:"repo_ids"`
+	LinkRepoIds []Id   `json:"link_repo_ids"`
+	Anyway      bool   `json:"anyway,omitempty"`
+}
+
+// connections.answer's params: the person's answer to the connection_request card that waits under RequestId
+// (oauth_request.go).
+type DaemonConnectionAnswerParams struct {
+	Network   string                  `json:"network,omitempty"`
+	RequestId string                  `json:"request_id"`
+	Answer    ConnectionRequestAnswer `json:"answer"`
+}
+
+// connections.answer's result: the card that closed.
+type DaemonConnectionAnswered struct {
+	RequestId string `json:"request_id"`
 }
 
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
@@ -787,6 +852,8 @@ type DaemonConnectionBrowser struct {
 	ExpiresAtMs int64 `json:"expires_at_ms"`
 	// A Replace's: every old sign-in has ended at the provider by now.
 	OldEnded bool `json:"old_ended,omitempty"`
+	// A Replace's at a provider that ends no single token: where the person removes the app before they sign in.
+	Pages []*ServiceRevocationPage `json:"pages,omitempty"`
 }
 
 // What a completed sign-in made: the connection as it stands, and the features the person chose that stay off for want
@@ -812,6 +879,8 @@ type DaemonConnectionRefusalReply struct {
 	// Every old sign-in of the connection to replace ended at its provider before this refusal of the new one, so no device
 	// uses it until the person signs in again (ErrConnectionReplaceEnded).
 	OldEnded bool `json:"old_ended,omitempty"`
+	// What a leave that could not end every login came to, each connection's and each plan's outcome.
+	Left *ConnectionLeaving `json:"left,omitempty"`
 }
 
 // A refusal's code (ConnectionRefusalCode), with a disclosure's id, version and summary line where the code is
@@ -843,14 +912,16 @@ func ConnectionRefusalCode(err error) string {
 	switch {
 	case errors.Is(err, ErrSidecarNoIdentity):
 		return DaemonConnectionCodeNotEnrolled
-	case errors.Is(err, ErrConnectionNotFound):
+	case errors.Is(err, ErrConnectionNotFound), errors.Is(err, ErrConnectionRequestNotFound):
 		return DaemonConnectionCodeNotFound
 	case errors.Is(err, ErrConnectionUnconfirmed):
 		return DaemonConnectionCodeUnconfirmed
 	case errors.Is(err, ErrConnectionDisconnectChanged):
 		return DaemonConnectionCodeChanged
-	case errors.Is(err, ErrConnectionNotRevoked):
+	case errors.Is(err, ErrConnectionNotRevoked), errors.Is(err, ErrPlanNotRevoked):
 		return DaemonConnectionCodeNotRevoked
+	case errors.Is(err, ErrPlanEndNoCopy):
+		return DaemonConnectionCodeNoCopy
 	case errors.Is(err, ErrConnectionMaxCount):
 		return DaemonConnectionCodeMaxCount
 	case errors.Is(err, ErrConnectionLabelTaken):
@@ -865,11 +936,11 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeDeclined
 	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
 		return DaemonConnectionCodeExpired
-	case errors.Is(err, ErrConnectRedirect):
+	case errors.Is(err, ErrConnectRedirect), errors.Is(err, ErrConnectIdToken):
 		return DaemonConnectionCodeRedirect
-	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused):
+	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused), errors.Is(err, ErrPlanSigninRefused):
 		return DaemonConnectionCodeRefused
-	case errors.Is(err, ErrConnectionInvalid):
+	case errors.Is(err, ErrConnectionInvalid), errors.Is(err, ErrConnectionRequestAnswer):
 		return DaemonConnectionCodeInvalid
 	case errors.Is(err, ErrComputePolicyUnread), errors.Is(err, ErrComputeDisclosurePolicyUnavailable):
 		return DaemonConnectionCodePolicyUnread

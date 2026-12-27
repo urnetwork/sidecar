@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/rand"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -443,7 +443,8 @@ func TestAFrameCursorReadsWhatTheFileHolds(t *testing.T) {
 		sum := sha256.Sum256([]byte(strconv.Itoa(start)))
 		copy(file[start:], sum[:])
 	}
-	random := rand.New(rand.NewSource(1007))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(1007, 0))
 	source := &testCountingFrames{file: file, reads: map[int]int{}}
 	cursor := indexNewFrameCursor(source)
 	check := func(label string, position int, got []byte) {
@@ -463,7 +464,7 @@ func TestAFrameCursorReadsWhatTheFileHolds(t *testing.T) {
 		if len(window) != min(indexDocumentEntryMaxByteCount, len(file)-position) {
 			t.Fatalf("a window of %d B at %d", len(window), position)
 		}
-		entry := 20 + random.Intn(61)
+		entry := 20 + random.IntN(61)
 		if entries%7 == 0 && position+entry <= len(file) {
 			read := make([]byte, entry)
 			if err := cursor.read(position, read); err != nil {
@@ -479,17 +480,17 @@ func TestAFrameCursorReadsWhatTheFileHolds(t *testing.T) {
 	}
 	// back and forth: anywhere, any length up to two frames, windows bounded by an end before the file's
 	for range 2000 {
-		position := random.Intn(len(file))
-		switch random.Intn(3) {
+		position := random.IntN(len(file))
+		switch random.IntN(3) {
 		case 0:
-			read := make([]byte, random.Intn(min(len(file)-position, 2*EvsRecordFrameByteCount)+1))
+			read := make([]byte, random.IntN(min(len(file)-position, 2*EvsRecordFrameByteCount)+1))
 			if err := cursor.read(position, read); err != nil {
 				t.Fatal(err)
 			}
 			check("a read", position, read)
 		default:
-			end := position + random.Intn(len(file)-position+1)
-			window, err := cursor.window(position, end, 1+random.Intn(3*indexDocumentEntryMaxByteCount))
+			end := position + random.IntN(len(file)-position+1)
+			window, err := cursor.window(position, end, 1+random.IntN(3*indexDocumentEntryMaxByteCount))
 			if err != nil {
 				t.Fatal(err)
 			}

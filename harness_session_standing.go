@@ -20,7 +20,12 @@
 // claim itself hangs on the proof (live, verify, proved): another device's Join, and each outward action (HarnessRun.authorize).
 // While the claim isn't proved the lease asks for it every SessionClaimAskAgainAfter, against the version that it last had.
 //
-// An enclave's session, a scheduled run's and an attached one's end with their proof, as before (goesOn is false).
+// A store that is read-only until the network pays refuses every device's claim alike. Where its answer just before says that this
+// device has the session, that it gave it up and nobody took it, or that no device ever had it, the session is held there, with no term
+// (standReadOnly).
+//
+// An enclave's session, a scheduled run's and an attached one's end with their proof (goesOn is false). Their steps ask nothing of the
+// store and never wait for it (holds).
 
 package sidecar
 
@@ -60,7 +65,7 @@ func (self *harnessSessionClaims) acquireOwn(ctx context.Context, runId Id) (*ha
 	if self.stopping() {
 		return nil, ErrHarnessClosed
 	}
-	vault, err := self.openCurrent()
+	vault, err := self.openForStart(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +92,10 @@ func (self *harnessSessionLease) judge(operation context.Context, answers *store
 		return sessionLost, ErrSessionClaimUnavailable
 	case storeWasSilent(operation, answers, err):
 		return sessionOffline, cmp.Or(context.Cause(operation), err)
+	case errors.Is(err, errSessionClaimOvertaken) && self.live():
+		// the vault's other writers came between each time, which says nothing of the claim: its term, in which no other device can take
+		// the session, runs on and isn't extended
+		return sessionHeld, nil
 	}
 	return sessionUnproved, cmp.Or(answers.refused(), err)
 }
@@ -108,6 +117,9 @@ func (self *harnessSessionLease) look(ctx context.Context, limit time.Duration) 
 		return sessionResting, nil
 	case claim != nil && *claim != self.claim:
 		return sessionLost, self.lostTo(claim)
+	case claim == nil && version == 0:
+		// a read-only store has yet to take the first one
+		return sessionHeld, nil
 	case claim == nil || current < version:
 		return sessionUnproved, ErrSessionClaimUnavailable
 	}
@@ -147,25 +159,33 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 		}
 		start := self.claims.clock.Now()
 		written, err := self.vault.write(operation, self.claim, restVersion, settings)
+		self.claims.wrote(self.vault, err)
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable
 			}
 			return sessionHeld, nil
 		}
-		if standing, cause := self.judge(operation, answers, err); standing != sessionUnproved || !evsCreationConflict(err) {
+		isReadOnly := errors.Is(err, errSessionClaimStoreReadOnly)
+		if standing, cause := self.judge(operation, answers, err); standing != sessionUnproved || !evsCreationConflict(err) && !isReadOnly {
 			return standing, cause
 		}
 		answers.forget()
 	}
 	for isFirst := true; ; isFirst = false {
-		claim, version, err := self.vault.read(operation, self.claim.RunId, settings)
+		read, err := self.claims.read(operation, self.vault, self.claim.RunId)
+		for errors.Is(err, errSessionClaimOvertaken) && operation.Err() == nil {
+			// where many agents work in one vault at once, their writes can overtake every read one makes
+			answers.forget()
+			read, err = self.claims.read(operation, self.vault, self.claim.RunId)
+		}
 		if err != nil {
 			return self.judge(operation, answers, err)
 		}
 		if !self.vault.current(true) {
 			return sessionLost, ErrSessionClaimUnavailable
 		}
+		claim, version := read.claim, read.version
 		self.stateLock.Lock()
 		last := self.version
 		self.stateLock.Unlock()
@@ -185,20 +205,35 @@ func (self *harnessSessionLease) take(ctx context.Context, limit time.Duration, 
 			if err := self.vault.movedBy(claim); err != nil && self.resumes {
 				return sessionLost, err
 			}
-			if holder := self.claims.heldBy(self.vault, self.claim.RunId, claim, version); holder == self.vault.device && !self.isFromBefore(holder) {
-				// this device's own, which another lease here still has: it lapses by itself
-				return sessionOffline, &SessionClaimHeldError{Holder: holder}
-			} else if holder != (Id{}) && holder != self.vault.device {
-				return sessionLost, &SessionClaimHeldError{Holder: holder}
+			if holder := self.claims.heldBy(self.vault, self.claim.RunId, read); holder != (Id{}) && !self.isFromBefore(holder) {
+				if holder == self.vault.device {
+					// this device's own, which another lease here still has: it lapses by itself
+					_ = self.claims.startWaits(operation, self.vault, self.claim.RunId)
+					return sessionOffline, &SessionClaimHeldError{Holder: holder}
+				}
+				cause := self.claims.refusal(operation, self.vault, self.claim.RunId, holder)
+				if errors.Is(cause, errSessionClaimStoreReadOnly) {
+					return sessionUnproved, cause
+				}
+				return sessionLost, cause
 			}
 		}
 		start := self.claims.clock.Now()
 		written, err := self.vault.write(operation, self.claim, version, settings)
+		self.claims.wrote(self.vault, err)
 		if err == nil {
 			if !self.install(start, written) {
 				return sessionUnproved, ErrSessionClaimUnavailable
 			}
 			return sessionHeld, nil
+		}
+		if errors.Is(err, errSessionClaimStoreReadOnly) {
+			if (claim == nil || *claim == self.claim || last != 0 && *claim == self.released()) && self.standReadOnly(start, version) {
+				return sessionHeld, nil
+			}
+			// another device had the session, whose holder can't renew there either, so its unchanged claim shows no lapse
+			self.claims.forget(self.claim.RunId)
+			return sessionUnproved, err
 		}
 		standing, cause := self.judge(operation, answers, err)
 		if !isFirst || standing != sessionUnproved || operation.Err() != nil {
@@ -249,6 +284,8 @@ func sessionStopped(standing sessionStanding, cause error) error {
 		return ErrSessionClaimUnavailable
 	case storeConnectionUnsafe(cause):
 		return ErrSessionConnectionUnsafe
+	case errors.Is(cause, errSessionClaimStoreReadOnly):
+		return errSessionClaimStoreReadOnly
 	}
 	return ErrSessionUnconfirmed
 }
@@ -354,7 +391,7 @@ func (self *harnessSessionLease) work(ctx context.Context) error {
 		return nil
 	}
 	if !self.goesOn {
-		if !self.verify(ctx) {
+		if !self.holds() {
 			return ErrSessionClaimUnavailable
 		}
 		return nil

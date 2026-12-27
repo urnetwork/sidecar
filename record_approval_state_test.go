@@ -953,6 +953,75 @@ func TestNoSummaryOrPreviewInAnyLog(t *testing.T) {
 	}
 }
 
+// Streams that hint of one log as the test says so.
+type testApprovalHintStreams struct {
+	RecordStreamsUnavailable
+
+	stateLock sync.Mutex
+	callbacks map[Id]func(repoId Id)
+	// closes as a log is first followed, and as none is
+	followed, released chan struct{}
+}
+
+// Keeps callback for the log's hints until it is stopped, each told.
+func (self *testApprovalHintStreams) Subscribe(repoId Id, callback func(repoId Id)) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.callbacks[repoId] = callback
+	close(self.followed)
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.callbacks, repoId)
+		close(self.released)
+	}
+}
+
+// Hints that the log changed.
+func (self *testApprovalHintStreams) hint(repoId Id) {
+	self.stateLock.Lock()
+	callback := self.callbacks[repoId]
+	self.stateLock.Unlock()
+	callback(repoId)
+}
+
+// The approval log of a device that reads its answers from testApprovalLogId.
+type testApprovalHintLog struct {
+	*testApprovalLog
+	streams *testApprovalHintStreams
+}
+
+// The streams and the one log its answers are in.
+func (self *testApprovalHintLog) AnswerLogs() (RecordStreams, uint64, []Id) {
+	return self.streams, 1, []Id{testApprovalLogId}
+}
+
+// An answer is heard as its log hints of it, with no poll between: the world's clock ends no wait. The log is followed
+// from the request's filing until its answer, and no longer (RECORD-M3-07).
+func TestInboxHearsAnAnswerAsItsLogMoves(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	streams := &testApprovalHintStreams{callbacks: map[Id]func(repoId Id){}, followed: make(chan struct{}), released: make(chan struct{})}
+	world.args.Approvals = &testApprovalHintLog{testApprovalLog: world.log, streams: streams}
+	world.args.Settings.ApprovalHintInterval = 0
+	decided := make(chan struct{})
+	defer world.inbox.AddUpdateCallback(func(Id) { close(decided) })()
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { world.inbox.Run(ctx) })
+	defer running.Wait()
+	defer cancel()
+
+	request := world.pendingRequest(world.gate.Authorize(ctx, world.action(world.mailAction("ben@friend.example")), nil))
+	testAwait(t, streams.followed, "the log to be followed once the request is filed")
+	world.log.putDecision(request.ApprovalId(), world.approve(request))
+	streams.hint(testApprovalLogId)
+	testAwait(t, decided, "the answer the hint told of")
+	if state := world.status(request.ApprovalId()); state != ApprovalStatusApproved {
+		t.Fatalf("the request reads %s", state)
+	}
+	testAwait(t, streams.released, "the log to be let go once nothing waits")
+}
+
 // The update callbacks run for a kept decision, a cancel the log reports and a use's outcome, and a removed callback
 // runs no more.
 func TestUpdateCallbacksOnDecisionCancelAndUse(t *testing.T) {
@@ -987,5 +1056,87 @@ func TestUpdateCallbacksOnDecisionCancelAndUse(t *testing.T) {
 	want := []Id{request.ApprovalId(), request.ApprovalId(), cancelled.ApprovalId()}
 	if !slices.Equal(updates, want) {
 		t.Errorf("updates %v, want %v", updates, want)
+	}
+}
+
+// An asker that stops waiting sooner has a request that ends with its wait, and never one that lives longer.
+func TestApprovalRequestEndsWithItsAsker(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	life := world.router.args.Settings.ApprovalRequestTimeout
+	now := world.router.args.Clock.Now()
+	for name, c := range map[string]struct{ wait, want time.Duration }{
+		"sooner": {wait: time.Minute, want: time.Minute},
+		"later":  {wait: 2 * life, want: life},
+		"none":   {want: life},
+	} {
+		action := world.action(world.mailAction(name + "@example.com"))
+		if c.wait != 0 {
+			action.notAfter = now.Add(c.wait)
+		}
+		request, err := world.router.FindOrFile(t.Context(), action)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := request.Request.GetNotAfterMillis() - now.UnixMilli(); got != c.want.Milliseconds() {
+			t.Errorf("%s: the request ends after %d ms, not %d", name, got, c.want.Milliseconds())
+		}
+	}
+	filed := world.log.filedCount()
+	action := world.action(world.mailAction("nobody@example.com"))
+	action.notAfter = now
+	if _, err := world.router.FindOrFile(t.Context(), action); err == nil || world.log.filedCount() != filed {
+		t.Fatal("a request was made for an asker that waits no more", err)
+	}
+}
+
+// The activations of an engine's network: like AclGrantActivations' own, none before the engine holds a state.
+type testEngineActivations struct {
+	*AclGrantActivations
+	inbox  *ApprovalInbox
+	held   testActivations
+	asked  chan struct{}
+	asking sync.Once
+}
+
+func (self *testEngineActivations) ActivationApprovals(ctx context.Context, approvalId Id, action *StoredCanonicalAction) [][]byte {
+	if self.engine.State() != nil {
+		return self.held[approvalId]
+	}
+	// an ask with the wake already taken: only that wake brings the next one
+	if _, activated := self.inbox.answers.moved(); activated != nil {
+		self.asking.Do(func() { close(self.asked) })
+	}
+	return nil
+}
+
+// A requester that reads no vault hears its grant's activation as the network's log moves its installed state, with no
+// poll between: the world's clock ends no wait.
+func TestInboxHearsAnActivationAsTheNetworksLogMoves(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.args.Approvals = &testDepositOnlyLog{testApprovalLog: world.log}
+	world.args.Settings.ApprovalHintInterval = 0
+	followups := newTestAclFollowupsWorld(t)
+	engine := NewAclEngine(testConfigId("a requester with no vault"), nil, nil, &AclEngineSettings{ClockSkew: 0})
+	activations := &testEngineActivations{
+		AclGrantActivations: NewAclGrantActivations(engine, nil), inbox: world.inbox, held: testActivations{}, asked: make(chan struct{}),
+	}
+	world.args.Activations = activations
+	decided := make(chan struct{})
+	defer world.inbox.AddUpdateCallback(func(Id) { close(decided) })()
+
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("ben@friend.example")), nil))
+	activations.held[request.ApprovalId()] = [][]byte{world.approve(request)}
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { world.inbox.Run(ctx) })
+	defer running.Wait()
+	defer cancel()
+	testAwait(t, activations.asked, "an ask while the network's log is followed")
+	if err := engine.Install(followups.state(t, aclTestEnginePin(1, "activated")), nil); err != nil {
+		t.Fatal(err)
+	}
+	testAwait(t, decided, "the approval that the activation carries")
+	if state := world.status(request.ApprovalId()); state != ApprovalStatusApproved {
+		t.Fatalf("the request reads %s", state)
 	}
 }

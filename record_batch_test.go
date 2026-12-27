@@ -10,21 +10,37 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Waits for a commit's notice, failing the test when the test's context ends first.
+// How long a test waits for a writer's loop, which does what it can at once on the fake clock.
+var testRecordWaitTimeout = sidecar.ScaledForTest(30 * time.Second)
+
+// Waits until the loop has done what it can and waits on the world's clock, whose only timer it then holds.
+func (self *testRecordWorld) awaitLoop() {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.t.Context(), testRecordWaitTimeout)
+	defer cancel()
+	if err := self.clock.AwaitTimers(ctx, 1); err != nil {
+		self.t.Fatalf("the writer's loop never waited on the clock: %v", err)
+	}
+}
+
+// Waits for a commit's notice, failing the test when none comes in time.
 func testRecordAwaitCommit(t *testing.T, commits chan struct{}) {
 	t.Helper()
 	select {
 	case <-commits:
-	case <-t.Context().Done():
+	case <-time.After(testRecordWaitTimeout):
 		t.Fatal("no commit came")
 	}
 }
@@ -61,14 +77,151 @@ func TestRecordBatchCutsAt64EntriesAndAfterTheCoalesceWait(t *testing.T) {
 	if len(stored) != 64 || stored[63].version != 1 {
 		t.Fatalf("the first push holds %d entries", len(stored))
 	}
-	if err := world.clock.AwaitTimers(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	world.awaitLoop()
 	world.clock.Advance(device.settings.PushCoalesce)
 	testRecordAwaitCommit(t, commits)
 	stored = world.storedEntries(device.sidecarId)
 	if len(stored) != 65 || stored[64].version != 2 || stored[64].header.GetSeq() != 65 {
 		t.Fatalf("after the wait the stream holds %d entries", len(stored))
+	}
+}
+
+// A person's device seals on while it sends, as an agent's run does. An entry sealed once its log was sent is not that
+// flush's, which sent everything it was called for: it answers nil, the entry stays queued, and the next one sends it.
+// The flush answered "still has entries to send" for it, and a program's finish or an erasure stopped for nothing
+// (TestE2eUserBot13).
+func TestRecordFlushLeavesWhatIsSealedWhileItSends(t *testing.T) {
+	world := newTestTeamWorld(t)
+	laptop := world.device(true)
+	repo := world.fixture.Repos[world.teamRecordId]
+	repo.Readers, repo.Writers = append(repo.Readers, laptop.sidecarId), append(repo.Writers, laptop.sidecarId)
+	if err := world.streams.Grant(world.teamRecordId, laptop.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	record := laptop.open()
+	// her request goes to her vault and to the team record, so each waits in two logs
+	file := func(address string) {
+		request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, address).Bytes, "set it", nil))
+		if _, err := record.Approvals().FileRequest(request); err != nil {
+			t.Error(err)
+		}
+	}
+	// how many requests evs holds of the two logs
+	held := func() int {
+		count := 0
+		for _, logId := range []sidecar.Id{world.vaultId, world.teamRecordId} {
+			versions, err := world.streams.For(laptop.sidecarId).ReadStream(t.Context(), logId, laptop.sidecarId, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, version := range versions {
+				count += len(version.Entries)
+			}
+		}
+		return count
+	}
+	before := held()
+	file("198.51.100.7")
+	// the second log's push finds the first log sent already, and seals one more entry for each
+	pushedRepoIds := map[sidecar.Id]bool{}
+	laptop.tap.pushing = func(repoId sidecar.Id) {
+		if pushedRepoIds[repoId] = true; len(pushedRepoIds) == 2 {
+			laptop.tap.pushing = nil
+			file("198.51.100.8")
+		}
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush that sent all it was called for: %v", err)
+	}
+	if count := held() - before; count != 3 {
+		t.Fatalf("evs holds %d entries after the flush, not the first request's two and the second log's one", count)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := held() - before; count != 4 {
+		t.Fatalf("evs holds %d entries after the next flush, not both requests in both logs", count)
+	}
+}
+
+// A device's streams before the key of one repo came to it: a read of its own stream there is refused as gkm's client
+// refuses it.
+type testRecordUnkeyedStreams struct {
+	sidecar.RecordStreams
+
+	repoId sidecar.Id
+	keyed  bool
+}
+
+func (self *testRecordUnkeyedStreams) refusal(repoId sidecar.Id) error {
+	if repoId != self.repoId || self.keyed {
+		return nil
+	}
+	return fmt.Errorf("%w: no generation of the repo is held", sidecar.ErrGkmUnavailable)
+}
+
+func (self *testRecordUnkeyedStreams) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	if err := self.refusal(repoId); err != nil {
+		return nil, err
+	}
+	return self.RecordStreams.Streams(ctx, repoId)
+}
+
+func (self *testRecordUnkeyedStreams) ReadStream(ctx context.Context, repoId sidecar.Id, writerSidecarId sidecar.Id, afterVersion uint64) ([]*sidecar.RecordStreamVersion, error) {
+	if err := self.refusal(repoId); err != nil {
+		return nil, err
+	}
+	return self.RecordStreams.ReadStream(ctx, repoId, writerSidecarId, afterVersion)
+}
+
+// A phone added to a Team a moment ago has its person's vault and waits for the directory's key. What it files in the
+// vault is sent, and the flush says so: it answered "gkm unavailable" for the directory, where nothing waited, so an
+// answer that had landed read as one that had not (TestE2eUserPar1). A note for the directory does wait, and is said.
+func TestRecordFlushIsNotHeldByALogWhoseKeyIsAwaited(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.device(true)
+	directoryId, err := world.streams.NewRepo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.fixture.Repos[directoryId] = &sidecartest.FakeRecordRepoAuth{Writers: []sidecar.Id{phone.sidecarId}}
+	world.fixture.Logs = &sidecar.RecordLogIds{Team: true, DirectoryId: &directoryId}
+	if err := world.streams.Grant(directoryId, phone.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	record := phone.cold()
+	streams := &testRecordUnkeyedStreams{RecordStreams: phone.tap, repoId: directoryId}
+	record.Bind(streams, nil)
+	if err := record.PrepareDirectWrites(t.Context()); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("the directory's stream was read without its key: %v", err)
+	}
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	if refs := testRecordAppendAll(t, record, testTeamRunDrafts(&runId)[0]); len(refs) != 1 || refs[0].Spooled || refs[0].LogId != world.vaultId {
+		t.Fatalf("the vault did not take the run: %+v", refs)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("a flush that sent all there was: %v", err)
+	}
+	if stored := world.storedEntries(phone.sidecarId); len(stored) != 1 {
+		t.Fatalf("the vault holds %d entries of the phone's, want one", len(stored))
+	}
+
+	if refs := testRecordAppendAll(t, record, testRecordNote(&runId, "a note to the team")); len(refs) == 0 || !refs[0].Spooled {
+		t.Fatalf("a note was sealed for a log whose stream was not read: %+v", refs)
+	}
+	if err := record.Flush(t.Context()); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Fatalf("a flush that left the note behind answered %v", err)
+	}
+	streams.keyed = true
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatalf("the flush once the key came: %v", err)
+	}
+	versions, err := world.streams.For(phone.sidecarId).ReadStream(t.Context(), directoryId, phone.sidecarId, 0)
+	if err != nil || len(versions) != 1 || len(versions[0].Entries) != 1 {
+		t.Fatalf("the directory holds %d versions of the phone's, want one of one note: %v", len(versions), err)
 	}
 }
 

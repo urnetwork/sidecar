@@ -125,6 +125,15 @@ type ComputeApiHandler func(env operator.Env, ctx context.Context, caller *Compu
 type ComputeApiAnswer struct {
 	Status int
 	Body   []byte
+	// Why the answer is internal, for the server's own log: the caller hears the code alone.
+	Err error
+}
+
+// The answer to a call that failed for a reason of this server's own.
+func computeApiInternalAnswer(err error) *ComputeApiAnswer {
+	answer := computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+	answer.Err = err
+	return answer
 }
 
 // One of §14.3's api/compute routes.
@@ -166,6 +175,14 @@ var (
 			return nil
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+	}
+	// The network's balance is no enclave's to read (§9.7, §9.10): it spends its sponsor's money under caps and learns no
+	// more of the account than a refusal of its own call says.
+	computeApiMayReadBalance = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Enclave {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotSee)
+		}
+		return computeApiSidecarOrNetwork(caller)
 	}
 	computeApiMayBuy = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if !caller.MayBuy() {
@@ -261,7 +278,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		return &ComputeApiRoute{Method: method, Path: path, queryKeys: queryKeys, authorize: authorize, settings: settings}
 	}
 	return []*ComputeApiRoute{
-		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork, "with"),
+		route(http.MethodGet, "/compute/balance", computeApiMayReadBalance, "with"),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
@@ -376,11 +393,11 @@ func (self *ComputeApiRoute) Serve(ctx context.Context, caller *ComputeApiCaller
 		if errors.As(err, &refusal) {
 			return computeApiRefusalAnswer(refusal)
 		}
-		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+		return computeApiInternalAnswer(err)
 	}
 	encoded, err := json.Marshal(answer)
 	if err != nil {
-		return computeApiRefusalAnswer(computeApiRefusal(http.StatusInternalServerError, ComputeApiRefusalInternal))
+		return computeApiInternalAnswer(err)
 	}
 	return &ComputeApiAnswer{Status: http.StatusOK, Body: encoded}
 }

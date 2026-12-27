@@ -8,7 +8,7 @@ package sidecar
 func (self *threadRecordLog) historyList() (*RedactionList, error) {
 	writer := self.record.writer
 	auth := writer.auth()
-	vault, ok := recordProgramVault(auth, writer.sidecarId)
+	vault, ok := recordThreadVault(auth, writer.sidecarId)
 	if !ok || !auth.Reads(vault, writer.sidecarId) {
 		return nil, ErrThreadVaultUnavailable
 	}
@@ -90,7 +90,7 @@ func (self scrubHistory) projectThreadWithLock(thread *Thread, settings *ThreadS
 			}
 		}
 	}
-	if thread.Kind == ThreadKindQuestion && thread.What == ThreadWhatAsk {
+	if thread.Kind == ThreadKindQuestion && thread.What == ThreadWhatAsk || thread.What == ThreadWhatStash {
 		words(&where.Message, settings.WhereMaxCharCount)
 	} else if unsafe(where.Message) {
 		return false

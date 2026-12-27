@@ -73,7 +73,7 @@ var (
 	ErrMailPasskeyInvalid = errors.New("mail vault: passkey request invalid")
 )
 
-// WebAuthn's identifiers and flags (WebAuthn §5.8.1, §6.1) beside record_presence_attest.go's.
+// WebAuthn's identifiers and flags (WebAuthn §5.8.1, §6.1) beside presence_auth_data.go's.
 const (
 	// The authenticator data's backup-eligible and backup-state flags: the key is in the vault, which every consented
 	// device of the owner reads, so it is a synced credential.

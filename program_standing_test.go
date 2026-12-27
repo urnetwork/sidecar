@@ -196,7 +196,11 @@ type testStandingGate struct {
 	lose       bool
 	approvalId sidecar.Id
 	presented  [][]byte
-	effectKey  []byte
+	// the action each approval was given for, by its id
+	decided   map[sidecar.Id][]byte
+	effectKey []byte
+	// what happens between the approval's use and its effect, nil for nothing
+	using func()
 }
 
 // The gate's answer to one presentation of action, the person's own act, with no run or agent.
@@ -208,9 +212,16 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	if !self.approved {
 		return &sidecar.ApprovalPendingError{ApprovalId: self.approvalId}
 	}
+	if self.decided == nil {
+		self.decided = map[sidecar.Id][]byte{}
+	}
+	self.decided[self.approvalId] = bytes.Clone(action.Canonical)
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]
+	if self.using != nil {
+		self.using()
+	}
 	ref, err := action.Effect.Run(self.spend(ctx, action.Canonical), bytes.Clone(self.effectKey))
 	if self.lose {
 		return errTestStandingAnswerLost
@@ -475,6 +486,27 @@ func testStandingManifest(t *testing.T, program *sidecar.Program) sidecar.Progra
 		t.Fatal(err)
 	}
 	return sidecar.ProgramSha256(digest)
+}
+
+// The review names the fallback the person set on an agent, with the disclosure these runs acknowledge for it, and one
+// this device cannot label is no review.
+func TestStandingReviewNamesFallback(t *testing.T) {
+	world := newTestStandingWorld(t)
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "none-model" })
+	name := world.program.Agents[0].Spec.Name
+	for _, agent := range world.review(world.request()).Approval.Agents {
+		want := sidecar.ProgramStandingFallback{}
+		if agent.Name == name {
+			want = sidecar.ProgramStandingFallback{Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3}
+		}
+		if agent.Fallback != want {
+			t.Fatalf("agent %s is reviewed with the fallback %+v", agent.Name, agent.Fallback)
+		}
+	}
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "unknown-model" })
+	if _, err := world.standing.Review(t.Context(), world.request()); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Fatalf("a fallback with no label was reviewed: %v", err)
+	}
 }
 
 // Kind 29 holds its kind, its version and its device action alone (QD-1675), and the body holds the whole scope: the
@@ -1344,5 +1376,52 @@ func TestStandingApprovalWritesSupportLogCodes(t *testing.T) {
 	}
 	if !slices.Equal(codes, want) {
 		t.Errorf("the codes written %v, want %v", codes, want)
+	}
+}
+
+// A schedule for an agents' enclave of the person's comes after their agents repo, which the enclave's agents register
+// in and can't make (DESIGN-COMPUTE §20.4, §29.10). One for a device of theirs needs none before its first agent.
+func TestProgramStandingOpensAgentsRepo(t *testing.T) {
+	away := errors.New("the store is away")
+	for _, test := range []struct {
+		name    string
+		enclave bool
+		answer  error
+		calls   int
+		filed   bool
+	}{
+		{name: "a device", calls: 0, filed: true},
+		{name: "an enclave", enclave: true, calls: 1, filed: true},
+		{name: "a network without agent repos", enclave: true, answer: sidecar.ErrAgentReposOff, calls: 1, filed: true},
+		{name: "a store that is away", enclave: true, answer: away, calls: 1},
+	} {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, test.name)()
+			world := newTestStandingWorld(t)
+			calls := 0
+			sidecar.ProgramAgentsRepoForTest(world.standing, func(context.Context) error {
+				calls++
+				return test.answer
+			})
+			request := world.request()
+			if test.enclave {
+				request.RunnerSidecarId = sidecar.NewId()
+				world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
+					return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, request.RunnerSidecarId)
+				})
+				if err := world.record.PrepareDirectWrites(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			review := world.review(request)
+			world.gate.approved = true
+			_, err := world.standing.File(t.Context(), review)
+			if calls != test.calls || (err == nil) != test.filed || err != nil && (!errors.Is(err, away) || !errors.Is(err, sidecar.ErrSidecarEffectNotDone)) {
+				t.Fatalf("the filing asked for the repo %d times and answered %v", calls, err)
+			}
+			if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); (versions == 1) != test.filed {
+				t.Fatalf("the vault holds %d versions of the schedule", versions)
+			}
+		}()
 	}
 }

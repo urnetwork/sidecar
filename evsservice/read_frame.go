@@ -1,8 +1,10 @@
-// A read reply's frames (§11.9's reply row; EVS1-M2-14): u32be(length) | EvsReadFrame, the head summary first, then
+// A read reply's frames (§11.9's reply row; EVS1-M2-14): u32be(length) | EvsReadFrame, the head summary first, with for
+// how long the store has taken the network's writes beside it where the read is fresh (§11.9's writes row), then
 // each statement after the pin, `behind`, each path, then the objects the request names, the last frame with end
 // set (sidecar.EncodeEvsReadFrame). Objects are streamed as they are read, in round 2:
 //
-//	slots     slot/<repo>/<id>, whole; a 404 answers missing, as does one a drop's job deleted or holds (read_withheld.go)
+//	slots     slot/<repo>/<id>, whole, all the request names read together; a 404 answers missing, as does one a drop's
+//	          job deleted or holds (read_withheld.go)
 //	maps      pmap/<repo>/<ref>/<p>/<map>/<part>/_, whole, over frames past 1 MiB
 //	pages     log/<repo>/<ref>/<n>, this process's cache, the object, or its container through pidx/
 //	records   a push's record at the place its version's entry names, as stored, with no slot body (QD-806), or a
@@ -12,9 +14,12 @@
 //	          ranges covering what was asked, each range over frames past 1 MiB, offset naming each frame's first byte;
 //	          a staged segment a path of the request stages, from its push's record or seg/ (read_staged.go)
 //
-// A slot, a map part and a segment range go to the client as their store bodies arrive, so each such GET holds its
+// A map part and a segment range go to the client as their store bodies arrive, so each such GET holds its
 // store connection at the client's pace: it goes on a ctx sidecar.WithBlobClientPaced marks, outside the file
-// clusters' cap on a host's connections (QD-1402). Pages, records and staged segments are read whole first.
+// clusters' cap on a host's connections (QD-1402). Slots, pages, records and staged segments are read whole first. The
+// entries of a record's push name a slot each, so a read of a push names ReadObjectMaxCount of them, and one store
+// round trip after another took most of the time a long record took to read. Together they take one, and
+// ReadObjectMaxCount times SlotMaxByteCount, 512 KiB, at most.
 //
 // A path goes in one frame, but for a directory's deltas, which follow its path frame one a frame, each a path frame
 // of the same token path with continues set, carrying that delta alone with its delta_proofs entry beside it (QD-662,
@@ -34,6 +39,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -63,7 +70,7 @@ func (self *readAttempt) stream(reply *readReply) {
 	request.Writer.WriteHeader(http.StatusOK)
 	stream := &readStream{request: request}
 	stream.flusher, _ = request.Writer.(http.Flusher)
-	if !stream.frame(&protocol.EvsReadFrame{Head: reply.head}) {
+	if !stream.frame(&protocol.EvsReadFrame{Head: reply.head, TakesWritesMs: reply.takesWritesMs}) {
 		return
 	}
 	if reply.reseed != nil && !stream.frame(reseedStatementFrame(self.refId, reply.reseed)) {
@@ -218,14 +225,13 @@ func (self *readStream) missing(kind protocol.EvsReadObjectKind, id []byte, numb
 	return self.frame(&protocol.EvsReadFrame{Object: &protocol.EvsReadObject{Kind: kind, Id: id, Number: number, Missing: true}})
 }
 
-// Round 2's objects, in the request's order: slots, maps, log pages, push records, then segment ranges.
+// Round 2's objects, in the request's order: slots, maps, log pages, push records, segment ranges, then
+// the repo's import (migrate_imported.go).
 func (self *readAttempt) streamObjects(stream *readStream) bool {
 	engine := self.engine
 	body := self.body
-	for _, slotId := range body.GetSlotIds() {
-		if !self.streamSlot(stream, slotId) {
-			return false
-		}
+	if !self.streamSlots(stream, body.GetSlotIds()) {
+		return false
 	}
 	for _, readMap := range body.GetMaps() {
 		object, err := self.cluster.Get(sidecar.WithBlobClientPaced(self.ctx), PathMapKey(self.repoId, self.refId, readMap.GetPathEpoch(), readMap.GetMapSha256(), readMap.GetPart()))
@@ -259,23 +265,71 @@ func (self *readAttempt) streamObjects(stream *readStream) bool {
 			return false
 		}
 	}
+	if body.GetImported() {
+		object, err := self.cluster.Get(sidecar.WithBlobClientPaced(self.ctx), ReseedImportKey(self.repoId))
+		return self.streamObject(stream, protocol.EvsReadObjectKind_EVS_READ_OBJECT_IMPORTED, self.repoId.Bytes(), 0, object, err)
+	}
 	return true
 }
 
-// A slot named directly or by a stream entry. A drop's withheld slot answers missing before its object is opened.
-func (self *readAttempt) streamSlot(stream *readStream, slotId []byte) bool {
-	kind := protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT
-	id := sidecar.Id(slotId)
-	withheld, err := self.withheldSlot(id)
-	switch {
-	case err != nil:
+// The slots a request or a stream's version names, in their order, ReadObjectMaxCount of them at a time.
+func (self *readAttempt) streamSlots(stream *readStream, slotIds [][]byte) bool {
+	for together := range slices.Chunk(slotIds, max(1, self.settings.ReadObjectMaxCount)) {
+		if !self.streamSlotsTogether(stream, together) {
+			return false
+		}
+	}
+	return true
+}
+
+// Reads slotIds together, then sends them in their order. A drop's withheld slot answers missing, and none is opened
+// before the withheld ids are read.
+func (self *readAttempt) streamSlotsTogether(stream *readStream, slotIds [][]byte) bool {
+	withheld, err := self.withheldIds()
+	if err != nil {
 		stream.fail("withheld_read_failed", err)
 		return false
-	case withheld:
-		return stream.missing(kind, slotId, 0)
 	}
-	object, err := self.cluster.Get(sidecar.WithBlobClientPaced(self.ctx), SlotKey(self.repoId, id))
-	return self.streamObject(stream, kind, slotId, 0, object, err)
+	bodies, errs := make([][]byte, len(slotIds)), make([]error, len(slotIds))
+	var waitGroup sync.WaitGroup
+	for i, slotId := range slotIds {
+		id := sidecar.Id(slotId)
+		if withheld[DropSlotId(id)] {
+			errs[i] = sidecar.ErrBlobNotFound
+			continue
+		}
+		waitGroup.Go(func() {
+			bodies[i], errs[i] = self.readSlot(id)
+		})
+	}
+	waitGroup.Wait()
+	kind := protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT
+	for i, slotId := range slotIds {
+		switch {
+		case errors.Is(errs[i], sidecar.ErrBlobNotFound):
+			if !stream.missing(kind, slotId, 0) {
+				return false
+			}
+		case errs[i] != nil:
+			stream.fail("object_read_failed", errs[i])
+			return false
+		default:
+			if !stream.object(self.settings, kind, slotId, 0, 0, bytes.NewReader(bodies[i]), int64(len(bodies[i]))) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// A slot's object, whole.
+func (self *readAttempt) readSlot(slotId sidecar.Id) ([]byte, error) {
+	object, err := self.cluster.Get(self.ctx, SlotKey(self.repoId, slotId))
+	if err != nil {
+		return nil, err
+	}
+	defer object.Body.Close()
+	return readAllLimited(object, self.settings.SlotMaxByteCount)
 }
 
 // One whole object, or missing on a 404.
@@ -349,17 +403,21 @@ func (self *readAttempt) streamRange(stream *readStream, readRange *protocol.Evs
 		return stream.missing(kind, segmentId[:], 0)
 	}
 	from, byteCount := int64(readRange.GetOffset()), int64(readRange.GetLength())
+	// the aligned range covering the request, sent of a segment too large to send whole
+	alignedFrom, alignedByteCount := from, byteCount
+	mayBeWhole := false
 	if !exact {
 		if handled, ok := self.streamStagedRange(stream, readRange); handled || !ok {
 			return ok
 		}
+		align := self.settings.ReadSegmentRangeAlign
 		end := from + byteCount
-		if end <= self.settings.ReadSegmentWholeByteCount {
-			from, byteCount = 0, 0
-		} else {
-			align := self.settings.ReadSegmentRangeAlign
-			from -= from % align
-			byteCount = (end - from + align - 1) / align * align
+		alignedFrom -= from % align
+		alignedByteCount = (end - alignedFrom + align - 1) / align * align
+		from, byteCount = alignedFrom, alignedByteCount
+		if mayBeWhole = end <= self.settings.ReadSegmentWholeByteCount; mayBeWhole {
+			// the segment's size is known only once it opens, so this asks for all that a small one holds
+			from, byteCount = 0, self.settings.ReadSegmentWholeByteCount
 		}
 	}
 	object, err := self.engine.segments.OpenSegment(sidecar.WithBlobClientPaced(self.ctx), self.cluster, self.repoId, segmentId, from, byteCount)
@@ -371,6 +429,14 @@ func (self *readAttempt) streamRange(stream *readStream, readRange *protocol.Evs
 		return false
 	}
 	defer object.Body.Close()
+	if mayBeWhole && self.settings.ReadSegmentWholeByteCount < object.ByteCount {
+		// the reader's network pays for every byte sent, so a large segment's header brings no more than its range
+		if _, err := io.CopyN(io.Discard, object.Body, alignedFrom-from); err != nil {
+			stream.fail("segment_read_failed", err)
+			return false
+		}
+		from, byteCount = alignedFrom, alignedByteCount
+	}
 	// the range's bytes, or the rest of the segment from its offset where the store gives its size, which is the whole
 	// object's even for a range; else not known
 	var body io.Reader = object.Body

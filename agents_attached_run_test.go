@@ -31,6 +31,7 @@ func TestAttachedRunMessageGrammar(t *testing.T) {
 		`{"op":"request","model":"claude-opus-5-5","effort":"max","task":"go","offer":"0193a1b2c3d4e5f60718293a4b5c6d72/one"}`,
 		`{"op":"queued","device":"laptop","label":"project","place":1}`,
 		`{"op":"started","path":"hook"}`,
+		`{"op":"started","path":"new-session","reason":"started in a new session: it only reads"}`,
 		`{"op":"progress","state":"working"}`,
 		`{"op":"prompt","tool":"build","text":"run?","at":"relay"}`,
 		`{"op":"answer","prompt":"5f1c2a3b4c5d6e7f8091a2b3c4d5e6f7","decision":"deny"}`,
@@ -71,6 +72,10 @@ func TestAttachedRunMessageGrammar(t *testing.T) {
 		`null`, `{"op":"unknown"}`, `{"op":"stop","op":"stop"}`, `{"op":"stop","text":null}`,
 		`{"op":"stop","Task":""}`, `{"op":"progress","state":"working","output":"tool"}`,
 		`{"op":"answer","decision":"allow","prompt":"1"}`,
+		`{"op":"started","path":"hook","reason":"started in a new session: it only reads"}`,
+		`{"op":"started","path":"new-session","reason":" "}`,
+		`{"op":"request","model":"model","effort":"max","task":"go","offer":"0193a1b2c3d4e5f60718293a4b5c6d72/one","program":"weekly"}`,
+		`{"op":"request","model":"model","effort":"max","task":"go","offer":"0193a1b2c3d4e5f60718293a4b5c6d72/one","program":""}`,
 		`{"op":"answer","decision":"always","prompt":"5f1c2a3b4c5d6e7f8091a2b3c4d5e6f7"}`,
 		`{"op":"request","model":"model","effort":"max","task":"go","offer":"0193a1b2c3d4e5f60718293a4b5c6d72/one","refs":[null]}`,
 	} {
@@ -97,6 +102,14 @@ func TestAttachedRunMessageGrammar(t *testing.T) {
 		if _, err := EncodeAgentMessage(&message, settings); !errors.Is(err, ErrAgentMessageInvalid) {
 			t.Fatal("ambiguous envelope")
 		}
+	}
+	// why a run queued may come with its receipt, and an empty reason may not
+	if run, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"reason":"queued: it continues the current work"}`); err != nil ||
+		run.Run.Reason != "queued: it continues the current work" {
+		t.Fatalf("a queued receipt lost its reason: %v", err)
+	}
+	if _, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"reason":" "}`); !errors.Is(err, ErrAgentMessageInvalid) {
+		t.Fatal("a queued receipt took a blank reason")
 	}
 	watch := &AgentInboxWatch{}
 	if watch.addressed(nil, nil, Id{}, &AgentMessageRead{Message: baseMessage}) {

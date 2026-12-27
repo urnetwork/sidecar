@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -182,6 +184,129 @@ func TestEnclaveLostRevokedByHousekeeping(t *testing.T) {
 	card, err := world.keeper.Housekeep(t.Context(), world.enclaveId)
 	if err != nil || card.Stop.Cause != EnclaveStopLoss || !slices.Equal(world.effects, []string{"revoke", "start"}) {
 		t.Fatal("loss", card, world.effects, err)
+	}
+}
+
+// The person's list names what a lost enclave leaves waiting. One that runs, or whose card another incarnation's is,
+// names nothing (DESIGN-COMPUTE §34.5).
+func TestEnclaveLostSummaryNamesItsWaits(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.View.State, world.facts.ProviderLost, world.facts.Revoked = protocol.EnclaveState_ENCLAVE_STATE_FAILED, true, true
+	world.facts.PinnedHost = false
+	for _, test := range []struct {
+		state string
+		later uint64
+		waits []string
+	}{
+		{state: "failed", waits: []string{"a person's device to start the enclave again", "the enclave's next incarnation"}},
+		{state: "failed", later: 1},
+		{state: "running"},
+	} {
+		summary := &EnclaveSummary{EnclaveId: world.enclaveId, Incarnation: world.facts.View.Incarnation + test.later, State: test.state}
+		summary.holdLost(t.Context(), world.keeper)
+		if !slices.Equal(summary.Waits, test.waits) {
+			t.Fatalf("%s, %d later: the summary's waits are %q", test.state, test.later, summary.Waits)
+		}
+	}
+}
+
+// Only a loss that nobody restarts gives the month back. A kept enclave's
+// next incarnation draws it, and an own cloud's enclave never had one.
+func TestEnclaveLossReturnsAnUnkeptMonth(t *testing.T) {
+	for _, test := range []struct {
+		indexer, kept bool
+		provider      string
+		effects       []string
+	}{
+		{provider: EnclaveProviderCathedral, effects: []string{"revoke", "release", "release"}},
+		{provider: EnclaveProviderCathedral, kept: true, effects: []string{"revoke", "start", "start"}},
+		{provider: EnclaveProviderCathedral, indexer: true, effects: []string{"revoke"}},
+		{provider: EnclaveProviderAws, effects: []string{"revoke"}},
+	} {
+		world := newTestKeeperWorld(t, test.indexer, test.provider)
+		if !test.kept {
+			read, err := world.keeper.Store.Read(t.Context(), world.enclaveId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read.File.Keeper = nil
+			if _, err := world.keeper.Store.Write(t.Context(), read, read.File); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first release is refused, so the next pass asks again.
+		failure := errors.New("the synthetic API is away")
+		world.keeper.releaseMonth = func(ctx context.Context, target EnclaveLifecycleTarget) error {
+			world.effects = append(world.effects, "release")
+			answer := failure
+			failure = nil
+			return answer
+		}
+		if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil || len(world.effects) != 0 {
+			t.Fatalf("%+v: a running enclave: %v, %v", test, world.effects, err)
+		}
+		world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+		world.facts.ProviderLost, world.facts.OwnAccount = true, EnclaveCloudKnown(test.provider)
+		_, first := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		_, second := world.keeper.Housekeep(t.Context(), world.enclaveId)
+		if released := slices.Contains(test.effects, "release"); (first != nil) != released || second != nil || !slices.Equal(world.effects, test.effects) {
+			t.Fatalf("%+v: %v, then %v, %v", test, world.effects, first, second)
+		}
+	}
+}
+
+// A launch host that hands its device's lifecycle to the installation, and is asked nothing else.
+type testEnclaveLifecycleHost struct {
+	EnclaveLaunchHost
+	lifecycle *EnclaveLifecycle
+}
+
+// The lifecycle the installation takes.
+func (self *testEnclaveLifecycleHost) DeviceLifecycle() *EnclaveLifecycle { return self.lifecycle }
+
+// The device that installs its launch host gives its keeper the way to return a month: the loss of an enclave nobody
+// keeps sets its reserve off at the API, once.
+func TestEnclaveLaunchHostReturnsAnUnkeptMonth(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	store := world.keeper.Store
+	read, err := store.Read(t.Context(), world.enclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.File.Keeper = nil
+	if _, err := store.Write(t.Context(), read, read.File); err != nil {
+		t.Fatal(err)
+	}
+	asked := []string{}
+	compute := newTestComputeClient(t, newTestComputeHost(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/reserve": func(request *http.Request, body []byte) (int, string) {
+			asked = append(asked, string(body))
+			return http.StatusOK, `{"reserve":null,"returned_nano_usd":2000000000}`
+		},
+	})), nil)
+	device := newSidecarBase(nil, cheapKeychainSettings())
+	device.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+		testAreasEntry(sidecarModelsComponentName, &sidecarModels{enclaves: store}),
+		testAreasEntry(enclaveClientComponentName, &EnclaveClient{}),
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: &ComputeDisclosureCheck{}}),
+		testAreasEntry(computeClientComponentName, compute),
+	}})
+	uninstall, err := device.InstallEnclaveLaunchHost(&testEnclaveLifecycleHost{
+		EnclaveLaunchHost: &testEnclaveLaunch{}, lifecycle: &EnclaveLifecycle{Sidecar: device, Store: store, Keeper: world.keeper},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uninstall()
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	world.facts.ProviderLost = true
+	for range 3 {
+		if _, err := world.keeper.Housekeep(t.Context(), world.enclaveId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{fmt.Sprintf(`{"enclave_id":%q,"on":false}`, world.enclaveId)}; !slices.Equal(asked, want) {
+		t.Fatalf("the passes over the lost enclave asked %q of its month, want %q", asked, want)
 	}
 }
 

@@ -266,14 +266,28 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if call.Sidecar.HarnessAncestor(ctx, urCallPid(call)) {
+					// what every device of the member's reads is the person's own to write (§16.7)
+					if claims == sidecar.DirectoryRunClaimsOff {
+						if err := client.WithdrawRuns(resolution.ProjectKey); err != nil {
+							return nil, err
+						}
+					}
+					return &urDirectoryRunsKept{Reason: "a harness ran this, so only this computer keeps the value: run it yourself to set it on your other devices"}, nil
+				}
 				err = client.SetRuns(ctx, resolution.ProjectKey, claims)
 				if errors.Is(err, sidecar.ErrDirectoryRunsHeld) {
 					return &urDirectoryRunsKept{Reason: "runs are not announced to a team yet, whatever this value says"}, nil
 				}
 				if errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
-					return &urDirectoryRunsKept{Reason: "the value is kept on this device only: it can't be shared with the network yet"}, nil
+					return &urDirectoryRunsKept{Reason: "the value is kept on this device only: " + urPlainReason(err.Error())}, nil
 				}
 				if err != nil {
+					return nil, err
+				}
+				// the choice made on this computer was made over the value the config held until now, and a .ur narrower
+				// than it would stand again
+				if _, err := daemon.ChooseClaims(ctx, call.Hello, call.NetworkId, sidecar.SidecarClaims(claims), call.Confirmed); err != nil {
 					return nil, err
 				}
 				return &urDirectoryRunsKept{Kept: true}, nil
@@ -528,13 +542,18 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // DaemonDirectoryBackends.Decide: the call's Sidecar's decision, the daemon having run the method only for a confirmed
-// call (RECORD-M6-19's protocol, which refuses while no statements seam is bound).
+// call (RECORD-M6-19's protocol, which refuses while no statements seam is bound). A grant that is signed and whose post
+// goes again is a decision made, which stands at its statement.
 func urDirectoryDecideBackend(ctx context.Context, running *sidecar.Sidecar, args *sidecar.DirectoryDecideArgs) (any, error) {
 	client := running.Directory()
 	if client == nil {
 		return nil, fmt.Errorf("%w: this network is personal, or its team directory does not exist yet", sidecar.ErrDirectoryNone)
 	}
-	return client.Decide(ctx, args)
+	decided, err := client.Decide(ctx, args)
+	if decided != nil && errors.Is(err, sidecar.ErrSidecarActPending) {
+		return decided, nil
+	}
+	return decided, err
 }
 
 // --state's values as the filter takes them: decided stands for approved, denied and cancelled.
@@ -717,14 +736,22 @@ func printUrDirectoryItem(cli *urCli, item *sidecar.DaemonDirectoryListItem, pro
 	where := announcement.GetWhere()
 	switch item.Kind {
 	case "run":
-		line += fmt.Sprintf(", agent %s (%s)", announcement.GetWho().GetAgentLabel(), announcement.GetWho().GetHarness())
+		// a session names no agent of its own, and a folder outside git no branch
+		if label := announcement.GetWho().GetAgentLabel(); label != "" {
+			line += fmt.Sprintf(", agent %s (%s)", label, announcement.GetWho().GetHarness())
+		} else {
+			line += ", agent " + announcement.GetWho().GetHarness()
+		}
 		switch {
 		case where.GetPrivate():
 			if repoId, err := sidecar.IdFromBytes(where.GetRepoId()); err == nil {
 				line += ", repo " + repoId.String() + " private"
 			}
 		case where.GetProject() != "":
-			line += fmt.Sprintf(", %s on %s", where.GetProject(), where.GetBranch())
+			line += ", " + where.GetProject()
+			if where.GetBranch() != "" {
+				line += " on " + where.GetBranch()
+			}
 		}
 	case "worker":
 		names := []string{}
@@ -1309,6 +1336,10 @@ func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	ended := decided.Ended
+	if decided.Step == sidecar.DirectoryDecideStepStatement {
+		cli.printf("request %s: signed: the network's answer was lost, so the same statement is sent again until it lands\n", params.RequestId)
+		return nil
+	}
 	if ended == "" {
 		ended = "the notice's rewrite waits for this device's decision entry to land"
 	}

@@ -171,12 +171,10 @@ func (self *EvsEngine) newPartAttempt(request *EvsRequest, body *protocol.EvsPar
 	return attempt, true
 }
 
-// The part's step 6: its record, paid at P1 in the token network's queue, appended to the open batch with the head
-// version it was checked at; then 200 {place}. Nothing reaches the head.
+// The part's step 6: its record, held to what a batch takes (push_staged.go), then paid at P1 in the token network's
+// queue and appended to the open batch with the head version it was checked at; then 200 {place}. Nothing reaches the
+// head.
 func (self *pushAttempt) appendPart() *pushOutcome {
-	if outcome := self.admitPart(); outcome != nil {
-		return outcome
-	}
 	record := &sidecar.EvsBatchRecord{
 		Type:            protocol.EvsBatchRecordType_EVS_BATCH_PART,
 		RepoId:          self.repoId,
@@ -196,6 +194,12 @@ func (self *pushAttempt) appendPart() *pushOutcome {
 			return self.unavailableOn(err)
 		}
 	}
+	if outcome := self.refuseOversized(record, tail); outcome != nil {
+		return outcome
+	}
+	if outcome := self.admitPart(); outcome != nil {
+		return outcome
+	}
 	barrierKey := barrierRefKey(self.repoId, self.refId)
 	testHookBarrier(BarrierPartAppendBefore, barrierKey)
 	place, err := self.engine.batches.AppendFormat2(self.writeCtx, self.cluster.ClusterId(), record, tail)
@@ -206,7 +210,10 @@ func (self *pushAttempt) appendPart() *pushOutcome {
 	return &pushOutcome{committed: true, partPlace: place}
 }
 
-// The budget for the part's record: one create at P1, with its evacuation deferred as a push's is.
+// The budget for the part's record: one create at P1, with its evacuation deferred as a push's is, and the fold share of
+// its own entries. All of a push's folds priced at its seal made one admission grow with the push, and one priced past a
+// process's whole share of an interval is never admitted, so a push of a few thousand paths never committed; §11.13's
+// bound row holds each request to a part's operations.
 func (self *pushAttempt) admitPart() *pushOutcome {
 	if self.grant != nil {
 		return nil
@@ -218,6 +225,7 @@ func (self *pushAttempt) admitPart() *pushOutcome {
 	cost, err := PricePush(self.engine.priceTable, &PushOperations{
 		Immediate: []WriteOperation{{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1}},
 		Deferred: []WriteOperation{
+			foldShare(len(self.part.checked.Changes)),
 			{Kind: WriteOperationDelete, Count: 1},
 			{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1},
 		},

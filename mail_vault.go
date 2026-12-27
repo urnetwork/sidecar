@@ -247,6 +247,10 @@ type MailVault struct {
 	// zero before the first.
 	addressEntryIds  map[string][]Id
 	addressIndexTime time.Time
+	// Block Wizard's decisions as the last whole read left them; nil before the first and without consent.
+	heldBlocks *mailBlockHeld
+	// The decisions this device wrote since, by the version of their push and then by path.
+	savedBlocks map[uint64]map[string]*mailBlockDecision
 }
 
 // The vault of args.Repo's mailbox.
@@ -1381,7 +1385,7 @@ func (self *mailVaultEvsStore) ErasePortion() (int, int) {
 
 // A removal through evs, held to ifVersion.
 func (self *mailVaultEvsStore) Remove(ctx context.Context, path string, ifVersion uint64) error {
-	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}})
+	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}, insists: true})
 	if errors.Is(err, ErrEvsPathMoved) || evsCreationConflict(err) {
 		return &MailStoreConflictError{Paths: []string{path}}
 	}

@@ -39,10 +39,8 @@ func (self *testUrApproveNetworksTarget) localListeners() []sidecar.DaemonLocalL
 	return nil
 }
 
-// The network a call acts on, as urDaemonNetwork.approveSidecar resolves it: a computer in one network is never named
-// one.
-func (self *testUrApproveNetworksTarget) network(ctx context.Context) (sidecar.Id, error) {
-	named, _ := ctx.Value(urApproveNetworkKey{}).(string)
+// The network a call acts on, as urDaemonNetwork.namedSidecar resolves it: a computer in one network is never named one.
+func (self *testUrApproveNetworksTarget) network(named string) (sidecar.Id, error) {
 	switch {
 	case len(self.networkIds) == 1 && named == "":
 		return self.networkIds[0], nil
@@ -56,16 +54,16 @@ func (self *testUrApproveNetworksTarget) network(ctx context.Context) (sidecar.I
 	return networkId, nil
 }
 
-func (self *testUrApproveNetworksTarget) read(ctx context.Context) (sidecar.Id, error) {
-	networkId, err := self.network(ctx)
+func (self *testUrApproveNetworksTarget) read(named string) (sidecar.Id, error) {
+	networkId, err := self.network(named)
 	if err == nil && networkId == self.unread {
 		err = errors.New("a synthetic outage")
 	}
 	return networkId, err
 }
 
-func (self *testUrApproveNetworksTarget) act(ctx context.Context, approvalId sidecar.Id, held bool, act string) error {
-	networkId, err := self.network(ctx)
+func (self *testUrApproveNetworksTarget) act(named string, approvalId sidecar.Id, held bool, act string) error {
+	networkId, err := self.network(named)
 	if err != nil {
 		return err
 	}
@@ -76,37 +74,45 @@ func (self *testUrApproveNetworksTarget) act(ctx context.Context, approvalId sid
 	return nil
 }
 
-func (self *testUrApproveNetworksTarget) pendingApprovals(ctx context.Context) ([]*sidecar.SidecarApprovalItem, error) {
-	networkId, err := self.read(ctx)
+func (self *testUrApproveNetworksTarget) pendingApprovals(ctx context.Context, network string) ([]*sidecar.SidecarApprovalItem, error) {
+	networkId, err := self.read(network)
 	return self.items[networkId], err
 }
 
-func (self *testUrApproveNetworksTarget) decideApproval(ctx context.Context, approvalId sidecar.Id, decision string) error {
-	networkId, _ := self.network(ctx)
+func (self *testUrApproveNetworksTarget) decideApproval(ctx context.Context, network string, approvalId sidecar.Id, decision string) error {
+	networkId, _ := self.network(network)
 	held := slices.ContainsFunc(self.items[networkId], func(item *sidecar.SidecarApprovalItem) bool { return item.ApprovalId == approvalId })
-	return self.act(ctx, approvalId, held, decision)
+	return self.act(network, approvalId, held, decision)
 }
 
-func (self *testUrApproveNetworksTarget) approvalRevokePlan(ctx context.Context, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
+func (self *testUrApproveNetworksTarget) approvalRevokePlan(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.DeviceRevokePlan, error) {
 	return nil, &sidecar.DeviceRevokeError{Code: sidecar.DeviceRevokeCodeNotCapable}
 }
 
-func (self *testUrApproveNetworksTarget) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
-	networkId, err := self.read(ctx)
+func (self *testUrApproveNetworksTarget) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
+	networkId, err := self.read(network)
 	return self.requests[networkId], err
 }
 
-func (self *testUrApproveNetworksTarget) holdsRequest(ctx context.Context, approvalId sidecar.Id) bool {
-	networkId, _ := self.network(ctx)
+func (self *testUrApproveNetworksTarget) holdsRequest(named string, approvalId sidecar.Id) bool {
+	networkId, _ := self.network(named)
 	return slices.ContainsFunc(self.requests[networkId], func(item *sidecar.SidecarRequestItem) bool { return item.ApprovalId == approvalId })
 }
 
-func (self *testUrApproveNetworksTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
-	return self.act(ctx, approvalId, self.holdsRequest(ctx, approvalId), decision.Decision)
+func (self *testUrApproveNetworksTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+	return self.act(network, approvalId, self.holdsRequest(network, approvalId), decision.Decision)
 }
 
-func (self *testUrApproveNetworksTarget) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
-	return self.act(ctx, approvalId, self.holdsRequest(ctx, approvalId), "cancel")
+func (self *testUrApproveNetworksTarget) cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error {
+	return self.act(network, approvalId, self.holdsRequest(network, approvalId), "cancel")
+}
+
+func (self *testUrApproveNetworksTarget) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	return nil, errors.New("no request here names a file")
+}
+
+func (self *testUrApproveNetworksTarget) requestUnderHarness(ctx context.Context, call *sidecar.DaemonCall) bool {
+	return false
 }
 
 // approvals.unlock, which approves and notes the network it was asked for.

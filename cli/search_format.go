@@ -227,6 +227,22 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	if mail {
 		reasons = append(reasons, "your mail is not in it (ur mail search searches it)")
 	}
+	uncovered := 0
+	for _, coverage := range result.Coverage {
+		if coverage.Uncovered != nil {
+			uncovered += *coverage.Uncovered
+		}
+	}
+	switch uncovered {
+	case 0:
+	case 1:
+		reasons = append(reasons, "1 recent change not yet searchable")
+	default:
+		reasons = append(reasons, fmt.Sprintf("%d recent changes not yet searchable", uncovered))
+	}
+	if result.Status.StoreAway {
+		reasons = append(reasons, "this device can't reach its store")
+	}
 	return append(reasons, urSearchLeftOutReasons(leftOut)...)
 }
 
@@ -248,20 +264,20 @@ func urSearchLeftOutReasons(leftOut *sidecar.SearchLeftOut) []string {
 	return reasons
 }
 
-// The changes not yet searchable over the refs a result searched, and whether each of them was counted. A push made
-// without an index is in no count until then, so the result may miss its files.
-func urSearchUncovered(result *sidecar.SearchToolResult) (count int, counted bool) {
+// Whether the changes not yet searchable were counted in every ref a result searched. A push made without an index is in
+// no count until then, so the result may miss its files.
+func urSearchCounted(result *sidecar.SearchToolResult) bool {
+	counted := false
 	for _, coverage := range result.Coverage {
 		if coverage.State != "searched" {
 			continue
 		}
 		if coverage.Uncovered == nil {
-			return 0, false
+			return false
 		}
-		count += *coverage.Uncovered
 		counted = true
 	}
-	return count, counted
+	return counted
 }
 
 // The coverage line. It says complete only where the changes not yet searchable were counted and are none.
@@ -288,10 +304,8 @@ func urSearchCoverageLine(result *sidecar.SearchToolResult) string {
 	line += fmt.Sprintf("; %d confirmed, %d possible, %d near, %d untrusted withheld, %d masked", counts.Confirmed, counts.Possible, counts.Near, counts.UntrustedWithheld, counts.Masked)
 	if partial := urSearchPartialReasons(result); 0 < len(partial) {
 		line += "; partial: " + strings.Join(partial, ", ")
-	} else if uncovered, counted := urSearchUncovered(result); !counted {
+	} else if !urSearchCounted(result) {
 		line += "; not known whether every file is in the index"
-	} else if 0 < uncovered {
-		line += fmt.Sprintf("; %d changes not yet searchable", uncovered)
 	} else {
 		line += "; complete"
 	}

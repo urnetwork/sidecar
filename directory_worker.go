@@ -23,7 +23,8 @@
 //	           fields alone, terminal (plan-RECORD-m6-carrier#1), so turning it on again takes a new announcement_id
 //	refused    an item past §16.11's caps, 32 services among them, is refused whole before anything is kept or written
 //	persist    the item's state is kept in the directory's store, worker, before its entry is appended, so a restart
-//	           never writes a version again
+//	           never writes a version again; until the append answers, the entry is kept as owed, and the next upkeep
+//	           writes it again at its version, so a write that failed waits for no renewal a day on
 //	platform   this build's, DirectoryPlatformOfGoos of its GOOS (owner decision 468); a GOOS §16.11 names no platform
 //	           for leaves the field out, which readers show as unknown. A build that wrote none before sees its
 //	           content change, so its next upkeep raises the version once
@@ -191,6 +192,8 @@ type directoryWorkerState struct {
 	RenewedMillis  int64  `json:"renewed_millis"`
 	// SHA-256 over the content last written: its who, what and where with every time and its version left out.
 	ContentSha256 []byte `json:"content_sha256,omitempty"`
+	// The append of the version kept here has not answered: it failed, or the process stopped before it did.
+	Owed bool `json:"owed,omitempty"`
 	// An erasure took the item last written, which this sidecar's card leaves out: none is announced until the
 	// device's own on (the file's header's moderated row).
 	Moderated bool `json:"moderated,omitempty"`
@@ -217,6 +220,7 @@ func (self *directoryWorkerState) leftOut() {
 	self.StartedMillis = 0
 	self.RenewedMillis = 0
 	self.ContentSha256 = nil
+	self.Owed = false
 }
 
 // What one upkeep did.
@@ -546,10 +550,10 @@ func (self *DirectoryWorker) Set(ctx context.Context, setting *DirectoryWorkerSe
 }
 
 // The item's upkeep, which a sync and the renewal's timer call: announced when it is due and none stands, rewritten at
-// a raised version when its content changed, renewed at its version once RenewInterval has passed, and withdrawn when
-// the team's or the device's setting turned off. On a host that announces none it writes nothing, and withdraws an
-// item a kept state says stands. An item an erasure took is announced no more (DirectoryWorkerModerated; the file's
-// header's moderated row).
+// a raised version when its content changed, renewed at its version once RenewInterval has passed or while its last
+// write is owed, and withdrawn when the team's or the device's setting turned off. On a host that announces none it
+// writes nothing, and withdraws an item a kept state says stands. An item an erasure took is announced no more
+// (DirectoryWorkerModerated; the file's header's moderated row).
 func (self *DirectoryWorker) Maintain(ctx context.Context) (DirectoryWorkerWrite, error) {
 	if err := self.load(); err != nil {
 		return DirectoryWorkerUnchanged, err
@@ -607,7 +611,7 @@ func (self *DirectoryWorker) maintain(ctx context.Context, change func(state *di
 		case !slices.Equal(state.ContentSha256, contentSha256):
 			state.Version += 1
 			write = DirectoryWorkerAnnounced
-		case 0 < self.settings.RenewInterval && self.settings.RenewInterval.Milliseconds() <= nowMillis-state.RenewedMillis:
+		case state.Owed, 0 < self.settings.RenewInterval && self.settings.RenewInterval.Milliseconds() <= nowMillis-state.RenewedMillis:
 			write = DirectoryWorkerRenewed
 		}
 		if write == DirectoryWorkerUnchanged {
@@ -630,18 +634,26 @@ func (self *DirectoryWorker) maintain(ctx context.Context, change func(state *di
 		if err := DirectoryCheckItem(content); err != nil {
 			return DirectoryWorkerUnchanged, err
 		}
+		state.Owed = true
 		if err := self.persist(state); err != nil {
 			return DirectoryWorkerUnchanged, err
 		}
-		if err := self.append(state.AnnouncementId, content); err != nil {
-			if !errors.Is(err, ErrDirectoryItemModerated) {
-				return DirectoryWorkerUnchanged, err
-			}
+		appendErr := self.append(state.AnnouncementId, content)
+		if appendErr != nil && !errors.Is(appendErr, ErrDirectoryItemModerated) {
+			// owed: the next sync's upkeep writes it again
+			self.scheduleRenew()
+			return DirectoryWorkerUnchanged, appendErr
+		}
+		written := *state
+		written.Owed = false
+		if appendErr != nil {
 			// the card this append wrote left the item out, an erasure having taken it
-			state.leftOut()
-			if err := self.persist(state); err != nil {
-				return DirectoryWorkerUnchanged, err
-			}
+			written.leftOut()
+		}
+		if err := self.persist(&written); err != nil {
+			return DirectoryWorkerUnchanged, err
+		}
+		if appendErr != nil {
 			return DirectoryWorkerModerated, nil
 		}
 		self.scheduleRenew()
@@ -668,6 +680,7 @@ func (self *DirectoryWorker) maintain(ctx context.Context, change func(state *di
 		state.StartedMillis = 0
 		state.RenewedMillis = 0
 		state.ContentSha256 = nil
+		state.Owed = false
 		if err := self.persist(state); err != nil {
 			return DirectoryWorkerUnchanged, err
 		}

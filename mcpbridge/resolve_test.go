@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
+	"net"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -82,5 +84,129 @@ func TestHttpsRecordResolverReadsTheEchConfigList(t *testing.T) {
 		if _, err := resolver.ResolveEnclave(context.Background(), network); !errors.Is(err, ErrNetworkName) {
 			t.Errorf("%q: %v", network, err)
 		}
+	}
+}
+
+// The answer to query that says it was cut short, with no record in it.
+func testTruncatedAnswer(query []byte) ([]byte, error) {
+	var parser dnsmessage.Parser
+	header, err := parser.Start(query)
+	if err != nil {
+		return nil, err
+	}
+	question, err := parser.Question()
+	if err != nil {
+		return nil, err
+	}
+	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: header.ID, Response: true, Truncated: true, RecursionAvailable: true})
+	builder.StartQuestions()
+	builder.Question(question)
+	return builder.Finish()
+}
+
+// An answer cut short is an error: read as no record, it would send the network's name in the clear.
+func TestHttpsRecordResolverRefusesACutAnswer(t *testing.T) {
+	resolver := &HttpsRecordResolver{Root: "ur.network", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
+		return testTruncatedAnswer(query)
+	}}
+	if endpoint, err := resolver.ResolveEnclave(context.Background(), "testnet"); !errors.Is(err, ErrResolve) {
+		t.Fatalf("a cut answer: %+v, %v", endpoint, err)
+	}
+}
+
+// Listens on one loopback port over UDP and TCP.
+func testNameserverListen(t *testing.T) (net.PacketConn, net.Listener) {
+	t.Helper()
+	for range 16 {
+		packets, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("tcp", packets.LocalAddr().String())
+		if err != nil {
+			// the port is another's over TCP
+			packets.Close()
+			continue
+		}
+		t.Cleanup(func() {
+			packets.Close()
+			listener.Close()
+		})
+		return packets, listener
+	}
+	t.Fatal("no port is free over UDP and TCP")
+	return nil, nil
+}
+
+// A list with a post-quantum key does not fit a UDP answer: the nameserver cuts it there, and the exchange returns the
+// whole of it over TCP. The query says how large a UDP answer it takes.
+func TestNameserverDnsExchangeReadsACutAnswerOverTcp(t *testing.T) {
+	packets, listener := testNameserverListen(t)
+	const name = "mcp.testnet.ur.network."
+	echConfigList := bytes.Repeat([]byte{0xe5}, 1300)
+	whole := testHttpsExchange(t, name, testHttpsRdata(echConfigList))
+	served := make(chan error, 2)
+	go func() {
+		query := make([]byte, 512)
+		n, from, err := packets.ReadFrom(query)
+		if err != nil {
+			served <- err
+			return
+		}
+		answer, err := testTruncatedAnswer(query[:n])
+		if err == nil {
+			_, err = packets.WriteTo(answer, from)
+		}
+		served <- err
+	}()
+	queries := make(chan []byte, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			served <- err
+			return
+		}
+		defer conn.Close()
+		length := make([]byte, 2)
+		if _, err := io.ReadFull(conn, length); err != nil {
+			served <- err
+			return
+		}
+		query := make([]byte, binary.BigEndian.Uint16(length))
+		if _, err := io.ReadFull(conn, query); err != nil {
+			served <- err
+			return
+		}
+		queries <- query
+		answer, err := whole(context.Background(), query)
+		if err == nil {
+			_, err = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(answer))), answer...))
+		}
+		served <- err
+	}()
+	resolver := &HttpsRecordResolver{Root: "ur.network", Exchange: func(ctx context.Context, query []byte) ([]byte, error) {
+		return nameserverDnsExchange(ctx, packets.LocalAddr().String(), query)
+	}}
+	endpoint, err := resolver.ResolveEnclave(context.Background(), "testnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(endpoint.EchConfigList, echConfigList) {
+		t.Fatalf("a list of %d bytes, want %d", len(endpoint.EchConfigList), len(echConfigList))
+	}
+	for range 2 {
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var parser dnsmessage.Parser
+	if _, err := parser.Start(<-queries); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(parser.SkipAllQuestions(), parser.SkipAllAnswers(), parser.SkipAllAuthorities()); err != nil {
+		t.Fatal(err)
+	}
+	if option, err := parser.AdditionalHeader(); err != nil || option.Type != dnsmessage.TypeOPT || option.Class != dnsMessageMaxLen {
+		t.Fatalf("the query's option record %+v, %v", option, err)
 	}
 }

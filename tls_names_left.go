@@ -126,7 +126,11 @@ func (self *tlsNames) publishStarting(ctx context.Context, name string) error {
 
 // See tlsNamesBackend.
 func (self *sidecarTlsNamesBackend) endless(ctx context.Context) ([]*tlsNameLeft, error) {
-	state, sidecarId, err := self.covered(ctx)
+	// a grant whose activation this device still has to file would land after this read
+	if err := self.sidecar.postPendingGrants(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTlsPublishUnavailable, err)
+	}
+	state, sidecarId, err := self.sidecar.tlsCoveredRules(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -148,39 +152,4 @@ func tlsNameEndlessAt(state *AclState, sidecarId Id, now time.Time) []*tlsNameLe
 		}
 	}
 	return grants
-}
-
-// The network's rules as its log has them, read to its end for this call, and this device's id. Just after a start the
-// log's reader may not stand yet, so it is waited for while ctx lasts.
-func (self *sidecarTlsNamesBackend) covered(ctx context.Context) (*AclState, Id, error) {
-	client := (*ConfigClient)(nil)
-	for client == nil {
-		if follower := self.sidecar.ConfigFollower(); follower != nil {
-			_, client = follower.StandingPolicy()
-		}
-		if client != nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, Id{}, fmt.Errorf("%w: nothing reads the network's log", ErrTlsPublishUnavailable)
-		case <-self.sidecar.clock.After(tlsNamesReaderWait):
-		}
-	}
-	identity := self.sidecar.Identity()
-	if identity == nil {
-		return nil, Id{}, ErrTlsPublishUnavailable
-	}
-	if err := client.CatchUp(ctx); err != nil {
-		return nil, Id{}, fmt.Errorf("%w: %w", ErrTlsPublishUnavailable, err)
-	}
-	covered := client.CoveredState()
-	if covered == nil {
-		return nil, Id{}, fmt.Errorf("%w: the log has more to read", ErrTlsPublishUnavailable)
-	}
-	state, err := covered.Acl()
-	if err != nil {
-		return nil, Id{}, fmt.Errorf("%w: %w", ErrTlsPublishUnavailable, err)
-	}
-	return state, identity.SidecarId, nil
 }

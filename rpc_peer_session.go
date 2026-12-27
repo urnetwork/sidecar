@@ -8,6 +8,13 @@
 // rejected INVALID goes once more under a fresh one (stream_open.go), as a call answers the gate's UNAUTHENTICATED.
 // An edge runs no Hello and keeps no subscription.
 //
+// A peer that restarted holds none of the streams this side had open with it either, and its answers to this side's other
+// calls count as its traffic, so the keepalive's silence never comes. Connect's report alone does not tell that peer from
+// one that kept its streams and let an idle session go, so it ends at once only the streams whose opener asked for that
+// (StreamOpenRequest.EndsWithSession), with PEER_TIMEOUT, as for a peer that went silent: a store's, which its caller
+// opens again at no loss. Of the others the peer is asked, and one that never held them resets them (stream_restart.go).
+// One still opening is left to its open, which meets the peer's INVALID with a fresh Hello.
+//
 // A session also says which current store its peer is of, as Hello pinned it (D-PROTO-25, D-PROTO-26): a restricted
 // session's peer has no admission standing in this side's store, and a paired device of another island stands by an
 // admission that carries capability bit 5, for reach alone. Either is of another store, whose auth pin names another
@@ -18,6 +25,8 @@ package sidecar
 
 import (
 	"github.com/urnetwork/connect"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Whether peer's session shows a sidecar of another current store than this side's: a restricted session, or an
@@ -40,10 +49,20 @@ func connectPeerSessionLost(client *connect.Client) func(lost func(peerId connec
 	}
 }
 
-// Ends the Hello with peerId, whose connect session with this client is gone: the next call or open to it runs a
-// fresh Hello. Called from connect's callbacks, so it only takes the state lock.
+// Ends the Hello with peerId, whose connect session with this client is gone, and the streams that end with it, and has
+// the peer asked about the rest: the next call or open to it runs a fresh Hello. Called from connect's callbacks, so it
+// only takes the state locks, queues the resets for the stream sender and wakes the keepalive.
 func (self *Subprotocol) peerSessionLost(peerId connect.Id) {
 	self.forgetPeer(peerId)
+	self.resetPeerStreams(peerId, protocol.StreamResetCode_RST_PEER_TIMEOUT, func(stream *SubprotocolStream) bool {
+		if !stream.endsWithSession {
+			return false
+		}
+		stream.stateLock.Lock()
+		defer stream.stateLock.Unlock()
+		return stream.state.phase == streamPhaseOpen
+	})
+	self.probeStreams(peerId)
 	if self.log.V(1).Enabled() {
 		self.log.Infof("[subprotocol]%s lost its session with this client: its Hello ended\n", peerId)
 	}

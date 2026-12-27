@@ -157,6 +157,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitCloud:        "Agents on your cloud computers can read this repository from now on. What they read there can reach the internet.",
 	ApprovalNoteDoesGitSession:      "This repository is on your list, but the session has read text from outside, which can mislead an agent. Approving allows it for this session.",
 	ApprovalNoteDoesGitRun:          "This repository is on your list, but you didn't choose it for this scheduled program. Approving allows it for this run. To allow it for every run, change the program's schedule.",
+	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
+	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -329,6 +331,10 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		}
 		add(map[GitHostAskReason]string{GitHostAskFirst: ApprovalNoteDoesGitList, GitHostAskCloud: ApprovalNoteDoesGitCloud,
 			GitHostAskAgain: ApprovalNoteDoesGitSession, GitHostAskScheduled: ApprovalNoteDoesGitRun}[use.Reason], true)
+	case SidecarActionAssistantUse:
+		use, err := parseAssistantUse(action.GetDeviceAction())
+		add(ApprovalNoteDoesAssistantRead, true)
+		add(ApprovalNoteDoesAssistantChange, err == nil && use.Change)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {

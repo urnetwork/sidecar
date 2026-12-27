@@ -44,6 +44,8 @@
 //	                     let one go (daemon_mail_draft.go), for the person's own app alone; mail.attach_file and
 //	                     mail.detach_file, its files (daemon_mail_attach.go), and
 //	                     mail.find, a search (daemon_mail_find.go), alike
+//	mail.search          the messages a search finds (MailClient.SearchMessages), each a mail.list message with how it
+//	                     matched
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -52,7 +54,7 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list, mail.search and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it. The dispatch refuses the two, and
@@ -108,6 +110,7 @@ const (
 	urMethodMailLoadPictures     = "mail.load_pictures"
 	urMethodMailReadFile         = "mail.read_file"
 	urMethodMailUnread           = "mail.unread"
+	urMethodMailSearch           = "mail.search"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
 	urMethodMailInboxSettingsSet = "mail.inbox_settings.set"
@@ -142,12 +145,14 @@ type urMailAppParams struct {
 // mail.vault.put's params: each field left out keeps what the entry holds, and one given, empty included, replaces
 // it. entry_id left out makes a new entry.
 type urMailVaultPutParams struct {
-	Network   string           `json:"network,omitempty"`
-	EntryId   *sidecar.Id      `json:"entry_id,omitempty"`
-	Address   *string          `json:"address,omitempty"`
-	Title     *string          `json:"title,omitempty"`
-	Username  *string          `json:"username,omitempty"`
-	Password  *string          `json:"password,omitempty"`
+	Network  string      `json:"network,omitempty"`
+	EntryId  *sidecar.Id `json:"entry_id,omitempty"`
+	Address  *string     `json:"address,omitempty"`
+	Title    *string     `json:"title,omitempty"`
+	Username *string     `json:"username,omitempty"`
+	Password *string     `json:"password,omitempty"`
+	// The password rotates the site's, the old one written into the notes under its date.
+	Rotate    bool             `json:"rotate,omitempty"`
 	Urls      *[]string        `json:"urls,omitempty"`
 	Notes     *string          `json:"notes,omitempty"`
 	Totp      *urMailVaultTotp `json:"totp,omitempty"`
@@ -412,7 +417,7 @@ func urMailAppMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // The update the params name, refusing a one-time auth both set and cleared, or one with an algorithm no word names.
 func (self *urMailVaultPutParams) update() (*sidecar.MailVaultEntryUpdate, error) {
 	update := &sidecar.MailVaultEntryUpdate{
-		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Notes: self.Notes,
+		Address: self.Address, Title: self.Title, Username: self.Username, Password: self.Password, Rotate: self.Rotate, Notes: self.Notes,
 		Urls: self.Urls, ClearTotp: self.ClearTotp,
 	}
 	if self.EntryId != nil {
@@ -539,6 +544,7 @@ type urMailInboxClient interface {
 	AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error)
 	DetachDraftFile(ctx context.Context, draftId sidecar.Id, fileId sidecar.Id) error
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
+	SearchMessages(ctx context.Context, args *sidecar.MailSearchArgs) (*sidecar.MailSearchPage, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
 
@@ -613,6 +619,19 @@ type urMailListParams struct {
 	Inboxes      bool     `json:"inboxes,omitempty"`
 	// A next_cursor an earlier page answered; "" for the newest.
 	Cursor string `json:"cursor,omitempty"`
+	// The most messages; 0 for the core's page size.
+	Limit int `json:"limit,omitempty"`
+}
+
+// mail.search's params, as sidecar.MailSearchArgs names them.
+type urMailSearchParams struct {
+	Network string `json:"network,omitempty"`
+	Text    string `json:"text"`
+	// Spam and Trash, which a search leaves out unless asked.
+	Spam  bool `json:"spam,omitempty"`
+	Trash bool `json:"trash,omitempty"`
+	// The whole mailbox, which a designated indexer may answer, rather than its latest months.
+	Older bool `json:"older,omitempty"`
 	// The most messages; 0 for the core's page size.
 	Limit int `json:"limit,omitempty"`
 }
@@ -894,6 +913,31 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					func(ctx context.Context) (*sidecar.MailOpenedFile, error) {
 						return inbox.OpenFile(ctx, ref, params.File)
 					})
+			},
+		},
+		{
+			Name: urMethodMailSearch,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailSearchParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				inbox, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				page, err := inbox.SearchMessages(ctx, &sidecar.MailSearchArgs{
+					Text: params.Text, IncludeSpam: params.Spam, IncludeTrash: params.Trash, More: params.Older, PageSize: params.Limit,
+				})
+				if err != nil {
+					return nil, err
+				}
+				if slices.ContainsFunc(page.Messages, func(message *sidecar.MailSearchMessage) bool { return untrusted(&message.MailInboxMessage) }) {
+					if err := taint(ctx, call, params.Network); err != nil {
+						return nil, err
+					}
+				}
+				return page, nil
 			},
 		},
 		{

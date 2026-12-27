@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -207,6 +208,24 @@ func TestProgramTemplateMergePreservesConfig(t *testing.T) {
 	for _, text := range []string{"version: \"2\"\n---\ncustom: true\n", "version: 2\n"} {
 		if merged, ok := templateMergeConfig(text, "version: \"2\"\n"); ok {
 			t.Errorf("unsafe merge %q into %q", text, merged)
+		}
+	}
+}
+
+// A merge leaves the lines a person wrote as they are, whatever they indent by, and its diff shows only what it adds.
+func TestProgramTemplateMergeDiff(t *testing.T) {
+	for _, unit := range []string{"  ", "    "} {
+		before := strings.ReplaceAll("# ours\nversion: \"2\"\nlinters:\n>enable:\n>>- errcheck # always\n>>- gosec\n>exclusions:\n>>paths:\n>>>- old\nrun:\n>timeout: 5m\n>tests: true\n>go: \"1.27\"\n", ">", unit)
+		merged, ok := templateMergeConfig(before, "linters:\n  enable:\n    - gosec\n    - depguard\nissues:\n  max-same-issues: 0\n")
+		if !ok {
+			t.Fatalf("no merge into %q", before)
+		}
+		change := ProgramTemplateChange{Path: ".golangci.yml", Action: "merge", Before: before, After: merged}
+		want := []string{"  " + unit + "enable:", "  " + unit + unit + "- errcheck # always", "  " + unit + unit + "- gosec", "+ " + unit + unit + "- depguard",
+			"  " + unit + "exclusions:", "  " + unit + unit + "paths:", "  " + unit + unit + unit + "- old", "...",
+			"  " + unit + "timeout: 5m", "  " + unit + "tests: true", "  " + unit + "go: \"1.27\"", "+ issues:", "+ " + unit + "max-same-issues: 0"}
+		if lines := change.DiffLines(); !slices.Equal(lines, want) {
+			t.Errorf("the diff reads\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 		}
 	}
 }

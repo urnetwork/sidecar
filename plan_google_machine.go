@@ -93,14 +93,16 @@ type GooglePlanMachineArgs struct {
 	// Last local file-discovery result. This never launches a version probe.
 	Discovery func(context.Context) (GooglePlanDiscovery, error)
 	Settings  *GooglePlanSettings
-	Clock     Clock
-	Runtime   GooglePlanRuntime
-	Admit     func(context.Context, Id, Id) (*GooglePlanGrant, error)
-	Publish   func(context.Context, *GooglePlanOffer) error
-	Redact    func(string) string
-	Record    func(context.Context, Id, *GooglePlanEvent) error
-	Notify    func(Id, *GooglePlanEvent)
-	Ask       func(context.Context, Id, *GooglePlanEvent) (SidecarActOrigin, bool, error)
+	// What the machine waits by and dates its offer by: its Sidecar's statementClock, which the member's devices judge
+	// the offer's age by.
+	Clock   Clock
+	Runtime GooglePlanRuntime
+	Admit   func(context.Context, Id, Id) (*GooglePlanGrant, error)
+	Publish func(context.Context, *GooglePlanOffer) error
+	Redact  func(string) string
+	Record  func(context.Context, Id, *GooglePlanEvent) error
+	Notify  func(Id, *GooglePlanEvent)
+	Ask     func(context.Context, Id, *GooglePlanEvent) (SidecarActOrigin, bool, error)
 }
 
 // One sign-in relay. It is discarded on every completion or withdrawal.

@@ -458,7 +458,7 @@ func (self *evsDropFollower) removalsOf(ctx context.Context, creation *EvsHistor
 		return removals, nil
 	}
 	removals.epoch = max(1, statement.Statement.Push.GetPathEpoch())
-	content, err := self.repo.pushContentWalkedOf(ctx, self.head, statement, true)
+	content, err := self.repo.pushContentElided(ctx, self.head, statement)
 	switch {
 	case errors.Is(err, ErrEvsObjectMissing):
 		removals.unread, removals.ended = true, true
@@ -682,7 +682,7 @@ func (self *evsDropFollower) readRows(ctx context.Context, removals *evsDropRemo
 		return false, err
 	}
 	self.pushCount -= 1
-	content, err := self.repo.pushContentWalkedOf(ctx, self.head, &EvsVerifiedStatement{Version: read.GetVersion(), Statement: verified}, true)
+	content, err := self.repo.pushContentElided(ctx, self.head, &EvsVerifiedStatement{Version: read.GetVersion(), Statement: verified})
 	if errors.Is(err, ErrEvsObjectMissing) {
 		return false, nil
 	}
@@ -699,7 +699,7 @@ func (self *evsDropFollower) readRows(ctx context.Context, removals *evsDropRemo
 		return false, err
 	}
 	err = content.EachChange(func(change *EvsCheckedChange) error {
-		if !change.WritesEntry() || change.Elided() {
+		if !change.WritesEntry() || change.Elided {
 			return nil
 		}
 		if _, wanted := parents[string(change.TokenPath.Bytes())]; epoch == removals.epoch && !wanted {

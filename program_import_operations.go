@@ -31,10 +31,12 @@ func programPackChangeMethods(underHarness func(context.Context, *DaemonCall) bo
 			case DaemonMethodPackChanges:
 				return settings.PackChanges(ctx, request)
 			case DaemonMethodPackUpdate:
+				defer daemonPersonWait(ctx)()
 				return settings.UpdatePack(ctx, request.Input, request.Keep, request.Reviewed, request.LicenceReviewed, call.Confirmed)
 			case DaemonMethodPackRemoval:
 				return settings.ReviewPackRemoval(ctx, request.Input)
 			case DaemonMethodPackRemove:
+				defer daemonPersonWait(ctx)()
 				if err := settings.RemovePack(ctx, request.Input, request.Reviewed, call.Confirmed); err != nil {
 					return nil, err
 				}

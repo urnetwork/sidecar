@@ -102,7 +102,7 @@ func (self *evsTestCheckWorld) update(t *testing.T) *EvsGitUpdateArgs {
 			_, ok := self.held[oid]
 			return ok
 		},
-		Committer: func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
+		Committer: func(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
 			if string(committer.Email) != self.email() {
 				return errors.New("another client's commit")
 			}
@@ -201,7 +201,7 @@ func TestEvsGitCheckUpdateTakesEachShape(t *testing.T) {
 			args.Metadata.Git.NewTip = tip[:]
 			args.Metadata.SignedImport = []byte("signed")
 			list := sha256.Sum256(tip[:])
-			args.Import = func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
+			args.Import = func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
 				return &protocol.EvsImport{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), TipOid: tip[:], OidListSha256: list[:], Count: 1}, nil
 			}
 			return args
@@ -259,7 +259,7 @@ func TestEvsGitCheckUpdateRefusesEachBrokenLine(t *testing.T) {
 		list := sha256.Sum256(tip[:])
 		base := &protocol.EvsImport{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes(), TipOid: tip[:], OidListSha256: list[:], Count: 1}
 		proto.Merge(base, evsImport)
-		args.Import = func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
+		args.Import = func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
 			return base, nil
 		}
 	}
@@ -459,7 +459,7 @@ func TestEvsGitCheckUpdateRefusesEachBrokenLine(t *testing.T) {
 		},
 		"an import its check refuses": func(world *evsTestCheckWorld, args *EvsGitUpdateArgs) {
 			importOf(world, args, &protocol.EvsImport{})
-			args.Import = func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
+			args.Import = func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
 				return nil, errors.New("not a repo admin's")
 			}
 		},
@@ -733,9 +733,9 @@ func TestEvsGitCheckPrefixEarlyTestRefusesBeforeACommitIsRead(t *testing.T) {
 			asked += 1
 			return held(oid)
 		}
-		args.Committer = func(ctx context.Context, ident *EvsGitIdent, push *protocol.EvsPush) error {
+		args.Committer = func(ctx context.Context, ident *EvsGitIdent, statement *EvsStatement) error {
 			asked += 1
-			return committer(ctx, ident, push)
+			return committer(ctx, ident, statement)
 		}
 	}
 	world := newEvsTestCheckWorld()

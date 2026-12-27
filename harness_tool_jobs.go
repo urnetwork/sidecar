@@ -70,7 +70,8 @@ func harnessJobLines(text string, from, lines *int) string {
 	return text
 }
 
-// Return a range from the running output or the retained final result.
+// Return a range from the running output or the retained final result. A result is answered once the job's own message is
+// queued, as job_wait's is.
 func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *HarnessCall, caller *harnessAgent, args []byte) (*HarnessToolResult, error) {
 	in := &harnessJobReadArgs{}
 	if harnessDesignArgs(args, in) != nil || in.Id == "" || in.From != nil && *in.From < 1 || in.Lines != nil && *in.Lines < 1 {
@@ -80,13 +81,21 @@ func harnessJobReadCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 	if err != nil {
 		return nil, err
 	}
-	view.SoFar = harnessJobLines(view.SoFar, in.From, in.Lines)
-	view.Result = harnessJobLines(view.Result, in.From, in.Lines)
-	result, err := harnessJobResult(view, untrusted)
-	if err == nil && (view.Status == "done" || view.Status == "stopped") {
-		if caller.jobs.consume(view.Job) != nil {
-			result.resultOf = []string{view.Call}
+	ended := view.Status == "done" || view.Status == "stopped"
+	if ended {
+		// it also marks the result as given
+		wait := &harnessJobWaitArgs{Ids: []string{in.Id}, Mode: "all"}
+		if _, err := caller.jobs.wait(ctx, caller, call.ToolCallId(), wait, tool.harness.settings.AgentWaitTimeout); err != nil {
+			return nil, err
 		}
+	}
+	if in.From != nil || in.Lines != nil {
+		view.SoFar = harnessJobLines(caller.run.checkedText(view.SoFar), in.From, in.Lines)
+		view.Result = harnessJobLines(caller.run.checkedText(view.Result), in.From, in.Lines)
+	}
+	result, err := harnessJobResult(view, untrusted)
+	if err == nil && ended {
+		result.resultOf = []string{view.Call}
 	}
 	return result, err
 }
@@ -176,40 +185,42 @@ func harnessJobWaitCall(ctx context.Context, tool *harnessAgentTool, call *Harne
 
 // Install the change notification under the same lock as the snapshot.
 // No completion can fall between reading the jobs and starting a wait.
-func (self *harnessJobs) snapshot(ids []string) (*harnessJobWaitResult, bool, <-chan struct{}, error) {
+// told is whether each settled job's own message is in the agent's queue.
+func (self *harnessJobs) snapshot(ids []string) (result *harnessJobWaitResult, untrusted bool, told bool, changed <-chan struct{}, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	result := &harnessJobWaitResult{Settled: []*harnessJobView{}, Working: []string{}}
-	untrusted := false
+	result, told = &harnessJobWaitResult{Settled: []*harnessJobView{}, Working: []string{}}, true
 	for _, id := range ids {
 		job := self.idJobs[id]
 		if job == nil {
-			return nil, false, nil, errHarnessJobUnknown
+			return nil, false, false, nil, errHarnessJobUnknown
 		}
 		if job.result == nil {
 			result.Working = append(result.Working, id)
 		} else {
 			view, taint := job.viewWithLock()
 			result.Settled = append(result.Settled, view)
-			untrusted = untrusted || taint
+			untrusted, told = untrusted || taint, told && job.told
 		}
 	}
 	if self.changed == nil {
 		self.changed = make(chan struct{})
 	}
-	return result, untrusted, self.changed, nil
+	return result, untrusted, told, self.changed, nil
 }
 
-// Recheck the ordered set after each completion or deadline.
+// Recheck the ordered set after each completion or deadline. A wait for ended jobs answers once their own messages are
+// queued, so the next request carries them with the answer: one that came after the run's last request would start
+// another turn for a result the model has read (§34.6).
 func (self *harnessJobs) wait(ctx context.Context, caller *harnessAgent, callId string, in *harnessJobWaitArgs, timeout time.Duration) (*HarnessToolResult, error) {
 	deadline := caller.harness.clock.Now().Add(timeout)
 	expired := timeout <= 0
 	for {
-		result, untrusted, changed, err := self.snapshot(in.Ids)
+		result, untrusted, told, changed, err := self.snapshot(in.Ids)
 		if err != nil {
 			return nil, err
 		}
-		if expired || len(result.Working) == 0 || in.Mode == "any" && len(result.Settled) > 0 {
+		if expired || told && (len(result.Working) == 0 || in.Mode == "any" && len(result.Settled) > 0) {
 			answer, err := harnessJobResult(result, untrusted)
 			if err == nil {
 				for _, view := range result.Settled {

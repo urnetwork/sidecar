@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -80,6 +81,25 @@ func TestMcpReadFloorOnAGatewayHarness(t *testing.T) {
 	testEnvelopeOf(t, read())
 	env.claude.Exit()
 	wantMcpError(t, read(), McpCodeRefused, "model_refused")
+}
+
+// DESIGN §8.5: a computer that only an Admin let in cannot read its person's model settings. Its agent and its
+// person's ur status both name the approval it waits for, never a try again in a moment, and the read goes once it came.
+func TestMcpReadFloorNamesTheApprovalTheDeviceWaitsFor(t *testing.T) {
+	const version = "2025-06-18"
+	env := newTestToolEnv(t)
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	env.tools.setReadFloor("", harness, sidecar.NewId(), fmt.Errorf("the models key: %w", sidecar.ErrDeviceUnconsented))
+	response := env.callTool(conn, version, "test_read", testToolIn{Text: "private result"})
+	wantMcpError(t, response, McpCodeRefused, "has not confirmed it as theirs: they approve it under Approvals")
+	lines := env.server.ReadRefusals(context.Background(), env.networkId)
+	if len(lines) != 1 || !strings.Contains(lines[0], "claude relay") || !strings.Contains(lines[0], "ur approve") ||
+		strings.Contains(lines[0], "Try again") || strings.Contains(lines[0], "private result") {
+		t.Fatalf("ur status names %v", lines)
+	}
+	env.tools.setReadFloor("", harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, "test_read", testToolIn{Text: "result"}))
 }
 
 // A valid initial observation lets the tool run. Replacing the grant before it returns cannot forward the body.
@@ -209,4 +229,190 @@ func TestMcpReadFloorKeepsMailAndSearchPrivate(t *testing.T) {
 	if len(search.args) != 1 {
 		t.Fatalf("search called %d times", len(search.args))
 	}
+}
+
+// An enclave whose command ends as the floor or the session's grant changes.
+type testMcpFloorCommandNetwork struct {
+	*testMcpEnclaveCommandNetwork
+	after func()
+}
+
+func (self *testMcpFloorCommandNetwork) HumanBash(ctx context.Context, params *sidecar.HumanBashParams, run, agent sidecar.Id) (*sidecar.HumanBashResult, error) {
+	out, err := self.testMcpEnclaveCommandNetwork.HumanBash(ctx, params, run, agent)
+	if self.after != nil {
+		self.after()
+	}
+	return out, err
+}
+
+// enclave_exec's output is the network's files and data, so TEE only refuses it to a session without the gateway's
+// handle in both its forms, before any command runs, and serves it to one with the handle.
+func TestMcpFloorHoldsAnEnclaveCommandsOutput(t *testing.T) {
+	env := newTestToolEnvWith(t, addEnclaveTools)
+	host := &testMcpEnclaveCommandNetwork{fakeMcpToolNetwork: env.tools, id: env.networkId}
+	env.daemon.hostNetwork(env.networkId, host)
+	const version = "2026-07-28"
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	isolated := sidecar.HumanBashParams{Command: "cat notes.md"}
+	for _, args := range []any{isolated, map[string]any{"name": "studio", "command": "cat notes.md"}} {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "turn TEE only off")
+		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "Your team")
+		env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
+		wantMcpError(t, env.callTool(conn, version, "enclave_exec", args), McpCodeRefused, "cannot verify")
+	}
+	host.check(t, env.runId, 0, 0, sidecar.HumanBashParams{})
+	if env.network.runs.Tainted(env.runId) {
+		t.Fatal("a refused command tainted its run")
+	}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, "enclave_exec", isolated))
+	host.check(t, env.runId, 1, 0, isolated)
+}
+
+// A command that ran while its session lost the gateway's handle prints nothing to it, and the answer says that it ran,
+// so that its agent does not send it again. One that never ran keeps its own refusal.
+func TestMcpFloorChangedWhileACommandRan(t *testing.T) {
+	env := newTestToolEnvWith(t, addEnclaveTools)
+	harness := env.claude.Process().Identity
+	host := &testMcpFloorCommandNetwork{
+		testMcpEnclaveCommandNetwork: &testMcpEnclaveCommandNetwork{fakeMcpToolNetwork: env.tools, id: env.networkId},
+		after: func() {
+			env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+		},
+	}
+	env.daemon.hostNetwork(env.networkId, host)
+	const version = "2026-07-28"
+	conn := env.conn(version)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	ran := sidecar.HumanBashParams{Command: "make deploy"}
+	response := env.callTool(conn, version, "enclave_exec", ran)
+	wantMcpError(t, response, McpCodeRefused, "the command ran")
+	if strings.Contains(response.Error.Message, "Try again") || bytes.Contains(response.Result, []byte(McpUntrustedBegin)) ||
+		bytes.Contains(response.Error.Data, []byte(McpUntrustedBegin)) {
+		t.Fatalf("a command that ran answered %s %+v", response.Result, response.Error)
+	}
+	host.check(t, env.runId, 1, 0, ran)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	wantMcpError(t, env.callTool(conn, version, "enclave_exec", sidecar.HumanBashParams{Command: "decline"}), McpCodeUnavailable, "declined")
+}
+
+// The connected services' stand-in, whose read ends as the floor changes.
+type testMcpFloorServiceTools struct {
+	*testMcpServiceTools
+	after func()
+}
+
+func (self *testMcpFloorServiceTools) Call(ctx context.Context, env *sidecar.ServiceToolEnv, raw []byte) (*sidecar.HarnessToolResult, error) {
+	answer, err := self.testMcpServiceTools.Call(ctx, env, raw)
+	if self.after != nil {
+		self.after()
+	}
+	return answer, err
+}
+
+// What a connected service answers a read is the person's own mail or calendar, so the floor refuses it, unread, to a
+// session without the gateway's handle, whatever the service's own model rule. A write keeps its own gate: it still
+// waits for the person's approval, and its answer names only what it did.
+func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
+	env, _, tools := newTestMcpServiceEnv(t, &sidecar.ServiceDefinition{ModelRule: sidecar.ServiceModelAny})
+	floored := &testMcpFloorServiceTools{testMcpServiceTools: tools}
+	mcpServiceToolsOf = func(call *McpCall) (mcpServiceTools, error) { return floored, nil }
+	const version = "2025-06-18"
+	conn := env.conn(version)
+	harness := env.claude.Process().Identity
+	read := map[string]any{"connection": "personal", "method": "GET", "path": "/calendar/v3/users/me/calendarList"}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	wantMcpError(t, env.callTool(conn, version, sidecar.ServiceToolCall, read), McpCodeRefused, "turn TEE only off")
+	if tools.readCount != 0 || env.network.runs.Tainted(env.runId) {
+		t.Fatalf("a refused read was made %d times", tools.readCount)
+	}
+	written := testEnvelopeOf(t, env.callTool(conn, version, sidecar.ServiceToolCall, map[string]any{"connection": "personal",
+		"method": "POST", "path": "/calendar/v3/calendars/primary/events", "body": map[string]any{"summary": "Lunch with Bo"}}))
+	if !bytes.Contains(written.Data, []byte(mcpServiceStatusApprovalPending)) {
+		t.Fatalf("a write under the floor answered %s", written.Data)
+	}
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	testEnvelopeOf(t, env.callTool(conn, version, sidecar.ServiceToolCall, read))
+	floored.after = func() {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+	}
+	response := env.callTool(conn, version, sidecar.ServiceToolCall, read)
+	wantMcpError(t, response, McpCodeRefused, "Your team")
+	if tools.readCount != 2 || bytes.Contains(response.Result, []byte(McpUntrustedBegin)) {
+		t.Fatalf("read %d times and answered %s", tools.readCount, response.Result)
+	}
+}
+
+// The network as the daemon hands it to a hook, *sidecar.Sidecar there: it has a Harness, whose threads the test's own
+// opening stands for, and answers no policy. The tools' view of it, which does, is the daemon's.
+type testMcpHookThreadNetwork struct {
+	*fakeMcpNetwork
+}
+
+func (self *testMcpHookThreadNetwork) Harness() (*sidecar.Harness, error) {
+	return nil, sidecar.ErrHarnessThreadsUnavailable
+}
+
+// The open threads a session starts with are what threads_list reads, so its SessionStart hook hands them under the
+// floor only to a harness that holds the gateway's handle, and never reads them for another.
+func TestMcpFloorHoldsASessionsOpenThreads(t *testing.T) {
+	env := newTestToolEnv(t)
+	network := &testMcpHookThreadNetwork{fakeMcpNetwork: env.tools.fakeMcpNetwork}
+	for _, given := range []any{network, &sidecar.Sidecar{}} {
+		if _, ok := given.(McpToolNetwork); ok {
+			t.Fatalf("a hook's %T answers the policy itself", given)
+		}
+	}
+	const threads = "1 open thread here: renew the certificate"
+	readCount, taintCount := 0, 0
+	during := func() {}
+	opened := hookThreadOpening
+	hookThreadOpening = func(ctx context.Context, host ingestThreadHost, source sidecar.ThreadSource, limit int) (*sidecar.ThreadOpening, error) {
+		readCount += 1
+		during()
+		return &sidecar.ThreadOpening{Count: 1, Context: threads}, nil
+	}
+	t.Cleanup(func() { hookThreadOpening = opened })
+	run := &ingestRun{networkId: env.networkId, runId: env.runId,
+		state: &ingestRunState{ThreadFolder: t.TempDir(), Harness: claudeHookHarness, SessionId: "tool session"}}
+	event := &HookEvent{Harness: claudeHookHarness, HarnessEvent: "SessionStart", Kind: HookEventSessionStart, SessionId: "tool session",
+		attached: &attachedRecordTarget{
+			ingest: &Ingest{runs: map[restorePointKey]*ingestRun{{networkId: env.networkId, runId: env.runId}: run}},
+			run:    run,
+			taint: func(context.Context) error {
+				taintCount += 1
+				return nil
+			},
+			private: func(context.Context) error { return nil },
+		}}
+	pid := int64(env.claude.ShellChild("ur").Identity.Pid)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: sidecar.Version, Harness: claudeHookHarness, Pid: pid, PeerPid: pid}
+	caller := env.server.binder.callerProcessOf(hello)
+	harness := env.claude.Process().Identity
+	check := func(when string, given bool, reads int, taints int) {
+		t.Helper()
+		reply := env.server.contextAtHook(t.Context(), hello, network, env.networkId, caller, event)
+		if given != (reply != nil) || given && reply.Text != threads {
+			t.Fatalf("%s: the session starts with %+v", when, reply)
+		}
+		if readCount != reads || taintCount != taints {
+			t.Fatalf("%s: read %d times and tainted %d times, want %d and %d", when, readCount, taintCount, reads, taints)
+		}
+	}
+	check("no floor", true, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	check("TEE only", false, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+	check("a Team's floor", false, 1, 1)
+	env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
+	check("a rule not known", false, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	check("TEE only through the gateway", true, 2, 2)
+	during = func() {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	}
+	check("the handle lost while the threads were read", false, 3, 3)
 }

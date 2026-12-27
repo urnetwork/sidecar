@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -165,6 +166,8 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+	// Room for the one person's request to manage another member's device being read and filed (AskHarnessManagement).
+	askTurn chan struct{}
 }
 
 // Why no link to another device was opened, as an id a page has words for: a RemoteHarnessDeniedBy id where a setting of
@@ -217,10 +220,13 @@ const remoteHarnessComponentName = "remote-harnesses"
 // An attachment cannot be attempted without the host authorization checks.
 var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available for this target")
 
+// The holder of the member's enclave settings is away, so nothing is known of the target: it may be authorized still.
+var errRemoteHarnessUnread = fmt.Errorf("%w: its settings cannot be read now", ErrRemoteHarnessUnavailable)
+
 // Each enrolled device owns its binding.
 func init() {
 	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
-		return &remoteHarnessComponent{}, nil
+		return &remoteHarnessComponent{askTurn: make(chan struct{}, 1)}, nil
 	}, func(component *remoteHarnessComponent) {
 		component.stateLock.Lock()
 		component.closed = true
@@ -284,12 +290,35 @@ type RemoteHarnessList struct {
 	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
 	// ur daemon answers HarnessLinkUnlockUnsupported on a computer with no unlock to ask for, which opens none of them.
 	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
+	// The configuration the list was read under, where the enclaves' settings could not be read.
+	unread *ConfigState
+	// Whose list it is.
+	member Id
+}
+
+// The name of the harness that writes as selected, "device:<sidecar id>". While the enclaves' settings cannot be read, one
+// that the signed configuration names an enclave of the list's member is not refused: whoever asks waits for them. Another
+// member's is refused at once, as it is once they are read. An admission that lapsed still waits, since a device that
+// cannot read the settings may not have the configuration that renewed it either.
+func (self *RemoteHarnessList) joinName(selected string, targets map[string]RemoteHarnessTarget) (string, error) {
+	name, err := sshJoinHarnessName(selected, targets)
+	if err == nil || self.unread == nil {
+		return name, err
+	}
+	if writer, invalid := ParseId(strings.TrimPrefix(selected, "device:")); invalid == nil {
+		row := self.unread.SidecarRow(writer)
+		admission, ok := ConfigRowEnclaveAdmission(row)
+		if ok && admission.Agents && admission.MemberId == self.member && row.GetRevokedAt() == 0 {
+			return "", errRemoteHarnessUnread
+		}
+	}
+	return "", err
 }
 
 // Resolve the current signed member without accepting one from a remote
 // command. The member scope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx, "")
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, self.CaptureMemberTeamScope, "", Id{})
 	return list, err
 }
 
@@ -300,7 +329,7 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 	if expectedMemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	list, _, _, err := self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, "", expectedMemberId)
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, self.CaptureMemberTeamScope, "", expectedMemberId)
 	return list, err
 }
 
@@ -309,6 +338,71 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 // the person's control session lists (harness_remote_daemon.go).
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	return self.remoteHarnessListFor(ctx, self.CaptureMemberTeamScope, selected, Id{})
+}
+
+// The list for the member an app's account names, or for whoever is enrolled
+// where expected is zero, read again when the configuration moves meanwhile.
+// Every browser build lists hosts, so this stays beside the list.
+func (self *Sidecar) remoteHarnessTargetsFor(ctx context.Context, capture memberTeamScopeCapture, name string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	for {
+		var client *ConfigClient
+		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+			client = authority.client
+		}
+		var before *ConfigState
+		if client != nil {
+			sshFollowConfig(ctx, client, self.settings.Ssh)
+			before = client.State()
+		}
+		list, targets, host, err := self.remoteHarnessListFor(ctx, capture, name, expected)
+		var busy *memberTeamScopeBusy
+		if errors.As(err, &busy) && busy.wait(ctx) == nil {
+			continue
+		}
+		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
+			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
+			return list, targets, host, err
+		}
+	}
+}
+
+// Wait until this device has followed the newest configuration it was told of.
+// The answer is false where there was none to wait for, or it never came.
+func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
+	if client == nil || settings == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
+	defer cancel()
+	return client.waitHinted(ctx)
+}
+
+// checkFollowed for a check that has no enrolled key of this device yet.
+func sshCheckFollowed(ctx context.Context, client *ConfigClient, settings *SshSettings, check func() error) error {
+	for {
+		before := sshKeyConfigState(client)
+		err := check()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		// A change that arrived since the check is as good as one waited for.
+		followed := sshFollowConfig(ctx, client, settings)
+		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
+			return err
+		}
+	}
+}
+
+// Whether this device waits for the consent of the member an Admin admitted it
+// for, by the configuration it last verified.
+func (self *Sidecar) DeviceUnconsented() bool {
+	identity := self.currentIdentity()
+	state, err := self.verifiedConfigState()
+	if err != nil || identity == nil || state.NetworkId() != identity.NetworkId {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.harnessUnconsented(AclSidecarSubject(identity.SidecarId), state.TimeMs())
 }
 
 // The current member's identities and observations travel together up to
@@ -323,6 +417,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	member, ok := configRowMember(state.SidecarRow(identity.SidecarId))
 	if !ok || (expected != (Id{}) && member != expected) {
 		return nil, nil, nil, ErrMemberTeamScopeRefused
+	}
+	if self.DeviceUnconsented() {
+		return nil, nil, nil, ErrDeviceUnconsented
 	}
 	scope, err := capture(ctx, member)
 	if err != nil {
@@ -340,7 +437,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		return nil, nil, nil, err
 	}
 	host := component.current()
-	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
+	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}, member: member}
 	if acl, err := state.Acl(); err == nil {
 		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
@@ -363,6 +460,11 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 		list.NotBuilt = append(list.NotBuilt, "enclaves")
 	} else {
 		enclaves, err := host.Enclaves(ctx, member)
+		if errors.Is(err, errRemoteHarnessUnread) && !strings.HasPrefix(selected, "enclave:") {
+			// the devices are listed without them, and the list says so; only an enclave that was asked for is an error
+			enclaves, err = nil, nil
+			list.NotBuilt, list.unread = append(list.NotBuilt, "enclaves"), state
+		}
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -376,10 +478,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 				return nil, nil, nil, ErrRemoteHarnessUnavailable
 			}
 			if enclave.SidecarId != (Id{}) {
-				acl, err := state.Acl()
-				admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(enclave.SidecarId))
-				if err != nil || !ok || !admission.Agents || admission.MemberId != member ||
-					admission.EnclaveTagId != EnclaveIdTagAtom(enclave.EnclaveId) || !acl.EvsMember(enclave.SidecarId, member, clockOrReal(self.clock).Now()) {
+				if !remoteHarnessEnclaveAdmitted(state, enclave.SidecarId, enclave.EnclaveId, member, clockOrReal(self.clock).Now().UnixMilli()) {
 					return nil, nil, nil, ErrMemberTeamScopeRefused
 				}
 				target.writer = enclave.SidecarId
@@ -398,9 +497,15 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 				SidecarId: sidecarId, Tier: tier, TierOff: tierOff,
 			}})
 		}
+		if len(enclaves) != 0 {
+			nameImportHarnesses(list, targets, self.importEnclaveNames(ctx))
+		}
 	}
 	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
-		name, err := sshJoinHarnessName(selected, targets)
+		name, err := list.joinName(selected, targets)
+		if errors.Is(err, errRemoteHarnessUnread) {
+			return nil, nil, nil, err
+		}
 		if err != nil {
 			return nil, nil, nil, self.harnessAbsence(ctx, capture, list, selected)
 		}
@@ -544,15 +649,77 @@ func sshJoinHarnessName(selected string, targets map[string]RemoteHarnessTarget)
 	return found, nil
 }
 
+// The member's scope for one request of this device's person. The device's own
+// work may hold what the capture reads for a moment, as following a new repo
+// does. That says nothing of the host that was asked for, so it is waited out,
+// but not for ever.
+func (self *Sidecar) settledMemberScope(ctx context.Context, memberId Id) (*MemberTeamScope, error) {
+	settings := DefaultSshSettings()
+	if held := self.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return self.captureSettledMemberTeamScope(ctx, memberId)
+}
+
 // Serialize checks on one live target. Its scope uses a nonblocking
 // snapshot. Concurrent watcher and request checks must not invalidate
-// one another, and neither may reuse a previous authorization.
+// one another, and neither may reuse a previous authorization. This device's
+// own work, or a check on another target, may hold what the snapshot reads for
+// a moment. The check waits that out, since a refusal ends the link for good.
 func (self RemoteHarnessTarget) currentScope() bool {
 	if self.scopeLock != nil {
 		self.scopeLock.Lock()
 		defer self.scopeLock.Unlock()
 	}
-	return self.scope != nil && self.scope.Current()
+	if self.scope == nil || self.scope.host == nil {
+		return false
+	}
+	settings := DefaultSshSettings()
+	if held := self.scope.host.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	if self.scope.host.ctx == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(self.scope.host.ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return remoteHarnessScopeStands(ctx, self.scope)
+}
+
+// Whether a link to this target may be opened or used now. A list belongs to
+// one configuration, and a link outlives it. So where another one arrived, the
+// target is asked for again under that: the same enrollment here, and still
+// one of the member's devices with a live key, or the same enclave of the
+// member's with its incarnation admitted. The link's transport checks its own
+// grant under it as well.
+func (self RemoteHarnessTarget) standing() bool {
+	if self.currentScope() {
+		return true
+	}
+	if (self.DeviceId == (Id{})) == (self.EnclaveId == (Id{})) {
+		return false
+	}
+	state := self.scope.standing()
+	if state == nil {
+		return false
+	}
+	nowMs := clockOrReal(self.scope.host.clock).Now().UnixMilli()
+	if self.EnclaveId != (Id{}) {
+		return remoteHarnessEnclaveAdmitted(state, self.writer, self.EnclaveId, self.MemberId, nowMs)
+	}
+	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs, self.scope.host.PairedSshKeys())[self.DeviceId]
+}
+
+// Whether state admits the sidecar as an incarnation of the member's own
+// agents' enclave, at nowMs or the state's own time past it: a device whose
+// clock is behind the entry that admitted the enclave still lists it.
+func remoteHarnessEnclaveAdmitted(state *ConfigState, sidecarId Id, enclaveId Id, memberId Id, nowMs int64) bool {
+	acl, err := state.Acl()
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(sidecarId))
+	return err == nil && ok && admission.Agents && admission.MemberId == memberId && admission.EnclaveTagId == EnclaveIdTagAtom(enclaveId) &&
+		acl.EvsMember(sidecarId, memberId, time.UnixMilli(max(state.TimeMs(), nowMs)))
 }
 
 // Accept the canonical id spelling and no extra origin or authority fields.

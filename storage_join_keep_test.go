@@ -31,6 +31,7 @@ func newStorageJoinKeepTestWorld(t *testing.T, paired bool) *storageJoinKeepTest
 	world.net.admitDevice(world.net.owner, joinerThere, 0)
 	world.store.publish(world.net)
 	device := newStorageJoinTestDevice(t, world.net.networkId, island.owner)
+	installTestStorageNoMerge(t, device.sidecar)
 	device.holders.serve(world.holder.sidecarId, world.store)
 	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
 	return &storageJoinKeepTestWorld{storageJoinTestWorld: world, island: island, device: device}
@@ -79,6 +80,7 @@ func TestStorageJoinDeviceKeepsAStoreThatHoldsAFile(t *testing.T) {
 			world.keeps(name+", at the next list", device.pass())
 
 			device.restart()
+			installTestStorageNoMerge(t, device.sidecar)
 			device.islandHolds(world.island, file, holds.empty, holds.err)
 			world.keeps(name+", after a restart", device.pass())
 		}

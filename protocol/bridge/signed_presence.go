@@ -370,11 +370,10 @@ func VerifyKeyOriginUnlock(evidence *WebAuthnEvidence, nonce [sha256.Size]byte, 
 	return verifyWebAuthnSignature(evidence, evidence.GetSignature(), keyAlg, publicKey)
 }
 
-// §16.6's check of the client data a WebAuthn key's registration carries beside its attestation object (QD-730):
-// the create ceremony's, so its type is webauthn.create, and its origin equals one of this file's table, as an
-// assertion's does. The challenge is left unread: the credential key in the attestation's authenticator data, which the
-// caller holds equal to the registered public key, is what binds an attestation to its registration. The root's
-// VerifyPresenceAttestation calls this, so the origin table stays here, with one reader.
+// §16.6's check of the client data a WebAuthn key's create ceremony answers on the host that asked: its type is
+// webauthn.create, and its origin equals one of this file's table, as an assertion's does. The challenge is the
+// caller's to compare, which alone knows what it asked. The root calls this for an app's and a browser's new key, so
+// the origin table stays here, with one reader. None of it goes into the KeyRegister (owner decision 608).
 func CheckWebAuthnRegistrationClientData(clientDataJson []byte) error {
 	return checkWebAuthnRegistrationClientData(clientDataJson, webAuthnOrigins)
 }

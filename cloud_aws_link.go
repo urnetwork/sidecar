@@ -192,7 +192,8 @@ func cloudAwsOutputsLink(settings *cloudAwsConfig, stackName string, region stri
 	if err != nil {
 		return "", err
 	}
-	if !cloudAwsStackNamePattern.MatchString(stackName) || !cloudAwsRegionPattern.MatchString(region) {
+	if !cloudAwsStackNamePattern.MatchString(stackName) && !cloudAwsDeviceStackNamePattern().MatchString(stackName) ||
+		!cloudAwsRegionPattern.MatchString(region) {
 		return "", errCloudAwsNotOffered
 	}
 	link := *consoleUrl
@@ -263,7 +264,7 @@ func cloudAwsParseReturnLink(settings *cloudAwsConfig, link string, stackName st
 			return nil, fmt.Errorf("%w: the %s is not in this account and region", errCloudAwsReturnLink, name)
 		}
 	}
-	if values[cloudAwsReturnRole] != "arn:aws:iam::"+account+":role/"+stackName+"-devices" {
+	if values[cloudAwsReturnRole] != cloudAwsRoleArn(account, stackName) {
 		return nil, fmt.Errorf("%w: the role is not the stack's", errCloudAwsReturnLink)
 	}
 	return &cloudAwsReturn{

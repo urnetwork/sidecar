@@ -1,14 +1,16 @@
 // ur login --recover (§5.6's genesis row, §7.9's Recovery, plan-CORE-cli-ui-missing #5, CORE-M2-06): a member's new
-// device holding only the member's recovery code. When the daemon holds no client yet, ur logs in as ur login does, so
-// the device holds an unadmitted client of the member; then it reads the 12 words from /dev/tty alone, with echo off
-// as the pass is read, never argv, the environment or stdin, and hands them to the daemon's recovery.recover, a
-// Confirm method, which derives the code's keys, uses them and erases them (Sidecar.RecoverWithCode). It prints where
-// the recovery stands: filed and waiting on an admin's cosign or on the recovery window, admitted and waiting on the
-// config group's key, recovered, or stopped at a failed anchor. A recovery that waits is run again once its admission
-// lands, with the code typed again, since no device keeps it. Once recovered, ur offers ur keychain recovery-rotate on
-// the terminal: the code was typed into this device. Where the member has no code in effect, as once a compromise
-// revocation voided it (QD-1034), the refusal says what is left: a fresh code bound from a device the revocation does
-// not cover, or an admin's admission, parked for owner-bound repos (owner decision 126).
+// device holding only the member's recovery code. When the daemon holds no client yet, ur logs in as ur login does, a
+// device whose keys are lost starting over first (cmd_login_start_over.go), so the device holds an unadmitted client of
+// the member; then it reads the 12 words from /dev/tty alone, with echo off as the pass is read, never argv, the
+// environment or stdin, and hands them to the daemon's recovery.recover, a Confirm method, which derives the code's
+// keys, uses them and erases them (Sidecar.RecoverWithCode). It prints where the recovery stands: filed and waiting on
+// an admin's cosign or on the recovery window, admitted and waiting on the config group's key, recovered, or stopped at
+// a failed anchor. A recovery that waits is run again once its admission lands, with the code typed again, since no
+// device keeps it. The code goes to the network just signed in to, or with --network to that one of several the daemon
+// hosts. Once recovered, ur offers ur keychain recovery-rotate on the terminal: the code was typed into this device.
+// Where the member has no code in effect, as once a compromise revocation voided it (QD-1034), the refusal says what is
+// left: a fresh code bound from a device the revocation does not cover, or an admin's admission, parked for owner-bound
+// repos (owner decision 126).
 //
 // The words cross the control socket once, as the pass does, and the daemon's reply holds no secret (the reply walk).
 
@@ -39,8 +41,7 @@ func readRecoveryCodeFromTty(cli *urCli) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, "recovery code (12 words): ")
-	words, err := tty.readSecretLine()
+	words, err := tty.readSecretLine("recovery code (12 words): ")
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err
@@ -58,10 +59,26 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
 		return err
 	}
-	if status.State == "" || status.State == string(sidecar.SidecarStateUnenrolled) {
+	network, state := urOptionString(options, "--network"), status.State
+	for _, hosted := range status.Networks {
+		if network != "" && (network == hosted.Name || network == hosted.NetworkId.String()) {
+			// the network's own: the state above is the first one's
+			state = hosted.State
+		}
+	}
+	if state == "" || state == string(sidecar.SidecarStateUnenrolled) {
 		// the device holds an unadmitted client of the member first (§7.9's before row)
 		if cli.login == nil {
 			return fmt.Errorf("%w, then run ur login --recover", errUrNoLogin)
+		}
+		// a device whose keys are lost starts over as a new one, as with ur login: without it the daemon refuses the
+		// enrollment, and a person who holds only the code is left with no way in
+		lost, err := confirmUrStartOver(ctx, cli, network)
+		if err != nil {
+			return err
+		}
+		if cli.loginNetwork, err = urLoginNetwork(ctx, cli, lost, network); err != nil {
+			return err
 		}
 		authKey, drop, err := cli.login(ctx, cli, nil)
 		// the OAuth token goes before anything else runs: only the single-use key outlives it
@@ -71,8 +88,19 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		if err != nil {
 			return err
 		}
-		if _, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey}); err != nil {
+		if lost != nil {
+			if err := startUrOver(ctx, cli, lost); err != nil {
+				return err
+			}
+			network = lost.NetworkId.String()
+		}
+		if _, err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Network: network}); err != nil {
 			return err
+		}
+		// as ur login's offers: a daemon that hosts another network too refuses a code that names none
+		enrolled := &urLoginAdmissionReply{}
+		if err := cli.callDaemon(ctx, urMethodLoginAdmission, nil, false, enrolled); err == nil {
+			network = enrolled.NetworkId.String()
 		}
 	}
 
@@ -81,7 +109,7 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return err
 	}
 	reply := &sidecar.DaemonRecoverReply{}
-	err = cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryRecover, &sidecar.DaemonRecoverParams{Words: words}, true, reply)
+	err = cli.callDaemon(ctx, sidecar.DaemonMethodRecoveryRecover, &sidecar.DaemonRecoverParams{DaemonRecoveryScope: sidecar.DaemonRecoveryScope{Network: network}, Words: words}, true, reply)
 	clear(words)
 	if err != nil {
 		if strings.Contains(err.Error(), sidecar.ErrSidecarRecoveryNoBinding.Error()) {
@@ -117,6 +145,9 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 				cli.printf("  repo %s waits: %s\n", repo.RepoId, repo.Waiting)
 			}
 		}
+		if reply.Waiting != "" {
+			cli.printf("%s\n", reply.Waiting)
+		}
 		if reply.Error != "" {
 			cli.printf("the recovery's pass stopped short and runs again with ur login --recover: %s\n", reply.Error)
 		}
@@ -135,5 +166,6 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 		cli.printf("run ur keychain recovery-rotate to replace the code\n")
 		return nil
 	}
+	options["--network"] = network
 	return runUrKeychainRecoveryRotate(ctx, cli, options)
 }

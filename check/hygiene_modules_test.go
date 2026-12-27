@@ -252,16 +252,11 @@ func (self *repository) untaggedSubpackageFindings(t testing.TB) []string {
 		module, _, _ := strings.Cut(packageName, "/")
 		findings = append(findings, findingf("%s: a package beside %s's own, which the release's rewrite would import as one under .../sidecar/v2026 that nothing provides", packageName, module))
 	}
-	for _, file := range self.releaseRewrittenFiles(t) {
-		for index, line := range strings.Split(file.rewritten, "\n") {
-			for _, match := range quotedRepositoryPathPattern.FindAllStringSubmatch(line, -1) {
-				quotedPath := match[1]
-				base := firstPartyBase(quotedPath)
-				for _, name := range untaggedModuleNames {
-					if underPath(base, sidecarBasePath+"/"+name) && quotedPath != base {
-						findings = append(findings, findingf("%s:%d: the release's rewrite makes this %q, which nothing provides: %s keeps its unversioned path", file.displayPath, index+1, quotedPath, name))
-					}
-				}
+	for _, rewritten := range self.releaseRewrittenPaths(t) {
+		base := firstPartyBase(rewritten.quotedPath)
+		for _, name := range untaggedModuleNames {
+			if underPath(base, sidecarBasePath+"/"+name) && rewritten.quotedPath != base {
+				findings = append(findings, findingf("%s:%d: the release's rewrite makes this %q, which nothing provides: %s keeps its unversioned path", rewritten.displayPath, rewritten.line, rewritten.quotedPath, name))
 			}
 		}
 	}

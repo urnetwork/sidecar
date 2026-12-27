@@ -46,9 +46,10 @@ type indexViewArgs struct {
 	// 0 reads the head.
 	refVersion uint64
 	// Whether a settings version's signer was one of the repo's admins (§8.8) when it signed. Nil counts no version,
-	// so only the defaults hold. It judges the erasure set's signer too, since only an admin's CUT writes it (§11.12's
-	// cut row, the directory's included): a version it refuses, or any where it is nil, is ignored and alarmed, and
-	// the view's set reads as unreadable, so no builder writes (fail closed).
+	// so only the defaults hold. It judges the erasure set's signer too where the listing does not show the set's push a
+	// CUT, which only an admin signs (§11.12's cut row, the directory's included): a version it refuses, or any such
+	// where it is nil, is ignored and alarmed, and the view's set reads as unreadable, so no builder writes (fail
+	// closed). A CUT's set counts for good, since nobody could write the index again once its signer had gone.
 	isAdmin func(file *indexFileVersion) bool
 	// The format's limits the view reads its files under, and that a plan from it writes under. Required.
 	settings *IndexFormatSettings
@@ -249,7 +250,7 @@ func indexLoadView(ctx context.Context, args *indexViewArgs) (*indexView, error)
 		switch {
 		case validated == nil:
 			view.erasureSetUnreadable = true
-		case args.isAdmin == nil || !args.isAdmin(view.erasureSetFile):
+		case !view.erasureSetFile.cut && (args.isAdmin == nil || !args.isAdmin(view.erasureSetFile)):
 			// a set version from a signer who may not erase: ignored and alarmed (§11.14's cut row)
 			view.alarm(indexViewAlarmErasureSet, view.erasureSetFile)
 			view.erasureSetUnreadable = true

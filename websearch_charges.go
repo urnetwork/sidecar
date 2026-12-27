@@ -20,11 +20,12 @@
 //	surplus   per agent and minute, the charges past the record's authorizations, those whose request id no recorded
 //	          payment names first, then by charge id; a minute the record could not be read for is left undisputed and
 //	          counted. Never compared by settlement time
-//	dispute   each surplus raised as charge_mismatch through INFER's dispute route (§6.7), once per charge: a charge
-//	          raised is remembered for the reach, and api keeps one dispute per request id, so two devices raising it
-//	          make one dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out
-//	          (BAL's). One the broker did not take, past the network's day of disputes among them, is counted as failed
-//	          and raised again at the next check
+//	dispute   each surplus raised as charge_mismatch through INFER's charge watch (§6.7), which shows it in ur status
+//	          and the apps and files it on the broker's dispute route, once per charge: a charge raised is remembered
+//	          for the reach, and the broker keeps one dispute per request id, so two devices raising it make one
+//	          dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out (BAL's). One
+//	          the broker did not take, past the network's day of disputes among them, is counted as failed and filed
+//	          again at the next check
 //	too soon  a surplus is left for a later check, counted as unverified, until the record holds something the device
 //	          the charge names wrote ChargeCheckRecordWait after it, since that device may have searched and gone
 //	          offline before its record left; a device silent for ChargeCheckSilentWait is judged without. On a Sidecar
@@ -46,8 +47,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The record's names for web search's tool entries: the MCP tool's, as the ingest counts it on ur's server, and the
@@ -624,6 +623,12 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 	if err != nil {
 		return nil, err
 	}
+	return webSearchChargeRecordsOf(ctx, projection, record, self.settings, since, until)
+}
+
+// The searches the vault projection reads of record holds between since and until: its tool_call rows, and the sessions of the
+// Harness's calls among them.
+func webSearchChargeRecordsOf(ctx context.Context, projection *RecordProjection, record *SidecarRecord, settings *WebSearchSettings, since time.Time, until time.Time) (*WebSearchRecordedSearches, error) {
 	reader := record.SessionReader()
 	logId, err := reader.VaultId()
 	if err != nil {
@@ -634,7 +639,7 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 	readLogId := logId
 	cursor := ""
 	for page := 0; ; page += 1 {
-		if self.settings.ChargeCheckRecordPageMaxCount <= page {
+		if settings.ChargeCheckRecordPageMaxCount <= page {
 			truncated = true
 			break
 		}
@@ -643,8 +648,10 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 			Since:  since,
 			Until:  until,
 			Cursor: cursor,
-			// a tainted run's entries are flagged, so read whole: only ids, minutes and counts are taken from them, and no
-			// model reads them, so no run is tainted
+			// a tool_call is a raw kind, a stub with no fields in a page of rows unless asked for whole; a tainted run's
+			// entries are flagged, so read whole too: only ids, minutes and counts are taken from them, and no model
+			// reads them, so no run is tainted
+			rawBodies: true,
 			Untrusted: true,
 			Taint:     func() error { return nil },
 		})
@@ -671,7 +678,7 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 		searches.Unread = append(searches.Unread, &WebSearchUnreadSpan{FromS: since.Unix(), ToS: until.Unix()})
 	}
 	searches.Written = record.Reader().NewestEntryTimes(readLogId)
-	webSearchHarnessAuthorizations(searches, harnessCalls, self.settings.ChargeCheckRunMaxCount, func(runId Id) (map[string]*WebSearchStub, error) {
+	webSearchHarnessAuthorizations(searches, harnessCalls, settings.ChargeCheckRunMaxCount, func(runId Id) (map[string]*WebSearchStub, error) {
 		view, err := reader.Open(ctx, logId, runId)
 		if err != nil {
 			return nil, err
@@ -714,32 +721,30 @@ func (self *webSearchSidecarCharges) Charges(ctx context.Context, cursor string)
 	return charges, nil
 }
 
-// A Sidecar's dispute route: InferDispute, the broker's.
+// A Sidecar's dispute route: INFER's charge watch (INFER-M12-06), looked up at use.
 type webSearchSidecarDisputes struct {
-	sidecar *Sidecar
+	chargeWatch func() (*InferChargeWatch, error)
 }
 
 // See WebSearchChargeDisputes. It names ids and counts alone: the searches charged, and none on this device's side, since
 // no recorded search is left for the charge.
 func (self *webSearchSidecarDisputes) Dispute(ctx context.Context, dispute *WebSearchChargeDispute) error {
 	charge := dispute.Charge
-	provider, ok := computeProviderSlugs[charge.Provider]
-	if !ok {
-		// a charge that names no provider this build knows: the engine of its catalog endpoint, and without one Parallel,
-		// the only engine there was before charges named theirs
-		provider = WebSearchEngineParallel
-		if id, err := InferParseSearchId(charge.CatalogId, DefaultInferSettings()); err == nil {
-			provider = id.Engine
+	provider, known := computeProviderSlugs[charge.Provider]
+	if !known {
+		// one that names no provider this build knows: the engine of its catalog endpoint, else it is not filed
+		id, err := InferParseSearchId(charge.CatalogId, DefaultInferSettings())
+		if err != nil {
+			return fmt.Errorf("web search: a charge names provider code %d, which this release does not know", charge.Provider)
 		}
+		provider = id.Engine
 	}
-	_, err := self.sidecar.InferDispute(ctx, &protocol.InferDispute{
-		RequestId:     charge.SubjectRef.Bytes(),
-		Provider:      provider,
-		ChargeId:      charge.ChargeId.Bytes(),
-		DeviceUsage:   &protocol.InferDisputeUsage{},
-		ProviderUsage: &protocol.InferDisputeUsage{Searches: uint64(max(charge.Units.Searches, 0))},
-	})
-	return err
+	watch, err := self.chargeWatch()
+	if err != nil {
+		return err
+	}
+	// one payment is one search, whatever its units say
+	return watch.DisputeSearch(ctx, charge.SubjectRef, charge.ChargeId, provider, uint64(max(charge.Units.Searches, 1)))
 }
 
 // The member whose agents' charges sidecar checks, by its own row in the verified config: an untagged device's member,
@@ -797,7 +802,7 @@ func newWebSearchChargesComponent(sidecar *Sidecar) (*webSearchChargesComponent,
 		MemberId: func() (Id, error) { return webSearchSidecarChargeMember(sidecar) },
 		Charges:  &webSearchSidecarCharges{sidecar: sidecar},
 		Records:  &webSearchSidecarChargeRecords{sidecar: sidecar, settings: settings},
-		Disputes: &webSearchSidecarDisputes{sidecar: sidecar},
+		Disputes: &webSearchSidecarDisputes{chargeWatch: sidecar.InferChargeWatch},
 		Enabled:  policy.Offered,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,

@@ -32,6 +32,12 @@
 // conflict row). That plan, and every one after it, is an attempt like the first, rebuilt, retokened or waited out
 // alike and held to the same check; a second creation's 409 goes back.
 //
+// The ref's other writers can overtake every plan of a write: the index writer's files or a parent directory moved
+// under each, and none of the write's own paths. A write whose caller would end there (EvsWritePathsArgs.insists, which
+// Write's are) starts over PushOvertakenCount times, held to what its first plan found. That holds where it names no
+// version too, for each path and for each versionless file its removal of a directory lists: one with a newer version
+// than the first plan found is a conflict naming it, as evs answers where the version lands between a plan and its push.
+//
 // A write held to the version its caller read (EvsPathWrite.IfVersion; QD-721) is checked by every plan, the first
 // and each made again, so a rebuild or a creation's second plan never puts a caller's older bytes over a version
 // that landed meanwhile: the planner answers 409 PATH_CONFLICT itself, nothing sent. A 409 PATH_CONFLICT evs gives
@@ -78,6 +84,24 @@ import (
 type evsFileWriteGuard struct {
 	sign       func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error)
 	beforeSend func(statement *EvsStatement) error
+	// Hears that evs refused every push sent so far, so that none of them landed or will, nil where nobody asks. The next
+	// push goes through beforeSend again.
+	refused func()
+	// a push was sent that landed, or of which nothing is known
+	open bool
+}
+
+// Notes how an attempt built under the guard ended.
+func (self *evsFileWriteGuard) ended(attempt *evsPushAttempt, err error) {
+	if self == nil || attempt.sends.Load() == 0 {
+		return
+	}
+	if !attempt.refusedWhole(err) {
+		self.open = true
+	}
+	if !self.open && self.refused != nil {
+		self.refused()
+	}
 }
 
 // What WritePaths writes.
@@ -99,6 +123,12 @@ type EvsWritePathsArgs struct {
 	// the write's one blob budget, which its content, its plans' reads of the previous versions and its diffs share
 	// (owner decision 815): Write's, which its content's copy took first; nil for one writePathsPlanned makes
 	budget *BlobBudget
+	// the pushes the write's first plan found its held writes' versions by, which each later attempt's plan is held to
+	// (EvsPlanArgs.heldPushes); nil for ones writePathsPlanned makes
+	heldPushes map[string][]byte
+	// what the first plan of a write that insists found at the paths it names no version of (EvsPlanArgs.heldVersions);
+	// nil for ones writePathsPlanned makes
+	heldVersions map[string]evsFoundVersion
 	// Keeps the planned change and its base durable before the first segment upload.
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
@@ -109,6 +139,13 @@ type EvsWritePathsArgs struct {
 	singlePush bool
 	// The guard of an explicitly scoped single file write. Ordinary writes leave it unset.
 	guard *evsFileWriteGuard
+	// a person's or an agent's own change of the paths, which no change in the write queue tells of: the storage status
+	// says of them no more that they were not saved (evs_queue.go's noteSaved). Unset for what copies or re-keys content
+	saves bool
+	// a write whose caller ends where it does not land, as a person's act, an approved action and an agent's tool do:
+	// where the ref's other writers overtook every plan of it (evsWriteOvertaken) it starts over, PushOvertakenCount
+	// times. Unset for a write a later pass makes again
+	insists bool
 }
 
 // What a committed WritePaths did.
@@ -186,9 +223,11 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	var queue *evsQueue
 	var source evsCacheStoreRef
-	if _, remote := self.client.cacheHolderOf(endpoint); remote {
+	_, remote := self.client.cacheHolderOf(endpoint)
+	approvedRun := ctx.Value(evsExecutionCheckKey{}) != nil
+	if remote || !approvedRun && self.client.queuesAt(endpoint) {
 		// A delayed write could outlive the import's single approved run.
-		if ctx.Value(evsExecutionCheckKey{}) != nil {
+		if approvedRun {
 			return nil, ErrEvsWriteInvalid
 		}
 		queue = self.client.writeQueue()
@@ -209,11 +248,11 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	if args.IfBaseVersion != nil {
 		baseVersion := *args.IfBaseVersion
-		write.IfBaseVersion = &baseVersion
+		write.IfBaseVersion, write.IfPushId = &baseVersion, args.IfPushId
 	}
 	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
-		LimitedUse: args.LimitedUse, budget: budget,
+		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil, insists: true,
 	}
 	var online evsQueueOnline
 	var joined *EvsWriteResult
@@ -225,7 +264,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 			var base *uint64
 			for _, path := range plan.Paths {
 				if path.Path == args.Path {
-					baseVersion := path.BaseEntryVersion
+					baseVersion := plan.readVersionOf(path)
 					base = &baseVersion
 					break
 				}
@@ -272,7 +311,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 		}
 	}
 	offline, away := EvsHolderOfflineOf(err)
-	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst)) {
+	if queue != nil && ctx.Err() == nil && (away || evsQueueStoreCutover(err) || errors.Is(err, errEvsQueueFirst) || evsQueueLogUnread(err)) {
 		return queue.enqueueWrite(ctx, self, &evsQueueWriteInput{
 			args: args, content: content, offline: offline, source: source,
 		})
@@ -299,10 +338,28 @@ func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*
 		ofRuns.Tainted, ofRuns.LimitedUse = args.Tainted || tainted, args.LimitedUse || limitedUse
 		args = &ofRuns
 	}
-	return self.writePaths(ctx, args, nil)
+	if !args.saves {
+		return self.writePaths(ctx, args, nil)
+	}
+	queue := self.client.writeQueue()
+	from := queue.savedFrom()
+	result, err := self.writePaths(ctx, args, nil)
+	if err == nil {
+		queue.noteSaved(from, self.repoId, args.RefName, args.Writes, result.PushId)
+	}
+	return result, err
 }
 
+var errEvsExactHeadMoved = errors.New("evs: the head an index push must follow moved")
+var errEvsIndexExactUnsupported = errors.New("evs: exact-head index pushes are not supported")
 var errEvsSecretExactHeadUnsupported = errors.New("evs: signed exact-head secret writes are not supported")
+
+// Whether err is evs's refusal of a push held to an exact head for a head that has moved. evs judges a push's path epoch
+// before its base (§11.8's 5e and 5f), so where the version that came between is a mapper's cut-over it answers 412
+// PATH_EPOCH, and 409 BASE_STALE for any other.
+func evsExactHeadRefused(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH)
+}
 
 // Commits the keeper's updates at the verified head of an owner-bound secret repo, which is never indexed.
 // There is no exact-head variant for a general repo or a different ref.
@@ -333,6 +390,14 @@ func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, ex
 		return nil, evsWrittenConflict(err, args.Writes, plan)
 	}
 	return result, nil
+}
+
+// Whether err ended a write that the ref's other writers overtook each time it was planned: an index file or a parent
+// directory moved under every plan, and none of the paths the write names. Nothing of it was taken and nothing refused,
+// so a caller that can't go on without the write makes it once more.
+func evsWriteOvertaken(err error) bool {
+	var conflict *EvsPathConflictError
+	return errors.Is(err, errEvsIndexMoved) || errors.As(err, &conflict) && len(conflict.Paths) == 0
 }
 
 // evs's 409 PATH_CONFLICT to a push of plan, as an *EvsPathConflictError naming the writes whose token paths it
@@ -375,6 +440,16 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		budgeted := *args
 		budgeted.budget = self.client.newBlobBudget()
 		args = &budgeted
+	}
+	if args.heldPushes == nil {
+		held := *args
+		held.heldPushes = map[string][]byte{}
+		args = &held
+	}
+	if args.insists && args.heldVersions == nil {
+		held := *args
+		held.heldVersions = map[string]evsFoundVersion{}
+		args = &held
 	}
 	refName := args.RefName
 	if refName == nil {
@@ -430,13 +505,29 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	var creationPlan *EvsWritePlan
 	rebuilds := 0
 	dueWaits := 0
+	// whether the write, overtaken at each plan so far or at a read that one is made of (no plan, so nothing sent), starts
+	// over. It stays held to what its first plan found (heldPushes, heldVersions, creations), so it is never written over
+	// another's version that came meanwhile
+	overtaken := 0
+	startsOver := func(err error, plan *EvsWritePlan) bool {
+		if !args.insists || ctx.Err() != nil || self.client.settings.PushOvertakenCount <= overtaken ||
+			!(plan == nil && evsReadOvertaken(err)) && !evsWriteOvertaken(evsWrittenConflict(err, args.Writes, plan)) {
+			return false
+		}
+		overtaken += 1
+		rebuilds = 0
+		vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		return true
+	}
 	for attempt := 0; ; attempt += 1 {
 		result, plan, err := self.writeOnce(ctx, args, refName, refId, exact || 0 < attempt, &rebuilds, extras, creations)
 		switch {
 		case err == nil:
 			return result, plan, nil
-		case exact:
-			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+		case exact && (evsExactHeadRefused(err) || !evsNeedsRebuild(err) || self.client.settings.PushRebuildCount <= rebuilds):
+			// a refusal that asks for a rebuild and says nothing of the head builds the push again below, held to the
+			// same head at every plan
+			if evsExactHeadRefused(err) {
 				err = fmt.Errorf("%w: %w", errEvsSecretHeadMoved, err)
 			}
 			return nil, plan, err
@@ -484,15 +575,22 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			for _, planned := range plan.Paths {
 				if written[planned.Path] && planned.creates() {
 					creations[planned.Path] = true
+					// held as a creation from here on, whose own 409 goes back
+					delete(args.heldVersions, planned.Path)
 				}
 			}
 			if len(creations) == 0 {
+				if startsOver(err, plan) {
+					continue
+				}
 				return nil, plan, err
 			}
 			// planned once more from a fresh read: the removal the first read did not show sets a creation's version,
 			// and a parent another writer created takes this push's delta
 			creationErr, creationPlan = err, plan
 			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		case startsOver(err, plan):
+			continue
 		default:
 			return nil, plan, err
 		}
@@ -533,6 +631,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
 		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId, budget: args.budget,
+		heldPushes: args.heldPushes, heldVersions: args.heldVersions,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
@@ -551,6 +650,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		}
 	}
 	if extras != nil {
+		if extras.exactVersion != 0 && plan.BaseVersion != extras.exactVersion {
+			return nil, plan, errEvsExactHeadMoved
+		}
 		if extras.flags&uint32(protocol.EvsPushFlag_EVS_PUSH_CLOSURE) != 0 {
 			for _, planned := range plan.Paths {
 				if planned.creates() || planned.Remove || planned.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {

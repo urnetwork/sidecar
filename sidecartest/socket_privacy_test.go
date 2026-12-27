@@ -115,6 +115,48 @@ func TestSocketCanariesReachNoStore(t *testing.T) {
 	}
 }
 
+// One canary to put through a class's own leak.
+type socketPrivacyLeak struct {
+	class sidecartest.PrivacyClass
+	// the canary's kind, as a finding names it
+	kind  string
+	value string
+}
+
+// Puts each leak's canary through its class's own leak, one class after another on net, whose capture holds no finding
+// before the first: each is found in its class, where nothing was found until then, and in no class whose turn is still
+// to come. One net takes them all, since a Net holds the process's test hooks and a second waits for its end.
+func requireSocketPrivacyLeaksCaught(t *testing.T, net *sidecartest.Net, leaks []*socketPrivacyLeak) {
+	t.Helper()
+	put := sidecartest.LeakClasses()
+	leaked := map[sidecartest.PrivacyClass]bool{}
+	requireOthersClean := func(when string) {
+		t.Helper()
+		for _, finding := range net.Capture().Scan() {
+			if !leaked[finding.Class] {
+				t.Fatalf("%s: %s", when, finding)
+			}
+		}
+	}
+	requireOthersClean("before any leak")
+	for _, leak := range leaks {
+		if put[leak.class] == nil {
+			t.Fatalf("%s has no leak", leak.class)
+		}
+		if leaked[leak.class] {
+			t.Fatalf("%s leaks twice, and the second would be found by the first", leak.class)
+		}
+		put[leak.class].Put(t, net, []byte(leak.value))
+		leaked[leak.class] = true
+		if !slices.ContainsFunc(net.Capture().Scan(), func(finding *sidecartest.PrivacyFinding) bool {
+			return finding.Needle == leak.kind && finding.Class == leak.class
+		}) {
+			t.Errorf("the %s leaked into %s was not found", leak.kind, leak.class)
+		}
+		requireOthersClean("after the leak into " + string(leak.class))
+	}
+}
+
 // Under sidecar_leaktest: the own leak of each class a socket name could reach (a handler, a Redis value, a stored
 // object, a log, a metric and a hint) carries a canary name, whole, into its class, and the scan finds it there, so
 // a name that reached one of them would not pass unseen.
@@ -122,34 +164,16 @@ func TestSocketCanaryLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
 	}
-	classes := []sidecartest.PrivacyClass{
+	world := newSocketSuiteWorld(t, nil)
+	names := socketPrivacyRun(t, world)
+	leaks := []*socketPrivacyLeak{}
+	for _, class := range []sidecartest.PrivacyClass{
 		sidecartest.PrivacyClassHandler, sidecartest.PrivacyClassRedis, sidecartest.PrivacyClassObject,
 		sidecartest.PrivacyClassLog, sidecartest.PrivacyClassMetric, sidecartest.PrivacyClassHint,
+	} {
+		leaks = append(leaks, &socketPrivacyLeak{class: class, kind: "socket name one", value: names[0]})
 	}
-	leaks := sidecartest.LeakClasses()
-	for _, class := range classes {
-		leak := leaks[class]
-		if leak == nil {
-			t.Fatalf("%s has no leak", class)
-		}
-		func() {
-			world := newSocketSuiteWorld(t, nil)
-			names := socketPrivacyRun(t, world)
-			if findings := world.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", class, findings)
-			}
-			leak.Put(t, world.net, []byte(names[0]))
-			caught := false
-			for _, finding := range world.net.Capture().Scan() {
-				if finding.Needle == "socket name one" && finding.Class == class {
-					caught = true
-				}
-			}
-			if !caught {
-				t.Errorf("a canary name leaked into %s was not found", class)
-			}
-		}()
-	}
+	requireSocketPrivacyLeaksCaught(t, world.net, leaks)
 }
 
 // §22.7's schema guard for sockets (I-18), both ways: every sock row of metadata_list.yml is one fields.yml names, by
@@ -341,43 +365,15 @@ func TestSocketCustomNameLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
 	}
-	leaks := sidecartest.LeakClasses()
-	for _, c := range []struct {
-		class sidecartest.PrivacyClass
-		kind  string
-	}{
-		{class: sidecartest.PrivacyClassObject, kind: socketPrivacyCertifiedKind},
-		{class: sidecartest.PrivacyClassLog, kind: socketPrivacyCertifiedKind},
-		{class: sidecartest.PrivacyClassMetric, kind: socketPrivacyCertifiedKind},
-		{class: sidecartest.PrivacyClassHint, kind: socketPrivacyCertifiedKind},
-		{class: sidecartest.PrivacyClassRedis, kind: socketPrivacyUnlistedKind},
-	} {
-		leak := leaks[c.class]
-		if leak == nil {
-			t.Fatalf("%s has no leak", c.class)
-		}
-		func() {
-			world := newSocketSuiteCustomWorld(t)
-			names := socketPrivacyCustomRun(t, world)
-			if findings := world.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", c.class, findings)
-			}
-			leaked := names.certified
-			if c.kind == socketPrivacyUnlistedKind {
-				leaked = names.unlisted
-			}
-			leak.Put(t, world.net, []byte(leaked))
-			caught := false
-			for _, finding := range world.net.Capture().Scan() {
-				if finding.Needle == c.kind && finding.Class == c.class {
-					caught = true
-				}
-			}
-			if !caught {
-				t.Errorf("the %s leaked into %s was not found", c.kind, c.class)
-			}
-		}()
-	}
+	world := newSocketSuiteCustomWorld(t)
+	names := socketPrivacyCustomRun(t, world)
+	requireSocketPrivacyLeaksCaught(t, world.net, []*socketPrivacyLeak{
+		{class: sidecartest.PrivacyClassObject, kind: socketPrivacyCertifiedKind, value: names.certified},
+		{class: sidecartest.PrivacyClassLog, kind: socketPrivacyCertifiedKind, value: names.certified},
+		{class: sidecartest.PrivacyClassMetric, kind: socketPrivacyCertifiedKind, value: names.certified},
+		{class: sidecartest.PrivacyClassHint, kind: socketPrivacyCertifiedKind, value: names.certified},
+		{class: sidecartest.PrivacyClassRedis, kind: socketPrivacyUnlistedKind, value: names.unlisted},
+	})
 }
 
 // 17.2.16's clauses of sock-1 and sock-2 (TLS-M6-08), each with the wire fields, as Type.json_name, that carry its

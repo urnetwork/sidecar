@@ -2,7 +2,7 @@
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
 // taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
 // terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
-// §11's track registers.
+// §11's track registers, and run as git-credential-ur it is ur git-credential.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
 // ur login --recover, --port), each a one-line rename here once cli/UI.md is copied in (QD-024).
@@ -46,10 +46,13 @@ const (
 	urExitUsage  = 2
 	// ur harness without a terminal: the run holds a question that only a person answers
 	urExitWaitsForPerson = 4
-	urProgramName        = "ur"
+	// Ctrl-C, as a shell reports a program SIGINT ended.
+	urExitInterrupted = 130
+	urProgramName     = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
-	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7))
+	// argv[0] that makes it git's credential helper, which git runs for credential.helper=ur (gitcredentials(7);
+	// sidecar.EvsLocalRepo's ConfigureCredential): ur git-credential
 	urGitCredentialName = "git-credential-ur"
 )
 
@@ -65,6 +68,9 @@ type urCommand struct {
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
 	run func(ctx context.Context, cli *urCli, options docopt.Opts) error
+	// Answers why the arguments past its name are refused, or empty: an option of another command, whose usage line
+	// alone would not say where it belongs. Printed to stderr, and ur exits as for a usage error. Nil refuses nothing.
+	refuses func(args []string) string
 	// Runs it with argv as given past its name, docopt's parse and ur's -h left out, answering the exit status: a
 	// command that passes another program's argv on, as ur git does. Set, run is not called.
 	raw func(ctx context.Context, cli *urCli, args []string) int
@@ -91,8 +97,6 @@ type urSettings struct {
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
-	// How often a daemon that its unit runs looks whether the one that ran before it has ended: 2 s.
-	UnitRetryInterval time.Duration
 	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
 	DaemonSettleTimeout time.Duration
 	// How long ur login waits, once the device is enrolled, for the daemon to read whether the network's log names it: 15
@@ -102,10 +106,24 @@ type urSettings struct {
 	// min and 1 s (cmd_login_app.go).
 	AppSetUpTimeout  time.Duration
 	AppSetUpInterval time.Duration
+	// How often a unit's daemon that waits for another one to end looks again: 1 s (daemon_once_free.go).
+	UnitWaitInterval time.Duration
+	// How long a unit's daemon that asked the running one to hand over waits before it asks again, for one spawned since:
+	// 20 min, past the keychain's auto-lock, which each question holds off as any request does.
+	HandOverAskInterval time.Duration
+	// How long an auto-spawned daemon asked to hand over was quiet before it ends: 5 s, so that the commands of one task,
+	// a script's or a person's, mostly find the same daemon.
+	HandOverQuietTimeout time.Duration
+	// How long ur uninstall-daemon --purge waits for the instance's daemon to end: 90 s, a unit's own time to stop one.
+	DaemonEndTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
 	CallTimeout time.Duration
+	// The most a read, write or delete in Linux's Secret Service may take, connecting included: 10 s (§5.9), past the
+	// start of a keyring the bus starts on the first call, and under SpawnWaitTimeout, since a daemon reads it before
+	// it answers.
+	KeyStoreOperationTimeout time.Duration
 	// How long ur status's host probes run, all at once, each a dial and a tls handshake: 10 s, past a cold dial
 	// through a proxy on a slow link (cmd_status_hosts.go).
 	HostProbeTimeout time.Duration
@@ -136,6 +154,9 @@ type urSettings struct {
 	// receive the network's mail, and how often it looks: 15 s and 250 ms (cmd_mail_address.go).
 	MailReceivingWait     time.Duration
 	MailReceivingInterval time.Duration
+	// How long systemd gives a stopping daemon past the gateway's PlannedRestartWait before it kills it: 90 s, systemd's
+	// own time to stop a service that names none (unit.go).
+	UnitCloseTimeout time.Duration
 	// The longest line `ur share get -` takes as the link, from stdin or the terminal (cmd_share.go): 1 KiB, far past
 	// the longest link's 161 B (a 63-character label, share/, a 26-character token and a 64-character fragment), so a
 	// file piped in by mistake is not read whole. A longer line is refused; zero or less refuses every line.
@@ -156,6 +177,9 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How long ur harness request asks to manage another member's device where it names no --for: 1 h, a requested
+	// grant's own default (§8.6). Positive.
+	HarnessRequestDuration time.Duration
 	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
 	// calendar_list's 92-day window. Positive.
 	CalendarListWindow time.Duration
@@ -183,6 +207,10 @@ type urSettings struct {
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
+	// How many lists ur storage join reads before it says that the network has no store: 15, one each
+	// StorageExportPollInterval, since a store just made on another device is listed some seconds after that device says
+	// so, and one whose device restarts is away about as long. Below 1 reads one.
+	StorageJoinListCount int
 	// How long one of ur storage migrate's events calls asks the daemon to wait for a storage event while a migration
 	// moves: the daemon's own cap, SidecarLocalSettings.EventWaitTimeout's 25 s, under CallTimeout
 	// (cmd_storage_migrate.go). Non-positive polls without waiting.
@@ -194,20 +222,30 @@ type urSettings struct {
 	Update *urUpdateSettings
 	// The independent check deadlines and the administrator's update policy.
 	Doctor *urDoctorSettings
+	// The bounds of the key ur signup --agent mints (cmd_signup.go).
+	Signup *urSignupSettings
+	// ur logout's review and tries (cmd_logout.go).
+	Logout *urLogoutSettings
+	// The size of the daemon's own log under <state>/log (daemon_log_file.go).
+	DaemonLog *urDaemonLogSettings
 }
 
 // The defaults, a fresh value each call.
 func defaultUrSettings() *urSettings {
 	return &urSettings{
-		SpawnWaitTimeout:     20 * time.Second,
-		SpawnRetryInterval:   50 * time.Millisecond,
-		UnitRetryInterval:    2 * time.Second,
-		DaemonSettleTimeout:  10 * time.Second,
-		LoginStandingTimeout: 15 * time.Second,
-		AppSetUpTimeout:      10 * time.Minute,
-		AppSetUpInterval:     1 * time.Second,
-		CallTimeout:          35 * time.Second,
-		HostProbeTimeout:     10 * time.Second,
+		SpawnWaitTimeout:         20 * time.Second,
+		SpawnRetryInterval:       50 * time.Millisecond,
+		DaemonSettleTimeout:      10 * time.Second,
+		LoginStandingTimeout:     15 * time.Second,
+		AppSetUpTimeout:          10 * time.Minute,
+		AppSetUpInterval:         1 * time.Second,
+		UnitWaitInterval:         1 * time.Second,
+		HandOverAskInterval:      20 * time.Minute,
+		HandOverQuietTimeout:     5 * time.Second,
+		DaemonEndTimeout:         90 * time.Second,
+		CallTimeout:              35 * time.Second,
+		KeyStoreOperationTimeout: 10 * time.Second,
+		HostProbeTimeout:         10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
 		NativeHostRequestByteCount: sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		NativeHostChunkByteCount:   512 * 1024,
@@ -218,6 +256,7 @@ func defaultUrSettings() *urSettings {
 		CloseTimeout:               30 * time.Second,
 		MailReceivingWait:          15 * time.Second,
 		MailReceivingInterval:      250 * time.Millisecond,
+		UnitCloseTimeout:           90 * time.Second,
 		ShareLinkByteCount:         1024,
 		AclSourceMaxByteCount:      4 * 1024 * 1024,
 		AclMemberPageCount:         8,
@@ -225,6 +264,7 @@ func defaultUrSettings() *urSettings {
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessRequestDuration:    1 * time.Hour,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
 		StorageRestoreStateWait:   1 * time.Minute,
@@ -236,11 +276,15 @@ func defaultUrSettings() *urSettings {
 		TeamPaidWait:              30 * time.Minute,
 		TeamPaidInterval:          3 * time.Second,
 		KeptCountRetryWait:        3 * time.Second,
+		StorageJoinListCount:      15,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
 		CloudBoot:         defaultCloudBootSettings(),
 		Update:            defaultUrUpdateSettings(),
+		Logout:            defaultUrLogoutSettings(),
 		Doctor:            defaultUrDoctorSettings(),
+		Signup:            defaultUrSignupSettings(),
+		DaemonLog:         defaultUrDaemonLogSettings(),
 	}
 }
 
@@ -297,10 +341,12 @@ type urCli struct {
 	loginDevice urLoginFunction
 	// shows what an invitation is for, and asks whether to go on (cmd_login_invite_review.go)
 	reviewInvite func(ctx context.Context, cli *urCli, invite *urLoginInvite) (bool, error)
+	// the network the sign-in of either must be for, which runUrLogin sets before each; nil for a login into any
+	loginNetwork *urAdminNetwork
 	// §16.7's hook bounds, which ur hook reads
 	ingest *sidecar.SidecarIngestSettings
 	// §16's offer to register a presence key after a login (cmd_keys_presence.go)
-	offerPresenceKey func(ctx context.Context, cli *urCli) error
+	offerPresenceKey func(ctx context.Context, cli *urCli, network string) error
 	// fills a daemon's service urls from §18.9's host table (cmd_daemon.go)
 	serviceUrls func(settings *sidecar.SidecarSettings) error
 	// §18.9's host table, which ur status probes (cmd_status_hosts.go)
@@ -314,6 +360,8 @@ type urCli struct {
 	unitRunner func(cli *urCli) unitRunner
 	// <state> of an instance
 	stateDirectory func(instance string) (string, error)
+	// The host's own key store for the instance with this state, nil where it has none (newOsKeyStore).
+	systemKeyStore func(stateDirectory string) (sidecar.SidecarKeyStore, error)
 	// a socket session past its status line, the daemon's dial answered (cmd_socket.go): socketSession, unless a test
 	// stands a stream in
 	openSocketSession func(ctx context.Context, hello *sidecar.DaemonHello) (sidecar.DaemonSessionStream, func(), error)
@@ -360,18 +408,27 @@ func newUrCli() *urCli {
 		unitEnv:          hostUnitEnv,
 		unitRunner:       execUnitRunner,
 		stateDirectory:   sidecar.SidecarStateDirectory,
-		getenv:           os.Getenv,
-		cwd:              os.Getwd,
-		pid:              os.Getpid(),
-		lookJj:           func() (string, error) { return exec.LookPath("jj") },
-		updateHost:       newUrUpdateHost(),
-		installSettings:  defaultUrInstallSettings(),
+		systemKeyStore: func(stateDirectory string) (sidecar.SidecarKeyStore, error) {
+			store, _, err := newOsKeyStore(&osKeyStoreArgs{
+				Directory:        filepath.Join(stateDirectory, urKeyStoreDirectoryName),
+				OperationTimeout: defaultUrSettings().KeyStoreOperationTimeout,
+			})
+			return store, err
+		},
+		getenv:          os.Getenv,
+		cwd:             os.Getwd,
+		pid:             os.Getpid(),
+		lookJj:          func() (string, error) { return exec.LookPath("jj") },
+		updateHost:      newUrUpdateHost(),
+		installSettings: defaultUrInstallSettings(),
 
 		markFileFromInternet: sidecar.MarkFileFromInternet,
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.dialDaemon = dialContainerDaemon
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 		cli.spawnCopy = func(*exec.Cmd) error { return sidecar.ErrEnclaveContainerCaller }
@@ -397,17 +454,18 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return urExitUsage
 	}
-	// Windows runs git-remote-ur.exe, and its file names keep no one case (§4.10)
 	// Older clones saved the helper itself as their LFS executable. Its saved argument pair is distinct from
 	// git's <remote> <url>, even for a remote named lfs-agent.
 	savedLfsAgent := len(args) == 3 && args[1] == "lfs-agent" && strings.HasPrefix(args[2], "--repo=")
-	if base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); base == urGitRemoteName && !savedLfsAgent {
+	// Windows runs git-remote-ur.exe, and its file names keep no one case (§4.10)
+	switch base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); {
+	case base == urGitRemoteName && !savedLfsAgent:
 		if urGitRemoteEntry == nil {
 			fmt.Fprintln(self.stderr, "git-remote-ur: this ur was built without its git remote helper")
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
-	} else if base == urGitCredentialName {
+	case base == urGitCredentialName:
 		args = slices.Concat([]string{args[0], "git-credential"}, args[1:])
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
@@ -494,6 +552,10 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 			usage, _, _ = strings.Cut(display, "\n")
 		}
 	}
+	if command.name == "evs" && slices.Contains(args[1:], "--network") {
+		// the same of ur evs reseed's bare --network; a value after it is read by the whole usage below
+		usage = urEvsReseedOnlyUsage
+	}
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		if command.examples != "" {
@@ -501,10 +563,16 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		}
 		return urExitOk
 	}
+	if command.refuses != nil {
+		if refusal := command.refuses(args[1:]); refusal != "" {
+			fmt.Fprintln(self.stderr, refusal)
+			return urExitUsage
+		}
+	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	options, err := parseUrCommandUsage(parser, usage, args)
 	if err != nil && usage != command.usage {
-		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
@@ -515,24 +583,56 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	return code
 }
 
+// args as usage's options. Where several lines of a usage take the same repeated option, docopt reads each line into the
+// one first value it parsed, and so answers some of the values twice: these are read again from the line args are of.
+func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (docopt.Opts, error) {
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(usage, "\n") {
+		// a usage may end in prose
+		if !strings.HasPrefix(line, "  ur ") {
+			continue
+		}
+		read, err := parser.ParseArgs("Usage:\n"+line+"\n", args, "")
+		if err != nil {
+			continue
+		}
+		for name, value := range read {
+			if values, ok := value.([]string); ok {
+				if _, repeated := options[name].([]string); repeated {
+					options[name] = values
+				}
+			}
+		}
+		break
+	}
+	return options, nil
+}
+
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
 	if silent, ok := err.(*urExitError); ok && silent.err == nil {
 		return silent.code
 	}
 	if err != nil {
-		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := urPlainReason(sidecar.RedactAuthKey(err.Error()))
-		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
+		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite.
+		// What an error quotes may be a server's or another member's text, which a terminal takes no control from
+		reason := urTerminalText(urPlainReason(sidecar.RedactCredentials(err.Error())))
+		// a command whose exit code is part of its contract names it (ur record verify's 2)
+		code := urExitFailed
+		var exit *urExitError
+		if errors.As(err, &exit) {
+			code = exit.code
+		}
+		// an interrupt is the person's own, with nothing to repair, and a whole sentence names its next step itself
+		if (name == "install" || name == "setup" || name == "uninstall") && code != urExitInterrupted &&
+			!strings.HasSuffix(reason, ".") && !strings.Contains(reason, "ur doctor") {
 			reason += ", or run ur doctor"
 		}
 		fmt.Fprintf(self.stderr, "ur %s: %s\n", name, reason)
-		// a command whose exit code is part of its contract names it (ur record verify's 2)
-		var exit *urExitError
-		if errors.As(err, &exit) {
-			return exit.code
-		}
-		return urExitFailed
+		return code
 	}
 	return urExitOk
 }
@@ -630,22 +730,6 @@ func (self *urCli) awaitDaemonLock(ctx context.Context) (answers bool, err error
 	}
 }
 
-// Waits for as long as the daemon that answers now runs.
-func (self *urCli) awaitOtherDaemon(ctx context.Context, stateDirectory string, log sidecar.Logger) error {
-	log.Infof("[ur]another daemon of instance %s runs: this one starts once that has ended", self.instance)
-	for {
-		held, err := sidecar.DaemonLockHeld(stateDirectory)
-		if err != nil || !held {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(self.settings.UnitRetryInterval):
-		}
-	}
-}
-
 // No daemon of the instance runs, and none could be started: err says why, in its own words.
 type urNoDaemonError struct {
 	err error
@@ -722,28 +806,36 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline:
-			return nil, &urNoDaemonError{err: fmt.Errorf("the daemon it started did not answer: %w", err)}
+			err = fmt.Errorf("the daemon it started did not answer: %w", err)
+			if stateDirectory, stateErr := self.stateDirectory(self.instance); stateErr == nil {
+				if path, written := urDaemonLogPath(stateDirectory); written {
+					err = fmt.Errorf("%w; its log is %s", err, path)
+				}
+			}
+			return nil, &urNoDaemonError{err: err}
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
 }
 
 // Calls a control method of the instance's daemon, spawning one when none answers. confirmed says the person
-// confirmed it on /dev/tty (D-CORE-13).
+// confirmed it on /dev/tty (D-CORE-13). CallTimeout is of the daemon's own work on it: while the call waits for a person,
+// or a save for a base another device holds, or for the network's log (sayLogWait), the timeout stands still as the
+// daemon's does.
 func (self *urCli) callDaemon(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
 	return self.callDaemonWithin(ctx, self.settings.CallTimeout, method, params, confirmed, result, spawnArgs...)
 }
 
-// callDaemon for a method that waits on the person or on another service, for at most timeout.
+// callDaemon for a method that waits on another service, for at most timeout, which stands still as CallTimeout does.
 func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
+	callCtx, cancel := sidecar.WithRequestTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), nil, timeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {
-		return err
+		return &urUntakenError{err: err}
 	}
 	defer client.Close()
-	err = client.Call(callCtx, method, params, confirmed, result)
+	err = client.CallNotified(callCtx, method, params, confirmed, result, self.sayLogWait)
 	for self.waitsForMail && isUrMailUnready(err) {
 		select {
 		case <-callCtx.Done():
@@ -755,12 +847,80 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		}
 		// each with its whole time: a call that finds mail ready must not be cut short and told as nothing done
 		err = func() error {
-			againCtx, cancelAgain := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
+			againCtx, cancelAgain := sidecar.WithRequestTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), nil, timeout)
 			defer cancelAgain()
-			return client.Call(againCtx, method, params, confirmed, result)
+			return client.CallNotified(againCtx, method, params, confirmed, result, self.sayLogWait)
 		}()
 	}
 	return err
+}
+
+// callDaemon's error where no daemon took the call: what it asks for was asked of none, so none of it can stand.
+type urUntakenError struct {
+	err error
+}
+
+// err's text, and for a bare deadline what it means for the person.
+func (self *urUntakenError) Error() string {
+	if errors.Is(self.err, context.DeadlineExceeded) {
+		return "the daemon took no call in time, so nothing was asked of it: run this again"
+	}
+	return self.err.Error()
+}
+
+// The error of the connection.
+func (self *urUntakenError) Unwrap() error {
+	return self.err
+}
+
+// Says on stderr that the call waits for the network's log (sidecar.DaemonLogWait), up to when and what keeps this device
+// from it. The daemon tells of that wait as of every other too, so CallTimeout stands still meanwhile.
+func (self *urCli) sayLogWait(notified string, params json.RawMessage) {
+	wait := &sidecar.DaemonLogWait{}
+	if notified != sidecar.DaemonLogWaitMethod || json.Unmarshal(params, wait) != nil || wait.TimeoutMs <= 0 {
+		return
+	}
+	timeout := min(time.Duration(wait.TimeoutMs)*time.Millisecond, self.settings.CallTimeout)
+	line := fmt.Sprintf("ur: waiting up to %d s for this device to read the network's log", int(timeout.Round(time.Second)/time.Second))
+	if wait.Reason != "" {
+		line += ": " + sidecar.HarnessSanitizeLine(wait.Reason)
+	}
+	fmt.Fprintln(self.stderr, line)
+}
+
+// err, a callDaemon's, with what the person does next where a daemon took the call and gave no answer to it, so that what
+// was asked for may stand all the same: CallTimeout passed, the daemon's own shorter bound did (sidecar.DaemonRpcTimeout),
+// after either of which it finishes the call, or the daemon ended. A refusal, a call no daemon took and one ctx ended are
+// err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	var untaken *urUntakenError
+	var answered *sidecar.DaemonRpcError
+	switch {
+	case ctx.Err() != nil || errors.As(err, &untaken):
+		return err
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+	case !errors.As(err, &answered):
+		return fmt.Errorf("the daemon left the call without an answer (%w) and may have done it: %s", err, next)
+	case answered.Code == sidecar.DaemonRpcTimeout:
+		return fmt.Errorf("the daemon had not finished in time and may still do it: %s", next)
+	}
+	return err
+}
+
+// callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
+// whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
+// CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
+// stops.
+func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(connectCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Call(sidecar.WithPersonWaits(ctx, self.waitedOn...), method, params, confirmed, result)
 }
 
 // callDaemon for a confirmed method whose act the person's presence key may have to approve: it waits as long as that
@@ -781,16 +941,35 @@ func (self *urCli) callDaemonUnlockingFor(ctx context.Context, more time.Duratio
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
 	if err != nil {
-		return err
+		return &urUntakenError{err: err}
 	}
 	defer client.Close()
 	defer urUnlockOnTerminal(callCtx, client.DaemonPid())()
-	return client.Call(callCtx, method, params, true, result)
+	return client.CallNotified(callCtx, method, params, true, result, self.sayLogWait)
 }
 
-// Prints to stdout, for the person.
+// Prints to stdout, for the person, as printed writes it.
 func (self *urCli) printf(format string, args ...any) {
-	fmt.Fprintf(self.stdout, format, args...)
+	fmt.Fprintf(self.printed(), format, args...)
+}
+
+// Stdout for what a person reads, each write a whole text.
+//
+// At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
+// often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
+// of its own writes to stdout itself.
+func (self *urCli) printed() io.Writer {
+	return &urPrinted{out: self.stdout, piped: self.stdoutIsTerminal == nil || !self.stdoutIsTerminal()}
+}
+
+// See urCli.printed.
+type urPrinted struct {
+	out   io.Writer
+	piped bool
+}
+
+func (self *urPrinted) Write(p []byte) (int, error) {
+	return writeUrTerminal(self.out, p, self.piped)
 }
 
 // Decodes exactly one JSON value into value, refusing a field it does not know.

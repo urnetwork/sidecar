@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,8 @@ type harnessInstallEdits struct {
 	Seal   [sha256.Size]byte             `json:"seal_sha256"`
 	Config map[string]harnessConfigOwner `json:"config"`
 	Skills map[string]string             `json:"skills,omitempty"`
+	// The proof of each skill's folder ur made, by its path (harness_uninstall_skill_directory.go).
+	SkillDirectories map[string]harnessFileIdentity `json:"skill_directories,omitempty"`
 }
 
 // Scope names are derived from the same project directory as the seal.
@@ -51,10 +54,46 @@ func readHarnessInstallEdits(args *HarnessInstallArgs, seal *HarnessSeal) (*harn
 	return record, nil
 }
 
+// A kind that writes TOML tables of ur's own at a file's end.
+type harnessTablesFile interface {
+	// The tables as template writes them.
+	ownTables(template *harnessTemplate) string
+}
+
+// Where ur's own tables end in a TOML file that other tables follow, such as the trust Codex keeps there of ur's hooks.
+// Those change none of ur's, so what ur wrote is recorded and undone on the bytes before them. False for any other
+// kind, where ur's tables are not exactly the template's, and where nothing follows them.
+func harnessTablesEnd(file *harnessFile, content []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) (int, bool) {
+	kind, ok := file.kind.(harnessTablesFile)
+	if !ok {
+		return 0, false
+	}
+	own := []byte(kind.ownTables(template))
+	at := bytes.Index(content, own)
+	end := at + len(own)
+	if at < 0 || end == len(content) || bytes.Contains(content[at+1:], own) {
+		return 0, false
+	}
+	// a key added under ur's last table would be another table's without it
+	same, err := harnessApplyTemplate(file, content, template, ingest)
+	return end, err == nil && bytes.Equal(same, content)
+}
+
 // Only positive insertions and whitespace replacement can be reversed. Replacing a user's value
 // never gives the uninstall permission to erase that value.
 func harnessRecordConfig(file *harnessFile, created bool, base, after []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) (harnessConfigOwner, bool) {
-	owner := harnessConfigOwner{Created: created, Before: sha256.Sum256(base), After: sha256.Sum256(after)}
+	edits, ok := harnessRecordEdits(file, base, after, template, ingest)
+	if !ok {
+		if end, followed := harnessTablesEnd(file, after, template, ingest); followed && bytes.HasSuffix(base, after[end:]) {
+			edits, ok = harnessRecordEdits(file, base[:len(base)-len(after[end:])], after[:end], template, ingest)
+		}
+	}
+	return harnessConfigOwner{Created: created, Before: sha256.Sum256(base), After: sha256.Sum256(after), Edits: edits}, ok
+}
+
+// The insertions that make after of base, false where the template makes something else of it or replaces a value.
+func harnessRecordEdits(file *harnessFile, base, after []byte, template *harnessTemplate, ingest *sidecar.SidecarIngestSettings) ([]harnessOwnedEdit, bool) {
+	var edits []harnessOwnedEdit
 	reversible := true
 	rendered, err := harnessApplyTemplateEdits(file, base, template, ingest, func(content []byte, edit *harnessEdit) {
 		removed := content[edit.start:edit.end]
@@ -66,9 +105,9 @@ func harnessRecordConfig(file *harnessFile, created bool, base, after []byte, te
 		if pair := template.telemetry; pair != nil && pair.Token != "" {
 			added = strings.ReplaceAll(added, pair.Token, harnessTelemetryTokenShown)
 		}
-		owner.Edits = append(owner.Edits, harnessOwnedEdit{Start: edit.start, Space: string(removed), Added: added})
+		edits = append(edits, harnessOwnedEdit{Start: edit.start, Space: string(removed), Added: added})
 	})
-	return owner, err == nil && reversible && bytes.Equal(rendered, after)
+	return edits, err == nil && reversible && bytes.Equal(rendered, after)
 }
 
 // Rebuild the ordinary seal after the gateway's values and files have gone.
@@ -110,6 +149,7 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 		return nil, err
 	}
 	previous := plain
+	withoutDefault := func(_ string, content []byte) ([]byte, error) { return content, nil }
 	if prior != nil && prior.Seal != digest {
 		old, err := readHarnessSeal(seal.path(args.StateDirectory), args.Ingest.HarnessConfigByteCount)
 		if err == nil && old.Harness == seal.Harness && old.Home == seal.Home && old.ProjectDirectory == seal.ProjectDirectory && old.Instance == seal.Instance {
@@ -117,6 +157,11 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 			if priorTemplate, err := hashes.templateOf(old); err == nil {
 				priorTemplate.gateway = nil
 				previous = priorTemplate
+			}
+			if old.Gateway != nil && old.Gateway.Default {
+				withoutDefault = func(path string, content []byte) ([]byte, error) {
+					return harnessWithoutGatewayDefault(old, path, content, args)
+				}
 			}
 		}
 	}
@@ -141,8 +186,12 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 					next.Config[file.Path] = owner
 					continue
 				}
-				if original, err := owner.undo(file.file, file.Before, previous, args.Ingest); err == nil {
-					base, created = original, owner.Created && !bytes.Equal(original, file.Before)
+				before, err := withoutDefault(file.Path, file.Before)
+				if err != nil {
+					return nil, err
+				}
+				if original, err := owner.undo(file.file, before, previous, args.Ingest); err == nil {
+					base, created = original, owner.Created && !bytes.Equal(original, before)
 				}
 			}
 		}
@@ -158,13 +207,34 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 			next.Config[file.Path] = owner
 		}
 	}
-	return next, nil
+	next.SkillDirectories, err = self.priorSkillDirectories(prior)
+	return next, err
+}
+
+// content, the file at path as an install with the gateway's default left it, as that install without the default would
+// have: the plain insertions are only found again in what they were made in.
+func harnessWithoutGatewayDefault(seal *HarnessSeal, path string, content []byte, args *HarnessInstallArgs) ([]byte, error) {
+	adapter, ok := harnessInstallAdapters[seal.Harness].(harnessGatewayDefaultAdapter)
+	if !ok {
+		return content, nil
+	}
+	replaced, err := readHarnessGatewayReplaced(args.StateDirectory, seal.Harness, args.Ingest.HarnessConfigByteCount)
+	if err != nil || replaced == nil || replaced.Path != path {
+		return content, err
+	}
+	return adapter.gatewayRestore(content, replaced, args.Ingest.HarnessConfigDepthCount)
 }
 
 // Publish only after the confirmed files were written. Do not disturb an identical record.
 func (self *HarnessInstallPlan) publishInstallEdits(record *harnessInstallEdits) error {
 	if record == nil {
 		return nil
+	}
+	if len(self.skillDirectories) != 0 {
+		if record.SkillDirectories == nil {
+			record.SkillDirectories = map[string]harnessFileIdentity{}
+		}
+		maps.Copy(record.SkillDirectories, self.skillDirectories)
 	}
 	path := harnessInstallEditsPath(self.Seal, self.args.StateDirectory)
 	content, err := json.Marshal(record)

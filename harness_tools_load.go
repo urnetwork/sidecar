@@ -51,7 +51,7 @@ func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protoc
 	if self == nil || view == nil || view.unheld || self.saltLine == "" || self.vault == (Id{}) || self.writer == (Id{}) || self.run == (Id{}) || self.agent == (Id{}) ||
 		self.input == (Id{}) || self.system == (Id{}) || self.chain == ([sha256.Size]byte{}) ||
 		view.LogId != self.vault || view.RunId != self.run || !call.GetExact() ||
-		(call.GetRenderer() != SessionRendererHarness3 && call.GetRenderer() != SessionRendererHarness2) ||
+		call.GetRenderer() != SessionRendererHarness3 ||
 		!bytes.Equal(call.GetInputNodeId(), self.input[:]) || !bytes.Equal(call.GetSystemNodeId(), self.system[:]) {
 		return nil, errHarnessToolLoadRender
 	}
@@ -132,11 +132,7 @@ func (self *harnessToolLoadProjection) render(view *SessionRunView, call *protoc
 		id, child, parentKey = Id(body.GetParentNodeId()), node, key
 	}
 	slices.Reverse(path)
-	// the call rendered by this release's renderer, or by harness-2 where it was recorded before the meter's share
-	var renderer SessionRenderer = sessionHarnessRenderer{}
-	if call.GetRenderer() == SessionRendererHarness2 {
-		renderer = sessionHarness2Renderer{}
-	}
+	renderer := sessionHarnessRenderer{}
 	input, err := renderer.Context(path, &system, nil)
 	if err != nil {
 		return nil, err

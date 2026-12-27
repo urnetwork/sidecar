@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,13 +26,24 @@ const (
 	testUrcliUserCode   = "WDJB-MJHT"
 )
 
+// Poll answers that say nothing of the device code: a connection closed before any answer, one closed inside it, one closed
+// inside an error's, and an issuer that is overloaded or down.
+const (
+	testUrcliPollDropped     = "dropped"
+	testUrcliPollCut         = "cut"
+	testUrcliPollCutPending  = "cut pending"
+	testUrcliPollLimited     = "limited"
+	testUrcliPollUnavailable = "unavailable"
+)
+
 // A fake issuer and api speaking the device grant, on testUrcliServer's checks.
 type testUrcliDeviceServer struct {
 	*testUrcliServer
 
 	deviceStateLock sync.Mutex
 	consentCode     string
-	// the poll answers in order, after which every poll gets the token; "" is the token
+	// the poll answers in order, after which every poll gets the token; "" is the token, a testUrcliPoll one no
+	// answer, and any other an OAuth error's code
 	pollAnswers []string
 	pollCount   int
 	// what the device authorization omits: "endpoint" leaves it out of the metadata
@@ -121,7 +133,28 @@ func (self *testUrcliDeviceServer) serveDevice(w http.ResponseWriter, r *http.Re
 			}
 			self.pollCount += 1
 		}()
-		if answer != "" {
+		switch answer {
+		case "":
+		case testUrcliPollDropped:
+			panic(http.ErrAbortHandler)
+		case testUrcliPollCut:
+			w.Header().Set("Content-Length", "512")
+			w.Write([]byte(`{"access_token":`))
+			http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		case testUrcliPollCutPending:
+			w.Header().Set("Content-Length", "512")
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":"authorization_`))
+			http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		case testUrcliPollLimited:
+			http.Error(w, "", http.StatusTooManyRequests)
+			return
+		case testUrcliPollUnavailable:
+			http.Error(w, `{"error":"temporarily_unavailable"}`, http.StatusServiceUnavailable)
+			return
+		default:
 			http.Error(w, `{"error":"`+answer+`"}`, http.StatusBadRequest)
 			return
 		}
@@ -286,14 +319,105 @@ func TestDeviceGrantRefusals(t *testing.T) {
 	}
 }
 
-// A login that waits past the device code's life stops polling.
-func TestDeviceGrantStopsAtItsDeadline(t *testing.T) {
-	pending := make([]string, 200)
-	for i := range pending {
-		pending[i] = urcliDeviceAuthorizationPending
+// A poll that gets no answer does not end the sign-in, since the device code still stands: ur asks again after twice the
+// wait each time, up to its bound, and at the usual wait once the issuer answers. The person is told once.
+func TestDeviceGrantPollsAgainAfterALostAnswer(t *testing.T) {
+	fake := newTestUrcliDeviceServer(t, urcliDeviceAuthorizationPending, testUrcliPollDropped, testUrcliPollUnavailable,
+		testUrcliPollLimited, testUrcliPollCut, testUrcliPollDropped, urcliDeviceAuthorizationPending)
+	terminal, waits := installTestUrcliDeviceEnv(t, fake)
+	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
+	if drop != nil {
+		drop()
 	}
-	fake := newTestUrcliDeviceServer(t, pending...)
-	installTestUrcliDeviceEnv(t, fake)
+	if err != nil || authKey != fake.authKey || fake.commands() != 1 {
+		t.Fatalf("a sign-in past lost answers: %v after %d polls and %d commands", err, fake.polls(), fake.commands())
+	}
+	want := []time.Duration{5 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+		60 * time.Second, 60 * time.Second, 5 * time.Second}
+	if !slices.Equal(*waits, want) {
+		t.Errorf("waits %v, want %v", *waits, want)
+	}
+	if count := strings.Count(terminal.String(), "keeps asking"); count != 1 {
+		t.Errorf("the person was told %d times:\n%s", count, terminal.String())
+	}
+}
+
+// The answer that the person has not approved yet is an error's, so one cut short on its way ends no sign-in either, and a
+// refusal cut short is read at the next poll.
+func TestDeviceGrantPollsAgainAfterAPendingAnswerCutShort(t *testing.T) {
+	fake := newTestUrcliDeviceServer(t, testUrcliPollCutPending, urcliDeviceAuthorizationPending)
+	terminal, waits := installTestUrcliDeviceEnv(t, fake)
+	authKey, drop, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
+	if drop != nil {
+		drop()
+	}
+	if err != nil || authKey != fake.authKey || fake.commands() != 1 {
+		t.Fatalf("a sign-in past a pending answer cut short: %v after %d polls and %d commands", err, fake.polls(), fake.commands())
+	}
+	if want := []time.Duration{5 * time.Second, 10 * time.Second, 5 * time.Second}; !slices.Equal(*waits, want) {
+		t.Errorf("waits %v, want %v", *waits, want)
+	}
+	if count := strings.Count(terminal.String(), "keeps asking"); count != 1 {
+		t.Errorf("the person was told %d times:\n%s", count, terminal.String())
+	}
+
+	denied := newTestUrcliDeviceServer(t, testUrcliPollCutPending, "access_denied")
+	installTestUrcliDeviceEnv(t, denied)
+	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, nil)
+	var httpErr *urcliHttpError
+	if !errors.As(err, &httpErr) || httpErr.Code != "access_denied" || denied.commands() != 0 {
+		t.Errorf("a refusal after an answer cut short: %v after %d commands", err, denied.commands())
+	}
+}
+
+// A code is redeemed once, so one that is gone after a lost answer may be the approval's: the person reads that the
+// answer was lost and what to run. An issuer that never answers ends the sign-in at the code's life, and says so; and a
+// login the person stopped ends at once.
+func TestDeviceGrantSaysWhenAnAnswerWasLost(t *testing.T) {
+	taken := newTestUrcliDeviceServer(t, testUrcliPollCut, urcliDeviceExpiredToken)
+	installTestUrcliDeviceEnv(t, taken)
+	_, _, err := urcliDeviceLogin(t.Context(), &urCli{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "answer was lost on the way") || !strings.Contains(err.Error(), "ur login --device again") || taken.commands() != 0 {
+		t.Errorf("a code redeemed by a lost answer: %v", err)
+	}
+
+	silent := newTestUrcliDeviceServer(t, slices.Repeat([]string{testUrcliPollUnavailable}, 200)...)
+	installTestUrcliDeviceEnv(t, silent)
+	installTestUrcliDeviceClock(t)
+	_, _, err = urcliDeviceLogin(t.Context(), &urCli{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "in time") || !strings.Contains(err.Error(), "the last try got no answer") {
+		t.Errorf("an issuer that never answers: %v", err)
+	}
+	// 5, 10, 20 and 40 s, then one a minute within the code's 600 s
+	if silent.polls() != 12 {
+		t.Errorf("%d polls of a silent issuer", silent.polls())
+	}
+
+	stopped := newTestUrcliDeviceServer(t)
+	installTestUrcliDeviceEnv(t, stopped)
+	previous := newUrcliDeviceEnv
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	newUrcliDeviceEnv = func(cli *urCli) (*urcliDeviceEnv, error) {
+		env, err := previous(cli)
+		if err != nil {
+			return nil, err
+		}
+		env.wait = func(context.Context, time.Duration) error {
+			// the person stops ur while its poll is on the way
+			cancel()
+			return nil
+		}
+		return env, nil
+	}
+	t.Cleanup(func() { newUrcliDeviceEnv = previous })
+	if _, _, err := urcliDeviceLogin(ctx, &urCli{}, nil); !errors.Is(err, context.Canceled) || stopped.commands() != 0 {
+		t.Errorf("a stopped sign-in: %v", err)
+	}
+}
+
+// Moves the installed device env's clock by each wait, instead of waiting.
+func installTestUrcliDeviceClock(t *testing.T) {
 	previous := newUrcliDeviceEnv
 	current := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
 	newUrcliDeviceEnv = func(cli *urCli) (*urcliDeviceEnv, error) {
@@ -309,6 +433,17 @@ func TestDeviceGrantStopsAtItsDeadline(t *testing.T) {
 		return env, nil
 	}
 	t.Cleanup(func() { newUrcliDeviceEnv = previous })
+}
+
+// A login that waits past the device code's life stops polling.
+func TestDeviceGrantStopsAtItsDeadline(t *testing.T) {
+	pending := make([]string, 200)
+	for i := range pending {
+		pending[i] = urcliDeviceAuthorizationPending
+	}
+	fake := newTestUrcliDeviceServer(t, pending...)
+	installTestUrcliDeviceEnv(t, fake)
+	installTestUrcliDeviceClock(t)
 	_, _, err := urcliDeviceLogin(context.Background(), &urCli{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "in time") {
 		t.Fatalf("a login past its deadline: %v", err)

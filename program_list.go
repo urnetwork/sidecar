@@ -18,7 +18,7 @@
 //	spend     today's charges by agent, the spend view's last UTC day (§9.13, Q-BAL-8), summed per program; nil where
 //	          the spend view could not be read, never a zero that looks known
 //	unbuilt   a source that is nil or failed is named in Unavailable, not_built or unavailable, so the parts it feeds
-//	          are not taken as complete: schedules (PROG-M13-11) and shares (PROG-M13-15) until they land
+//	          are not taken as complete
 //	favorite  a new version with Favorite flipped, the person's act: confirmed by the caller, refused on a tagged
 //	          sidecar (tagged_sidecar, §29.12), and refused while this device's journal holds an unpublished version
 //	          of the program, so a star cannot drop a change still on its way
@@ -156,6 +156,8 @@ type ProgramListAgent struct {
 	Work     *AgentWorkSnapshot
 	// A sealed wait on this member when the agent has not reported a plan.
 	WorkWaits *AgentStatusWaits
+	// What RunId's own check found when it last ended.
+	Check *AgentStatusCheck
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -164,6 +166,15 @@ type ProgramLocalAgent struct {
 	charge  *programRunCharge
 	AgentId Id
 	Name    string
+	// The agent whose budgets the run's calls spend, which is not the Harness's own id for it: the agent as it
+	// registered, or for a subagent the agent that asked. Zero for a run that ended.
+	billingAgentId Id
+	subagent       bool
+	// The id its card and spend go by, which registering its name gave: the Harness's own id for it is new each run.
+	// Zero where it registered none.
+	cardId Id
+	// When its run started, zero before its first prompt.
+	started time.Time
 	// Zero for an agent of no program.
 	Program Id
 	Model   string
@@ -220,6 +231,8 @@ type ProgramListSchedule struct {
 	// Why the last run failed, a ProgramScheduleReason, absent where it didn't. Its
 	// time isn't tried again.
 	LastReason string `json:"last_reason,omitempty"`
+	// What a template's last finished run came to (§41.8), nil for any other program.
+	LastResult *ProgramTemplateRunResult `json:"last_result,omitempty"`
 	// It has no next run until a person changes what WaitsOn names, a
 	// ProgramScheduleReason, and sets the schedule again. It lists first.
 	Paused  bool   `json:"paused"`
@@ -241,17 +254,8 @@ type ProgramListShare struct {
 	// Empty, or ProgramStateOffUnchecked with the device whose entry stops it.
 	State           string `json:"state,omitempty"`
 	UncheckedDevice string `json:"unchecked_device,omitempty"`
-}
-
-// The rows of a program's page for the member's active shares.
-func programListShares(views []*ProgramShareView) []*ProgramListShare {
-	shares := []*ProgramListShare{}
-	for _, view := range views {
-		shares = append(shares, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host, History: view.History,
-			Created: view.Created, Audience: view.Audience, AudienceNow: view.AudienceNow, Warning: view.Warning,
-			State: view.State, UncheckedDevice: view.UncheckedDevice})
-	}
-	return shares
+	// Its frozen file is no longer held whole, so its page and its download answer 404 (ProgramShareView).
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
@@ -281,6 +285,8 @@ type ProgramListSources struct {
 	Shares func(ctx context.Context) ([]*ProgramListShare, error)
 	// Appends a version (ProgramStore.Put). Nil refuses Favorite.
 	Put func(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error)
+	// Waits until every reader has the appended version (SidecarRecord.Land). Nil answers as soon as it is journaled.
+	Land func(ctx context.Context, refs []*RecordEntryRef) error
 	// Whether this sidecar acts for no person (§29.12). Nil reads as tagged, the closed reading.
 	Tagged func() bool
 	// This sidecar's id, whose agents run on this device.
@@ -313,6 +319,8 @@ type ProgramListRow struct {
 	Parent   *Id    `json:"parent,omitempty"`
 	Favorite bool   `json:"favorite"`
 	Trusted  bool   `json:"trusted"`
+	// An import the person removed: its record and runs stay, and nothing of it can run.
+	Removed bool `json:"removed,omitempty"`
 	// Agents running now, and its agents in all: the manifest's, or the standing agents its runs launched if more.
 	AgentsRunning int                `json:"agents_running"`
 	AgentsTotal   int                `json:"agents_total"`
@@ -391,6 +399,8 @@ type ProgramPageRun struct {
 	NeedsYou int                    `json:"needs_you,omitempty"`
 	Oldest   *AgentStatusWait       `json:"oldest,omitempty"`
 	Progress *ProgramStatusProgress `json:"progress,omitempty"`
+	// What the entry agent's run found when it checked its result, nil while it works or where no card says.
+	Check *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // A program's page (T14). It carries no agent's instructions.
@@ -404,8 +414,9 @@ type ProgramPage struct {
 	// Present when the owner enabled refined runs for this program.
 	Refinement *ProgramRefineView `json:"refinement,omitempty"`
 	// Elapsed seconds, from the signed definition.
-	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
-	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
+	DeadlineSeconds        uint64 `json:"deadline_seconds,omitempty"`
+	ItemDeadlineSeconds    uint64 `json:"item_deadline_seconds,omitempty"`
+	QuestionTimeoutSeconds uint64 `json:"question_timeout_seconds,omitempty"`
 	// The saved choice, only when this member can edit the program on its host.
 	Pick *ProgramPick `json:"pick,omitempty"`
 	// One row per open problem of this program, including unattended runs.
@@ -433,6 +444,8 @@ type ProgramPage struct {
 	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
 	Status *ProgramStatus     `json:"status,omitempty"`
 	Work   *AgentWorkSnapshot `json:"work,omitempty"`
+	// The devices its status counts as offline, for the page to name.
+	Unreachable []ProgramListPlace `json:"unreachable,omitempty"`
 }
 
 // One text of a program the person can keep, by its version.
@@ -517,6 +530,13 @@ func (self *ProgramList) now() time.Time {
 // Whether this sidecar acts for no person, true without a source.
 func (self *ProgramList) tagged() bool {
 	return self.sources.Tagged == nil || self.sources.Tagged()
+}
+
+// read for a person's view. What it takes from the agents repo is a look (evs_look.go): while nothing there moves, a
+// status read again every few seconds asks evs for no card, status or summary twice. Stop acts on what it reads, and
+// reads as every call does.
+func (self *ProgramList) look(ctx context.Context, withShares bool) (*programListRead, error) {
+	return self.read(withEvsSurfaceLook(ctx, "programs", nil), withShares)
 }
 
 // Reads every source once. Only the definitions' failure fails the read.
@@ -617,14 +637,30 @@ type programLiveAgent struct {
 	statusTime time.Time
 	work       *AgentWorkSnapshot
 	workWaits  *AgentStatusWaits
+	check      *AgentStatusCheck
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
+	// An earlier run on this device of an agent whose card tells of a later one.
+	earlier bool
 }
 
-// Merges cards and this device's agents by agent id, this device's Harness deciding whether its own agents run.
+// Merges cards and this device's agents by the id each registered, this device's Harness deciding whether its own
+// agents run. Each run started here of one agent shares the card its name registered: the card stands for the latest of
+// them, and each other is a run of its own.
 func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 	agents := []*programLiveAgent{}
 	byId := map[Id]*programLiveAgent{}
+	latest := map[Id]*ProgramLocalAgent{}
+	for _, local := range read.local {
+		if local == nil {
+			continue
+		}
+		held := latest[local.registeredId()]
+		if held == nil || local.Running && !held.Running ||
+			local.Running == held.Running && 0 < cmp.Or(local.started.Compare(held.started), local.RunId.Cmp(held.RunId)) {
+			latest[local.registeredId()] = local
+		}
+	}
 	for _, card := range read.agents {
 		if card == nil {
 			continue
@@ -633,7 +669,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits,
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits, check: card.Check,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -644,21 +680,43 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 		if local == nil {
 			continue
 		}
-		if agent, ok := byId[local.AgentId]; ok && agent.place.Kind == ProgramPlaceThisDevice {
+		row := &programLiveAgent{
+			name: local.Name, agentId: local.AgentId, program: local.Program, model: local.Model, running: local.Running,
+			place: self.placeOf(self.sources.SidecarId, "", false), runId: local.RunId, started: local.started, local: local, measured: local.Measured,
+		}
+		if agent, ok := byId[local.registeredId()]; ok && agent.place.Kind == ProgramPlaceThisDevice {
+			if latest[local.registeredId()] != local {
+				row.parent, row.earlier = agent.parent, true
+				agents = append(agents, row)
+				continue
+			}
 			// this device's Harness knows its own agents' state, run and measure, and its own program for each
 			agent.running, agent.program = local.Running && !agent.retired, local.Program
 			agent.local, agent.measured = local, local.Measured
 			if local.RunId != (Id{}) {
+				if agent.runId != local.RunId {
+					// the card still tells of the run before
+					agent.check = nil
+				}
 				agent.runId = local.RunId
+			}
+			if !local.started.IsZero() {
+				// the card keeps the time its name was first registered
+				agent.started = local.started
 			}
 			continue
 		}
-		agents = append(agents, &programLiveAgent{
-			name: local.Name, agentId: local.AgentId, program: local.Program, model: local.Model, running: local.Running,
-			place: self.placeOf(self.sources.SidecarId, "", false), runId: local.RunId, local: local, measured: local.Measured,
-		})
+		agents = append(agents, row)
 	}
 	return agents
+}
+
+// The id its card goes by, the Harness's own where it registered none.
+func (self *ProgramLocalAgent) registeredId() Id {
+	if self.cardId != (Id{}) {
+		return self.cardId
+	}
+	return self.AgentId
 }
 
 // A card's status reads as running: working, waiting or blocked, and younger than StatusStaleAfter.
@@ -692,6 +750,7 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 		TemplateOrigin: program.templateListProvenance(version.EntryId),
 		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
+		Removed:  program.Import != nil && program.Import.Removed,
 		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
 	}
 	if unchecked := read.uncheckedIn(program.Id); unchecked != nil {
@@ -711,7 +770,7 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 		if agent.program != program.Id {
 			continue
 		}
-		if !agent.retired {
+		if !agent.retired && (!agent.earlier || agent.running) {
 			standing += 1
 		}
 		if !agent.started.IsZero() && (row.LastRun == nil || row.LastRun.Before(agent.started)) {
@@ -778,7 +837,7 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 	wants := func(part ProgramListPart) bool {
 		return args.Part == "" || args.Part == part
 	}
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -929,7 +988,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 // Supply the selected definition to a local reader without adding its
 // entry id or instructions to the shared page.
 func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **ProgramVersion) (*ProgramPage, error) {
-	read, err := self.read(ctx, true)
+	read, err := self.look(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -948,10 +1007,11 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 	agents := self.liveAgents(read)
 	openEnded := program.DeclaredWork != nil && program.DeclaredWork.OpenEnded
 	page := &ProgramPage{
-		OpenEnded:           &openEnded,
-		DeadlineSeconds:     uint64(program.Deadline / time.Second),
-		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
-		Program:             self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
+		OpenEnded:              &openEnded,
+		DeadlineSeconds:        uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds:    uint64(program.ItemDeadline / time.Second),
+		QuestionTimeoutSeconds: uint64(program.QuestionTimeout / time.Second),
+		Program:                self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,
@@ -1082,7 +1142,8 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 			charge = &total
 		}
 		var today, window *int64
-		if read.spend != nil {
+		if read.spend != nil && !root.earlier {
+			// an agent's day is counted once, on its latest run
 			today, window = new(int64), new(int64)
 		}
 		seen := map[string]bool{}
@@ -1090,7 +1151,8 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 		for 0 < len(queue) {
 			agent := queue[0]
 			queue = queue[1:]
-			if seen[agent.name] {
+			if seen[agent.name] || agent.measured != nil && root.measured != nil && agent.measured.ScopeRunId != root.measured.ScopeRunId {
+				// listed already, or launched by another run of this entry agent
 				continue
 			}
 			seen[agent.name] = true
@@ -1107,6 +1169,9 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 			queue = append(queue, children[agent.name]...)
 		}
 		run.SpendTodayNanoUsd, run.SpendWindowNanoUsd = today, window
+		if !run.Running {
+			run.Check = root.check
+		}
 		if charge != nil && !run.Running {
 			charges[root.runId] = charge
 		} else if owner && !run.Running {
@@ -1327,17 +1392,14 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 			if err != nil {
 				return nil, err
 			}
-			views, err := shares.Shares(ctx, Id{})
-			if err != nil {
-				return nil, err
-			}
-			return programListShares(views), nil
+			return shares.listShares(ctx)
 		},
 		Agents:        self.programListAgents,
 		refineSetting: self.programRefineSetting,
 		LocalAgents:   self.programLocalAgents,
 		Spend:         self.programListSpend(),
 		Put:           store.Put,
+		Land:          store.record.Land,
 		Tagged:        func() bool { return listenersSidecarTagged(self) },
 		SidecarId:     identity.SidecarId,
 		Now:           self.settings.ClockOrReal().Now,
@@ -1390,7 +1452,7 @@ func programListAgentOf(agent *AgentRead) *ProgramListAgent {
 	if status := agent.Status; status != nil && status.Status != nil {
 		row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
 		row.Activity, row.Work = status.Status.Activity, status.Status.Work
-		row.WorkWaits = status.Status.WorkWaits.copy()
+		row.WorkWaits, row.Check = status.Status.WorkWaits.copy(), status.Status.Check
 	}
 	return row
 }

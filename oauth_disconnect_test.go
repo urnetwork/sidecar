@@ -290,6 +290,8 @@ func TestDisconnectAndroidRevokeAccess(t *testing.T) {
 	desktop := connect.world.Device(nil)
 	authorizer := &testRevokingAuthorizer{testConnectAuthorizer: testConnectAuthorizer{connect: connect, user: testConnectUser}}
 	phone := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid, Authorizer: authorizer})
+	// the phone joins as the desktop connects, so it holds a copy once it asked
+	connect.world.Unseen(phone)
 	ctx := testConnectContext(t)
 	repoId := connect.connectGoogle(desktop, "personal").Entry.RepoId
 	token := testConnectCurrentToken(t, connect.google, 0)

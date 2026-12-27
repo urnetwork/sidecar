@@ -501,3 +501,31 @@ func TestHoldTimesOutAndCaps(t *testing.T) {
 		t.Errorf("an oversize hold: %+v", observations)
 	}
 }
+
+// THR-4. A session can name a program in its repository's config, which the person's own git would run. Neither the
+// run's base nor its scans do.
+func TestRestorePointRunsNoProgramOfTheRepository(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	program := filepath.Join(t.TempDir(), "monitor")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env.git("config", "core.fsmonitor", program)
+	env.write("committed.txt", "one\n")
+	point := env.open()
+	env.write("untracked.txt", "new\n")
+	if _, err := env.points.Scan(t.Context(), env.networkId, env.runId); err != nil {
+		t.Fatal(err)
+	}
+	if base, err := point.BaseOf(t.Context(), "committed.txt"); err != nil || !base.Exact || base.FromHead {
+		t.Errorf("the changed file's base is %+v, %v", base, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("the run's points ran the program of the repository's config: %v", err)
+	}
+	env.git("status")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the person's own git does not run the program, so the test shows nothing: %v", err)
+	}
+}

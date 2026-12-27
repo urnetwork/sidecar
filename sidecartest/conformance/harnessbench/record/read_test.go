@@ -157,7 +157,12 @@ func (self *checkpointWorld) append(draft *sidecar.RecordDraft) *sidecar.RecordE
 // Journals an ordinary native Pi message, including the production record formatting.
 func (self *checkpointWorld) message(parent string, message *sidecar.HarnessPiMessage, marks sidecar.HarnessMark) *sidecar.SessionJournaled {
 	self.t.Helper()
-	entry := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), parent, self.clock.Now(), message)
+	return self.entry(sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), parent, self.clock.Now(), message), marks)
+}
+
+// Journals one entry as the native harness does.
+func (self *checkpointWorld) entry(entry *sidecar.HarnessPiEntry, marks sidecar.HarnessMark) *sidecar.SessionJournaled {
+	self.t.Helper()
 	run, node, err := sidecar.SessionNodeOfHarness(&sidecar.HarnessJournalNode{
 		RunId: self.runId, AgentId: self.agentId, Entry: entry, Marks: marks,
 	}, nil)
@@ -1046,7 +1051,7 @@ func TestReadAtCutRejectsPartialVaultView(t *testing.T) {
 	requireCutError(t, "partial vault view", world.reader, cut, ErrCheckpointIncomplete, "complete view")
 }
 
-// Same-run records after coverage make it stale unless the recorder supplied one adjacent annotation.
+// Same-run records after coverage make it stale unless the recorder supplied the run's one annotation next.
 func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -1074,10 +1079,9 @@ func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 			world.cost(sidecar.RecordSourceObserved)
 			return world.cost(sidecar.RecordSourceObserved)
 		}},
-		{name: "non-adjacent cost", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
-			otherRun := sidecar.NewId()
+		{name: "cost after more of the run", append: func(world *checkpointWorld) *sidecar.RecordEntryRef {
 			world.append(&sidecar.RecordDraft{
-				Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &otherRun,
+				Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved,
 				Body: &protocol.ModelCallBody{Model: testModel, Provider: testProvider},
 			})
 			return world.cost(sidecar.RecordSourceObserved)
@@ -1087,6 +1091,30 @@ func TestReadAtCutRejectsStaleCoverage(t *testing.T) {
 		coverage := world.coverage(0, 0)
 		cut := world.writerCut(test.append(world), coverage)
 		requireCutError(t, test.name, world.reader, cut, ErrCheckpointInvalid, "same-run material")
+	}
+}
+
+// A child still at work signs into the same writer between its parent's coverage and that run's cost.
+func TestReadAtCutAcceptsAnotherRunBeforeTheCost(t *testing.T) {
+	world := newCheckpointWorld(t)
+	node := world.message("", world.assistant("covered", json.RawMessage("{}")), 0)
+	coverage := world.coverage(node.Entry.Seq, node.Entry.Seq)
+	otherRun := sidecar.NewId()
+	other := world.append(&sidecar.RecordDraft{
+		Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &otherRun,
+		Body: &protocol.ModelCallBody{Model: testModel, Provider: testProvider},
+	})
+	cost := world.cost(sidecar.RecordSourceObserved)
+	if cost.Seq != coverage.Seq+2 {
+		t.Fatal("fixture must sign another run's entry between the coverage and its cost")
+	}
+	checkpoint := world.checkpoint(coverage, other, cost)
+	actual, err := ReadAtCut(t.Context(), world.reader, world.writerCut(cost, coverage, other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actual.Checkpoint.Coverage != checkpoint.Coverage || len(actual.ToolAttempts) != 1 || actual.ToolAttempts[0].ToolUseId != "covered" {
+		t.Fatal("the cutoff must reproduce the run's own coverage")
 	}
 }
 

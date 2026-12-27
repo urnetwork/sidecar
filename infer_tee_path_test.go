@@ -263,6 +263,7 @@ type testTeeAnswerLine struct {
 	Text  string      `json:"text,omitempty"`
 	Usage *InferUsage `json:"usage,omitempty"`
 	Done  bool        `json:"done,omitempty"`
+	Cut   bool        `json:"cut,omitempty"`
 }
 
 // See InferProviderHalf.
@@ -283,7 +284,7 @@ func (self *testTeeHalf) ReadStream(ctx context.Context, answer *InferProviderAn
 			end.Usage = parsed.Usage
 		}
 		if parsed.Done {
-			end.Complete = true
+			end.Complete, end.CutByLength = true, parsed.Cut
 			return end, nil
 		}
 	}
@@ -371,8 +372,12 @@ type testTeeProvider struct {
 	breakEvidence bool
 	// its answer cut before its sealed end
 	truncate bool
+	// its answer's end names a token limit, as a provider's finish_reason length does
+	cut bool
 	// the instances that answer at capacity
 	busy map[string]bool
+	// the instances taken down after their admission, by id: each still verifies and answers 404
+	gone map[string]bool
 	// where set, the status its TEE route answers in place of its answer
 	status int
 	// where set, its answer stops after the first token until the request ends, which closes it
@@ -476,6 +481,9 @@ type testTeeBroker struct {
 // none but those that set their own ends on it.
 const testTeeNoncesLifetime = time.Hour
 
+// The catalog version the broker fake says prepare was asked under.
+const testTeeCatalogVersion = 41
+
 // See inferTeeBroker.
 func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) (*inferTeePrepareAnswer, error) {
 	self.stateLock.Lock()
@@ -527,6 +535,7 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 		noncesLifetime = testTeeNoncesLifetime
 	}
 	answered := &inferTeePrepareAnswer{
+		CatalogVersion: testTeeCatalogVersion,
 		NonceAuthority: inferTeeNonceAuthorityDevice,
 		Instances:      prepared,
 		NoncesExpire:   self.world.chutes.tdx.clock.Now().Add(noncesLifetime),
@@ -540,6 +549,7 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 // See inferTeeBroker.
 func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRequest) (*inferTeeRelayedAnswer, error) {
 	self.stateLock.Lock()
+	spent := slices.ContainsFunc(self.invokes, func(invoke *inferTeeInvokeRequest) bool { return invoke.RequestId == request.RequestId })
 	self.invokes = append(self.invokes, request)
 	offRoute, reportSigned, onInvoke, invokeErr := self.offRoute, self.reportSigned, self.onInvoke, self.invokeErr
 	self.stateLock.Unlock()
@@ -548,6 +558,12 @@ func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRe
 	}
 	if invokeErr != nil {
 		return nil, invokeErr
+	}
+	if spent {
+		// the broker's grants spend a request id with its first send, and a replay's stream ends with no event
+		return &inferTeeRelayedAnswer{
+			Method: request.Method, Route: request.Route, StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody,
+		}, nil
 	}
 	route := request.Route
 	if offRoute {
@@ -701,6 +717,8 @@ type testTeePathWorld struct {
 	// where set, writes each instance's entry of the device's own evidence read in place of the shared fixture's (the
 	// beacon tests give each instance a VM key of its own)
 	evidenceEntry func(provider *testTeeProvider, instance *testTeeInstance, nonce []byte) map[string]any
+	// where set, answers the device's evidence read itself where it answers true (a host past its rate)
+	evidenceRefused func(writer http.ResponseWriter) bool
 	// where set, the providers' halves in place of the synthetic one (the Chutes adapter's tests take the registered
 	// halves)
 	halves func(provider string, settings *InferSettings) (InferProviderHalf, error)
@@ -1240,6 +1258,9 @@ func (self *testTeePathWorld) serveEvidence(provider *testTeeProvider, writer ht
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if self.evidenceRefused != nil && self.evidenceRefused(writer) {
+		return
+	}
 	response := *self.chutes
 	tdx := *self.chutes.tdx
 	response.tdx = &tdx
@@ -1281,6 +1302,10 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 	nonce := request.Header.Get("x-e2e-nonce")
 	if request.Method != http.MethodPost || request.Header.Get("x-chute-id") != provider.modelId || instance == nil || !instance.useNonce(nonce) {
 		writer.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if provider.gone[instance.id] {
+		writer.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if provider.busy[instance.id] {
@@ -1345,7 +1370,7 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 			return
 		}
 	}
-	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true})
+	last, _ := json.Marshal(&testTeeAnswerLine{Usage: sealedUsage, Done: true, Cut: provider.cut})
 	frames.frame(testTeeFrameData, append(last, '\n'))
 	if !provider.truncate {
 		frames.frame(testTeeFrameEnd, nil)
@@ -1682,8 +1707,22 @@ func TestTeePathChecksTheChargeAgainstTheSealedUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usages := testTeeEventsOf(events, InferEventUsage); len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
+	usages := testTeeEventsOf(events, InferEventUsage)
+	if len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
 		t.Fatal("the usage shown is not the sealed usage")
+	}
+	// the call's model_call names the catalog version its prepare did
+	attested := testTeeEventsOf(events, InferEventAttestation)
+	if len(attested) != 1 {
+		t.Fatalf("%d attestations, wanted 1", len(attested))
+	}
+	body, err := InferModelCall(&InferModelCallArgs{Usage: usages[0].Usage, Attestation: attested[0].Attest,
+		Call: testInferResolvedCall(t, testInferRemoteEntry("teeone", "teeone-model", ComputeLabelAp, InferEffortHigh), InferEffortHigh)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body.GetCatalogVersion() != testTeeCatalogVersion {
+		t.Fatalf("the record names catalog version %d, wanted %d", body.GetCatalogVersion(), testTeeCatalogVersion)
 	}
 	world.watch.Wait()
 	mismatches := world.watch.Mismatches()
@@ -1979,9 +2018,9 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	}
 }
 
-// An instance that answers at capacity moves the call to the next verified instance of the same selection, sealed afresh
-// to that instance's own key and nonce, on the signed route: the call is served by the one instance that was not busy,
-// its attestation the only one the caller sees.
+// An instance that answers at capacity moves the call to another verified instance, under an admission and a request id
+// of its own, sealed afresh to that instance's own key and nonce, on the signed route: the call is served by the one
+// instance that was not busy, its attestation the only one the caller sees.
 func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
 		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true}
@@ -1990,11 +2029,17 @@ func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, invokes := world.broker.asked()
+	prepares, invokes := world.broker.asked()
+	if len(prepares) != len(invokes) {
+		t.Fatalf("%d prepares for %d sends", len(prepares), len(invokes))
+	}
 	instances := []string{}
-	for _, invoke := range invokes {
+	for i, invoke := range invokes {
 		if invoke.Route != world.provider("teeone").transport.Invoke || slices.Contains(instances, invoke.InstanceId) {
 			t.Fatal("a move left the signed route or went to an instance twice")
+		}
+		if invoke.RequestId != prepares[i].RequestId {
+			t.Fatal("a move was not sent under its own prepare's request id")
 		}
 		instances = append(instances, invoke.InstanceId)
 	}
@@ -2009,6 +2054,64 @@ func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	world.requireNoOtherPath(t)
 	if 0 < len(world.endpointsOf("teetwo")) {
 		t.Fatal("a move reached the other provider")
+	}
+}
+
+// An instance the provider took down after its admission answers that it is not there: the call moves to another verified
+// instance under an admission of its own. Where every one it was sent to is gone it ends model_refused, and capacity
+// where one of them only had no room, within the same tries and nowhere else.
+func TestTeePathMovesPastAnInstanceTakenDown(t *testing.T) {
+	for _, test := range []struct {
+		why        string
+		gone, busy []string
+		// the error's code, empty for a call the third instance serves
+		want InferErrorCode
+	}{
+		{why: "two gone", gone: []string{"instance-a1", "instance-a2"}},
+		{why: "one gone and one busy", gone: []string{"instance-a1"}, busy: []string{"instance-a2"}},
+		{why: "all gone", gone: []string{"instance-a1", "instance-a2", "instance-a3"}, want: InferErrorModelRefused},
+		{why: "gone or busy", gone: []string{"instance-a1", "instance-a2"}, busy: []string{"instance-a3"}, want: InferErrorCapacity},
+	} {
+		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+			provider := world.provider("teeone")
+			provider.gone, provider.busy = map[string]bool{}, map[string]bool{}
+			for _, id := range test.gone {
+				provider.gone[id] = true
+			}
+			for _, id := range test.busy {
+				provider.busy[id] = true
+			}
+		})
+		events, err := world.infer(t, "teeone")
+		prepares, invokes := world.broker.asked()
+		instances, requestIds := map[string]bool{}, map[Id]bool{}
+		for _, invoke := range invokes {
+			instances[invoke.InstanceId], requestIds[invoke.RequestId] = true, true
+		}
+		if len(instances) != len(invokes) || len(requestIds) != len(invokes) || 3 < len(invokes) {
+			t.Fatalf("%s: %d sends went to %v under %d request ids", test.why, len(invokes), instances, len(requestIds))
+		}
+		for _, invoke := range invokes {
+			if !slices.ContainsFunc(prepares, func(prepare *inferTeePrepareRequest) bool { return prepare.RequestId == invoke.RequestId }) {
+				t.Fatalf("%s: a send had no prepare of its own", test.why)
+			}
+		}
+		attestations := testTeeEventsOf(events, InferEventAttestation)
+		if test.want == "" {
+			if err != nil || len(attestations) != 1 || attestations[0].Attest.GetInstanceId() != "instance-a3" {
+				t.Fatalf("%s: the call ended %v with %d attestations", test.why, err, len(attestations))
+			}
+		} else {
+			testInferErrorOf(t, err, test.want)
+			if len(invokes) != 3 || len(attestations) != 0 {
+				t.Fatalf("%s: %d sends and %d attestations", test.why, len(invokes), len(attestations))
+			}
+		}
+		world.requireNoPromptOutside(t)
+		world.requireNoOtherPath(t)
+		if 0 < len(world.endpointsOf("teetwo")) {
+			t.Fatalf("%s: the call reached the other provider", test.why)
+		}
 	}
 }
 
@@ -2134,7 +2237,13 @@ func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
 	}
 	clear := world.provider("teeone").clearUsage
 	charge := (clear.InputTokens + clear.OutputTokens) * 1000
-	want := InferUsage{ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	want := InferUsage{catalogVersion: testTeeCatalogVersion, ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	// the id the broker charged the call under rides on it (§6.8)
+	_, invokes := world.broker.asked()
+	if len(invokes) != 1 || invokes[0].RequestId == (Id{}) {
+		t.Fatalf("%d invokes", len(invokes))
+	}
+	want.requestId = invokes[0].RequestId
 	usages := testTeeEventsOf(events, InferEventUsage)
 	if len(usages) != 1 || *usages[0].Usage != want {
 		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")
@@ -2339,6 +2448,9 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 		{why: "every instance busy", change: func(world *testTeePathWorld) {
 			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
 		}, want: []string{"tee_instance_busy", "tee_instance_busy", "tee_capacity 2-9"}},
+		{why: "every instance gone", change: func(world *testTeePathWorld) {
+			world.provider("teeone").gone = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+		}, want: []string{"tee_instance_gone", "tee_instance_gone", "tee_instance_gone", "tee_refused answer_status"}},
 		{why: "no sealed usage", change: func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
 			want: []string{"tee_usage_unsealed", "tee_refused answer_sealing"}, taken: true},
 	} {
@@ -2442,5 +2554,32 @@ func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
 			t.Fatalf("wrong send refusal %q", refused.Message)
 		}
 		world.requireNothingSent(t, events)
+	}
+}
+
+// The broker relayed an answer and gave no charge: the usage says so, since a cost of nothing would read as a free call.
+func TestInferTeeUsageSaysItsChargeHasNotCome(t *testing.T) {
+	path := &inferTeePath{log: NewNoopLogger(), supportLog: SupportLogOrNone(nil)}
+	sealed := &InferUsage{InputTokens: 12, OutputTokens: 3, ChargeNanoUsd: 7}
+	for _, sample := range []struct {
+		charge  func() *inferTeeCharge
+		cost    uint64
+		unknown bool
+	}{
+		{charge: nil, unknown: true},
+		{charge: func() *inferTeeCharge { return nil }, unknown: true},
+		{charge: func() *inferTeeCharge { return &inferTeeCharge{} }, unknown: true},
+		{charge: func() *inferTeeCharge { return &inferTeeCharge{Usage: &InferUsage{ChargeNanoUsd: 250}} }, cost: 250},
+	} {
+		events := []*InferEvent{}
+		path.finish(&InferCall{Name: "engy-glm-5.2-high"}, &inferTeePlan{}, &inferTeeRelayedAnswer{Charge: sample.charge}, sealed, func(event *InferEvent) {
+			events = append(events, event)
+		})
+		if len(events) != 1 || events[0].Kind != InferEventUsage {
+			t.Fatalf("the call ended with %+v", events)
+		}
+		if usage := events[0].Usage; usage.InputTokens != 12 || usage.ChargeNanoUsd != sample.cost || usage.ChargeUnknown() != sample.unknown {
+			t.Errorf("the usage reads %+v, want a charge of %d, unknown %t", usage, sample.cost, sample.unknown)
+		}
 	}
 }

@@ -59,6 +59,10 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		// readings: a month's period and the App Store's 60 days of billing retry; three months of eight subscriptions
 		{name: "ClosureStoreWindow", got: settings.ClosureStoreWindow, want: 92 * day},
 		{name: "ClosureStoreGrantMaxCount", got: settings.ClosureStoreGrantMaxCount, want: 24},
+		// a reading: a tier's change on Stripe, past its two calls
+		{name: "TierChangeTimeout", got: settings.TierChangeTimeout, want: 2 * time.Minute},
+		{name: "TierChangeLockTime", got: settings.TierChangeLockTime, want: 3 * time.Minute},
+		{name: "TierChangeLockPollTime", got: settings.TierChangeLockPollTime, want: 100 * time.Millisecond},
 		// §9.4 and §14.6's retention
 		{name: "ChargeRetention", got: settings.ChargeRetention, want: 90 * day},
 		{name: "SearchChargeRetention", got: settings.SearchChargeRetention, want: 72 * time.Hour},

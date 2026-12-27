@@ -16,7 +16,8 @@
 //	dry run    POST .../drops/preview {ref_id, paths} with each lineage, through_version, count and listed_sha256, its
 //	           map_parts left empty; then GET .../drops/preview/<preview_id> every DropPreviewPollInterval, at most
 //	           DropPreviewPollCount times, until done. A path whose list_match is false stops the command with
-//	           ErrEvsDropListMismatch and the resolved count; one whose linked is false with ErrEvsDropUnlinked. Its
+//	           ErrEvsDropListMismatch and the resolved count; one whose linked is false with ErrEvsDropUnlinked; a dry
+//	           run the store ended without an answer, as under an unsure clock, with ErrEvsDropPreviewFailed. Its
 //	           map_parts are copied into the lineage, the one field taken from evs, on which only the job's own read
 //	           cost rests. It reports versions, freed, shared, inline, packed and young bytes
 //	stays      what the drop does not take, said before the person agrees (Stays): content held inline lies in its
@@ -35,7 +36,8 @@
 //	           the table's drop id. Else the body comes from the bodies this device checked and keeps
 //	           (evs_drop_state.go); a drop whose body this device cannot read is listed with no names. Each state evs
 //	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing, done (a held or
-//	           observed drop reads done) and refused
+//	           observed drop reads done) and refused. A drop or cancel this device committed is listed at once,
+//	           before the table has it (evs_drop_word.go)
 //
 // On every leg but ios_extension. Safe for concurrent use.
 
@@ -461,7 +463,7 @@ func (self *EvsRepo) waitDropPreview(ctx context.Context, previewId []byte) (*pr
 		case protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE:
 			return reply, nil
 		case protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_FAILED:
-			return nil, fmt.Errorf("%w: the dry run stopped short; file another", ErrEvsDropListMismatch)
+			return nil, ErrEvsDropPreviewFailed
 		}
 		select {
 		case <-ctx.Done():
@@ -599,6 +601,15 @@ func (self *EvsRepo) dropTable(ctx context.Context) (*evsDropTable, error) {
 	return table, nil
 }
 
+// dropTable's statuses, for a reader that needs no clock of evs's.
+func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatus, error) {
+	table, err := self.dropTable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return table.statuses, nil
+}
+
 // The repo's drops: see the file header.
 func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
 	if err := self.admitContent(ctx, evsContentName, ""); err != nil {
@@ -626,7 +637,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range table.statuses {
+	for _, status := range self.withDropWords(table.statuses) {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {
@@ -763,17 +774,20 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 
 // The DROP body a drop table's status names: the statement dropStatement finds at its version, then its push's
 // record, read by that statement's push id and version and checked against it, a push in parts read whole
-// (pushContentOf): the body has its own signed hash, so the kept head beside it, which evs withholds once a later drop
+// (pushContentElided): the body has its own signed hash, so the kept head beside it, which evs withholds once a later drop
 // of the path lists it, is not needed. The body must be a drop's, action 1, of the status's drop id, else ErrEvsDropNotPending.
 func (self *EvsRepo) dropBody(ctx context.Context, head *EvsVerifiedHead, status *protocol.EvsDropStatus) (*protocol.EvsDropHistory, error) {
 	statement, err := self.dropStatement(ctx, head, status)
 	if err != nil {
 		return nil, err
 	}
-	payload, err := self.pushContentOf(ctx, head, statement, true)
+	// a later drop may have taken what this push itself wrote
+	content, err := self.pushContentElided(ctx, head, statement)
 	if err != nil {
 		return nil, err
 	}
+	defer content.Close()
+	payload := content.Payload
 	if payload.Drop == nil || payload.Drop.History == nil {
 		return nil, fmt.Errorf("%w: a drop's push with no body", ErrEvsReplyInvalid)
 	}

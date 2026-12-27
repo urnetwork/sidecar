@@ -583,6 +583,17 @@ func TestCloudBootDaemonToWizardAdmission(t *testing.T) {
 	}
 }
 
+// A cloud VM's daemon, on either cloud, opens no port of its own to the internet (D-SOCK-20), so an Admin who names it a
+// direct MX has nothing bound there; any other daemon may.
+func TestCloudBootDaemonIsEgressOnly(t *testing.T) {
+	for provider, want := range map[cloudBootProvider]bool{"": false, cloudBootGcp: true, cloudBootAws: true} {
+		settings := newUrDaemonSettings("work", sidecar.NewNoopLogger(), provider)
+		if settings.LocalSettings.EgressOnly != want || settings.Instance != "work" || settings.Log == nil {
+			t.Errorf("--cloud-boot=%s: egress only %t of instance %q, want %t", provider, settings.LocalSettings.EgressOnly, settings.Instance, want)
+		}
+	}
+}
+
 // --cloud-boot's checks before the daemon starts: gcp or aws, a host with a serial port, state on disk under the unit,
 // --listen naming loopback alone, and no root; through ur itself, an unknown cloud and a host with no serial port
 // refuse before anything starts.

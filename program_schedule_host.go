@@ -4,7 +4,9 @@
 // its daemon's (program_schedule_host_daemon.go), or that of a Mac app that
 // runs its Sidecar itself. The verified host supplies current model
 // eligibility and personal notices. A page, tool or remote control request
-// cannot start it.
+// cannot start it. The one run a control can ask for is a person's Run of a
+// template that its own signed history already approves for this runner
+// (QD-2149).
 package sidecar
 
 import (
@@ -63,6 +65,9 @@ type programScheduleGeneration struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	count  atomic.Int64
+	// This generation's own runner, nil until it first reads the vault, and what it reports to.
+	runner *ProgramScheduler
+	report func(ProgramScheduleNotice)
 }
 
 // This component stores no independent schedule history.
@@ -110,6 +115,29 @@ func (self *programScheduleComponent) replace(ctx context.Context) (*programSche
 		old.cancel()
 	}
 	return generation, nil
+}
+
+// Keep the runner a person's Run is claimed by. A generation already replaced keeps none.
+func (self *programScheduleComponent) serve(generation *programScheduleGeneration, runner *ProgramScheduler, report func(ProgramScheduleNotice)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == generation && !self.closed {
+		generation.runner, generation.report = runner, report
+	}
+}
+
+// Starts a person's Run of an installed template on the current generation (§41.7). control proves the live request
+// again right before the claim, and the run then goes on for as long as this generation does.
+func (self *programScheduleComponent) startPersonal(ctx context.Context, program Id, control func(context.Context) error) (*programPersonalStart, error) {
+	self.stateLock.Lock()
+	generation := self.current
+	if self.closed || generation == nil || generation.runner == nil || generation.ctx.Err() != nil {
+		self.stateLock.Unlock()
+		return nil, ErrProgramScheduleRefused
+	}
+	runner, report := generation.runner, generation.report
+	self.stateLock.Unlock()
+	return runner.startPersonal(ctx, generation.ctx, program, control, report)
 }
 
 // Withdraw authority before canceling any callbacks.
@@ -163,6 +191,10 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 	if !current() {
 		return
 	}
+	// A template approved while this daemon was down is filed now.
+	if standing, err := self.local.ProgramStanding(); err == nil {
+		standing.filings.follow()
+	}
 	run := func(ctx context.Context, start *ProgramScheduledStart) error {
 		if !current() {
 			return ErrProgramScheduleRefused
@@ -184,21 +216,51 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 			self.host.Report(notice)
 		}
 	}
-	err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
-	if err != nil && current() {
-		report(ProgramScheduleNotice{Err: ErrProgramScheduleRefused})
+	// A device whose member has no readable vault yet, or lost it, arms nothing and looks again: only a new
+	// generation would otherwise start its schedules once the vault reads.
+	settings := self.local.settings.Program
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	interval := settings.ScheduleReadRetryInterval
+	clock := self.local.settings.programScheduleClock()
+	for first := true; ; first = false {
+		began := clock.Now()
+		var scheduler *ProgramScheduler
+		scheduler, err = self.local.programScheduler(run, current, func(delta int64) { generation.count.Add(delta) })
+		if err == nil {
+			self.serve(generation, scheduler, report)
+			err = scheduler.Watch(generation.ctx, report)
+		}
+		if err == nil || !current() {
+			return
+		}
+		if first || interval < clock.Now().Sub(began) {
+			self.local.log.Warningf("[programs]this device's schedules are not read; it looks again every %s", interval)
+			report(ProgramScheduleNotice{Err: ErrProgramScheduleRefused})
+		}
+		if interval <= 0 {
+			return
+		}
+		select {
+		case <-generation.ctx.Done():
+			return
+		case <-clock.After(interval):
+		}
 	}
 }
 
 // Check the exact models of a verified occurrence. An opaque host
 // error is retained for the local caller but never used as UI text.
+// An evaluation's drafting model isn't asked about here: a rule keeps
+// its verdict where only its drafts can't be written (§41.19).
 func (self *ProgramScheduleHost) preflight(ctx context.Context, start *ProgramScheduledStart, device Id, current func() bool) error {
 	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	if self == nil || self.CheckModel == nil || current == nil || !current() || origin == nil || start == nil || start.Approval == nil || start.Version == nil ||
 		start.Approval.Schedule.RunnerSidecarId != device || device == (Id{}) || origin.approval != start.ApprovalId ||
 		origin.program != start.Approval.Schedule.ProgramId || origin.schedule != start.Approval.Schedule.ScheduleId ||
 		origin.root != start.RunId || origin.version != start.Version.EntryId || !origin.deadline.Equal(start.Deadline) ||
-		origin.root == (Id{}) || origin.approval == (Id{}) || origin.schedule == (Id{}) || origin.program == (Id{}) || origin.version == (Id{}) || len(origin.models) == 0 || len(origin.models) != len(start.Approval.Agents) {
+		origin.root == (Id{}) || origin.approval == (Id{}) || origin.schedule == (Id{}) || origin.program == (Id{}) || origin.version == (Id{}) || !origin.namesAgents(start.Approval.Agents) {
 		return ErrProgramScheduleRefused
 	}
 	seen := map[string]bool{}
@@ -225,22 +287,21 @@ func (self *ProgramScheduleHost) preflight(ctx context.Context, start *ProgramSc
 
 // Bind a local Harness host to this verified device and generation.
 // A control request cannot start a watch or choose its runner.
-func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(context.Context, *ProgramScheduledStart) error,
-	report func(ProgramScheduleNotice), currentGeneration func() bool, activity func(int64)) error {
-	if local == nil || run == nil || report == nil || currentGeneration == nil || !currentGeneration() {
-		return ErrProgramScheduleRefused
+func (local *Sidecar) programScheduler(run func(context.Context, *ProgramScheduledStart) error, currentGeneration func() bool, activity func(int64)) (*ProgramScheduler, error) {
+	if local == nil || run == nil || currentGeneration == nil || !currentGeneration() {
+		return nil, ErrProgramScheduleRefused
 	}
 	standing, err := local.ProgramStanding()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	identity := local.Identity()
 	if identity == nil {
-		return ErrProgramScheduleRefused
+		return nil, ErrProgramScheduleRefused
 	}
 	device := identity.SidecarId
-	scheduler := &ProgramScheduler{activity: activity,
-		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
+	return &ProgramScheduler{activity: activity,
+		Standing: standing, Clock: local.settings.programScheduleClock(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			if id != device || !currentGeneration() {
 				return ErrProgramScheduleRefused
@@ -259,10 +320,9 @@ func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(contex
 			}
 			return ctx.Err()
 		},
-	}
-	scheduler.removed = func(id Id) bool {
-		state, _, ok := listenersSidecarState(local)
-		return ok && state.SidecarRow(id).GetRevokedAt() != 0
-	}
-	return scheduler.Watch(ctx, report)
+		removed: func(id Id) bool {
+			state, _, ok := listenersSidecarState(local)
+			return ok && state.SidecarRow(id).GetRevokedAt() != 0
+		},
+	}, nil
 }

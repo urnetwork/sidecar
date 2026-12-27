@@ -32,15 +32,17 @@ func TestProgramImportDaemonMethodsServeTheSheet(t *testing.T) {
 	}
 	methods := map[string]*DaemonMethod{}
 	for _, method := range NewDaemonProgramImportMethods(&DaemonProgramImportArgs{
-		Import: func(ctx context.Context, call *DaemonCall, network string) (*ProgramImport, error) { return world.importer, nil },
-		List:   func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) { return list, nil },
+		Import: func(ctx context.Context, call *DaemonCall, network string) (*ProgramImport, error) {
+			return world.importer, nil
+		},
+		List: func(ctx context.Context, call *DaemonCall, network string) (*ProgramList, error) { return list, nil },
 	}) {
 		if method.Confirm {
 			t.Errorf("%s is a Confirm method; the person's act is read from Confirmed under a harness", method.Name)
 		}
 		methods[method.Name] = method
 	}
-	if len(methods) != 4 {
+	if len(methods) != 5 {
 		t.Fatalf("methods: %v", methods)
 	}
 	call := func(method string, params any, confirmed bool, mode string) (any, error) {

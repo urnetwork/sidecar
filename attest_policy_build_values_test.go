@@ -47,7 +47,7 @@ func testAttestWholeChanges(t *testing.T) *ComputePolicyChangeSet {
 		{Kind: ComputePolicyChipIntelPpid, Id: testAttestMeasured("chip", 16)}}}}
 	changes.Search, changes.Services = testAttestSearchLine(t), testAttestServicesLine(t)
 	changes.Disclosures = append(changes.Disclosures, testAttestSearchDisclosures(t)...)
-	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLine(testAttestNow.Add(48 * time.Hour).UnixMilli()))}
+	changes.Optional = ComputePolicyOptionalLines{EnclavePolicyLineName: json.RawMessage(testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli()))}
 	return changes
 }
 

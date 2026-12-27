@@ -184,6 +184,57 @@ func TestReportSealKeyRefusesAGenRotateTheStatesDevicesDidNotSign(t *testing.T) 
 	}
 }
 
+// A mail repo a merge moved in: its generations up to the move are signed in another network's log, whose devices this
+// state never admitted. The first rotation here names the last one's commitment, and is sealed to; one that does not
+// is refused, and so is a parent an admitted device did not sign.
+func TestReportSealKeySealsToTheFirstRotationPastAMerge(t *testing.T) {
+	ctx, keys := newReportKeyFixture(t)
+	keys.Clock.Advance(time.Minute)
+	if err := keys.Rotate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := keys.DropKeyReply(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(parent *bridge.Signed) (*smtpedgeservice.SmtpReportSealKey, error) {
+		moved := &protocol.GkmGenerationsReply{Generations: []*bridge.Signed{parent, reply.GetGenerations()[1]}}
+		return smtpedgeservice.CheckSmtpReportSealKey(keys.View(), keys.RepoId, moved, keys.Clock.Now(), sidecar.DefaultGkmSettings().DropKeyLifetime)
+	}
+	signElsewhere := func(edit func(rotate *protocol.GenRotate)) *bridge.Signed {
+		rotate := &protocol.GenRotate{}
+		if err := proto.Unmarshal(reply.GetGenerations()[0].GetBody(), rotate); err != nil {
+			t.Fatal(err)
+		}
+		// a position the source's longer log had reached
+		rotate.Auth.Version += 100
+		if edit != nil {
+			edit(rotate)
+		}
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(rotate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := sidecartest.NewFakeGkmSigner().Sign("gen-rotate", bridge.SignedType_SIGNED_GEN_ROTATE, body, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	key, err := check(signElsewhere(nil))
+	if err != nil || key.Generation != 2 || !bytes.Equal(key.PublicKey, reportDropPublicKey(t, ctx, keys, 2)) {
+		t.Fatalf("the first rotation past a merge: %+v, %v", key, err)
+	}
+	if _, err := check(signElsewhere(func(rotate *protocol.GenRotate) { rotate.Commitment[0] ^= 1 })); !errors.Is(err, smtpedgeservice.ErrSmtpReportKeyNone) {
+		t.Fatalf("a parent the rotation does not name: %v", err)
+	}
+	broken := proto.Clone(reply.GetGenerations()[0]).(*bridge.Signed)
+	broken.Signature[0] ^= 1
+	if _, err := check(broken); !errors.Is(err, smtpedgeservice.ErrSmtpReportKeyNone) {
+		t.Fatalf("an admitted device's parent with another signature: %v", err)
+	}
+}
+
 func TestReportSealKeyRefusesAnotherReposLadder(t *testing.T) {
 	ctx, keys := newReportKeyFixture(t)
 	reply, err := keys.DropKeyReply(ctx, 0)

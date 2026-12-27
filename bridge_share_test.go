@@ -5,13 +5,15 @@
 // released at a GrantRevoke of that grant before any compile, at the grant's expiry, when no state serves the share,
 // when its generation ends and at the hold's end; never Public. And through the bridge component over the share world's
 // real compile: a host serving an activated share provides FriendsAndFamily beside Network to the platform, a device
-// the share names in no target never does, and the share's revocation takes the mode away again.
+// the share names in no target never does, and the share's revocation takes the mode away again, as the accepting
+// network's end of it does once the host fetched the share's row again, at most ShareTableRefreshInterval later.
 
 package sidecar
 
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -338,6 +340,11 @@ func (self *testBridgeShareModeConfig) Log() *ConfigLog {
 	return self.net.log
 }
 
+// The log keeps what it applies at once.
+func (self *testBridgeShareModeConfig) KeptState() *ConfigState {
+	return self.net.log.State()
+}
+
 func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -349,6 +356,11 @@ func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorit
 		defer self.stateLock.Unlock()
 		delete(self.callbacks, key)
 	}
+}
+
+// The log judges each rule at its entry, with every key it needs.
+func (self *testBridgeShareModeConfig) AddBridgeJudgedCallback(callback func()) func() {
+	return func() {}
 }
 
 // The log's state once it holds n; a log behind n waits for ctx, since this log moves only by the test's posts.
@@ -409,9 +421,16 @@ type testBridgeShareModeHost struct {
 	component  *BridgeComponent
 	sink       *testBridgeSink
 	dispatcher *testSubprotocol
+	clock      *testConfigClock
 }
 
 func newTestBridgeShareModeHost(t *testing.T, world *testBridgeShareWorld, config *testBridgeShareModeConfig, identity *SidecarIdentity) *testBridgeShareModeHost {
+	t.Helper()
+	return newTestBridgeShareModeHostWith(t, world, config, identity, func(args *BridgeComponentArgs, env *SidecarEnv) {})
+}
+
+// newTestBridgeShareModeHost with what edit makes of the component's args and its generation.
+func newTestBridgeShareModeHostWith(t *testing.T, world *testBridgeShareWorld, config *testBridgeShareModeConfig, identity *SidecarIdentity, edit func(args *BridgeComponentArgs, env *SidecarEnv)) *testBridgeShareModeHost {
 	t.Helper()
 	settings := DefaultBridgeComponentSettings()
 	settings.CompileDelay = 0
@@ -423,8 +442,9 @@ func newTestBridgeShareModeHost(t *testing.T, world *testBridgeShareWorld, confi
 	host := &testBridgeShareModeHost{
 		sink:       &testBridgeSink{events: events, hook: testBridgeHook{}, decision: BridgeSinkDecision{State: BridgeSinkLegacy}},
 		dispatcher: newTestSubprotocol(t, nil),
+		clock:      clock,
 	}
-	component, err := NewBridgeComponent(context.Background(), &BridgeComponentArgs{
+	args := &BridgeComponentArgs{
 		NetworkId: world.net.networkId,
 		Identity:  func() *SidecarIdentity { return identity },
 		Config:    config,
@@ -441,15 +461,19 @@ func newTestBridgeShareModeHost(t *testing.T, world *testBridgeShareWorld, confi
 				return func() {}, nil
 			},
 		},
-	})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	env := &SidecarEnv{Ctx: ctx, Subprotocol: host.dispatcher.subprotocol, Log: NewNoopLogger()}
+	edit(args, env)
+	component, err := NewBridgeComponent(context.Background(), args)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	t.Cleanup(component.Close)
-	host.component = component
-	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	if err := component.Attach(&SidecarEnv{Ctx: ctx, Subprotocol: host.dispatcher.subprotocol, Log: NewNoopLogger()}); err != nil {
+	host.component = component
+	if err := component.Attach(env); err != nil {
 		t.Fatal(err)
 	}
 	if err := component.SetDeviceRole(host.sink); err != nil {
@@ -540,5 +564,123 @@ func TestTheComponentHoldsFriendsAndFamilyWhileItsShareStands(t *testing.T) {
 	}
 	if count := host.component.Status().CompileCount; count != compileCount {
 		t.Logf("the revocation's release came with %d compiles after it", count-compileCount)
+	}
+}
+
+// The share's row as api answers its host, counting the reads, and a 404 once the accepting network ended the share.
+type testBridgeShareEndingRows struct {
+	server *testBridgeShareServer
+
+	stateLock sync.Mutex
+	readCount int
+	ended     bool
+}
+
+func (self *testBridgeShareEndingRows) GetBridgeShare(ctx context.Context, shareId Id) (*BridgeShareRow, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.readCount += 1
+	if self.ended {
+		return nil, &SidecarApiError{Route: "GET /network/bridge/share/<share_id>", Status: http.StatusNotFound}
+	}
+	return self.server.GetBridgeShare(ctx, shareId)
+}
+
+// Ends the share at api.
+func (self *testBridgeShareEndingRows) end() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.ended = true
+}
+
+func (self *testBridgeShareEndingRows) reads() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.readCount
+}
+
+// A host whose network stands still, with no compile and no refusal to wake its binding fetcher, fetches the row of the
+// share it serves each ShareTableRefreshInterval, once each, and so stops serving a share the accepting network ended
+// that long after its last fetch, which no entry of the log tells it. It came with the bindings' refresh alone, up to
+// BindingRefreshInterval later. The rows' passes ask for no binding, and put a held one's refresh neither off nor
+// forward.
+func TestAShareHostFetchesItsSharesRowsEachInterval(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.activatedShare()
+	rows := &testBridgeShareEndingRows{server: world.server}
+	events := newTestBridgeEvents()
+	identities := &testBridgeIdentities{events: events, current: map[Id][]byte{}, byClient: map[Id]testBridgeIdentityAnswer{}}
+	identities.pair(t, world.net.networkId, world.net.owner, "the owner's client", 1)
+	identities.pair(t, world.net.networkId, world.laptop, "the laptop's client", 1)
+	delay, interval, refresh := time.Duration(0), time.Duration(0), time.Duration(0)
+	host := newTestBridgeShareModeHostWith(t, world, newTestBridgeShareModeConfig(world.net), world.sidecar.currentIdentity(), func(args *BridgeComponentArgs, env *SidecarEnv) {
+		// the generation's catch-up compiles at once, and any later compile waits for the clock
+		args.Settings.CompileDelay = 2 * time.Second
+		// a tenth of each interval, within the hour the share's grant stands, the rows' a wait no other loop arms
+		args.Settings.BindingRefreshInterval /= 10
+		args.Settings.ShareTableRefreshInterval = args.Settings.ShareTableRefreshInterval/10 + time.Millisecond
+		args.ShareRows = rows
+		env.SidecarApi = newTestSidecarApi(t, identities)
+		delay, interval, refresh = args.Settings.CompileDelay, args.Settings.ShareTableRefreshInterval, args.Settings.BindingRefreshInterval
+	})
+	if refresh <= 2*interval {
+		t.Fatalf("CONTROL FAILED: the rows' interval %s against the bindings' %s", interval, refresh)
+	}
+	laptopReads := func() int {
+		count := 0
+		for _, event := range events.list() {
+			if event == "read "+world.laptop.sidecarId.String() {
+				count += 1
+			}
+		}
+		return count
+	}
+
+	// the first pass, whose row wants the compile that serves the share; the laptop's binding is held from here
+	testBridgeShareModeArmed(t, host.clock, interval)
+	rowsAt, bindingAt := host.clock.Now().Add(interval), host.clock.Now().Add(refresh)
+	laptop, err := VerifyBridgeBinding(identities.current[world.laptop.sidecarId], world.net.networkId, world.laptop.sidecarId, world.laptop.publicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.component.bindings.Record(laptop, host.clock.Now())
+	rowReads, bindingReads := 1, laptopReads()
+	check := func(what string) {
+		t.Helper()
+		if rows.reads() != rowReads || laptopReads() != bindingReads {
+			t.Fatalf("%s: api was asked %d times for the share's row and %d for the laptop's binding, want %d and %d: %s",
+				what, rows.reads(), laptopReads(), rowReads, bindingReads, host.describe())
+		}
+	}
+	check("the first pass")
+	host.clock.Advance(delay)
+	testBridgeShareModeHeld(t, host.component.shareMode, 1, host.describe)
+
+	for rowsAt.Before(bindingAt) {
+		// armed once the pass before has ended
+		testBridgeShareModeArmed(t, host.clock, rowsAt.Sub(host.clock.Now()))
+		check("before the rows' next fetch")
+		host.clock.Advance(rowsAt.Sub(host.clock.Now()))
+		rowsAt = rowsAt.Add(interval)
+		rowReads += 1
+	}
+	testBridgeShareModeArmed(t, host.clock, bindingAt.Sub(host.clock.Now()))
+	check("before the binding's refresh")
+	host.clock.Advance(bindingAt.Sub(host.clock.Now()))
+	bindingReads += 1
+	testBridgeShareModeArmed(t, host.clock, rowsAt.Sub(host.clock.Now()))
+	check("the binding's refresh")
+	testBridgeShareModeHeld(t, host.component.shareMode, 1, host.describe)
+
+	rows.end()
+	host.clock.Advance(rowsAt.Sub(host.clock.Now()))
+	rowReads += 1
+	// armed once the pass that found the share ended has filed its compile
+	testBridgeShareModeArmed(t, host.clock, interval)
+	check("the fetch after the accepting network ended the share")
+	host.clock.Advance(delay)
+	testBridgeShareModeHeld(t, host.component.shareMode, 0, host.describe)
+	if served := bridgeServedShares(host.component.Compiled().State); len(served) != 0 {
+		t.Fatalf("the host still serves %v", served)
 	}
 }

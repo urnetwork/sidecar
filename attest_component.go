@@ -4,10 +4,10 @@
 // compute policy store over the Sidecar's own sealed attest directory and this build's verifier, which every reader of
 // the policy reaches through Sidecar.ComputePolicyStore; the remote-work gate over it, which every remote operation
 // calls through Sidecar.ComputePolicyGate; and the fetcher, from the serving paths AttestSettings.FetchBaseUrls names,
-// which the gate asks when remote work lapses and which keeps its own schedule once remote work has been asked for,
-// so a device that never uses remote compute fetches nothing. The directory is the enrolled network's, resolved at
-// each call, since a Sidecar constructs its components before it may have enrolled: until then the store serves the
-// release's copy alone and takes nothing new. A new verified policy accepted by the store wakes disclosure listeners.
+// which the gate asks when remote work lapses and which keeps its own schedule once remote work or a plan needs the
+// policy, so a device that uses neither fetches nothing. The directory is the enrolled network's, resolved at each call,
+// since a Sidecar constructs its components before it may have enrolled: until then the store serves the release's copy
+// alone and takes nothing new. A new verified policy accepted by the store wakes disclosure listeners.
 //
 // The gate's early-ticket alarm is logged: no SidecarEventKind carries it to the apps yet.
 
@@ -70,8 +70,11 @@ func newComputeAttest(sidecar *Sidecar) (*ComputeAttest, error) {
 		return nil, err
 	}
 	sources := []ComputePolicySource{}
+	// the way out the compute client takes: a page's own fetch behind its network's TLS group gate, or the proxy the
+	// host's dials go through. Nil, everywhere else, is the source's own client
+	client := sidecarComputeServiceHttpClient(sidecar)
 	for _, base := range settings.FetchBaseUrls {
-		source, err := NewComputePolicyHttpSource(base, nil, settings)
+		source, err := NewComputePolicyHttpSource(base, client, settings)
 		if err != nil {
 			return nil, err
 		}

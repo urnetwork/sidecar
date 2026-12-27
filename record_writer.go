@@ -45,9 +45,9 @@
 // a time (record_deposit.go, record_spool.go), so neither holds it whole either (owner decision 815).
 //
 // The spool's drain (MCP-M3-18) hands over taint records first and delivers at least once. This writer owns the drain:
-// a taint record goes to the handler SetSpoolHandlers installs (MCP-M3-15's ingest, which applies it to the run file
-// before any capture is sealed), and so does a capture record that is no record draft. With no handler installed
-// either stops the drain, failing closed: nothing after a taint record is sealed until it applies. A record draft
+// a taint record goes to the handler SetSpoolHandlers installs (the run binder's, by Sidecar.SetSpoolTaintHandler, which
+// applies it to the run file before any capture is sealed), and so does a capture record that is no record draft. With
+// no handler installed either stops the drain, failing closed: nothing is sealed until a taint applies. A record draft
 // drained again after a kill is recognized by the cursor in its committed capture file or the installed spool mark.
 // Older complete journals can still supply their capture ids when rebuilding the mark.
 //
@@ -97,9 +97,14 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// Another entry took the head this one was to follow, so nothing was signed: a fresh read names the new head.
+	errRecordHeadChanged = fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
+	// A redaction entry the owner's vault cannot take now: never spooled, since the next one names it by its entry id,
+	// and the pass that shares the list writes it again (scrub_share.go).
+	ErrRedactionVaultUnavailable = errors.New("redactions require the person's own vault stream")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -150,6 +155,9 @@ type RecordDraft struct {
 	// The approval family's entry whose approver reads only the team record, an admin's (§16.8): T alone, refused in a
 	// network with none.
 	TeamOnly bool
+	// The approval family's entry that is in the team record as its approver filed it: the vault alone, its requester's
+	// copy of an answer delivered to it (record_approval_delivered.go).
+	VaultOnly bool
 	// The one log the entry goes to, for a kind whose row in RECORD.md section 6.3 is the log it is about: a
 	// disclosure, written to the log disclosed or exported. Nil routes by kind. One entry, no projection and no copy.
 	LogId *Id
@@ -188,9 +196,9 @@ type RecordSpool interface {
 	Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error
 }
 
-// A Sidecar's provenance signer for its record's writer, Sidecar.SignProvenance (record_agent_body.go sets it); nil on
-// a leg that links no agent subkeys, where every entry seals version 1.
-var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentSignFunction
+// A Sidecar's provenance signer for its record's writer (record_agent_body.go sets it); nil on a leg that links no
+// agent subkeys, where every entry seals version 1.
+var recordSidecarAgentSigner func(sidecar *Sidecar) RecordAgentEntrySignFunction
 
 // What a SidecarRecord needs of its sidecar, which Sidecar.Record fills and a test fakes.
 type SidecarRecordArgs struct {
@@ -222,13 +230,15 @@ type SidecarRecordArgs struct {
 	Log    Logger
 	// Reaches the verifiable log's witnesses (record_log_witness.go); the HTTPS client when nil.
 	Witness RecordLogWitness
-	// Sidecar.SignProvenance: with it, an entry an agent filed seals as version 3, the agent's subkey signing its
-	// body's SHA-256 inside its body (record_agent_body.go; D-RECORD-17). Nil seals every entry version 1;
-	// Sidecar.Record leaves it nil until AgentSubkeys.SignRecordEntries is set.
-	SignProvenance RecordAgentSignFunction
+	// The Sidecar's provenance signer: with it, an entry an agent filed seals as version 3, the agent's subkey signing
+	// its body's SHA-256 inside its body (record_agent_body.go; D-RECORD-17). Nil, on a leg that links no agent
+	// subkeys, seals every entry version 1.
+	SignProvenance RecordAgentEntrySignFunction
 	// The bound a reader holds an agent subkey's certificate to in an agent-signed entry (§5.5); nil is the format's
 	// default.
 	AgentSubkeys *SidecarAgentSubkeySettings
+	// Where the writer notes what keeps its entries back, for the Sidecar's status; nil keeps them to itself.
+	holds *recordHolds
 }
 
 // One network's record on this sidecar: its writer, its reader, its ingester, its read receipts, the approval family's
@@ -267,6 +277,9 @@ type SidecarRecord struct {
 	ledgers   any
 	// the retention policies and their expiry (record_retention.go, which no ios_extension leg links)
 	retention any
+	// the pass that shares the person's redactions with their other devices (scrub_share.go, which no ios_extension leg
+	// links), set before the record is published: held as any, as retention is
+	sharing any
 	// one erasure at a time (record_erase.go, which no ios_extension leg links)
 	eraseLock sync.Mutex
 	// the erasures' format-2 index side and the logs a sync found that may hold a late copy (record_erase.go), made
@@ -280,6 +293,14 @@ type SidecarRecord struct {
 	// session text's pages and this device's copy of it (session_page.go, which no ios_extension leg links), made at the
 	// first use: held as any, as reach is
 	sessionPages any
+	// what pushes this device's streams' index files (record_index.go, which no ios_extension leg links), bound with
+	// the member replica: held as any, as reach is
+	indexing any
+	// what files the activations this device's approvals left (acl_grant_deliver.go, which no ios_extension leg links),
+	// made as a loop's component attaches: held as any, as reach is
+	activating any
+	// what files the deliveries this device's answers left (record_approval_deliver.go), made and held as activating is
+	delivering any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -311,6 +332,19 @@ func (self *SidecarRecord) VaultReady() error {
 		return fmt.Errorf("%w: older captures wait in the spool", ErrRecordVaultNotReady)
 	}
 	return nil
+}
+
+// A RecordWriter whose device asks for what is held in memory before it stops (recordWriter.addHeld).
+type recordHeldWriter interface {
+	addHeld(write func()) func()
+}
+
+// Has write called before the record sends what waits as its device stops or its app leaves the foreground
+// (record_index_flush.go): it appends what its caller holds in memory and else writes at its own time, as a front its
+// visitors' receipts. The answer ends it.
+func (self *recordWriter) addHeld(write func()) func() {
+	callbackId := self.heldCallbacks.Add(write)
+	return func() { self.heldCallbacks.Remove(callbackId) }
 }
 
 // The record's reader (RECORD-M3-03).
@@ -352,7 +386,7 @@ func (self *SidecarRecord) markIngestDue() {
 func (self *SidecarRecord) takeIngestDue() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	due := self.ingestDue
+	due := self.ingestDue || self.writer.ingestRetryDue()
 	self.ingestDue = false
 	return due
 }
@@ -361,7 +395,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
 func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
-	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
+	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && recordIngests(auth, self.writer.sidecarId, route.logId) {
 		logIds = append(logIds, route.logId)
 	}
 	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && recordIngests(auth, self.writer.sidecarId, *teamRecordId) {
@@ -371,34 +405,54 @@ func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 }
 
 // One pass of the loop's own work before the writer pumps: queued events mirrored, and each log this device ingests
-// ingested when a deposit may wait.
+// ingested when a deposit may wait, or when one could not be taken in and is due again.
 func (self *SidecarRecord) tend(ctx context.Context) {
+	self.writer.atStep("reading the streams it writes")
 	if err := self.PrepareDirectWrites(ctx); err != nil && self.writer.log.V(1).Enabled() {
 		self.writer.log.Infof("[record]a direct writer awaits its stream: %s", err)
 	}
+	self.writer.atStep("filing the author's vault")
+	self.writer.fileWantedVault(ctx)
+	self.writer.atStep("mirroring accounting events")
 	self.accounting.mirrorQueued(ctx)
 	if err := self.accounting.giveWords(ctx); err != nil && self.writer.log.V(1).Enabled() {
 		self.writer.log.Infof("[record]%s", err)
 	}
+	self.writer.atStep("the record's checkpoints")
 	self.log.Tick(ctx)
+	self.writer.atStep("an export")
 	self.export.Tick(ctx)
 	hooks := func() []func(ctx context.Context) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return slices.Clone(self.tendHooks)
 	}()
-	for _, hook := range hooks {
+	for i, hook := range hooks {
+		self.writer.atStep(fmt.Sprintf("the record's own work, part %d of %d", i+1, len(hooks)))
 		hook(ctx)
 	}
 	logIds := self.ingestedLogs(self.writer.auth())
-	if len(logIds) == 0 || !self.takeIngestDue() {
+	self.writer.holds.keepLogs(RecordHoldIngest, logIds)
+	if len(logIds) == 0 {
+		self.writer.setIngestRetry(false)
 		return
 	}
+	if !self.takeIngestDue() {
+		return
+	}
+	failed := false
 	for _, logId := range logIds {
-		if err := self.ingester.Ingest(ctx, logId); err != nil && self.writer.log.V(1).Enabled() {
-			self.writer.log.Infof("[record]an ingest pass of %s stopped: %s", logId, err)
+		self.writer.atStep("taking in log " + logId.String() + "'s deposits")
+		err := self.ingester.Ingest(ctx, logId)
+		self.writer.noteStep(ctx, RecordHoldIngest, logId, err)
+		if err != nil {
+			failed = true
+			if self.writer.log.V(1).Enabled() {
+				self.writer.log.Infof("[record]an ingest pass of %s stopped: %s", logId, err)
+			}
 		}
 	}
+	self.writer.setIngestRetry(failed)
 }
 
 // Carries journaled entries to evs, ingests this device's vault's deposits and mirrors queued events until ctx ends:
@@ -439,6 +493,16 @@ func (self *SidecarRecord) Run(ctx context.Context) {
 		}
 		self.tend(ctx)
 	})
+}
+
+// How many bodies kept apart from their headers, a chat's words among them, are on this device alone: held back at a
+// cap or until the holder's room is known, or not pushed yet (DESIGN-COMPUTE §24.10). They stay in its store until
+// they are out.
+func (self *SidecarRecord) UnsentBodyCount() (int, error) {
+	if err := self.writer.load(); err != nil {
+		return 0, err
+	}
+	return self.writer.unsentBodyCount()
 }
 
 // Pushes and deposits everything queued now, retrying nothing that fails, and answers the first failure: what sleep
@@ -604,13 +668,15 @@ type recordCapturePosition struct {
 
 // The writer: routing, sealing, spooling, and the queues the push loop empties.
 type recordWriter struct {
-	support           vaultSupport
+	support vaultSupport
+	// what addHeld's callers hold, asked for before a stop
+	heldCallbacks     CallbackList[func()]
 	sidecarId         Id
 	identityPublicKey []byte
 	store             SidecarStore
 	chain             *RecordChainStore
 	sign              func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
-	signProvenance    RecordAgentSignFunction
+	signProvenance    RecordAgentEntrySignFunction
 	spool             RecordSpool
 	runs              RecordRunView
 	gap               func(runId Id, code string)
@@ -619,6 +685,7 @@ type recordWriter struct {
 	settings          *SidecarRecordSettings
 	random            io.Reader
 	log               Logger
+	holds             *recordHolds
 	wake              chan struct{}
 
 	// Set once before the first binding of an unpublished writer.
@@ -652,6 +719,16 @@ type recordWriter struct {
 	// no drain is tried before this, Unix milliseconds: a drain that failed waits PushCoalesce, so a run of Appends
 	// does not read the whole spool once each
 	drainRetryMillis int64
+	// whether an approval request or a run's entry waits in the spool for its author's first vault, and what makes that
+	// vault, nil for none (fileWantedVault)
+	vaultWanted bool
+	// when a filing of it that failed is tried again, 0 for none: the loop wakes for it with nothing else to write
+	vaultRetryMillis int64
+	vaultRetryDelay  time.Duration
+	vaultFiler       func(ctx context.Context) error
+	// when deposits that could not be taken in are tried again, 0 for none: no hint comes for them in a quiet log
+	ingestRetryMillis int64
+	ingestRetryDelay  time.Duration
 	// the newest spooled capture sealed, nil before any
 	captureMark *SpoolRecordId
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
@@ -660,7 +737,9 @@ type recordWriter struct {
 	// takes the entries a push carried, still sealed, as it commits and before the journal lets them go: this device's
 	// copy of session text (session_page.go). Nil for none.
 	committedEntries func(logId Id, entries []*RecordSealedEntry)
-	adoptedLogs      map[Id]bool
+	// called after each push into this writer's own stream of a log, with its entries' headers (record_index.go)
+	pushed      func(logId Id, headers []*StoredRecordHeader)
+	adoptedLogs map[Id]bool
 	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
 	// call alone (owner decision 815); nil keeps none
 	depositKeeper func(logId Id, commit *RecordStreamCommit, batch BlobSource) error
@@ -699,6 +778,10 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 	if log == nil {
 		log = NewNoopLogger()
 	}
+	holds := args.holds
+	if holds == nil {
+		holds = &recordHolds{}
+	}
 	return &recordWriter{
 		support:           vaultSupport{log: args.SupportLog},
 		sidecarId:         args.SidecarId,
@@ -715,6 +798,7 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 		settings:          args.Settings,
 		random:            args.Random,
 		log:               log,
+		holds:             holds,
 		wake:              make(chan struct{}, 1),
 		streams:           streams,
 		authFunc:          args.Auth,
@@ -729,6 +813,14 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 func (self *recordWriter) auth() RecordAuthView {
 	_, _, auth := self.binding()
 	return resolveRecordAuth(auth)
+}
+
+// Whether this device has signed an entry of logId since its chain ended at head. An unreadable chain shows none.
+func (self *recordWriter) wrotePast(logId Id, head RecordChainHead) bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	current, err := self.chain.Head(logId)
+	return err == nil && current != head
 }
 
 // Resolves a captured binding's authorization outside the writer lock.
@@ -839,6 +931,20 @@ func (self *recordWriter) releaseSpool() {
 	self.signal()
 }
 
+// Sets what hears of each push into this writer's own streams, with no lock held; nil hears none.
+func (self *recordWriter) setPushedHook(pushed func(logId Id, headers []*StoredRecordHeader)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pushed = pushed
+}
+
+// What hears of each push into this writer's own streams, nil for nobody.
+func (self *recordWriter) pushedHook() func(logId Id, headers []*StoredRecordHeader) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.pushed
+}
+
 // Wakes the push loop without waiting.
 func (self *recordWriter) signal() {
 	select {
@@ -890,6 +996,9 @@ func (self *RecordDraft) check() error {
 	}
 	if self.TeamOnly && !recordKindApprovalFamily(self.Kind) {
 		return fmt.Errorf("%w: only the approval family goes to the team record alone", ErrRecordDraftInvalid)
+	}
+	if self.VaultOnly && (self.TeamOnly || self.LogId != nil || !recordKindApprovalFamily(self.Kind)) {
+		return fmt.Errorf("%w: only the approval family goes to its vault alone", ErrRecordDraftInvalid)
 	}
 	if self.LogId != nil && (!recordKindNamesItsLog(self.Kind) || self.TeamOnly || self.Projection != nil) {
 		return fmt.Errorf("%w: %s names no log of its own", ErrRecordDraftInvalid, self.Kind)
@@ -995,6 +1104,7 @@ type recordSpoolDraft struct {
 	// T's projection as the caller gave it, marshaled once; empty to project the body at sealing.
 	Projection []byte `json:"projection,omitempty"`
 	TeamOnly   bool   `json:"team_only,omitempty"`
+	VaultOnly  bool   `json:"vault_only,omitempty"`
 	// RecordDraft.LogId
 	LogId *Id `json:"log_id,omitempty"`
 	// RecordDraft.Content
@@ -1079,8 +1189,8 @@ func (self *recordWriter) routesUnder(auth RecordAuthView, draft *recordSpoolDra
 			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
 				return nil, ErrRecordDraftInvalid
 			}
-			vault, err := recordVaultRoute(auth, self.sidecarId)
-			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+			vault, ok := recordDisclosureVault(auth, self.sidecarId)
+			if !ok || vault.logId != *draft.LogId {
 				return nil, ErrRecordRouteNoLog
 			}
 			return &recordRoutes{vault: vault, vaultEntry: true}, nil
@@ -1092,6 +1202,9 @@ func (self *recordWriter) routesUnder(auth RecordAuthView, draft *recordSpoolDra
 	routes, err := recordRoutesFor(auth, self.sidecarId, RecordKind(draft.Kind), draft.TeamOnly)
 	if err != nil {
 		return nil, err
+	}
+	if draft.VaultOnly {
+		routes.team = nil
 	}
 	ledgerCopies := func() func(kind RecordKind, runId *Id, body []byte) []Id {
 		self.stateLock.Lock()
@@ -1143,7 +1256,14 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 	}
 	auth := self.auth()
 	if draft.requiredVault != nil {
-		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		var routes *recordRoutes
+		var err error
+		if draft.programRunner {
+			// an enclave has no public route to its sponsor's vault, so its own grant is what must still stand
+			routes, err = self.routesOf(draft)
+		} else {
+			routes, err = recordRoutesFor(auth, self.sidecarId, kind, false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1176,7 +1296,7 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 		// still gets its entry, version 1, since the capture matters more than the stronger attribution
 		sign := self.signProvenance
 		args.AgentSign = func(agentId Id, purpose string, message []byte) (*AgentProvenanceSignature, error) {
-			signature, err := sign(agentId, purpose, message)
+			signature, err := sign(agentId, purpose, message, draft.TimeMillis)
 			if err != nil && !errors.Is(err, ErrSidecarStoreLocked) {
 				self.log.Warningf("[record]an agent's entry seals with no subkey signature: %s", err)
 				return nil, fmt.Errorf("%w: %w", ErrRecordAgentUnsigned, err)
@@ -1291,6 +1411,7 @@ func (self *recordWriter) prepareDraft(draft *RecordDraft) (*recordSpoolDraft, e
 	}
 	spoolDraft.Projection = projection
 	spoolDraft.TeamOnly = draft.TeamOnly
+	spoolDraft.VaultOnly = draft.VaultOnly
 	spoolDraft.LogId = draft.LogId
 	for _, ref := range draft.Content {
 		if ref == nil {
@@ -1308,6 +1429,7 @@ func (self *recordWriter) appendPrepared(spoolDraft *recordSpoolDraft) ([]*Recor
 	requiredVault := spoolDraft.requiredVault
 	routes, err := self.routesOf(spoolDraft)
 	if errors.Is(err, errRecordUnrouted) {
+		self.wantVault(spoolDraft, err)
 		refs, spoolErr := self.spoolDraft(spoolDraft, RecordCoverageGapNoVault)
 		if spoolErr != nil && errors.Is(err, ErrRecordVaultNotReady) {
 			// what can't wait in the spool says that its vault is on its way
@@ -1380,7 +1502,7 @@ func (self *recordWriter) sealOne(env *RecordSealEnv, queue func(entry recordQue
 			return nil, errors.Join(ErrProgramJournalUnavailable, err)
 		}
 		if head != *draft.expectedHead {
-			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+			return nil, errRecordHeadChanged
 		}
 	}
 	args, err := self.sealArgs(draft, route, kind, body, content, captureId)
@@ -1442,6 +1564,9 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		// a thread's next version names this one by its entry id, which a spooled draft has not got (thread_store.go)
 		return nil, ErrThreadVaultUnavailable
 	}
+	if RecordKind(draft.Kind).privateRedaction() {
+		return nil, ErrRedactionVaultUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1473,6 +1598,116 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		self.countGap(draft.RunId, gapCode)
 	}
 	return []*RecordEntryRef{{Spooled: true}}, nil
+}
+
+// Installs what makes this device's member's vault (RecordVault.Ensure), which the push loop calls while an approval
+// request or a run's entry waits for one. Nil makes none.
+func (self *SidecarRecord) SetVaultFiler(file func(ctx context.Context) error) {
+	self.writer.stateLock.Lock()
+	defer self.writer.stateLock.Unlock()
+	self.writer.vaultFiler = file
+}
+
+// Notes a draft that found no route for want of its author's first vault. An approval request asks for the vault, since
+// a person waits on it and their devices list it from its log alone, and so does an entry of a run, which that person
+// reads on their other devices while it goes on. Any other draft, such as a device's own disclosure, keeps in the spool,
+// as it can, until the member has a vault.
+func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
+	if (RecordKind(draft.Kind) != RecordKindApproval && draft.RunId == nil) || !errors.Is(err, errRecordNoVault) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted = true
+}
+
+// Asks for this device's member's vault as a draft that waits for one does, for an approver's app, whose member's other
+// devices may have requests waiting for it and no way to file it themselves (RecordApprovals.AskVault). False where the
+// vault stands, or this device has no member.
+func (self *recordWriter) askVault() bool {
+	auth := self.auth()
+	memberId, ok := auth.Member(self.sidecarId)
+	if !ok {
+		return false
+	}
+	if _, ok := auth.Vault(memberId); ok {
+		return false
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// an ask is worth a try now, whatever the last one met
+		self.vaultWanted, self.vaultRetryMillis = true, 0
+	}()
+	self.signal()
+	return true
+}
+
+// Makes the author's vault while a request or a run waits for one: section 11.12's first device with an entry to write.
+// A filing that fails goes on from its journal at a later try: PushCoalesce on, and each wait after it twice the last up
+// to DepositInterval. The loop wakes for one, since an approver's app that asked has no draft to wake it.
+func (self *recordWriter) fileWantedVault(ctx context.Context) {
+	if !self.drainDue() {
+		return
+	}
+	nowMillis := self.clock.Now().UnixMilli()
+	file := func() func(ctx context.Context) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.vaultWanted || nowMillis < self.vaultRetryMillis {
+			return nil
+		}
+		return self.vaultFiler
+	}()
+	if file == nil {
+		return
+	}
+	if err := file(ctx); err != nil {
+		self.noteHold(ctx, RecordHoldVault, Id{}, err)
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[record]an approval request or a run waits for its author's vault: %s", err)
+		}
+		// a device that files nothing by itself waits for another's vault, which the config tells it of
+		if ctx.Err() == nil && !errors.Is(err, ErrEvsNoStatementPoster) {
+			self.retryVault()
+		}
+		return
+	}
+	self.clearHold(RecordHoldVault, Id{})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted, self.vaultRetryMillis, self.vaultRetryDelay = false, 0, 0
+}
+
+// Sets when a vault's filing that just failed is tried again: see fileWantedVault.
+func (self *recordWriter) retryVault() {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultRetryDelay = max(self.settings.PushCoalesce, min(2*self.vaultRetryDelay, self.settings.DepositInterval))
+	self.vaultRetryMillis = now.Add(self.vaultRetryDelay).UnixMilli()
+}
+
+// Sets when deposits are taken in again after a pass that failed, each wait twice the last as a vault's filing's are,
+// or that no pass is owed.
+func (self *recordWriter) setIngestRetry(failed bool) {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !failed {
+		self.ingestRetryMillis, self.ingestRetryDelay = 0, 0
+		return
+	}
+	self.ingestRetryDelay = max(self.settings.PushCoalesce, min(2*self.ingestRetryDelay, self.settings.DepositInterval))
+	self.ingestRetryMillis = now.Add(self.ingestRetryDelay).UnixMilli()
+}
+
+// Whether a pass that failed to take deposits in is due again.
+func (self *recordWriter) ingestRetryDue() bool {
+	nowMillis := self.clock.Now().UnixMilli()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return 0 < self.ingestRetryMillis && self.ingestRetryMillis <= nowMillis
 }
 
 // Counts one gap against a run, when the entry has one.
@@ -1530,10 +1765,13 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
 		} else if RecordKind(draft.Kind) == RecordKindThread {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrThreadVaultUnavailable)
+		} else if RecordKind(draft.Kind).privateRedaction() {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrRedactionVaultUnavailable)
 		} else {
 			routes, err = self.routesOf(draft)
 		}
 		if errors.Is(err, errRecordUnrouted) {
+			self.wantVault(draft, err)
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}
 		if err == nil {
@@ -1562,6 +1800,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		return nil
 	})
 	if err != nil {
+		self.noteHold(ctx, RecordHoldSeal, Id{}, err)
 		retryMillis := self.clock.Now().Add(self.settings.PushCoalesce).UnixMilli()
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1574,6 +1813,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 		self.spoolBacklog = self.spoolGeneration != generation
 		self.drainRetryMillis = 0
 	}()
+	self.clearHold(RecordHoldSeal, Id{})
 	self.signal()
 	return nil
 }
@@ -1738,6 +1978,7 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+
 	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
 	// file on restore. Check before adopting or discarding anything in memory.
 	for _, plan := range plans {
@@ -1773,9 +2014,7 @@ func (self *recordWriter) load() error {
 				if err != nil {
 					continue
 				}
-				if recordKindSendsAtOnce(header.Kind()) {
-					queue.flushThroughSeq = max(queue.flushThroughSeq, entry.Seq)
-				}
+				queue.markKindWithLock(header.Kind(), entry.Seq)
 				// the journal keeps the entry's bytes; its kind says its body goes apart, and rides
 				entry.BodyApart = header.Kind().BodyApart()
 				if entry.BodyApart {
@@ -1795,7 +2034,7 @@ func (self *recordWriter) load() error {
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
 			if bodiesTaken[plan.LogId] || !queue.adoptPlanWithLock(plan) {
-				// a plan naming a seq no longer journaled committed before the kill
+				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
 		}

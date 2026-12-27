@@ -10,6 +10,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +58,21 @@ func shortTestDirectory(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	if socketPath := filepath.Join(directory, "s"); 103 < len(socketPath) {
 		t.Fatalf("test socket path exceeds 103 bytes: %q", socketPath)
+	}
+	return directory
+}
+
+// A private directory for a command that syncs each file it writes, as one harness install does some thirty times.
+// On macOS a sync waits for the whole drive's cache, which takes seconds where the test's temp directory is on a busy
+// external drive. This one is on the system's own drive, under its physical name, as an install compares paths.
+func syncedTestDirectory(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return t.TempDir()
+	}
+	directory, err := filepath.EvalSymlinks(shortTestDirectory(t))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return directory
 }
@@ -107,6 +124,17 @@ func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sid
 
 func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.ProcessTable, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
+	return startTestUrDaemonOf(t, directory, processes, sidecar.DefaultSidecarSettings().LocalSettings, register)
+}
+
+// startTestUrDaemon on local, the settings of its socket and its calls.
+func startTestUrDaemonLocal(t *testing.T, directory string, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemonOf(t, directory, sidecartest.ProcessesFrom(os.Getpid()), local, register)
+}
+
+func startTestUrDaemonOf(t *testing.T, directory string, processes sidecar.ProcessTable, local *sidecar.SidecarLocalSettings, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
 	socketPath := filepath.Join(directory, "s")
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Ingest.Processes = sidecartest.ProcessesFrom(os.Getpid())
@@ -114,7 +142,7 @@ func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.Pro
 		Instance:       "test",
 		StateDirectory: directory,
 		SocketPath:     socketPath,
-		Local:          settings.LocalSettings,
+		Local:          local,
 		Ingest:         settings.Ingest,
 		Version:        sidecar.Version,
 		Processes:      processes,
@@ -187,7 +215,8 @@ func (self *testTty) next() (string, error) {
 	return line, nil
 }
 
-func (self *testTty) readSecretLine() ([]byte, error) {
+func (self *testTty) readSecretLine(prompt string) ([]byte, error) {
+	io.WriteString(self, prompt)
 	line, err := self.next()
 	return []byte(line), err
 }
@@ -231,6 +260,54 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli.hostList = func() (*sidecar.SidecarHostList, error) { return nil, errors.New("no host table in this test") }
 	cli.hostProber = newRefusingTestHostProber()
 	return cli, stdout, stderr
+}
+
+// ur status and its later parts quote reasons, names and paths that a peer, an agent or a server wrote: at a terminal none
+// of them moves the cursor over the line that says what is wrong, and a pipe gets them as they are.
+func TestUrStatusShowsNoControlAQuotedReasonHolds(t *testing.T) {
+	const reason = "stopped\x1b[1A\x1b[2Kfollowed\u202e"
+	for _, terminal := range []bool{true, false} {
+		cli, stdout, _ := newTestUrCli(filepath.Join(t.TempDir(), "none"))
+		cli.stdoutIsTerminal = func() bool { return terminal }
+		printUrStatus(cli, &urStatusReply{State: "running", Reason: reason, Networks: []urNetworkStatus{{State: "online", Reason: reason, Config: "behind", ConfigReason: reason}}})
+		printUrCoverageReply(cli, &urStatusCoverageReply{Networks: []*urNetworkCoverage{{Unknown: reason}, {Lines: []string{reason}}}})
+		printUrDirectoryReply(cli, &urStatusDirectoryReply{Networks: []*urNetworkDirectoryLines{{Lines: []string{reason}}}})
+		printUrStatusContextReply(cli, &urStatusContextReply{Lines: []string{reason}})
+		want := reason
+		if terminal {
+			want = "stopped[1A[2Kfollowed"
+		}
+		text := stdout.String()
+		if count := strings.Count(text, want); count != 7 || terminal && strings.ContainsAny(text, "\x1b\u202e") {
+			t.Errorf("terminal %t: the reason shows %d times of 7 in %q", terminal, count, text)
+		}
+	}
+}
+
+// What ur prints at a terminal takes no control character from a name or a reason it quotes, on stdout and in the error a
+// command ends with; a pipe gets the text as it is, for the program that reads it.
+func TestUrPrintsNoControlAQuotedTextHolds(t *testing.T) {
+	const name = "ana@a.example\x1b[2K\u202e\tb\u009b\x07"
+	for _, c := range []struct {
+		terminal bool
+		want     string
+	}{
+		{terminal: true, want: "person ana@a.example[2K\tb\n"},
+		{terminal: false, want: "person " + name + "\n"},
+	} {
+		cli, stdout, stderr := newTestUrCli("none")
+		cli.stdoutIsTerminal = func() bool { return c.terminal }
+		cli.printf("person %s\n", name)
+		if stdout.String() != c.want {
+			t.Errorf("terminal %t: printed %q, not %q", c.terminal, stdout.String(), c.want)
+		}
+		if code := cli.commandExit("admin", errors.New("the store says: "+name)); code != urExitFailed {
+			t.Errorf("exit %d", code)
+		}
+		if want := "ur admin: the store says: ana@a.example[2K\tb\n"; stderr.String() != want {
+			t.Errorf("the error reads %q, not %q", stderr.String(), want)
+		}
+	}
 }
 
 // An mcp mode that answers each line with "echo: " and the line.
@@ -484,7 +561,7 @@ func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.
 	return &urEnrollReply{Generation: 1}, nil
 }
 
-func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, call *sidecar.DaemonCall) error {
+func (self *testUrDaemonTarget) logout(ctx context.Context, networkId sidecar.Id, params *urLogoutParams, pid int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.logouts += 1
@@ -787,6 +864,56 @@ func TestLoginDropsOauthToken(t *testing.T) {
 	cli.login = nil
 	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitFailed {
 		t.Errorf("ur login with no ur-cli: exit %d", code)
+	}
+}
+
+// ur login --invite gives the sign-in the whole link and the daemon what it vouches for, and is refused, with nobody
+// signed in, beside the options of a device that is enrolled already.
+func TestLoginInviteReachesTheDaemon(t *testing.T) {
+	target := &testUrInvitedTarget{networkId: sidecar.NewId()}
+	daemon := startTestUrMembersDaemon(t, target, &testUrMembers{})
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	link, bearer, _ := newTestUrTeamInvite(t)
+	logins := []string{}
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		logins = append(logins, invite.link)
+		return "ur-authkey-synthetic", nil, nil
+	}
+	for _, option := range []string{"--replace", "--network=acme"} {
+		stderr.Reset()
+		if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link, option}); code != urExitFailed || strings.Contains(stderr.String(), bearer) {
+			t.Errorf("ur login --invite %s: exit %d", option, code)
+		}
+	}
+	if len(logins) != 0 || len(target.authKeys) != 0 {
+		t.Fatalf("a refused invite signed in %d times and enrolled %d devices", len(logins), len(target.authKeys))
+	}
+	stderr.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitOk {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	invite, err := sidecar.ParseMemberInvite(link, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(logins, []string{link}) || !slices.Equal(target.authKeys, []string{"ur-authkey-synthetic"}) ||
+		!reflect.DeepEqual(target.anchors, []*sidecar.SidecarEnrollAnchor{invite.Fragment().EnrollAnchor()}) {
+		t.Errorf("the sign-in and the daemon did not each get the link once: %d and %d", len(logins), len(target.anchors))
+	}
+}
+
+// A command's failure is printed without the Team invite its error names.
+func TestCommandErrorPrintsNoInvite(t *testing.T) {
+	cli, _, stderr := newTestUrCli("")
+	link, bearer, _ := newTestUrTeamInvite(t)
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
+		return "", nil, errors.New("api refused " + bearer)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitFailed || !strings.Contains(stderr.String(), "api refused ") {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), bearer) {
+		t.Errorf("ur printed an invite: %q", stderr.String())
 	}
 }
 

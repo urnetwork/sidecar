@@ -146,3 +146,23 @@ func TestSidecarServiceEgressOverlayInstalled(t *testing.T) {
 		t.Errorf("after the removal: %v", err)
 	}
 }
+
+// Each connection event raises the Sidecar's own, which names nothing: a connection the provider ended while the person
+// looks at another screen reads so when its screen reads again.
+func TestSidecarTellsScreensOfConnectionEvents(t *testing.T) {
+	sidecar := testComputeSidecar()
+	sidecar.compute.Store(newSidecarComputeComponents(sidecar, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(connectComponentName, newSidecarConnect, (*connectComponent).close),
+	}))
+	defer sidecar.closeComputeComponents()
+	connector, err := sidecar.Connector()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []SidecarEvent{}
+	defer sidecar.AddEventCallback(func(event SidecarEvent) { events = append(events, event) })()
+	connector.emit(NewConnectionEvent(ConnectionEventRejected, &Connection{Label: "work", State: ConnectionStateRejected}))
+	if len(events) != 1 || events[0].Kind != SidecarEventConnection || events[0].RepoId != nil || events[0].Path != "" {
+		t.Fatalf("the screens heard %+v", events)
+	}
+}

@@ -4,7 +4,8 @@
 //	the app's own       the ur inside the URnetwork app's package or bundle (daemon_release.go): the app's
 //	macOS, Windows      checked and named: install.sh again or the next .pkg; the next zip, winget once it ships
 //	a snap              $SNAP set, or the executable under /snap: snapd's
-//	a cloud image       /etc/ur/image, which build's image pipelines write: the apps' cloud wizard's planned move
+//	a cloud image       /etc/ur/image, which build's image pipelines write, its first word the image's kind: an enclave's
+//	                    planned move by the apps' cloud wizard, and an indexer made anew by it, which no move takes yet
 //	Homebrew            the executable under Homebrew's prefix: brew's
 //	install.sh, Linux   /usr/local/bin/ur a link into /usr/local/lib/ur/<version>/ that resolves to this executable,
 //	                    and no package owns it: ur update moves the link (cmd_update_switch.go)
@@ -20,6 +21,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +51,41 @@ type urUpdateInstall struct {
 	link    string
 	// A package install's owner.
 	owner *urUpdatePackageOwner
+	// Of a script or package install, its stable path and the file that named as ur looked.
+	path string
+	info os.FileInfo
+}
+
+// Refuses where install's stable path names another file than it did when ur looked: another update, or a rollback,
+// ended while the person was asked. The steps shown stand on the release in use then, so they could put an older one
+// back or remove the one now in use.
+func (self *urUpdater) stillInstalled(install *urUpdateInstall) error {
+	info, err := os.Stat(install.path)
+	// a file system can give a new file the number of one just removed, so the times count too
+	if err != nil || install.info == nil || !os.SameFile(info, install.info) || !info.ModTime().Equal(install.info.ModTime()) {
+		return fmt.Errorf("%s names another release than it did when ur asked, so nothing was done: run ur update again", install.path)
+	}
+	return nil
+}
+
+// The first word of a cloud indexer image's marker, as build's cloud/indexer/build.sh writes it: "ur-indexer <version>
+// <cloud>". An enclave image's is ur-enclave.
+const urUpdateImageIndexer = "ur-indexer"
+
+// The kind the image's marker names, "" for one that does not read. It is read as far as the administrator's file beside
+// it (SystemConfigByteCount).
+func (self *urUpdater) imageKind() string {
+	marker, err := os.Open(self.settings.ImageMarkerPath)
+	if err != nil {
+		return ""
+	}
+	defer marker.Close()
+	line, err := io.ReadAll(io.LimitReader(marker, self.settings.SystemConfigByteCount))
+	if err != nil {
+		return ""
+	}
+	kind, _, _ := strings.Cut(strings.TrimSpace(string(line)), " ")
+	return kind
 }
 
 // The install the running ur came by, in the order of the file's table.
@@ -77,6 +114,10 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 	if err != nil {
 		resolved = executable
 	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		info = nil
+	}
 	under := func(directory string) bool {
 		if directory == "" {
 			return false
@@ -91,7 +132,11 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 		return &urUpdateInstall{kind: urUpdateInstallSnap, who: "This ur came as a snap. snapd updates it: snap refresh"}, nil
 	}
 	if _, err := os.Lstat(self.settings.ImageMarkerPath); err == nil {
-		return &urUpdateInstall{kind: urUpdateInstallImage, who: fmt.Sprintf("This ur came with a cloud image (%s). The apps' cloud wizard updates it, by a planned move to the newest release's image.", self.settings.ImageMarkerPath)}, nil
+		how := "The apps' cloud wizard updates it, by a planned move to the newest release's image."
+		if self.imageKind() == urUpdateImageIndexer {
+			how = "The apps' cloud wizard updates it by making a new one: make an indexer there, which gets the newest release's image, and delete this one once the new one serves the network."
+		}
+		return &urUpdateInstall{kind: urUpdateInstallImage, who: fmt.Sprintf("This ur came with a cloud image (%s). %s", self.settings.ImageMarkerPath, how)}, nil
 	}
 	for _, prefix := range self.settings.HomebrewPrefixes {
 		if under(prefix) {
@@ -100,7 +145,7 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 	}
 
 	link := filepath.Join(self.settings.ScriptBinDirectory, "ur")
-	if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	if linked, err := os.Lstat(link); err == nil && linked.Mode()&os.ModeSymlink != 0 {
 		if target, err := filepath.EvalSymlinks(link); err == nil && target == resolved {
 			if current, ok := self.scriptRelease(resolved); ok {
 				owner, err := self.packageOwner(ctx, link)
@@ -115,6 +160,8 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 					who:     fmt.Sprintf("a script install (%s, a link into %s)", link, self.settings.ScriptLibDirectory),
 					current: current,
 					link:    link,
+					path:    link,
+					info:    info,
 				}, nil
 			}
 		}
@@ -126,7 +173,8 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 			return nil, err
 		}
 		if owner != nil && self.urnetworkPackage(owner) {
-			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("a %s package (%s)", owner.manager, owner.name), owner: owner}, nil
+			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("a %s package (%s)", owner.manager, owner.name), owner: owner,
+				path: self.settings.PackageBinPath, info: info}, nil
 		}
 		if owner != nil {
 			return &urUpdateInstall{kind: urUpdateInstallOther, who: fmt.Sprintf("A package of another vendor, %s (%s), owns %s: it is not URnetwork's, so ur update leaves it alone.", owner.name, owner.vendor, self.settings.PackageBinPath)}, nil

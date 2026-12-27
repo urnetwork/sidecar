@@ -99,24 +99,35 @@ func (self *AgentRepoLabelKey) Labels(labelMac []byte, name AgentName) bool {
 // K_label at this sidecar: the config repo's generation 1 from its key client, whose ladder gives RK_1, at the network
 // the verified state's Genesis names. ErrEvsNoConfig before a verified state.
 func (self *EvsClient) AgentRepoLabelKey(ctx context.Context) (*AgentRepoLabelKey, error) {
+	configRepoId, configKey, err := self.firstConfigRepoKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return NewAgentRepoLabelKey(self.args.NetworkId, configRepoId, configKey)
+}
+
+// The network's config repo and its key at generation 1, which every admitted sidecar derives alike for the network's
+// life: what K_label and the automatic reports' K_auto (support_auto_ref.go) are made from. ErrEvsNoConfig before a
+// verified state.
+func (self *EvsClient) firstConfigRepoKey(ctx context.Context) (Id, *EvsRepoKey, error) {
 	if self.args.Config == nil || self.args.Gkm == nil {
-		return nil, ErrEvsNoConfig
+		return Id{}, nil, ErrEvsNoConfig
 	}
 	view := self.args.Config()
 	if view == nil {
-		return nil, ErrEvsNoConfig
+		return Id{}, nil, ErrEvsNoConfig
 	}
 	state, ok := view.(interface{ Genesis() *bridge.Genesis })
 	if !ok || state.Genesis() == nil {
-		return nil, ErrEvsNoConfig
+		return Id{}, nil, ErrEvsNoConfig
 	}
 	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the Genesis names no config repo", ErrAgentRepoLabelKey)
+		return Id{}, nil, fmt.Errorf("%w: the Genesis names no config repo", ErrAgentRepoLabelKey)
 	}
 	configKey, err := self.args.Gkm.RepoKey(ctx, configRepoId, 1)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the config repo's first generation: %w", ErrAgentRepoLabelKey, err)
+		return Id{}, nil, fmt.Errorf("%w: the config repo's first generation: %w", ErrAgentRepoLabelKey, err)
 	}
-	return NewAgentRepoLabelKey(self.args.NetworkId, configRepoId, configKey)
+	return configRepoId, configKey, nil
 }

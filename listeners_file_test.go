@@ -206,6 +206,12 @@ func TestListenersFileRefusals(t *testing.T) {
 		{name: "a null entry", data: entryWith(`null`)},
 		{name: "a tls entry with no audience", data: entryWith(`{"kind":"tls","proto":"tcp","port":443,"target":"127.0.0.1:3000","name":"shop"}`)},
 		{name: "a name holding a space", data: entryWith(`{"kind":"sock","proto":"tcp","target":"127.0.0.1:8080","name":"my board"}`)},
+		{name: "a socket name past its grammar", data: entryWith(`{"kind":"sock","proto":"tcp","target":"127.0.0.1:8080","name":"board:8080"}`)},
+		{name: "a socket name in capitals", data: entryWith(`{"kind":"sock","proto":"tcp","target":"127.0.0.1:8080","name":"Board"}`)},
+		{name: "a socket name of another kind's", data: entryWith(`{"kind":"sock","proto":"tcp","target":"127.0.0.1:8080","name":"tls/443/shop"}`)},
+		{name: "a tls name that leads to another site", data: entryWith(`{"kind":"tls","proto":"tcp","port":443,"name":"other.example/shop#","audience":"public"}`)},
+		{name: "a tls name with a user before another host", data: entryWith(`{"kind":"tls","proto":"tcp","port":443,"name":"shop@other.example?","audience":"public"}`)},
+		{name: "a tls name deeper than a scope", data: entryWith(`{"kind":"tls","proto":"tcp","port":443,"name":"a.b.other","audience":"public"}`)},
 		{name: "not JSON", data: `{"v":1,`},
 		{name: "two values", data: example + example},
 		{name: "past the byte cap", data: socket(`,"padding":"` + strings.Repeat("p", settings.FileMaxByteCount) + `"`)},
@@ -214,6 +220,26 @@ func TestListenersFileRefusals(t *testing.T) {
 		file, err := ParseListenersFile([]byte(c.data), writer, settings)
 		if !errors.Is(err, ErrListenersFileInvalid) {
 			t.Errorf("%s: read as %v, %v", c.name, file, err)
+		}
+	}
+}
+
+// The names a host does listen on and publish read: a socket name of several segments, the network's own name, a label
+// and a scoped one.
+func TestListenersFileTakesTheNamesAHostHas(t *testing.T) {
+	settings := DefaultListenersSettings()
+	writer := testListenersFileWriter(t)
+	for _, entry := range []string{
+		`{"kind":"sock","proto":"tcp","target":"127.0.0.1:8080","name":"board"}`,
+		`{"kind":"sock","proto":"tcp","name":"team/db.main/@/replica_2"}`,
+		`{"kind":"tls","proto":"tcp","port":443,"name":"@","audience":"public"}`,
+		`{"kind":"tls","proto":"tcp","port":8443,"name":"shop","audience":"members"}`,
+		`{"kind":"tls","proto":"tcp","port":443,"name":"shop.ops","audience":"link"}`,
+	} {
+		data := `{"v":1,"sidecar":"` + testListenersFileSidecar + `","updated":"2026-11-23T14:05Z","withheld":null,` +
+			`"truncated":false,"entries":[` + entry + `]}`
+		if file, err := ParseListenersFile([]byte(data), writer, settings); err != nil || len(file.GetEntries()) != 1 {
+			t.Errorf("%s: %v, %v", entry, file, err)
 		}
 	}
 }
@@ -367,6 +393,7 @@ func TestDefaultListenersSettings(t *testing.T) {
 		ViewReadTimeout:               time.Minute,
 		ViewSubnetMaxCount:            512,
 		AskTimeout:                    15 * time.Second,
+		AskStoredReadTimeout:          2 * time.Second,
 		MapTimeout:                    11 * time.Minute,
 		DaemonWatchWait:               25 * time.Second,
 		RulePlanTimeout:               10 * time.Minute,

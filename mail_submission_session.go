@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/mail"
 	"net/netip"
 	"slices"
@@ -42,10 +43,12 @@ var (
 // so its state is guarded.
 type mailSubmissionSession struct {
 	server *MailSubmissionServer
+	conn   net.Conn
 	client netip.Addr
 
 	stateLock  sync.Mutex
 	account    *MailSubmissionAccount
+	signIn     *MailLocalSignIn
 	mailTaken  bool
 	recipients []string
 	loggedOut  bool
@@ -53,7 +56,7 @@ type mailSubmissionSession struct {
 
 // A session on conn.
 func newMailSubmissionSession(server *MailSubmissionServer, conn *smtp.Conn) *mailSubmissionSession {
-	return &mailSubmissionSession{server: server, client: mailImapClient(conn.Conn())}
+	return &mailSubmissionSession{server: server, conn: conn.Conn(), client: mailImapClient(conn.Conn())}
 }
 
 var (
@@ -85,18 +88,26 @@ func (self *mailSubmissionSession) Auth(mechanism string) (sasl.Server, error) {
 		if matched < 0 {
 			return smtp.ErrAuthFailed
 		}
+		self.server.apps.signedIn(DaemonLocalSubmission, accounts[matched].NetworkId, self.conn)
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.account = accounts[matched]
+		self.signIn = newMailLocalSignIn(credentials[matched], username, password)
 		return nil
 	}), nil
 }
 
-// The session's account, nil before AUTH.
+// The session's account, nil before AUTH and once its credential has been replaced.
 func (self *mailSubmissionSession) authenticated() *MailSubmissionAccount {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.account
+	account, signIn := func() (*MailSubmissionAccount, *MailLocalSignIn) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.account, self.signIn
+	}()
+	if signIn == nil || signIn.Replaced() {
+		return nil
+	}
+	return account
 }
 
 // Starts a transaction. The envelope's reverse path is not the message's sender and is not used (the server's data
@@ -134,6 +145,10 @@ func (self *mailSubmissionSession) Rcpt(to string, opts *smtp.RcptOptions) error
 	if err != nil || parsed.Address != address || parsed.Name != "" || strings.ContainsAny(address, "\r\n<>,") {
 		return mailSubmitReplyBadAddress
 	}
+	if _, _, ok := SplitSmtpEnvelopeAddress(address); !ok {
+		// refused for its own recipient, so a mail client's others still go (mailSendAddressCarried)
+		return mailSubmitReplyBadAddress
+	}
 	ctx, done := self.server.submitContext()
 	defer done()
 	if err := account.Submitter.CheckSubmitRecipient(ctx, address); err != nil {
@@ -168,6 +183,10 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return err
 	}
 	defer message.Close()
+	if self.authenticated() == nil {
+		// replaced while the message came in
+		return mailSubmitReplyAuthRequired
+	}
 	if len(recipients) == 0 {
 		return mailSubmitReplyNoMail
 	}
@@ -186,26 +205,39 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return mailSubmitReplyFromRefused
 	case errors.Is(err, ErrMailSendInvalid):
 		return mailSubmitReplyInvalid
-	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed):
+	case errors.Is(err, ErrMailSendUncertain), errors.Is(err, ErrMailSendCopyFailed), errors.Is(err, ErrSidecarEffectNotDone):
 		return mailSubmitReplyTryLater
 	case err != nil:
-		// the gate's refusal, or the effect's at the spend
-		if errors.Is(err, ErrSidecarEffectNotDone) && !errors.Is(err, ErrMailSendFromRefused) && !errors.Is(err, ErrMailSendInvalid) {
-			return mailSubmitReplyTryLater
+		if mailSendGateRefused(err) {
+			return mailSubmitReplyRefused
 		}
-		return mailSubmitReplyRefused
+		// a read that failed, a time that ran out, a device not bound yet: nothing went, and nothing says it never may. A
+		// 5yz would have the client drop the message for good
+		return mailSubmitReplyTryLater
 	}
-	refused := false
+	if result.missed {
+		// the same bytes sent before, and not to everyone: nothing goes now either, and 250 would say that it had
+		return mailSubmitReplySomeRefused
+	}
+	sent, waits, refused := false, false, false
 	for _, recipient := range result.Recipients {
 		switch recipient.Outcome {
 		case MailSendDelivered, MailSendQueued:
+			sent = true
 		case MailSendFailed:
 			return mailSubmitReplyTryLater
+		case MailSendInternetWaits:
+			waits = true
 		default:
 			refused = true
 		}
 	}
-	if refused {
+	switch {
+	case waits && !sent && !refused:
+		// nothing has gone and the wait ends, as a grace's does once the mail repos move. Beside a recipient the message
+		// did reach it is refused instead: each try would bring that one another copy
+		return mailSubmitReplyTryLater
+	case waits, refused:
 		return mailSubmitReplySomeRefused
 	}
 	return nil
@@ -272,6 +304,9 @@ func (self *MailClient) CheckSubmitRecipient(ctx context.Context, recipient stri
 	parsed, own := mailSendOwnRecipient(row, recipient)
 	if !own {
 		return nil
+	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {

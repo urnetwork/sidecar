@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -129,6 +130,98 @@ func TestHarnessReviewProjection(t *testing.T) {
 	}
 }
 
+// §49.5. A sub-agent's file can be longer than the reviewer's context, where the delivering turns' own work fits well. The
+// run is then judged without that file, which is named, and with all else. A file of those turns is never left out.
+func TestHarnessReviewNamesAnothersFilePastTheContext(t *testing.T) {
+	model, settings := testHarnessReviewModel("example", "qwen", InferCatalogKindTee), DefaultHarnessSettings()
+	model.Entry.ContextWindow = model.Entry.MaxOutput + 1024
+	input := harnessReviewInput{}
+	input.Task.Request = "Prepare the report"
+	input.Result.Files = []harnessReviewFile{{Name: "a.txt", Content: "the totals", others: true}, {Name: "b.csv", Content: strings.Repeat("7", 64*1024), others: true},
+		{Name: "report.txt", Content: "the report"}}
+	input.Evidence.Cut = "Not shown: chart.png"
+	input.Evidence.Checks = []harnessReviewEvidence{{Command: "make test", Output: "ok"}}
+	request, err := input.request(model, settings)
+	if err != nil {
+		t.Fatalf("a sub-agent's long file ends the run without a verdict: %v", err)
+	}
+	text := request.Messages[1].Text()
+	for _, part := range []string{"the totals", "the report", "make test", "Not shown: chart.png", "Omitted for context length: b.csv"} {
+		if !strings.Contains(text, part) {
+			t.Errorf("missing %q in %q", part, text)
+		}
+	}
+	if len(input.Result.Files) != 3 || input.Result.Files[1].Name != "b.csv" || input.Evidence.Cut != "Not shown: chart.png" {
+		t.Errorf("the delivery itself lost a file: %+v", input)
+	}
+	input.Result.Files[2].Content = strings.Repeat("7", 64*1024)
+	if _, err := input.request(model, settings); !errors.Is(err, ErrHarnessReviewUnavailable) {
+		t.Errorf("the delivering turns' own file was left out: %v", err)
+	}
+}
+
+// A new file's diff is as long as the file, so the diff of one that is left out goes with it. The checks' output and the
+// other files' diffs still reach the reviewer, who can fail a delivery for the evidence it misses.
+func TestHarnessReviewLeavesOutAnothersDiffWithItsFile(t *testing.T) {
+	model, settings := testHarnessReviewModel("example", "qwen", InferCatalogKindTee), DefaultHarnessSettings()
+	model.Entry.ContextWindow = model.Entry.MaxOutput + 2048
+	base := newHarnessReviewBase(1024 * 1024)
+	input := harnessReviewInput{}
+	input.Task.Request = "Prepare the report"
+	input.Result.Files = []harnessReviewFile{{Name: "a.txt", Content: "the totals\n", others: true},
+		{Name: "b.csv", Content: strings.Repeat("7\n", 32*1024), others: true}, {Name: "report.txt", Content: "the report\n"}}
+	for _, file := range input.Result.Files {
+		base.files[file.Name] = &harnessReviewBefore{}
+	}
+	diff, omitted := base.diff(input.Result.Files)
+	if len(omitted) != 0 {
+		t.Fatalf("no diff of %q", omitted)
+	}
+	input.Evidence.Diff = diff
+	input.Evidence.Checks = []harnessReviewEvidence{{Command: "make test", Output: "all 12 passed"}}
+	request, err := input.request(model, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := harnessReviewInput{}
+	if err := json.Unmarshal([]byte(request.Messages[1].Text()), &seen); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen.Evidence.Checks) != 1 || seen.Evidence.Checks[0].Output != "all 12 passed" {
+		t.Errorf("the reviewer reads the checks %+v", seen.Evidence.Checks)
+	}
+	for _, part := range []string{"+++ b/a.txt\n@@ -0,0 +1 @@\n+the totals\n", "+++ b/report.txt\n@@ -0,0 +1 @@\n+the report\n"} {
+		if !strings.Contains(seen.Evidence.Diff, part) {
+			t.Errorf("the diff %q lacks %q", seen.Evidence.Diff, part)
+		}
+	}
+	if strings.Contains(seen.Evidence.Diff, "b.csv") || !strings.HasPrefix(seen.Evidence.Cut, "Omitted for context length: b.csv") || input.Evidence.Diff != diff {
+		t.Errorf("the reviewer reads the diff %q and the cut %q", seen.Evidence.Diff, seen.Evidence.Cut)
+	}
+}
+
+// A plan's company can list a context window and no output limit, which its
+// catalog row holds as an output of the whole window. Such a model can still
+// judge a delivery, and never an incomplete view of one (IREV-7).
+func TestHarnessReviewSharedWindow(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	model := testHarnessReviewModel("grok", "judge", InferCatalogKindPlan)
+	for _, window := range []int64{8192, 65536, 1048576} {
+		model.Entry.ContextWindow, model.Entry.MaxOutput = window, window
+		input := harnessReviewInput{}
+		input.Task.Request = "Repair the fixture"
+		input.Result.Answer = "The fixture is repaired."
+		request, err := input.request(model, settings)
+		if err != nil || !strings.Contains(request.Messages[1].Text(), input.Result.Answer) {
+			t.Fatalf("a window of %d tokens has no room for a delivery: %v", window, err)
+		}
+		input.Evidence.Previews = []string{strings.Repeat("Z", int(window)*settings.TokenEstimateByteCount)}
+		if _, err := input.request(model, settings); !errors.Is(err, ErrHarnessReviewUnavailable) {
+			t.Fatalf("a preview as long as the window of %d tokens was sent: %v", window, err)
+		}
+	}
+}
+
 // Count actual calls through the same ScriptedModel and real ledger used by
 // Harness run-budget tests. The two malformed-answer cases never produce a
 // verdict or release a send, and the second hold stays untouched.
@@ -205,7 +298,7 @@ func TestHarnessReviewLedger(t *testing.T) {
 					t.Fatalf("second hold: %+v %v", next, err)
 				}
 				spent += charge
-				if _, err := review.check(t.Context(), input, 3); !errors.Is(err, ErrBudgetExceeded) {
+				if _, err := review.check(t.Context(), input, 3); !errors.Is(err, errHarnessReviewSpent) || review.blocked {
 					t.Fatal("accepted an unreserved third check")
 				}
 			} else if _, err := review.check(t.Context(), input, 2); !errors.Is(err, ErrHarnessReviewUnavailable) {

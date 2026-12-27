@@ -12,8 +12,10 @@
 //	           browser (TEAM-M6-08's trap)
 //	poll       the device code at the token endpoint with a fresh proof by the DPoP key each time, its ath over the
 //	           device code as the code grant's is over the code; every interval, the answer's or RFC 8628's 5 s,
-//	           slow_down adding 5 s for this and every later poll (§3.5); authorization_pending polls again;
-//	           access_denied, expired_token, any other refusal, or the device code's life running out ends it
+//	           slow_down adding 5 s for this and every later poll (§3.5); authorization_pending polls again; a poll
+//	           with no answer, its connection dropped or the issuer overloaded, polls again after twice the wait, since
+//	           the code still stands; access_denied, expired_token, any other refusal, or the device code's life running
+//	           out ends it
 //	command    as PKCE's: the one command with the token and a fresh proof, sent again only after a lost answer
 //
 // TEAM-M6-08 serves POST /oauth/device_authorization and the device_code grant; an issuer whose metadata names no
@@ -42,6 +44,7 @@ const urcliDeviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
 const (
 	urcliDeviceAuthorizationPending = "authorization_pending"
 	urcliDeviceSlowDown             = "slow_down"
+	urcliDeviceExpiredToken         = "expired_token"
 )
 
 // Tunables of the device grant, beside urcliSettings' own.
@@ -51,6 +54,9 @@ type urcliDeviceSettings struct {
 	PollInterval time.Duration
 	// What slow_down adds to the wait, for that poll and every later one: 5 s, RFC 8628 §3.5's.
 	SlowDownStep time.Duration
+	// The longest wait before a poll that follows polls with no answer, each of which doubles the wait until the issuer
+	// answers again (RFC 8628 §3.5): 60 s, so an outage's end is noticed within a minute of the code's ten.
+	UnansweredWaitMax time.Duration
 	// The longest a login waits for the person, whatever expires_in says: 15 min, a reading, a sign-in and a code to
 	// compare on another device.
 	GrantTimeout time.Duration
@@ -58,9 +64,10 @@ type urcliDeviceSettings struct {
 
 func defaultUrcliDeviceSettings() *urcliDeviceSettings {
 	return &urcliDeviceSettings{
-		PollInterval: 5 * time.Second,
-		SlowDownStep: 5 * time.Second,
-		GrantTimeout: 15 * time.Minute,
+		PollInterval:      5 * time.Second,
+		SlowDownStep:      5 * time.Second,
+		UnansweredWaitMax: 60 * time.Second,
+		GrantTimeout:      15 * time.Minute,
 	}
 }
 
@@ -144,8 +151,33 @@ func urcliDevicePrintable(text string) bool {
 	return true
 }
 
+// A poll that brought no answer about the device code, so the code still stands.
+type urcliUnansweredError struct {
+	err error
+}
+
+func (self *urcliUnansweredError) Error() string {
+	return self.err.Error()
+}
+
+func (self *urcliUnansweredError) Unwrap() error {
+	return self.err
+}
+
+// Whether a poll got no answer about its device code: the connection dropped or timed out, or the issuer was too busy
+// or too broken to say. Each refusal of the code itself is another 4xx.
+func urcliDeviceUnanswered(err error) bool {
+	var httpErr *urcliHttpError
+	if errors.As(err, &httpErr) {
+		return httpErr.Status == http.StatusRequestTimeout || httpErr.Status == http.StatusTooManyRequests || 500 <= httpErr.Status
+	}
+	var unanswered *urcliUnansweredError
+	return errors.As(err, &unanswered)
+}
+
 // Gets an admin token for command by RFC 8628's device grant: the authorization with its consent code shown on the
-// terminal, then polls with proofs by a DPoP key made here. The caller runs the command and erases the grant.
+// terminal, then polls with proofs by a DPoP key made here. A token for another network than env's is refused unused. The
+// caller runs the command and erases the grant.
 func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 	metadata, err := env.discoverDevice(ctx)
 	if err != nil {
@@ -208,6 +240,7 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 		return nil, errors.New("ur-cli: the device authorization names no https page or no code to show")
 	}
 
+	env.sayNetwork()
 	page := authorization.VerificationUri
 	if env.newAccount && verificationUrl.RawQuery == "" {
 		page += "?prompt=create"
@@ -225,24 +258,49 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 		lifetime = answered
 	}
 	deadline := env.now().Add(lifetime)
+	wait := interval
+	// the last poll's failure while the issuer does not answer, and whether any poll went unanswered
+	var unansweredErr error
+	lostAnswer := false
 	for {
-		if err := env.wait(ctx, interval); err != nil {
+		if err := env.wait(ctx, wait); err != nil {
 			return nil, err
 		}
 		if !env.now().Before(deadline) {
+			if unansweredErr != nil {
+				return nil, fmt.Errorf("ur-cli: the sign-in was not approved in time, and the last try got no answer: %w", unansweredErr)
+			}
 			return nil, errors.New("ur-cli: the sign-in was not approved in time")
 		}
 		tokenResponse, err := urcliDevicePoll(ctx, env, metadata, dpopKey, authorization.DeviceCode)
 		var httpErr *urcliHttpError
 		switch {
 		case err == nil:
+			if err := env.network.checkToken(tokenResponse.AccessToken); err != nil {
+				return nil, err
+			}
 			grant.accessToken = tokenResponse.AccessToken
 			grant.expireTime = env.now().Add(time.Duration(tokenResponse.ExpiresIn) * time.Second)
 			ok = true
 			return grant, nil
 		case errors.As(err, &httpErr) && httpErr.Code == urcliDeviceAuthorizationPending:
+			wait, unansweredErr = interval, nil
 		case errors.As(err, &httpErr) && httpErr.Code == urcliDeviceSlowDown:
 			interval += env.device.SlowDownStep
+			wait, unansweredErr = interval, nil
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case urcliDeviceUnanswered(err):
+			// the person may be approving on another device just now, so one lost answer does not end the sign-in
+			if !lostAnswer {
+				fmt.Fprintln(env.out, "ur got no answer from the sign-in and keeps asking. The code above still works.")
+			}
+			lostAnswer = true
+			unansweredErr = err
+			wait = max(interval, min(2*wait, env.device.UnansweredWaitMax))
+		case lostAnswer && errors.As(err, &httpErr) && httpErr.Code == urcliDeviceExpiredToken:
+			// a code is redeemed once, so the lost answer may have been the approval's
+			return nil, fmt.Errorf("ur-cli: the sign-in's answer was lost on the way. Run ur login --device again: %w", err)
 		default:
 			// access_denied, expired_token, or any refusal the person cannot wait out
 			return nil, err
@@ -273,9 +331,15 @@ func urcliDevicePoll(ctx context.Context, env *urcliDeviceEnv, metadata *urcliDe
 	request.Header.Set("DPoP", proof)
 	response, err := env.httpClient.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, &urcliUnansweredError{err: err}
 	}
 	body, err := env.readResponse(response)
+	var httpErr *urcliHttpError
+	if err != nil && !errors.As(err, &httpErr) && !errors.Is(err, errUrcliAnswerBound) {
+		// the connection dropped inside the answer, whatever its status: authorization_pending is a 400 as a refusal is, and
+		// the next poll reads which it was
+		return nil, &urcliUnansweredError{err: err}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +360,7 @@ func urcliDeviceLogin(ctx context.Context, cli *urCli, invite *urLoginInvite) (a
 	if err != nil {
 		return "", nil, err
 	}
+	env.network = cli.loginNetwork
 	return urcliLoginKey(ctx, env.urcliEnv, invite, func(command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 		return urcliDeviceToken(ctx, env, command)
 	})

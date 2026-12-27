@@ -10,9 +10,9 @@
 //	                     client urDaemonGkmClient gives: a daemon with either hook unset withholds every base
 //	urDaemonEvsClient    the EvsClient, for git's service, a mount's git hooks, ur mount and the ur evs commands, once
 //	                     the network's follower stands; before that each refuses, naming what the follower waits for
-//	urDaemonRekey        the network's rekey jobs (sidecar.GkmRekey, owner decision 64), one per network's clients on that
-//	                     EvsClient, so one job runs for a repo at a time; they end with the clients, a job cut off
-//	                     keeping its place for the next ur evs rekey
+//	urDaemonRekey        the network's rekey jobs (sidecar.GkmRekey, owner decision 64), one per network's clients, made
+//	                     with that EvsClient, so one job runs for a repo at a time; they end with the clients, a job
+//	                     cut off keeping its place for the next ur evs rekey
 //
 // The EvsClient judges statements at the follower's newest verified state, a start's own included
 // (SidecarConfigFollower.VerifiedState), since a base's head is checked on the state the base lands on while the follower
@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -86,12 +87,24 @@ type urDaemonClientsArgs struct {
 	HookEnvironment []string
 	// The daemon's presence prompt for a hosted Sidecar, nil where it can ask nobody (Daemon.PresencePrompt).
 	Presence func(running *sidecar.Sidecar) sidecar.SidecarPresenceCheck
-	Log      sidecar.Logger
+	// Hears each network's mounts once its records are read, which is when the daemon's git http serves them. Nil for
+	// none.
+	MountsLoaded func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts)
+	// How long the local tier waits before it starts again where it could not, as on a full disk; zero is
+	// defaultUrLocalTierRetryInterval.
+	RetryInterval time.Duration
+	Log           sidecar.Logger
 }
 
-// The hook command and environment ur daemon gives its mounts: executable git-hook, under instance.
+// 1 min: a person who made room on their disk waits for their mounts, and the try costs one git --version at most.
+func defaultUrLocalTierRetryInterval() time.Duration {
+	return 1 * time.Minute
+}
+
+// The hook command and environment ur daemon gives its mounts: executable git-hook, under instance, and where the
+// daemon's socket is, since git runs its hooks in a cleaned environment.
 func urDaemonGitHookCommand(executable string, instance string) ([]string, []string) {
-	return []string{executable, "git-hook"}, []string{"UR_INSTANCE=" + instance}
+	return []string{executable, "git-hook"}, append([]string{"UR_INSTANCE=" + instance}, sidecar.DaemonSocketEnvironment()...)
 }
 
 // Set by ur daemon before it starts a Sidecar; nil for none.
@@ -151,18 +164,27 @@ func urNetworkEvsClient(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
 	return client, nil
 }
 
-// urDaemonRekey's: the network's rekey jobs over its EvsClient, refused as that client is until the config follower stands,
-// so no job reads or writes by a state below the network's newest verified one.
+// urDaemonRekey's: the network's rekey jobs, on its EvsClient once the follower stands, as urNetworkEvsClient answers it.
 func urNetworkRekey(running *sidecar.Sidecar) (*sidecar.GkmRekey, error) {
-	evs, err := urNetworkEvsClient(running)
-	if err != nil {
+	if _, err := urNetworkEvsClient(running); err != nil {
 		return nil, err
 	}
 	clients, err := urNetworkClientsOf(running)
 	if err != nil {
 		return nil, err
 	}
-	return clients.rekeyJobs(evs)
+	rekey := func() *sidecar.GkmRekey {
+		clients.stateLock.Lock()
+		defer clients.stateLock.Unlock()
+		if clients.closed {
+			return nil
+		}
+		return clients.rekey
+	}()
+	if rekey == nil {
+		return nil, errUrClientsClosed
+	}
+	return rekey, nil
 }
 
 // running's clients, made at the first call with their component on the Sidecar, and kept until it closes;
@@ -188,6 +210,14 @@ func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetwork
 	}
 	clients.removeComponent = remove
 	running.BindMemberSearch(clients.ctx, clients.evsClient)
+	if err := running.BindMirrors(clients.ctx, clients.evsClient); err != nil {
+		// everything but the mirrors runs on, and ur status says that it has none
+		clients.log.Warningf("[ur]network mirrors: %s", err)
+	}
+	if err := running.BindLfsPrunes(clients.ctx, clients.evsClient); err != nil {
+		// everything but the prunes runs on, and a git-lfs store only keeps more
+		clients.log.Warningf("[ur]network git-lfs prunes: %s", err)
+	}
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
 }
@@ -215,6 +245,9 @@ type urNetworkClients struct {
 	evsLock    sync.Mutex
 	// held across computing and setting the GkmApi's repo scopes, so the last to set them read the newest state
 	scopesLock sync.Mutex
+	// held across each start of the local tier, and taken by close, so no mounts of clients that have ended are told to
+	// git's http and ssh, in the place of those of the clients after them. Never under stateLock
+	tierLock sync.Mutex
 
 	stateLock sync.Mutex
 	closed    bool
@@ -231,7 +264,7 @@ type urNetworkClients struct {
 	// closed once group is built, so a follower asking whether the config key is held asks the group client next
 	groupBuiltSignal chan struct{}
 	evs              *sidecar.EvsClient
-	// ur evs rekey's jobs on evs, made at the first ask
+	// ur evs rekey's jobs over evs, made with it
 	rekey *sidecar.GkmRekey
 	// the head reader, over the config repo the trusted genesis names
 	reader       *sidecar.EvsConfigHeadReader
@@ -349,8 +382,8 @@ func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
 	}
 }
 
-// Ends the clients: the rekey jobs, the hint intake, the upkeep and the key client's timers stop, and the hooks build nothing more for
-// this Sidecar. The evs component ends with the Sidecar on its own.
+// Ends the clients: the rekey jobs, the hint intake, the upkeep, and the key client's timers stop, and the hooks
+// build nothing more for this Sidecar. The evs component ends with the Sidecar on its own.
 func (self *urNetworkClients) close() {
 	var hints *sidecar.GkmHints
 	var upkeep *sidecar.GkmUpkeep
@@ -374,8 +407,12 @@ func (self *urNetworkClients) close() {
 		self.removeStore()
 	}
 	self.cancel()
+	// a start of the local tier under way ends first
+	self.tierLock.Lock()
+	self.tierLock.Unlock()
 	if rekey != nil {
-		// first, since a job seals through the key client that ends below
+		// before the key client below, which a job seals through. A stopped job keeps its place, and goes on when the
+		// command is run again
 		rekey.Close()
 	}
 	if removeRevoke != nil {
@@ -562,6 +599,7 @@ func (self *urNetworkClients) groupClient() (*sidecar.GkmGroupClient, error) {
 	groupArgs.ReaderPrivateKey = self.readerPrivateKey
 	groupArgs.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
 	groupArgs.PublishReaderKey = self.upkeep.Refresh
+	groupArgs.CheckReaderKey = self.upkeep.CheckReaderKey
 	groupArgs.ReaderRepoIds = self.readerRepoIds
 	group, err = sidecar.NewGkmGroupClient(groupArgs)
 	if err != nil {
@@ -742,12 +780,24 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		client.Close()
 		return nil, err
 	}
-	if err := self.startLocalTier(client, args); err != nil {
+	rekeyArgs, err := self.running.GkmRekeyArgs(client)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	rekey, err := sidecar.NewGkmRekey(rekeyArgs)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	tierErr := self.startLocalTier(client, args)
+	if tierErr != nil {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
-		self.log.Warningf("[ur]network %s serves no local git tier: %s", client.NetworkId(), err)
+		self.log.Warningf("[ur]network %s serves no local git tier, or not all its mounts: %s", client.NetworkId(), tierErr)
 	}
 	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
 	if err != nil {
+		rekey.Close()
 		client.Close()
 		return nil, err
 	}
@@ -758,75 +808,116 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 			return false
 		}
 		self.evs = client
+		self.rekey = rekey
 		self.removeEvs = removeEvs
 		return true
 	}()
+	self.running.StoreClientsStand()
 	if !kept {
 		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
+		rekey.Close()
 		return nil, errUrClientsClosed
 	}
 	self.keepStore(moves, client, nil)
+	if tierErr != nil {
+		// only for a client that is kept: one that is closed already must open no mount's journal
+		go self.retryLocalTier(client, args, tierErr)
+	}
 	return client, nil
-}
-
-// The rekey jobs on evs, this network's EvsClient, made once; errUrClientsClosed once the clients closed.
-func (self *urNetworkClients) rekeyJobs(evs *sidecar.EvsClient) (*sidecar.GkmRekey, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.closed {
-		return nil, errUrClientsClosed
-	}
-	if self.rekey != nil {
-		return self.rekey, nil
-	}
-	args, err := self.running.GkmRekeyArgs(evs)
-	if err != nil {
-		return nil, err
-	}
-	rekey, err := sidecar.NewGkmRekey(args)
-	if err != nil {
-		return nil, err
-	}
-	self.rekey = rekey
-	return rekey, nil
 }
 
 // The local git tier on client (§11.11): the mount registry under the instance's state directory, reopened from its
 // records, run by the system git with a HOME of the daemon's, its committer check knowing this sidecar's own clients,
-// and each mount's hooks exec'ing the daemon's hook command, written before the records reopen so every mount's
-// hooks are this daemon's. Nothing where the daemon gave no state directory or found no git.
+// and each mount's hooks exec'ing the daemon's hook command, set before the records reopen so every mount's hooks are
+// this daemon's. Nothing where the daemon gave no state directory or found no git. Called again after an error, it goes on
+// with the registry it made: the mounts that did not open are opened, and the others keep running. errUrClientsClosed once
+// the clients have ended.
 func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *sidecar.EvsClientArgs) error {
 	if self.args == nil || self.args.StateDirectory == "" || self.args.GitPath == "" {
 		return nil
 	}
-	home := filepath.Join(self.args.StateDirectory, urLocalGitHomeDirectoryName)
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return err
+	self.tierLock.Lock()
+	defer self.tierLock.Unlock()
+	if self.ctx.Err() != nil {
+		return errUrClientsClosed
 	}
-	git, err := sidecar.NewEvsGitRunner(self.ctx, self.args.GitPath, home, args.Settings, args.Clock)
+	mounts, err := client.Mounts()
 	if err != nil {
-		return err
-	}
-	mounts, err := sidecar.NewEvsMounts(client, self.args.StateDirectory, git)
-	if err != nil {
-		return err
-	}
-	mounts.SetOwnClients(self.running.ClientIds)
-	if 0 < len(self.args.HookCommand) {
-		if err := mounts.SetHookCommand(self.args.HookCommand, self.args.HookEnvironment); err != nil {
+		home := filepath.Join(self.args.StateDirectory, urLocalGitHomeDirectoryName)
+		if err := os.MkdirAll(home, 0o700); err != nil {
 			return err
 		}
+		git, err := sidecar.NewEvsGitRunner(self.ctx, self.args.GitPath, home, args.Settings, args.Clock)
+		if err != nil {
+			return err
+		}
+		mounts, err = sidecar.NewEvsMounts(client, self.args.StateDirectory, git)
+		if err != nil {
+			return err
+		}
+		mounts.SetOwnClients(self.running.ClientIds)
+		if 0 < len(self.args.HookCommand) {
+			// no mount is open yet; Load gives each its hooks
+			if err := mounts.SetHookCommand(self.args.HookCommand, self.args.HookEnvironment); err != nil {
+				return err
+			}
+		}
+		// ur mount add has a clone's git-lfs move its files through this daemon, as git-remote-ur does
+		agentPath, err := urLfsAgentPath()
+		if err == nil {
+			err = mounts.SetLfsAgentPath(agentPath)
+		}
+		if err != nil {
+			self.log.Warningf("[ur]this daemon cannot name its own ur, so ur mount add sets up no git-lfs: %s", err)
+		}
 	}
-	// ur mount add has a clone's git-lfs move its files through this daemon, as git-remote-ur does
-	agentPath, err := urLfsAgentPath()
-	if err == nil {
-		err = mounts.SetLfsAgentPath(agentPath)
+	known := len(mounts.List())
+	err = mounts.Load(self.ctx)
+	// those that did open are served whatever became of the rest
+	if self.args.MountsLoaded != nil && (err == nil || known < len(mounts.List())) {
+		self.args.MountsLoaded(self.running, mounts)
 	}
-	if err != nil {
-		self.log.Warningf("[ur]this daemon cannot name its own ur, so ur mount add sets up no git-lfs: %s", err)
+	return err
+}
+
+// Starts the local tier again each retry interval until all of it stands, the clients end or git is found too old: a
+// disk that was full as the daemon started, or a mount whose files could not be read then, is no reason to serve git
+// nothing until the daemon starts again. said is why the first try failed; each new reason is logged once.
+func (self *urNetworkClients) retryLocalTier(client *sidecar.EvsClient, args *sidecar.EvsClientArgs, said error) {
+	interval := self.args.RetryInterval
+	if interval <= 0 {
+		interval = defaultUrLocalTierRetryInterval()
 	}
-	return mounts.Load(self.ctx)
+	clock := args.Clock
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
+	for !errors.Is(said, sidecar.ErrEvsGitTooOld) {
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-clock.After(interval):
+		}
+		err := self.startLocalTier(client, args)
+		if self.ctx.Err() != nil {
+			return
+		}
+		if follower := self.running.ConfigFollower(); follower != nil && follower.Client() != nil {
+			// as urNetworkEvsClient does for a tier that stood at once
+			if mounts, err := client.Mounts(); err == nil {
+				mounts.StartWorkers()
+			}
+		}
+		if err == nil {
+			self.log.Infof("[ur]network %s serves its local git tier", client.NetworkId())
+			return
+		}
+		if err.Error() != said.Error() {
+			self.log.Warningf("[ur]network %s serves no local git tier yet, or not all its mounts: %s", client.NetworkId(), err)
+		}
+		said = err
+	}
 }
 
 // The head reader over the config repo genesis names, or, with nil, the one the follower's newest verified state's
@@ -867,7 +958,7 @@ func (self *urNetworkClients) headReader(genesis *bridge.Genesis) (*sidecar.EvsC
 		}
 		return self.reader, nil
 	}
-	reader, err := sidecar.NewEvsConfigHeadReader(&sidecar.EvsConfigHeadReaderArgs{Repo: client.Repo(configRepoId)})
+	reader, err := sidecar.NewEvsConfigHeadReader(&sidecar.EvsConfigHeadReaderArgs{Repo: client.Repo(configRepoId), KeepHeads: true})
 	if err != nil {
 		return nil, unavailable("the head reader", err)
 	}
@@ -888,8 +979,8 @@ func (self *urNetworkClientsComponent) Name() string {
 
 // One generation: the intake is built if it is not, now that the Sidecar knows its network and identity, the group
 // client too where a verified state names this sidecar already, as at a restart, and the generation's gkm and gkm:
-// notices go to the hint intake until it ends. A generation whose dispatcher has no push client yet attaches without
-// hints, which the intake's resync covers.
+// notices go to the hint intake until it ends. A notice of the generation's start may have come before this attached,
+// and a dispatcher that has no push client yet gives none, so everything is asked for once here, as at a reconnect.
 func (self *urNetworkClientsComponent) Attach(env *sidecar.SidecarEnv) error {
 	_, hints, err := self.clients.intake()
 	if err != nil {
@@ -911,6 +1002,7 @@ func (self *urNetworkClientsComponent) Attach(env *sidecar.SidecarEnv) error {
 			unsubscribe()
 		}()
 	}
+	hints.Resync()
 	return nil
 }
 
@@ -937,9 +1029,11 @@ type urNetworkGkm struct {
 }
 
 var (
-	_ sidecar.GkmClient       = (*urNetworkGkm)(nil)
-	_ sidecar.GkmGroupDrafter = (*urNetworkGkm)(nil)
-	_ sidecar.GkmConfigJoiner = (*urNetworkGkm)(nil)
+	_ sidecar.GkmClient           = (*urNetworkGkm)(nil)
+	_ sidecar.GkmGroupDrafter     = (*urNetworkGkm)(nil)
+	_ sidecar.GkmConfigJoiner     = (*urNetworkGkm)(nil)
+	_ sidecar.GkmGenerationReader = (*urNetworkGkm)(nil)
+	_ sidecar.GkmMovedKeys        = (*urNetworkGkm)(nil)
 	// the core asks for it by its shape: without it "Continue without" never learns what gkm knows (storage_upgrade_without.go)
 	_ interface {
 		HeldElsewhere(ctx context.Context, repoId sidecar.Id, without sidecar.Id) (bool, error)
@@ -969,7 +1063,7 @@ func (self *urNetworkGkm) joiningState() (state sidecar.GkmAuthView, configRepoI
 
 // The follower's rows-only state before it stands (sidecar.GkmConfigJoiner; QD-817): kept unless a verified state was
 // given or a newer unconfirmed one was, and handed to the group client, built now where this state names this sidecar,
-// for the config group's join alone. Never blocks on I/O.
+// for the config group's join alone. One past the verified state is handed on too, and not kept. Never blocks on I/O.
 func (self *urNetworkGkm) AuthUnconfirmed(state sidecar.GkmAuthView, configRepoId sidecar.Id) {
 	if state == nil {
 		return
@@ -977,7 +1071,11 @@ func (self *urNetworkGkm) AuthUnconfirmed(state sidecar.GkmAuthView, configRepoI
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.newest != nil || self.unconfirmed != nil && state.Pin().GetVersion() <= self.unconfirmed.Pin().GetVersion() {
+		if self.newest != nil {
+			// a state past the one this device stands on is for the group client alone, which takes a newer config key at it
+			return self.newest.Pin().GetVersion() < state.Pin().GetVersion()
+		}
+		if self.unconfirmed != nil && state.Pin().GetVersion() <= self.unconfirmed.Pin().GetVersion() {
 			return false
 		}
 		self.unconfirmed, self.unconfirmedConfigRepoId = state, configRepoId
@@ -1132,6 +1230,53 @@ func (self *urNetworkGkm) ReformGroup(ctx context.Context, args *sidecar.GkmRefo
 		return sidecar.Id{}, err
 	}
 	return group.ReformGroup(ctx, args)
+}
+
+// The group client's read of the repo's generation listing to its end (sidecar.GkmGenerationReader); one that is not built
+// yet has read nothing.
+func (self *urNetworkGkm) ReadGenerations(ctx context.Context, repoId sidecar.Id) *sidecar.BridgeGenerationRead {
+	group, err := self.group()
+	if err != nil {
+		return &sidecar.BridgeGenerationRead{Err: err}
+	}
+	return group.ReadGenerations(ctx, repoId)
+}
+
+// The group client's, ErrGkmUnavailable before it is built, as the three below: this device takes the group a merge gave the
+// repo (sidecar.GkmMovedKeys).
+func (self *urNetworkGkm) AdoptReform(ctx context.Context, repoId sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.AdoptReform(ctx, repoId)
+}
+
+// Who vouches for the keys a merge carried into the repo, and whether this device has to.
+func (self *urNetworkGkm) MovedFormOwed(ctx context.Context, state sidecar.GkmAuthView, repoId sidecar.Id) (voucherId sidecar.Id, owed bool, err error) {
+	group, err := self.group()
+	if err != nil {
+		return sidecar.Id{}, false, err
+	}
+	return group.MovedFormOwed(ctx, state, repoId)
+}
+
+// Vouches for them.
+func (self *urNetworkGkm) VouchMovedForm(ctx context.Context, repoId sidecar.Id) error {
+	group, err := self.group()
+	if err != nil {
+		return err
+	}
+	return group.VouchMovedForm(ctx, repoId)
+}
+
+// Hands the repo's key on to the devices that read it and lack it, and says whether another device holds it then.
+func (self *urNetworkGkm) HandOnRepoKey(ctx context.Context, repoId sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.HandOnRepoKey(ctx, repoId)
 }
 
 func (self *urNetworkGkm) ForgetRepo(ctx context.Context, repoId sidecar.Id) error {

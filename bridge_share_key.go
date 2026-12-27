@@ -300,13 +300,3 @@ func (self *BridgeShareKeyring) CertifyUntil(ctx context.Context, shareId Id, ge
 	}
 	return &bridge.BridgeShareSigner{ShareId: shareId.Bytes(), ConfigGeneration: generation, SignerSeed: signerSeed, ShareCert: signedCert}, nil
 }
-
-// The public key of the double signing key a ShareKey's or ShareSigner's seed holds, 1,984 bytes (protocol/bridge's
-// SigningKey).
-func bridgeShareSigningPublicKey(seed []byte) ([]byte, error) {
-	key, err := bridge.NewSigningKey(seed)
-	if err != nil {
-		return nil, err
-	}
-	return key.PublicKey(), nil
-}

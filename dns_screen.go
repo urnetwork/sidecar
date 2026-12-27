@@ -175,7 +175,7 @@ func ScreenName(name string, facts *ScreenFacts) ScreenVerdict {
 	if facts == nil && ValidateDnsName(name) != nil {
 		return ScreenVerdictDeny
 	}
-	if ProgramShareLabelReserved(name) || dnsScreenList.isReserved(name) || IsWordNumberDnsLabel(name) {
+	if ProgramShareLabelReserved(name) || AssistantLabelReserved(name) || dnsScreenList.isReserved(name) || IsWordNumberDnsLabel(name) {
 		return ScreenVerdictDeny
 	}
 	return dnsScreenList.screenBrands(name, facts)
@@ -200,6 +200,12 @@ func ScreenHost(host string, facts *ScreenFacts) ScreenVerdict {
 	}
 	if ProgramShareLabelReserved(host) {
 		if IsProgramShareLabel(host) {
+			return ScreenVerdictAllow
+		}
+		return ScreenVerdictDeny
+	}
+	if AssistantLabelReserved(host) {
+		if IsAssistantLabel(host) {
 			return ScreenVerdictAllow
 		}
 		return ScreenVerdictDeny

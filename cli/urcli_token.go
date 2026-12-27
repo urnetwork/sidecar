@@ -79,14 +79,21 @@ type urcliSettings struct {
 	CommandAttemptCount int
 	// The longest answer read from the issuer or the api: 64 KiB.
 	ResponseMaxByteCount int64
+	// The longest answer to a command that only reads, a page of a directory, a log or a compute view: 2 MiB, half of
+	// what one request to the daemon holds.
+	ReadResponseMaxByteCount int64
+	// The longest error code taken from a refusal: 64 bytes. A longer one is no code, and none is shown.
+	ErrorCodeMaxByteCount int
 }
 
 func defaultUrcliSettings() *urcliSettings {
 	return &urcliSettings{
-		CallbackTimeout:      10 * time.Minute,
-		RequestTimeout:       30 * time.Second,
-		CommandAttemptCount:  3,
-		ResponseMaxByteCount: 64 * 1024,
+		CallbackTimeout:          10 * time.Minute,
+		RequestTimeout:           30 * time.Second,
+		CommandAttemptCount:      3,
+		ResponseMaxByteCount:     64 * 1024,
+		ReadResponseMaxByteCount: 2 * 1024 * 1024,
+		ErrorCodeMaxByteCount:    64,
 	}
 }
 
@@ -105,8 +112,11 @@ type urcliEnv struct {
 	noBrowser func() bool
 	// the person asked for a new account, which the page offers first
 	newAccount bool
-	random     io.Reader
-	now        func() time.Time
+	// the network the daemon does the command's other half on (cmd_admin_same_network.go), which a token must be for;
+	// nil for a command with no such half
+	network *urAdminNetwork
+	random  io.Reader
+	now     func() time.Time
 	// the person's terminal: stderr, never stdout, which an MCP relay owns
 	out io.Writer
 }
@@ -119,7 +129,7 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 	}
 	env := &urcliEnv{
 		settings:    defaultUrcliSettings(),
-		httpClient:  &http.Client{},
+		httpClient:  sidecar.HttpClientWithoutRedirects(urServiceHttpClient(0)),
 		openBrowser: openUrcliBrowser,
 		noBrowser:   cli.noBrowser,
 		newAccount:  cli.newAccount,
@@ -130,15 +140,23 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 	for _, host := range hostList.Hosts {
 		switch host.Service {
 		case sidecar.SidecarHostServiceApi:
-			env.apiOrigin = "https://" + host.Host
+			env.apiOrigin = host.Origin()
 		case sidecar.SidecarHostServiceAuth:
-			env.issuer = "https://" + host.Host
+			env.issuer = host.Origin()
 		}
 	}
 	if env.apiOrigin == "" || env.issuer == "" {
 		return nil, errors.New("the host list names no api or auth host")
 	}
 	return env, nil
+}
+
+// Says before a sign-in which network it must be for, where the command has a half in the daemon: the issuer takes no
+// network from ur, so the person is the one who picks it.
+func (self *urcliEnv) sayNetwork() {
+	if self.network != nil {
+		fmt.Fprintf(self.out, "Sign in to the network this computer acts on:\n\n  %s\n\n", self.network)
+	}
 }
 
 // Opens url in the platform's browser, best effort: ur has printed it already.
@@ -161,7 +179,8 @@ type urcliAdminGrant struct {
 	accessToken string
 	dpopKey     *sidecar.AdminDpopKey
 	expireTime  time.Time
-	// what the command sends beside its body, and nothing prints: an invite's bearer; nil for most
+	// what the command sends beside its body, which neither the consent nor the token binds and nothing prints, as an
+	// invite's bearer; nil for most
 	header http.Header
 }
 
@@ -189,7 +208,8 @@ type urcliTokenResponse struct {
 	Scope       string `json:"scope"`
 }
 
-// An issuer or api answer that is not a success: its status and, for an OAuth error, its code. Never its body.
+// An issuer or api answer that is not a success: its status and its code, an OAuth error's or an api refusal's, where it
+// has one. Never its body.
 type urcliHttpError struct {
 	Status int
 	Code   string
@@ -205,26 +225,40 @@ func (self *urcliHttpError) Error() string {
 	return fmt.Sprintf("ur-cli: status %d", self.Status)
 }
 
-// Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error code if it has
-// one.
+// An answer longer than ur-cli reads.
+var errUrcliAnswerBound = errors.New("ur-cli: an answer past its bound")
+
+// Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error's or the api
+// refusal's code if it has one.
 func (self *urcliEnv) readResponse(response *http.Response) ([]byte, error) {
+	return self.readResponseWithin(response, self.settings.ResponseMaxByteCount)
+}
+
+// readResponse with maxByteCount as its bound.
+func (self *urcliEnv) readResponseWithin(response *http.Response, maxByteCount int64) ([]byte, error) {
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, self.settings.ResponseMaxByteCount+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxByteCount+1))
 	if err != nil {
 		return nil, err
 	}
-	if self.settings.ResponseMaxByteCount < int64(len(body)) {
-		return nil, errors.New("ur-cli: an answer past its bound")
+	if maxByteCount < int64(len(body)) {
+		return nil, errUrcliAnswerBound
 	}
 	if response.StatusCode < 200 || 300 <= response.StatusCode {
 		oauthError := &struct {
 			Error string `json:"error"`
 		}{}
 		json.Unmarshal(body, oauthError)
+		refusal := &struct {
+			Code string `json:"code"`
+		}{}
+		json.Unmarshal(body, refusal)
 		code := ""
 		// only a code's characters, so nothing the server wrote reaches the terminal
-		if len(oauthError.Error) <= 64 && strings.Trim(oauthError.Error, "abcdefghijklmnopqrstuvwxyz_") == "" {
-			code = oauthError.Error
+		for _, text := range []string{oauthError.Error, refusal.Code} {
+			if code == "" && len(text) <= self.settings.ErrorCodeMaxByteCount && strings.Trim(text, "abcdefghijklmnopqrstuvwxyz_") == "" {
+				code = text
+			}
 		}
 		return nil, &urcliHttpError{Status: response.StatusCode, Code: code}
 	}
@@ -277,7 +311,8 @@ type urcliCallback struct {
 }
 
 // Gets an admin token for command: the authorization with its consent code in the browser, then the code grant
-// with a proof by a DPoP key made here. The caller runs the command and erases the grant.
+// with a proof by a DPoP key made here. A token for another network than env's is refused unused. The caller runs the
+// command and erases the grant.
 func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminCommand) (*urcliAdminGrant, error) {
 	if env.noBrowser != nil && env.noBrowser() {
 		return urcliDeviceToken(ctx, newUrcliDeviceEnvOf(env), command)
@@ -376,6 +411,7 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	}
 	authorizationUrl := metadata.AuthorizationEndpoint + "?" + query.Encode()
 
+	env.sayNetwork()
 	fmt.Fprintf(env.out, "Approve in your browser. If it does not open, open:\n\n  %s\n\n", authorizationUrl)
 	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
 	if err := env.openBrowser(authorizationUrl); err != nil {
@@ -429,6 +465,9 @@ func urcliAdminToken(ctx context.Context, env *urcliEnv, command *sidecar.AdminC
 	if tokenResponse.TokenType != "DPoP" {
 		return nil, errors.New("ur-cli: the token is not DPoP-bound")
 	}
+	if err := env.network.checkToken(tokenResponse.AccessToken); err != nil {
+		return nil, err
+	}
 	grant.accessToken = tokenResponse.AccessToken
 	grant.expireTime = env.now().Add(time.Duration(tokenResponse.ExpiresIn) * time.Second)
 	ok = true
@@ -469,6 +508,9 @@ func urcliRunCommand(ctx context.Context, env *urcliEnv, grant *urcliAdminGrant)
 			response, err := client.Do(request)
 			if err != nil {
 				return nil, err
+			}
+			if grant.command.Method == http.MethodGet {
+				return env.readResponseWithin(response, env.settings.ReadResponseMaxByteCount)
 			}
 			return env.readResponse(response)
 		}()

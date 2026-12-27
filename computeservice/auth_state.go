@@ -8,7 +8,8 @@
 //	                 verified state, and in standing as the exchange judges one (not parked or suspended, its
 //	                 not_after unpassed), with its member, role, tags and admission flags read from its row through
 //	                 the state's view. The token's (ur_sidecar_id, ur_client_id) pair is §5's binding as the exchange
-//	                 bound it (QD-717)
+//	                 bound it (QD-717). An agents' enclave's incarnation in standing is a caller too, with its tags and
+//	                 no member, for the read of its own row (QD-1808)
 //	Features         the newest base's ProjectionSettings.auth_features (field 3, §16.6's reserve row), read by number,
 //	                 so a build from before CACL's reservation still sees a bit a newer writer set, as an unknown
 //	                 field, and holds the network rather than serve it under rules it does not know
@@ -181,7 +182,12 @@ func (self *AclComputeAuthState) snapshotCaller(snapshot *sidecar.AclGateSnapsho
 	sidecarId := sidecar.Id(*principal.SidecarId)
 	view := snapshot.Acl.View()
 	admitted := view.Sidecar(sidecarId)
-	if admitted == nil || admitted.Row == nil || !snapshot.Acl.Admitted(sidecarId) || view.Parked(sidecarId) || snapshot.Acl.Suspended(sidecarId) {
+	if admitted == nil || admitted.Row == nil || view.Parked(sidecarId) || snapshot.Acl.Suspended(sidecarId) {
+		return nil, ComputeAuthDenied
+	}
+	// an agents' enclave names its sponsor and its tags at once, which Admitted answers for no sidecar. Its incarnation
+	// is a caller of its own, which the guard lets call the routes marked for it alone (ComputeRoute.EnclaveCalls)
+	if !snapshot.Acl.Admitted(sidecarId) && !snapshot.Acl.AgentsEnclaveStanding(sidecarId, self.clock.Now().UnixMilli()) {
 		return nil, ComputeAuthDenied
 	}
 	if snapshot.Acl.IsGoAppSidecar(sidecarId) {
@@ -204,6 +210,13 @@ func (self *AclComputeAuthState) snapshotCaller(snapshot *sidecar.AclGateSnapsho
 		DelegationAdmitted: 0 < len(row.GetDelegationId()),
 		EnclaveIncarnation: row.GetCapabilities()&computeSidecarCapabilityEnclave != 0,
 		Snapshot:           snapshot,
+	}
+	if caller.EnclaveIncarnation {
+		sponsorId, sponsored := snapshot.Acl.AgentsEnclaveSponsor(sidecarId, self.clock.Now().UnixMilli())
+		if admission, ok := sidecar.ConfigRowEnclaveAdmission(row); ok && sponsored {
+			caller.SponsorId = sponsorId
+			caller.EnclaveTagId = admission.EnclaveTagId
+		}
 	}
 	if len(admitted.TagIds) == 0 {
 		if admitted.MemberId == (sidecar.Id{}) {

@@ -3,6 +3,9 @@
 // Session evidence is an independent challenge after the transport
 // authenticates both registered public keys and before opening a channel
 // (§12.6, QD-2054). Only the daemon handles the request and the answer.
+// The host key is held to the configuration and to the provisioning
+// record at every attach. §5.4 says which sessions evidence binds beside
+// that (sshSessionBound; QD-1668, QD-1688).
 package sidecar
 
 import (
@@ -51,53 +54,77 @@ type sshEnclaveInstance struct {
 	incarnation uint64
 	bootstrap   []byte
 	keys        *protocol.EnclavePublicKeys
-	result      *protocol.AttestationResult
-	// A room at a provider that shows no evidence of its own (Cathedral as offered, QD-1632): result is nil and no
-	// session asks for evidence, since there is none to give. What identifies the host is its key alone, which must be
-	// both the one the sponsor's device saved as it provisioned the room and the one the incarnation registered. Set from
-	// the sponsor's own signed settings, or by the room's guest of itself, never from what a peer says.
+	// What the provisioning proved. Nil for a room at Cathedral as offered,
+	// which gave no report, and in the enclave itself.
+	result *protocol.AttestationResult
+	// A room at a provider that shows no evidence of its own (Cathedral as offered, QD-1632): result is nil. What
+	// identifies the host is its key alone, which must be both the one the sponsor's device saved as it provisioned the
+	// room and the one the incarnation registered. Set from the sponsor's own signed settings, or by the room's guest of
+	// itself, never from what a peer says.
 	room bool
+}
+
+// The provider the provisioning record names. Only Cathedral's rooms
+// are recorded without an attestation (sshEnclaveFromSettings).
+func (self *sshEnclaveInstance) provider() string {
+	if self.result == nil {
+		return EnclaveProviderCathedral
+	}
+	return self.result.GetProvider()
 }
 
 // Validate the same admission, measured image, provider, key set and
 // bootstrap saved at provisioning. Never treat a newer settings file
 // or the SSH peer's own claim as proof of this host.
 func (self *sshEnclaveInstance) check(limits *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
-	if self != nil && self.room {
-		return self.checkRoom(limits)
-	}
+	// a room holds no attestation, and none may be attached to it
 	if self == nil || self.id == (Id{}) || self.network == (Id{}) || self.device == (Id{}) || self.incarnation == 0 ||
-		self.keys == nil || self.result == nil || self.result.GetProvider() == "" || self.result.GetProvider() == EnclaveProviderCathedral ||
-		self.result.GetScheme() != string(AttestSchemeEnclave) || !enclaveNoUnknownFields(self.result) {
+		self.keys == nil || self.room != (self.result == nil) || self.provider() == "" {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	bootstrap, err := ParseEnclaveBootstrap(self.bootstrap, limits)
 	if err != nil || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS ||
 		!bytes.Equal(bootstrap.GetNetworkId(), self.network[:]) || !bytes.Equal(bootstrap.GetEnclaveId(), self.id[:]) ||
-		bootstrap.GetIncarnation() != self.incarnation || self.result.GetInstanceId() != EnclaveIncarnationInstanceId(bootstrap) {
+		bootstrap.GetIncarnation() != self.incarnation {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	// A record that names one of the person's clouds stands for a machine
+	// whose boot data named that cloud too, never for a broker's.
+	if cloud := bootstrap.GetCloud(); cloud != "" && cloud != self.provider() || cloud == "" && EnclaveCloudKnown(self.provider()) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	hash, err := EnclavePublicKeysSha256(self.keys)
-	if err != nil || !bytes.Equal(self.result.GetKeySha256(), hash[:]) {
+	if err != nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	if self.result != nil && (self.result.GetScheme() != string(AttestSchemeEnclave) || !enclaveNoUnknownFields(self.result) ||
+		self.result.GetInstanceId() != EnclaveIncarnationInstanceId(bootstrap) || !bytes.Equal(self.result.GetKeySha256(), hash[:])) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	return bootstrap, nil
 }
 
-// The same admission, key set and bootstrap of a room that shows no evidence. It holds no attestation, and none may be
-// attached to it.
-func (self *sshEnclaveInstance) checkRoom(limits *EnclaveFormatSettings) (*protocol.EnclaveBootstrap, error) {
-	if self.id == (Id{}) || self.network == (Id{}) || self.device == (Id{}) || self.incarnation == 0 || self.result != nil ||
-		enclavePublicKeysCheck(self.keys) != nil {
-		return nil, ErrEnclaveEvidenceInvalid
+// §5.4's attach column: whether fresh evidence binds a session on host.
+// The person's own cloud needs none, since their account runs the machine
+// their device verified when it was made. A room at Cathedral needs it as
+// soon as its reports are available, from the room's own provisioning or
+// by the newest policy, which then takes them for a session there. A room
+// made before that has proved nothing to hold a report to, so it is
+// refused until it is made again. Every other provider always needs it.
+func (self *EnclaveVerifier) sshSessionBound(host *sshEnclaveInstance) (bool, error) {
+	provider := host.provider()
+	if EnclaveCloudKnown(provider) {
+		return false, nil
 	}
-	bootstrap, err := ParseEnclaveBootstrap(self.bootstrap, limits)
-	if err != nil || bootstrap.GetRole() != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || bootstrap.GetCloud() != "" ||
-		!bytes.Equal(bootstrap.GetNetworkId(), self.network[:]) || !bytes.Equal(bootstrap.GetEnclaveId(), self.id[:]) ||
-		bootstrap.GetIncarnation() != self.incarnation {
-		return nil, ErrEnclaveEvidenceInvalid
+	if provider != EnclaveProviderCathedral || host.result != nil {
+		return true, nil
 	}
-	return bootstrap, nil
+	policy, err := self.policy()
+	if err != nil || policy == nil {
+		return false, ErrEnclaveProviderRefused
+	}
+	entry := policy.Provider(EnclaveProviderCathedral)
+	return entry != nil && slices.Contains(entry.Schemes, ComputePolicySchemeEnclaveSession), nil
 }
 
 // Check the original image again against current policy. The TEE's
@@ -112,6 +139,9 @@ func (self *EnclaveVerifier) verifySshSession(ctx context.Context, host *sshEncl
 	if err != nil {
 		return err
 	}
+	if host.result == nil {
+		return ErrEnclaveEvidenceInvalid
+	}
 	answer, err := sshEnclaveEvidenceAnswer(body, self.formats)
 	if err != nil || len(answer.CertificateTable) > 0 && host.result.GetCpu() != ComputePolicyCpuSnp {
 		return ErrEnclaveEvidenceInvalid
@@ -121,7 +151,7 @@ func (self *EnclaveVerifier) verifySshSession(ctx context.Context, host *sshEncl
 		return ErrEnclaveProviderRefused
 	}
 	provider := host.result.GetProvider()
-	rules, err := NewEnclaveProviderRules(policy, provider, self.clock.Now())
+	rules, err := enclaveEntryRules(policy, provider, self.clock.Now())
 	if err != nil {
 		return err
 	}

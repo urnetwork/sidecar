@@ -18,7 +18,8 @@ import (
 
 // Registers every twin on redis, which then runs pushservice.HintScript, HintAckScript and
 // HintTailScript, the wake token scripts, WakeTokenTimeScript and WakeTokenApplyScript
-// (push_token_twins.go), and the push sender's WakeGroupCreateScript and WakeRateScript (push_wake_twins.go).
+// (push_token_twins.go), and the push sender's WakeGroupCreateScript, WakeRateScript and WakeKeepScript
+// (push_wake_twins.go).
 func RegisterPushScripts(redis *FakeRedis) {
 	redis.RegisterScript(pushservice.HintScript.Name, pushHintTwin)
 	redis.RegisterScript(pushservice.HintAckScript.Name, pushHintAckTwin)
@@ -27,6 +28,7 @@ func RegisterPushScripts(redis *FakeRedis) {
 	redis.RegisterScript(pushservice.WakeTokenApplyScript.Name, pushTokenApplyTwin)
 	redis.RegisterScript(pushservice.WakeGroupCreateScript.Name, pushWakeGroupCreateTwin)
 	redis.RegisterScript(pushservice.WakeRateScript.Name, pushWakeRateTwin)
+	redis.RegisterScript(pushservice.WakeKeepScript.Name, pushWakeKeepTwin)
 }
 
 // The fields of a hint entry in the order the hint script's XADD writes them, which a real stream keeps

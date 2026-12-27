@@ -10,8 +10,13 @@
 // together, about 5.6 KB with the key and the body (§17.9's cost row). A host verifies it by the signer's length alone
 // (bridge.VerifyWindowDelegationAdmission), under the key whose hash its state lists for S, BridgeIdentity's
 // forward_key_sha256, while the Delegation is live. The signer refuses another network or subject, a target the state
-// in force links to nowhere, and everything while no state is in force. A share link's delegation is signed with the
-// share's current ShareSigner (BRIDGE-M6-04), which this build does not hold, and is refused.
+// in force links to nowhere, and everything while no state is in force.
+//
+// A share link's delegation is signed by the share's ShareSigner, never by the forwarding key, as the sidecar role's
+// is (bridge_sign.go): the signer that the head of the state in force carries, with the newest generation signed with
+// saved first, so none below it signs, and only for a host that the state links to over that share. It carries the
+// share's id and the signer's ShareCert, by which the other network's host verifies it. With no usable signer it is
+// refused.
 //
 // Neither the delegation nor the signed bytes reach a log line or an event: the bytes go to the caller, the link's
 // generator, alone. The forwarding private key stays behind Sign, with its holder (ForwarderKeys).
@@ -78,6 +83,10 @@ type ForwardingSignerArgs struct {
 	Sign func(purpose string, signedType bridge.SignedType, body []byte) ([]byte, error)
 	// The sidecars the state in force links to, and false while none is in force: the Forwarder's last compile.
 	LinkTargets func() ([]Id, bool)
+	// The share links of the state in force, false while none is, and a share's signer at a time, its floor raised
+	// first. Nil for either signs no share link.
+	ShareLinks  func() ([]BridgeCompiledShareLink, bool)
+	ShareSigner func(shareId Id, now time.Time) (*BridgeShareSignerFile, error)
 	Clock       Clock
 	Settings    *ForwardingSignerSettings
 }
@@ -126,16 +135,11 @@ func (self *ForwardingSigner) SignWindowDelegation(request *ForwardingSignReques
 		return nil, fmt.Errorf("%w: a not_after in the past", ErrForwardingDelegationRefused)
 	case self.settings.WindowDelegationMaxLifetime < request.NotAfter.Sub(now):
 		return nil, fmt.Errorf("%w: a not_after past the longest a delegation lives", ErrForwardingDelegationRefused)
-	case request.ShareId != (Id{}):
-		// a share link's signer is the share's ShareSigner from the compiled state (BRIDGE-M6-04)
-		return nil, fmt.Errorf("%w: a share link, which this build does not sign", ErrForwardingDelegationRefused)
+	case request.ShareId != (Id{}) && (self.args.ShareLinks == nil || self.args.ShareSigner == nil):
+		return nil, fmt.Errorf("%w: a share link, and no share signer here", ErrForwardingDelegationRefused)
 	}
-	targets, inForce := self.args.LinkTargets()
-	if !inForce {
-		return nil, fmt.Errorf("%w: no state in force", ErrForwardingDelegationRefused)
-	}
-	if !slices.Contains(targets, request.TargetSidecarId) {
-		return nil, fmt.Errorf("%w: a target the state in force links to nowhere", ErrForwardingDelegationRefused)
+	if err := self.checkTarget(request); err != nil {
+		return nil, err
 	}
 	delegation := &bridge.WindowDelegation{
 		NetworkId:             request.NetworkId.Bytes(),
@@ -145,11 +149,41 @@ func (self *ForwardingSigner) SignWindowDelegation(request *ForwardingSignReques
 		TargetSidecarId:       request.TargetSidecarId.Bytes(),
 		NotAfterMs:            request.NotAfter.UnixMilli(),
 	}
-	signedBytes, err := bridge.WindowDelegationSigned(delegation, self.sign, self.settings.WindowDelegation)
+	sign := self.sign
+	if request.ShareId != (Id{}) {
+		use, err := self.args.ShareSigner(request.ShareId, now)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrForwardingDelegationRefused, err)
+		}
+		delegation.ShareId, delegation.ShareCert = request.ShareId.Bytes(), use.CertSigned
+		sign = use.sign
+	}
+	signedBytes, err := bridge.WindowDelegationSigned(delegation, sign, self.settings.WindowDelegation)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrForwardingDelegationRefused, err)
 	}
 	return signedBytes, nil
+}
+
+// Whether the state in force links to the request's target: over its share for a share link, else in this network.
+func (self *ForwardingSigner) checkTarget(request *ForwardingSignRequest) error {
+	var linked, inForce bool
+	if request.ShareId != (Id{}) {
+		var links []BridgeCompiledShareLink
+		links, inForce = self.args.ShareLinks()
+		linked = slices.Contains(links, BridgeCompiledShareLink{ShareId: request.ShareId, TargetSidecarId: request.TargetSidecarId})
+	} else {
+		var targets []Id
+		targets, inForce = self.args.LinkTargets()
+		linked = slices.Contains(targets, request.TargetSidecarId)
+	}
+	switch {
+	case !inForce:
+		return fmt.Errorf("%w: no state in force", ErrForwardingDelegationRefused)
+	case !linked:
+		return fmt.Errorf("%w: a target the state in force links to nowhere", ErrForwardingDelegationRefused)
+	}
+	return nil
 }
 
 // The Signed envelope under the forwarding key: signer_id the Delegation's id, key_id the key's
@@ -183,6 +217,15 @@ func (self *Forwarder) NewSigner(settings *ForwardingSignerSettings) (*Forwardin
 	if !ok {
 		return nil, fmt.Errorf("%w: no forwarding key set is current", ErrForwardingDelegationRefused)
 	}
+	// the compile this key set signs by, nil while none is in force
+	inForce := func() *forwarderCompiled {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.compiledInForceWithLock() || !slices.Equal(self.compiled.ForwardDelegationId, delegationId[:]) {
+			return nil
+		}
+		return self.compiled
+	}
 	return NewForwardingSigner(&ForwardingSignerArgs{
 		NetworkId:    self.args.NetworkId,
 		SidecarId:    self.args.SidecarId,
@@ -190,14 +233,21 @@ func (self *Forwarder) NewSigner(settings *ForwardingSignerSettings) (*Forwardin
 		PublicKey:    publicKey,
 		Sign:         self.args.Keys.Sign,
 		LinkTargets: func() ([]Id, bool) {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			if !self.compiledInForceWithLock() || !slices.Equal(self.compiled.ForwardDelegationId, delegationId[:]) {
+			compiled := inForce()
+			if compiled == nil {
 				return nil, false
 			}
-			return slices.Clone(self.compiled.LinkTargets), true
+			return slices.Clone(compiled.LinkTargets), true
 		},
-		Clock:    self.args.Clock,
-		Settings: settings,
+		ShareLinks: func() ([]BridgeCompiledShareLink, bool) {
+			compiled := inForce()
+			if compiled == nil {
+				return nil, false
+			}
+			return slices.Clone(compiled.ShareLinks), true
+		},
+		ShareSigner: self.shares.use,
+		Clock:       self.args.Clock,
+		Settings:    settings,
 	})
 }

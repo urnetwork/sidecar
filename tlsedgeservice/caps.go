@@ -134,12 +134,12 @@ type TlsCapHold struct {
 	inVisitor         bool
 	endpoint          tlsEndpointKey
 	inEndpoint        bool
-	// the endpoint's bandwidth bucket, nil until admitted to one or when its bandwidth is none
+	// the endpoint's bandwidth bucket, nil until admitted to one or when its bandwidth was none as it was admitted
 	bucket   *TlsBandwidthBucket
 	released bool
 }
 
-// The bandwidth bucket the connection's splice draws on, nil when its endpoint's bandwidth is none.
+// The bandwidth bucket the connection's splice draws on, nil when its endpoint's bandwidth was none as it was admitted.
 func (self *TlsCapHold) Bandwidth() *TlsBandwidthBucket {
 	return self.bucket
 }
@@ -261,11 +261,15 @@ func (self *TlsEdgeCaps) Admit(hold *TlsCapHold, visitor netip.Addr, target *Tls
 	self.evictedCount += self.endpointRates.take(endpoint, now, limits.EndpointNewPerS)
 	if open == nil {
 		open = &tlsEndpointOpen{}
+		self.endpointOpens[endpoint] = open
+	}
+	if open.bucket == nil {
+		// the endpoint's first connection, or the first since its network's bandwidth stopped being none: a busy
+		// endpoint is never without one open, and would keep none for good
 		if 0 < endpointBytesPerS {
 			open.bucket = newTlsBandwidthBucket(endpointBytesPerS, self.settings.BandwidthBurst, now)
 		}
-		self.endpointOpens[endpoint] = open
-	} else if open.bucket != nil && open.bucket.Rate() != endpointBytesPerS {
+	} else if open.bucket.Rate() != endpointBytesPerS {
 		// the network's limits moved: the shared bucket takes the new rate
 		func() {
 			open.bucket.stateLock.Lock()

@@ -44,6 +44,14 @@ func (self *RunStore) SetProcess(ctx context.Context, runId Id, process ProcessI
 	})
 }
 
+// Notes the version a run's harness gave of itself. One the file already names is not written again.
+func (self *RunStore) SetHarnessVersion(ctx context.Context, runId Id, version string) error {
+	if run, err := self.Get(runId); err == nil && run.HarnessVersion == version {
+		return nil
+	}
+	return self.update(ctx, runId, func(run *RunFile) { run.HarnessVersion = version })
+}
+
 // Taints, fsynced, every run whose harness process is an ancestor of pid, of this network and of each other that the
 // daemon hosts (record_run_beside.go): what a control-mode read of untrusted data runs before it answers (§16.6's taint
 // row, "by a ur command whose process ancestry binds it to the run"), failing that read when a taint fails. A caller

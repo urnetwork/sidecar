@@ -4,10 +4,14 @@ package sidecar
 
 import (
 	"context"
+	"crypto/elliptic"
+	"crypto/tls"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +20,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -130,6 +135,78 @@ func testComputeRefuse(writer http.ResponseWriter, status int, body string) {
 	writer.Header().Set("Content-Type", computeServiceJsonContentType)
 	writer.WriteHeader(status)
 	writer.Write([]byte(body))
+}
+
+// A host whose dials go through a proxy, as ur's do under HTTPS_PROXY, reaches the broker through it too (DESIGN
+// §18.9's rung 2), by api's transport with its roots; a host with none leaves the client its own.
+func TestComputeClientDialsThroughTheHostsProxy(t *testing.T) {
+	chain := newServiceTlsTestChain(t, serviceTlsTestEcdsaKey(t, elliptic.P384()), serviceTlsTestEcdsaKey(t, elliptic.P384()))
+	broker := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		io.WriteString(writer, "broker")
+	}))
+	broker.TLS = &tls.Config{Certificates: []tls.Certificate{chain.leaf}}
+	broker.StartTLS()
+	defer broker.Close()
+
+	stateLock := sync.Mutex{}
+	asked := []string{}
+	proxy := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		func() {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			asked = append(asked, request.Method+" "+request.Host)
+		}()
+		upstream, err := net.Dial("tcp", request.Host)
+		if err != nil {
+			http.Error(writer, "no upstream", http.StatusBadGateway)
+			return
+		}
+		defer upstream.Close()
+		conn, buffered, err := http.NewResponseController(writer).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		go func() {
+			io.Copy(upstream, buffered)
+			upstream.Close()
+		}()
+		io.Copy(conn, upstream)
+	}))
+	defer proxy.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	settings := validSidecarSettings()
+	strategySettings := settings.Connect.ClientStrategySettings
+	strategySettings.TlsConfig = strategySettings.TlsConfig.Clone()
+	strategySettings.TlsConfig.RootCAs = chain.roots
+	if client := sidecarComputeServiceHttpClient(&Sidecar{settings: settings}); client != nil {
+		t.Fatal("a host with no proxy gave the compute client a transport")
+	}
+	strategySettings.ProxySettings = &connect.ProxySettings{Network: "tcp", Address: proxy.Listener.Addr().String(), Protocol: connect.ProxyProtocolHttpConnect}
+	api, err := newSidecarApi(settings, newSidecarApiTransport(ctx, connect.NewClientStrategy(ctx, strategySettings), serviceKeyExchangeGroups(nil)), testApiClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := sidecarComputeServiceHttpClient(&Sidecar{settings: settings, sidecarApi: api})
+	if client == nil {
+		t.Fatal("the compute client dials around the host's proxy")
+	}
+	response, err := client.Get(broker.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if body, err := io.ReadAll(response.Body); err != nil || string(body) != "broker" {
+		t.Fatalf("answer %q, %v", body, err)
+	}
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	if !slices.Equal(asked, []string{"CONNECT " + broker.Listener.Addr().String()}) {
+		t.Errorf("the proxy was asked %q", asked)
+	}
 }
 
 // Each request carries the compute token as its bearer and the ClientKey's proof of its method, url and token, over
@@ -252,6 +329,72 @@ func TestComputeClientRenewsTokenRetriesAndBounds(t *testing.T) {
 	}
 }
 
+// A refusal that ended the operation at the broker is asked again as every 503 is, and the retry reads only that the
+// operation ended. The reason kept is the first one's, which says what stopped it; another code's own reason stands.
+func TestComputeClientKeepsTheReasonThatEndedTheOperation(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	settings := DefaultInferSettings()
+	settings.ComputeServiceRetryAfterMaxDuration = 0
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		reason := `{"code":"capacity","reason":"ledger","retry_after_ms":7000}`
+		if index == 0 {
+			reason = `{"code":"capacity","reason":"stopped","retry_after_ms":5000}`
+		}
+		testComputeRefuse(writer, http.StatusServiceUnavailable, reason)
+	})
+	client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, settings, clock)
+	var refusal *ComputeServiceError
+	err := client.Post(t.Context(), "/v1/ended", &protocol.InferCatalogAnswer{}, nil, 0)
+	if !errors.As(err, &refusal) || refusal.Code != "capacity" || refusal.Reason != "stopped" || refusal.RetryAfter != 7*time.Second ||
+		len(broker.seen()) != 1+settings.ComputeServiceRetryCount {
+		t.Fatalf("the refusal %+v after %d calls", err, len(broker.seen()))
+	}
+
+	another := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		if index == 0 {
+			testComputeRefuse(writer, http.StatusServiceUnavailable, `{"code":"capacity","reason":"stopped","retry_after_ms":5000}`)
+			return
+		}
+		testComputeRefuse(writer, http.StatusConflict, `{"code":"catalog_stale","reason":"price"}`)
+	})
+	client = newTestComputeServiceClient(t, another, &testComputeCredentials{tokens: []string{"token"}}, settings, clock)
+	if err := client.Post(t.Context(), "/v1/other", &protocol.InferCatalogAnswer{}, nil, 0); !errors.As(err, &refusal) ||
+		refusal.Code != "catalog_stale" || refusal.Reason != "price" {
+		t.Fatalf("another refusal after the first: %+v", err)
+	}
+}
+
+// Only the word that an operation had ended gives way to a reason before it: whatever else the broker says last is what
+// the caller hears, after a load balancer's 503 with no reason or a state that has moved on since.
+func TestComputeClientAnswersTheBrokersLastReason(t *testing.T) {
+	settings := DefaultInferSettings()
+	settings.ComputeServiceRetryAfterMaxDuration, settings.ComputeServiceRetryInterval = 0, 0
+	capacity := func(reason string) string {
+		return `{"code":"capacity","reason":"` + reason + `","retry_after_ms":5000}`
+	}
+	for _, test := range []struct {
+		name    string
+		answers []string
+		reason  string
+	}{
+		{name: "no reason first", answers: []string{`{"code":"capacity"}`, capacity("beacon"), capacity("beacon")}, reason: "beacon"},
+		{name: "another reason since", answers: []string{capacity("beacon"), capacity("beacon"), capacity("stopped")}, reason: "stopped"},
+		{name: "no reason since", answers: []string{capacity("beacon"), capacity("beacon"), `{"code":"capacity"}`}},
+		{name: "ended by the second", answers: []string{capacity("beacon"), capacity("stopped"), capacity("ledger")}, reason: "stopped"},
+		{name: "ended by no reason given", answers: []string{`{"code":"capacity"}`, capacity("ledger"), capacity("ledger")}, reason: "ledger"},
+	} {
+		broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+			testComputeRefuse(writer, http.StatusServiceUnavailable, test.answers[min(index, len(test.answers)-1)])
+		})
+		client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, settings, newTestEnvelopeClock())
+		var refusal *ComputeServiceError
+		if err := client.Post(t.Context(), "/v1/ended", &protocol.InferCatalogAnswer{}, nil, 0); !errors.As(err, &refusal) ||
+			refusal.Code != "capacity" || refusal.Reason != test.reason || len(broker.seen()) != len(test.answers) {
+			t.Errorf("%s: %v after %d calls, want reason %q", test.name, err, len(broker.seen()), test.reason)
+		}
+	}
+}
+
 // A stop comes straight back to the device, with the original retry time and no automatic retries.
 func TestComputeClientPaused(t *testing.T) {
 	clock := newTestEnvelopeClock()
@@ -273,6 +416,30 @@ func TestComputeClientPaused(t *testing.T) {
 	}
 	if refusal, ok := webSearchBrokerRefusal(err); !ok || refusal.Code != WebSearchCodePaused || refusal.RetryAfter != 15*time.Minute {
 		t.Fatalf("search pause %+v", refusal)
+	}
+}
+
+// A budget's refusal keeps the budget and period the broker named, so the Harness can offer that budget's raise
+// (§6.6, §7.4). Words that are not code words carry nothing into the error.
+func TestComputeClientBudgetRefusalNamesItsLine(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	bodies := []string{
+		`{"code":"insufficient_quota","reason":"budget","budget":"agent","period":"day"}`,
+		`{"code":"insufficient_quota","reason":"budget","budget":"The Agent","period":"day"}`,
+	}
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		testComputeRefuse(writer, http.StatusPaymentRequired, bodies[index])
+	})
+	client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, DefaultInferSettings(), clock)
+	call := &InferCall{Name: "test"}
+	named := inferDirectBrokerError(call, client.Get(t.Context(), "/v1/held", &protocol.InferCatalogAnswer{}, 0), clock.Now())
+	if named.Code != InferErrorInsufficientQuota || named.Reason != InferQuotaReasonBudget || named.Budget != ComputeBudgetNameAgent ||
+		named.Period != ComputeBudgetPeriodDay.String() || !strings.Contains(named.Message, "the agent budget for the day ran out") {
+		t.Errorf("a refusal of the agent's day: %+v", named)
+	}
+	unnamed := inferDirectBrokerError(call, client.Get(t.Context(), "/v1/held", &protocol.InferCatalogAnswer{}, 0), clock.Now())
+	if unnamed.Reason != InferQuotaReasonBudget || unnamed.Budget != "" || unnamed.Period != "" {
+		t.Errorf("a refusal whose budget is no code word: %+v", unnamed)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -618,7 +619,8 @@ func TestEvsSubscriberDiscoversOwnedRefsAcrossCoalescedHints(t *testing.T) {
 		for index, notice := range heard {
 			pushId, err := IdFromBytes(ref.commits[index].parsed.Push.GetPushId())
 			if err != nil || notice.Gap || notice.Version != uint64(index+1) ||
-				notice.PushId != pushId || notice.SignerSidecarId != world.signer.sidecarId {
+				notice.PushId != pushId || notice.SignerSidecarId != world.signer.sidecarId ||
+				notice.SignedAt.UnixMilli() != ref.commits[index].parsed.Push.GetTimeMs() {
 				t.Fatalf("ref %s emitted a different signed receipt: %+v", ref.refId, notice)
 			}
 		}
@@ -1013,6 +1015,297 @@ func TestEvsHourlyResyncReCreatesLostLeases(t *testing.T) {
 	}
 }
 
+// A store's endpoint whose calls handler answers.
+func evsTestStoreEndpoint(test *evsTestClient, handler http.Handler, held bool) StorageEndpoint {
+	endpoint := StorageEndpoint{
+		Url: "https://evs.example", PeerAuthenticated: held,
+		Transport: evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			recorder, served := httptest.NewRecorder(), request.Clone(request.Context())
+			if served.Body == nil {
+				served.Body = http.NoBody
+			}
+			handler.ServeHTTP(recorder, served)
+			return recorder.Result(), nil
+		}),
+	}
+	if held {
+		// StorageServiceUrl, which the page Worker's leg does not name
+		endpoint.Url = "http://evs-store.invalid"
+	} else {
+		endpoint.Token = test.client.http.serviceToken
+	}
+	return endpoint
+}
+
+// A network's store moves up: the hosted store has none of the leases its holder gave, so a device that goes over asks for
+// each at once, and hears what the others write there without waiting for its hourly resync.
+func TestEvsSubscriberLeasesAgainWhereItsStoreMovedUp(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted := newEvsTestLeases(world), newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, hosted, newEvsTestStore(t))
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	subscriber.runDue(ctx)
+	leased := held.fields()
+	if len(leased) == 0 || len(hosted.fields()) != 0 {
+		t.Fatalf("before the move: leases %q at the holder and %q at the hosted store", leased, hosted.fields())
+	}
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, hosted, false)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("after the move: leases %q at the hosted store, want %q", got, leased)
+	}
+	// the same store named anew costs nothing
+	posts := hosted.postCount()
+	if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, hosted, false)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.postCount(); got != posts {
+		t.Errorf("the hosted store named again was asked for %d leases", got-posts)
+	}
+}
+
+// A hosted store whose device follows a move up there: the repos that did not move yet are not there.
+type evsTestFollowingTransport struct {
+	http.RoundTripper
+	follows bool
+	// what the store refuses a lease with, 0 for nothing
+	refuses protocol.EvsRefusalCode
+}
+
+// What the test says of the device.
+func (self *evsTestFollowingTransport) followsStore() bool { return self.follows }
+
+// No hints: nothing here listens for them.
+func (self *evsTestFollowingTransport) leftHints() (StorageHintSource, <-chan struct{}) {
+	return nil, nil
+}
+
+// Refuses a subscription as the test set, and passes any other request.
+func (self *evsTestFollowingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if self.refuses == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED || request.URL.Path != "/evs/v1/subscriptions" {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	recorder, body := httptest.NewRecorder(), []byte(nil)
+	body, _ = proto.Marshal(&protocol.EvsRefusalReply{Code: self.refuses})
+	recorder.WriteHeader(evsRefusalStatuses[self.refuses])
+	recorder.Write(body)
+	return recorder.Result(), nil
+}
+
+// A repo that has not moved up yet has no lease at the hosted store, which is no end of its subscription: the lease stays
+// owed, is asked for at a retry's pace and stands soon after the repo came. Once the move is over the refusal is final.
+func TestEvsSubscriptionOutwaitsItsReposMoveUp(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	endpoint := evsTestStoreEndpoint(test, leases, false)
+	transport := &evsTestFollowingTransport{RoundTripper: endpoint.Transport, follows: true}
+	endpoint.Transport = transport
+	if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	subscriber, repo := test.client.subscriber, test.client.Repo(world.repoId)
+	subscriber.random = func(limit time.Duration) time.Duration { return limit }
+	args := &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}
+	for _, code := range []protocol.EvsRefusalCode{
+		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED,
+	} {
+		transport.refuses = code
+		subscription, err := repo.Subscribe(ctx, args)
+		if err != nil {
+			t.Fatalf("a subscription in a repo to come, refused %v: %v", code, err)
+		}
+		// what was written before the lease that the store left took is read soon after
+		if request := subscriber.syncs[world.repoId]; request == nil || !request.fresh || request.dueAt.IsZero() {
+			t.Fatalf("a subscription in a repo to come, refused %v, has no read queued: %+v", code, request)
+		}
+		for range 12 {
+			test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
+			subscriber.runDue(ctx)
+		}
+		if fields := leases.fields(); len(fields) != 0 {
+			t.Fatalf("a repo that is not there is leased: %q", fields)
+		}
+		transport.refuses = 0
+		test.clock.advance(test.client.settings.SubscribeRetryMaxWait)
+		subscriber.runDue(ctx)
+		if fields := leases.fields(); len(fields) == 0 {
+			t.Fatalf("no lease %s after the repo came, refused %v before", test.client.settings.SubscribeRetryMaxWait, code)
+		}
+		subscription.Close()
+		subscriber.runDue(ctx)
+	}
+	transport.follows, transport.refuses = false, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND
+	if _, err := repo.Subscribe(ctx, args); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		t.Fatalf("a subscription in a repo that is not there, no store followed: %v", err)
+	}
+}
+
+// The app ends before the hosted store it went over to gave its leases, as it can on any of the days a repo is still to come
+// there: what is kept says which store gave a lease, so the next start asks the hosted store for each and takes none of the
+// holder's for one of its own. A lease of the store in use is asked for by no start.
+func TestEvsSubscriberTakesNoHoldersLeaseForTheHostedStoresOverARestart(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted, store := newEvsTestLeases(world), newEvsTestLeases(world), newEvsTestStore(t)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	start := func(leases *evsTestLeases, isHeld bool) *evsTestClient {
+		t.Helper()
+		test := newEvsSubscribeTest(t, world, leases, store)
+		if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, leases, isHeld)); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+		return test
+	}
+	first := start(held, true)
+	if _, err := first.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased, posts := held.fields(), held.postCount()
+	if len(leased) == 0 {
+		t.Fatal("the holder gave no lease")
+	}
+	start(held, true).client.subscriber.runDue(ctx)
+	if got := held.postCount(); got != posts {
+		t.Fatalf("a start on the same store asked for %d leases", got-posts)
+	}
+
+	// the repo is still to come: no lease yet, over two starts
+	for range 2 {
+		test := start(hosted, false)
+		endpoint := evsTestStoreEndpoint(test, hosted, false)
+		endpoint.Transport = &evsTestFollowingTransport{
+			RoundTripper: endpoint.Transport, follows: true, refuses: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND,
+		}
+		if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		test.client.subscriber.runDue(ctx)
+	}
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("a start after the repo came leased %q at the hosted store, want %q", got, leased)
+	}
+	posts = hosted.postCount()
+	start(hosted, false).client.subscriber.runDue(ctx)
+	if got := hosted.postCount(); got != posts {
+		t.Fatalf("a start on the hosted store asked for %d leases it had", got-posts)
+	}
+}
+
+// The store in use answers a lease that the repo moved, and by that answer the client goes over: its refusal is no word of
+// the store in use now, which leases it in the next round, whichever of the two a device holds, or both.
+func TestEvsSubscriptionOutlivesTheMovedAnswerThatSwitchesItsStore(t *testing.T) {
+	for _, c := range []struct{ fromHeld, toHeld bool }{{toHeld: true}, {fromHeld: true}, {fromHeld: true, toHeld: true}} {
+		world := newEvsTestWorld(t)
+		left, inUse := newEvsTestLeases(world), newEvsTestLeases(world)
+		test := newEvsSubscribeTest(t, world, left, newEvsTestStore(t))
+		endpoint := evsTestStoreEndpoint(test, left, c.fromHeld)
+		reads := endpoint.Transport
+		endpoint.Transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if request.URL.Path != "/evs/v1/subscriptions" {
+				return reads.RoundTrip(request)
+			}
+			// the store's observer moves the clients before the call has its answer (activeStoreHandle)
+			if err := test.client.SetStoreEndpoint(evsTestStoreEndpoint(test, inUse, c.toHeld)); err != nil {
+				t.Error(err)
+			}
+			moved, recorder := protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, httptest.NewRecorder()
+			evsTestRefuse(recorder, &evsTestRefusal{status: evsRefusalStatuses[moved], reply: &protocol.EvsRefusalReply{Code: moved}})
+			return recorder.Result(), nil
+		})
+		if err := test.client.SetStoreEndpoint(endpoint); err != nil {
+			t.Fatal(err)
+		}
+		world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+		ctx := context.Background()
+		if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+			t.Fatalf("a subscription as its store moved, %+v: %v", c, err)
+		}
+		test.client.subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+		test.client.subscriber.runDue(ctx)
+		if len(inUse.fields()) == 0 || len(left.fields()) != 0 {
+			t.Fatalf("leases %q at the store in use and %q at the one left, %+v", inUse.fields(), left.fields(), c)
+		}
+	}
+}
+
+// A store that calls listed once a listing under prefix is read, on the lister's goroutine.
+type evsTestListedStore struct {
+	SidecarStore
+	prefix string
+	listed func()
+}
+
+// Lists, and then has the other thing happen where the prefix is the test's.
+func (self *evsTestListedStore) List(prefix string) ([]SidecarStoreEntry, error) {
+	entries, err := self.SidecarStore.List(prefix)
+	if prefix == self.prefix {
+		self.listed()
+	}
+	return entries, err
+}
+
+// The client goes over to the hosted store while a start still reads the subscriptions kept: the leases its holder gave are
+// not taken for the hosted store's either.
+func TestEvsSubscriberTakesNoHoldersLeaseWhereItsStoreMovesUpAsItLoads(t *testing.T) {
+	world := newEvsTestWorld(t)
+	held, hosted, store := newEvsTestLeases(world), newEvsTestLeases(world), newEvsTestStore(t)
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	first := newEvsSubscribeTest(t, world, held, store)
+	if err := first.client.SetStoreEndpoint(evsTestStoreEndpoint(first, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	leased := held.fields()
+	if len(leased) == 0 {
+		t.Fatal("the holder gave no lease")
+	}
+
+	listed := &evsTestListedStore{SidecarStore: store, prefix: evsSubscriptionDirectory}
+	next := newEvsSubscribeTest(t, world, hosted, listed)
+	if err := next.client.SetStoreEndpoint(evsTestStoreEndpoint(next, held, true)); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := next.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return limit / 2 }
+	// the load reads what is kept and waits for the lock, which this test lets go of
+	listed.listed = subscriber.stateLock.Lock
+	loaded := make(chan error, 1)
+	go func() { loaded <- subscriber.load() }()
+	func() {
+		defer subscriber.stateLock.Unlock()
+		awaitTestParked(t, "the load, its records read", "sync.Mutex.Lock", "sidecar.(*evsSubscriber).load", loaded)
+		// SetStoreEndpoint up to its leaseAgain, which would take the lock before the load and find no subscription yet
+		next.client.http.setEndpoint(evsTestStoreEndpoint(next, hosted, false))
+	}()
+	if err := <-loaded; err != nil {
+		t.Fatal(err)
+	}
+	subscriber.runDue(ctx)
+	if got := hosted.fields(); !slices.Equal(got, leased) {
+		t.Fatalf("leased %q at the hosted store, want %q", got, leased)
+	}
+}
+
 // §11.10's renew row: a lease over 24 h old is renewed at a random time within the next hour, and a reconnect renews
 // nothing.
 func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {
@@ -1043,6 +1336,51 @@ func TestEvsLeaseRenewsOnceOverADayAtARandomTime(t *testing.T) {
 	subscriber.runDue(ctx)
 	if leases.postCount() != posts+1 {
 		t.Fatalf("%d renewals", leases.postCount()-posts)
+	}
+}
+
+// A renewal that its store does not answer, as on a device with no network, waits before its next try as an owed lease
+// does, and does not go again as soon as each round ends.
+func TestEvsLeaseRenewalThatFailsWaitsForItsNextTry(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	test := newEvsSubscribeTest(t, world, leases, newEvsTestStore(t))
+	world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
+	ctx := context.Background()
+	if _, err := test.client.Repo(world.repoId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{"docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	subscriber := test.client.subscriber
+	subscriber.random = func(limit time.Duration) time.Duration { return 10 * time.Minute }
+	// keep the hourly resync out of the count
+	subscriber.nextResyncAt = test.clock.Now().Add(1000 * time.Hour)
+	test.clock.advance(test.client.settings.SubscribeRenewAge)
+	subscriber.runDue(ctx)
+	failPosts := func(count int) {
+		leases.stateLock.Lock()
+		defer leases.stateLock.Unlock()
+		leases.failPosts = count
+	}
+	failPosts(1000)
+	posts := leases.postCount()
+	test.clock.advance(10 * time.Minute)
+	subscriber.runDue(ctx)
+	failed := leases.postCount()
+	if failed == posts {
+		t.Fatal("no renewal was tried")
+	}
+	next := subscriber.runDue(ctx)
+	if leases.postCount() != failed || !next.After(test.clock.Now()) {
+		t.Fatalf("a renewal that failed went again at once %d times, the next round %s from now", leases.postCount()-failed, next.Sub(test.clock.Now()))
+	}
+	failPosts(0)
+	test.clock.advance(test.client.settings.SubscribeRetryMinWait)
+	subscriber.runDue(ctx)
+	if leases.postCount() != failed+1 {
+		t.Fatalf("%d renewals once the store answered", leases.postCount()-failed)
+	}
+	if next := subscriber.runDue(ctx); leases.postCount() != failed+1 || !next.After(test.clock.Now()) {
+		t.Fatalf("renewed again after it was renewed: %d renewals", leases.postCount()-failed)
 	}
 }
 
@@ -1630,6 +1968,29 @@ func TestEvsSubscriberRoundsRunOnTheirOwnGoroutine(t *testing.T) {
 		t.Errorf("the change %+v", change)
 	}
 	test.client.Close()
+}
+
+// A part on a lifetime of its own that asks for the rounds as the client closes, or after, begins none: they would run
+// for as long as the process does, and renew the leases of a network the device has left.
+func TestEvsSubscriberBeginsNoRoundsOnceItsClientClosed(t *testing.T) {
+	world := newEvsTestWorld(t)
+	test := newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
+	for _, before := range []string{"no rounds", "its rounds"} {
+		if before == "its rounds" {
+			test = newEvsSubscribeTest(t, world, newEvsTestLeases(world), newEvsTestStore(t))
+			if err := test.client.StartSubscriptions(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		test.client.Close()
+		if err := test.client.StartSubscriptions(); !errors.Is(err, errEvsClientClosed) {
+			t.Errorf("a client closed with %s began again: %v", before, err)
+		}
+		if test.client.subscriber.runDone != nil {
+			t.Errorf("a client closed with %s has rounds nothing ends", before)
+		}
+		test.client.Close()
+	}
 }
 
 // A client of the world that subscribes, reads and writes as a writer of its own, through a lease stand-in of its own

@@ -94,6 +94,38 @@ type sidecarHeadCheckStops interface {
 	ReportFork(fork HeadFork)
 }
 
+// What the installed §6.4 state has a person know beside what Status reads: asked apart, since a stop is judged against
+// the network's config and not read from memory. HeadStopState implements it. Safe for concurrent use.
+type sidecarHeadCheckHolds interface {
+	SealStops() []*HeadStopError
+	UnwitnessedRevocations() []uint64
+}
+
+// Why content this device had to seal waits (§6.4's stops row), one stop for each cause, and the log positions of the
+// revocations this device signed that no other device has been seen to hold (its revoker row). Empty: none.
+func (self *Sidecar) HeadCheckHolds() (stops []*HeadStopError, unwitnessedRevocations []uint64) {
+	self.headCheckStatuses.stateLock.Lock()
+	holds, ok := self.headCheckStatuses.status.(sidecarHeadCheckHolds)
+	self.headCheckStatuses.stateLock.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	return holds.SealStops(), holds.UnwitnessedRevocations()
+}
+
+// Hands the position of a revocation this device signed, once it landed, to the installed §6.4 state, which shows it
+// unwitnessed, asks the network's other devices for it at once and until one holds it, and alarms where none does within
+// the hour (its revoker row): a server that hides the revocation from every other device is seen. Nothing where no state
+// is installed. A position tracked twice is tracked once.
+func (self *Sidecar) trackRevocation(position uint64) {
+	self.headCheckStatuses.stateLock.Lock()
+	revoker, ok := self.headCheckStatuses.status.(interface{ TrackRevocation(position uint64) })
+	self.headCheckStatuses.stateLock.Unlock()
+	if ok && position != 0 {
+		revoker.TrackRevocation(position)
+	}
+}
+
 // The installed §6.4 state's stops, nil where none is installed.
 func (self *Sidecar) headCheckStops() sidecarHeadCheckStops {
 	self.headCheckStatuses.stateLock.Lock()
@@ -140,8 +172,13 @@ func (self *Sidecar) headSealAllowed(groupId Id) error {
 	return self.headSealAllowedAt(groupId, nil)
 }
 
-// Checks the store's sealing status, the optional generation and any stop for this group.
+// Checks a hold, the store's sealing status, the optional generation and any stop for this group. A device held at a
+// feature its release lacks seals nothing until it is updated, as at a fork (DESIGN-COMPUTE §16.6's hold), and no fork is
+// reported for it, so the hold is read here.
 func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
+	if hold := sidecarAuthorityHold(self.authority()); hold != nil {
+		return fmt.Errorf("%w: %w", ErrHeadStop, hold)
+	}
 	statuses := &self.headCheckStatuses
 	statuses.stateLock.Lock()
 	blocked := statuses.sealPaused || statuses.sealNeedsStatus || (generation != nil && *generation != statuses.sealGeneration)
@@ -156,17 +193,11 @@ func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
 	return nil
 }
 
-// What a revocation this device signed asks of the installed §6.4 state. HeadStopState implements it, and the member's
-// witness for its store's. Safe for concurrent use.
-type sidecarHeadCheckRevoker interface {
-	TrackRevocation(position uint64)
-}
-
-// Hands a revocation this device signed to the installed §6.4 state, which shows it unwitnessed until a peer holds it.
-// Nothing takes it on a host that runs no HeadCheck.
-func (self *Sidecar) trackHeadRevocation(position uint64) {
-	if revoker, ok := self.headCheckStops().(sidecarHeadCheckRevoker); ok {
-		revoker.TrackRevocation(position)
+// Tells the installed §6.4 state that this device's log goes on past a recovery it refused. One installed later finds it
+// at its first round.
+func (self *Sidecar) endHeadRefusal() {
+	if stops, ok := self.headCheckStops().(interface{ RefusalEnded() }); ok {
+		stops.RefusalEnded()
 	}
 }
 

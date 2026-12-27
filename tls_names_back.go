@@ -42,8 +42,6 @@ const (
 	// How long a name that can't come back waits before it is tried again: twice as long each time, up to the longest.
 	tlsNamesBackWait    = 5 * time.Second
 	tlsNamesBackMaxWait = 5 * time.Minute
-	// How often the network's log is asked for while nothing reads it yet.
-	tlsNamesReaderWait = 250 * time.Millisecond
 )
 
 // What a name is opened again with. Its row has the rest.
@@ -579,7 +577,7 @@ func (self *sidecarTlsNamesBackend) planNow(ctx context.Context) (time.Duration,
 func (self *sidecarTlsNamesBackend) grantNow(ctx context.Context, plan *tlsPublishPlan, grantId []byte) (*TlsPublishGrant, error) {
 	ctx, cancel := context.WithTimeout(ctx, tlsNamesEndTimeout)
 	defer cancel()
-	state, sidecarId, err := self.covered(ctx)
+	state, sidecarId, err := self.sidecar.tlsCoveredRules(ctx)
 	if err != nil {
 		return nil, err
 	}

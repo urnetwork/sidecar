@@ -50,9 +50,9 @@ func urInviteRefusal(code string, message string) error {
 }
 
 // Asks api what the invitation is for. The bearer goes in the body, which api logs nowhere, and no error repeats it.
-func readUrInvite(ctx context.Context, client *http.Client, apiUrl string, invite *urLoginInvite) (*urInviteReading, error) {
+func readUrInvite(ctx context.Context, client *http.Client, settings *urSignupSettings, apiUrl string, invite *urLoginInvite) (*urInviteReading, error) {
 	reading := &urInviteReading{}
-	status, body, err := urApiPost(ctx, client, apiUrl, urInviteReadPath, "", map[string]string{"invite_bearer": invite.invite.Bearer()}, nil)
+	status, body, err := urApiPost(ctx, client, settings, apiUrl, urInviteReadPath, "", map[string]string{"invite_bearer": invite.invite.Bearer()}, nil)
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
@@ -104,7 +104,7 @@ func reviewUrLoginInvite(ctx context.Context, cli *urCli, invite *urLoginInvite)
 		// the bearer goes to api alone
 		CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	reading, err := readUrInvite(ctx, client, apiUrl, invite)
+	reading, err := readUrInvite(ctx, client, cli.settings.Signup, apiUrl, invite)
 	if err != nil {
 		return false, err
 	}

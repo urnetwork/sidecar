@@ -71,6 +71,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 	serviceArgs := &StorageServiceArgs{
 		NetworkId:      args.NetworkId,
 		PlaceId:        args.PlaceId,
+		GenesisSha256:  args.GenesisSha256,
 		Fs:             self.fs,
 		StateDirectory: self.stateDirectory,
 		Engines:        self.engines,
@@ -80,6 +81,8 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		Clock:   self.clock,
 		Limits:  args.Host,
 		Log:     self.log,
+
+		SupportLog: args.SupportLog,
 	}
 	serviceArgs.TemporaryDirectory = self.temporaryDirectory
 	var wake *StorageWake
@@ -354,7 +357,8 @@ func (self *StorageService) Export(ctx context.Context, args *StorageHeldExportA
 	}
 	defer snapshot.Release()
 	return ExportStorage(ctx, &StorageExportArgs{
-		Source: snapshot, Folder: args.Folder, Sign: args.Sign, Progress: args.Progress, Settings: self.ExportSettings(),
+		Source: snapshot, Folder: args.Folder, ExporterId: args.ExporterId, Sign: args.Sign, Progress: args.Progress,
+		Settings: self.ExportSettings(),
 	})
 }
 
@@ -383,13 +387,16 @@ func (self *StorageWakePush) hintPaired(ctx context.Context, sidecarIds []Id, to
 func (self *StorageService) networkListenState(ctx context.Context) (*ConfigState, *AclGateSnapshot, error) {
 	state, err := self.LogState(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("its log does not read: %w", err)
 	}
 	if !self.evs.Ready() || !self.gkm.Ready() {
-		return nil, nil, ErrStorageStoreUnreachable
+		return nil, nil, fmt.Errorf("its engines are not ready: %w", ErrStorageStoreUnreachable)
 	}
 	gate, err := self.classifier.snapshot()
-	return state, gate, err
+	if err != nil {
+		return nil, nil, fmt.Errorf("its gate holds no state: %w", err)
+	}
+	return state, gate, nil
 }
 
 // See storageHeldGkmSource.

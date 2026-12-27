@@ -24,10 +24,12 @@ const (
 	HarnessEventQuestionAnswered HarnessEventType = "question_answered"
 
 	// HarnessQuestionOtherByteCount bounds the person's free text per question.
-	HarnessQuestionOtherByteCount  = 2 * 1024
-	harnessQuestionNoAnswer        = "no one to ask: decide, say why in your result, and go on"
-	harnessQuestionStartsPrompt    = "sidecarQuestionStartsPrompt"
-	harnessQuestionDecisionsMember = "decided_for_you"
+	HarnessQuestionOtherByteCount = 2 * 1024
+	// What a card shows whole beside one option.
+	harnessQuestionPreviewByteCount = 2 * 1024
+	harnessQuestionNoAnswer         = "no one to ask: decide, say why in your result, and go on"
+	harnessQuestionStartsPrompt     = "sidecarQuestionStartsPrompt"
+	harnessQuestionDecisionsMember  = "decided_for_you"
 )
 
 var (
@@ -51,6 +53,30 @@ type HarnessQuestion struct {
 	Options     []HarnessQuestionOption `json:"options"`
 	MultiSelect bool                    `json:"multi_select,omitempty"`
 	Recommended *int                    `json:"recommended,omitempty"`
+}
+
+// The indexes of the choices as a card lists them: the recommended one first, then the others as the agent gave them
+// (DESIGN-UI T32, CN6). An answer names a choice by its index, wherever the card lists it.
+func (self *HarnessQuestion) ListedOptions() []int {
+	order := make([]int, 0, len(self.Options))
+	if self.Recommended != nil {
+		order = append(order, *self.Recommended)
+	}
+	for i := range self.Options {
+		if self.Recommended == nil || i != *self.Recommended {
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+// A choice's label as a card shows it, the recommended one marked.
+func (self *HarnessQuestion) ListedLabel(index int) string {
+	label := self.Options[index].Label
+	if self.Recommended != nil && index == *self.Recommended {
+		label += " (recommended)"
+	}
+	return label
 }
 
 // The card raised by one call, with the run's provenance and any deadline.
@@ -203,22 +229,9 @@ func renderHarnessQuestion(event *HarnessEvent) ([]string, error) {
 	}
 	for _, question := range request.Questions {
 		lines = append(lines, question.Header+": "+question.Question)
-		order := make([]int, 0, len(question.Options))
-		if question.Recommended != nil {
-			order = append(order, *question.Recommended)
-		}
-		for i := range question.Options {
-			if question.Recommended == nil || i != *question.Recommended {
-				order = append(order, i)
-			}
-		}
-		for _, i := range order {
+		for _, i := range question.ListedOptions() {
 			option := question.Options[i]
-			label := option.Label
-			if question.Recommended != nil && i == *question.Recommended {
-				label += " (recommended)"
-			}
-			lines = append(lines, fmt.Sprintf("  %d. %s — %s", i+1, label, option.Description))
+			lines = append(lines, fmt.Sprintf("  %d. %s — %s", i+1, question.ListedLabel(i), option.Description))
 			if option.Preview != "" {
 				for _, line := range strings.Split(option.Preview, "\n") {
 					lines = append(lines, "     "+line)
@@ -267,7 +280,7 @@ func validateHarnessQuestions(questions []HarnessQuestion) error {
 		for j, option := range question.Options {
 			label := harnessQuestionLabelKey(option.Label)
 			if !validHarnessQuestionText(option.Label, 60, false) || !validHarnessQuestionText(option.Description, 200, false) ||
-				option.Preview != "" && (len(option.Preview) > 2*1024 || !validHarnessQuestionText(option.Preview, 2*1024, true)) {
+				option.Preview != "" && (len(option.Preview) > harnessQuestionPreviewByteCount || !validHarnessQuestionText(option.Preview, harnessQuestionPreviewByteCount, true)) {
 				return fmt.Errorf("%w: question %d option %d needs a label of up to 60 characters, a description of up to 200, and an optional plain-text preview of up to 2 KiB", ErrHarnessQuestionInvalid, i+1, j+1)
 			}
 			if label == "" || slices.ContainsFunc(labels, func(earlier string) bool { return strings.EqualFold(earlier, label) }) {
@@ -356,6 +369,11 @@ type harnessQuestionTurn struct {
 	questionCap int64
 	turnCount   int
 	recovered   *harnessQuestionRecord
+	// How long a question or permission prompt of a driven harness's own waits (K-124), zero for ask_person. The person
+	// is asked wherever they are, the harness's turn waits, and at the limit nothing is decided for them.
+	waits time.Duration
+	// The program's own Program.QuestionTimeout, zero where it names none.
+	programTimeout time.Duration
 }
 
 // Returns the question call limit for the active strength.
@@ -369,6 +387,17 @@ func (self harnessQuestionTurn) limit(settings *HarnessSettings) int {
 	return settings.QuestionStrongCallCount
 }
 
+// How long the question waits for the person, zero for no limit: as its program says, else as this device does.
+func (self harnessQuestionTurn) timeout(settings *HarnessSettings) time.Duration {
+	if 0 < self.waits {
+		return self.waits
+	}
+	if 0 < self.programTimeout {
+		return self.programTimeout
+	}
+	return settings.QuestionTimeout
+}
+
 // One active question whose persisted outcome wakes the waiting tool.
 type harnessQuestionWait struct {
 	request          HarnessQuestionRequest
@@ -380,6 +409,8 @@ type harnessQuestionWait struct {
 	working          bool                       // active delivery mode, protected by the broker lock
 	ready            bool                       // protected by the broker lock
 	stopping         bool                       // protected by the broker lock
+	filed            bool                       // its run ended while it waited, so threads name it; protected by the broker lock
+	driven           bool                       // a driven harness's own prompt, which only its own turn can take an answer to
 	answer           *HarnessQuestionResolution // written before closing done
 }
 
@@ -460,6 +491,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		return nil, err
 	}
 	request := &record.Request
+	noteHarnessQuestionTargets(self.safetyInputs(), request)
 	if wait == nil {
 		self.emit(request.AgentId, NewHarnessQuestionEvent(request))
 		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(record.Resolution))
@@ -491,6 +523,31 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		return nil, err
 	}
 	return answer.toolResult(), nil
+}
+
+// Puts a driven harness's own prompt to the person, and holds its turn until there is an outcome (K-124).
+func (self *harnessQuestions) askPrompt(ctx context.Context, call *HarnessCall, turn harnessQuestionTurn, questions []HarnessQuestion) (*HarnessQuestionResolution, error) {
+	if err := validateHarnessQuestions(questions); err != nil {
+		return nil, err
+	}
+	wait, record, err := self.begin(ctx, call, turn, questions)
+	if err != nil {
+		return nil, err
+	}
+	request := &record.Request
+	noteHarnessQuestionTargets(self.safetyInputs(), request)
+	if wait == nil {
+		// only a prompt already resolved has no wait, and a harness never asks the same one twice
+		return nil, ErrHarnessQuestionNotPending
+	}
+	resumeWork := harnessObserveWorkWait(ctx, request.RunId, request.AgentId,
+		"waiting for an answer", AgentWorkAttentionQuestion, request.Id.String())
+	defer resumeWork()
+	self.stateLock.Lock()
+	wait.ready = true
+	self.stateLock.Unlock()
+	self.emit(request.AgentId, NewHarnessQuestionEvent(request))
+	return self.awaitResolution(ctx, wait, HarnessWaitHoldsAgent)
 }
 
 // A receipt identifies the question even if the agent ends its turn before the answer arrives.
@@ -525,11 +582,13 @@ func (self *harnessQuestions) watchAnswer(agent *harnessAgent, wait *harnessQues
 	ctx := agent.workContext(agent.lifeCtx)
 	resume := harnessObserveWorkWait(ctx, wait.request.RunId, wait.request.AgentId,
 		"waiting for an answer", AgentWorkAttentionQuestion, wait.request.Id.String())
-	agent.parkedWorkers.Go(func() {
-		answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsCall)
+	agent.goWaking(func() {
+		// the question outlives its run and the run's limit, still answerable (§35.9, §36.6)
+		answer, err := self.awaitResolution(context.WithValue(ctx, harnessParkedDeadlineKey{}, true), wait, HarnessWaitHoldsCall)
 		resume()
 		if err == nil {
 			self.deliverAnswer(ctx, agent, wait, answer)
+			self.closeThread(ctx, wait, answer)
 		}
 	})
 }
@@ -558,12 +617,13 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	if answer.Source == HarnessQuestionTimeout {
 		prefix = "[sidecar] Question timed out. Decided for you: "
 	}
-	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n")); err != nil && ctx.Err() == nil {
+	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Source == HarnessQuestionPerson, answer.Decisions...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
 	}
 }
 
-// Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open.
+// Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open. Where
+// the wait holds the agent, the run's own limit ends it too: nobody answered, so the question stays as an open thread.
 func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait, holds HarnessWaitHolds) (*HarnessQuestionResolution, error) {
 	request := wait.request
 	defer func() {
@@ -573,10 +633,19 @@ func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harness
 	}()
 	w := &HarnessWait{Row: "K-95", Cause: HarnessWaitPerson, On: "your answer to " + request.Questions[0].Question, Holds: holds,
 		Deadline: request.Deadline, RunId: request.RunId, AgentId: request.AgentId, CallId: wait.callId}
+	if wait.driven {
+		w.Row = "K-124"
+	}
+	source := HarnessQuestionTimeout
 	for {
-		err := self.harness.Wait(ctx, w, wait.done, func() error { return self.resolve(wait, HarnessQuestionTimeout, nil, "") })
+		err := self.harness.Wait(ctx, w, wait.done, func() error { return self.resolve(wait, source, nil, "") })
 		if ctx.Err() != nil {
 			return self.stopWaiting(ctx, wait)
+		}
+		if errors.Is(err, ErrHarnessWaitDeadline) {
+			// only the run's limit answers so; past it, a retry waits on its own timer alone
+			ctx, source = context.WithValue(ctx, harnessParkedDeadlineKey{}, true), HarnessQuestionCanceled
+			err = self.resolve(wait, source, nil, "")
 		}
 		if err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
 			if errors.Is(err, ErrHarnessWaitInvalid) {
@@ -589,9 +658,21 @@ func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harness
 		answer := wait.answer
 		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(answer))
 		if answer.Source == HarnessQuestionCanceled {
+			if source == HarnessQuestionCanceled {
+				self.leaveOpen(wait)
+				return nil, ErrHarnessWaitDeadline
+			}
 			return nil, context.Canceled
 		}
 		return answer, nil
+	}
+}
+
+// Opens a thread for a question its run left unanswered. A driven harness's prompt ends with its turn, so an answer
+// given later would reach nothing.
+func (self *harnessQuestions) leaveOpen(wait *harnessQuestionWait) {
+	if !wait.driven {
+		self.harness.threads.questionStopped(&wait.request)
 	}
 }
 
@@ -636,7 +717,7 @@ func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQue
 		saved, cancelErr := cancel()
 		if saved != nil && saved.Source == HarnessQuestionCanceled {
 			// a question the run's stop left unanswered opens a thread at its end check (§36.6's asked)
-			self.harness.threads.questionStopped(&wait.request)
+			self.leaveOpen(wait)
 			return saved, nil
 		}
 		now := self.harness.clock.Now().UTC()
@@ -645,7 +726,7 @@ func (self *harnessQuestions) stopQuestion(ctx context.Context, wait *harnessQue
 			if saved != nil {
 				return saved, nil
 			}
-			self.harness.threads.questionStopped(&wait.request)
+			self.leaveOpen(wait)
 			return wait.request.resolution(now, HarnessQuestionCanceled), nil
 		}
 		if !logged {
@@ -755,11 +836,12 @@ func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
 }
 
-// Collects each automatic decision once from the run's question tool results.
+// Collects each automatic decision once, from a question's own result or from the later message that brought it.
 func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDecision {
 	var decisions []HarnessQuestionDecision
 	seen := map[Id]bool{}
 	for _, message := range messages {
+		decisions = append(decisions, message.decisions...)
 		if message.Role() != HarnessPiRoleToolResult || message.ToolName() != HarnessToolAskPerson {
 			continue
 		}
@@ -793,6 +875,8 @@ func (self *harnessQuestions) reopenReceipts(agent *harnessAgent) {
 		}
 		wait.working = true
 		wait.ready = true
+		// an earlier process may have filed it
+		wait.filed = true
 		self.active[wait.request.Id] = wait
 		request := wait.request
 		request.Working = true

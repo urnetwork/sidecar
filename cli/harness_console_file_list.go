@@ -38,7 +38,12 @@ func urConsoleFileRows(cards []*sidecar.FileCard, filter string) []*sidecar.File
 // names. Verify an explicit selection again before displaying its preview.
 func (self *urFileEditor) chooseConsoleCard(ctx context.Context, selection sidecar.FileOpenArgs, result *sidecar.FileCardResult) (*sidecar.FileCard, error) {
 	if result == nil || result.More <= 0 {
-		return self.chooseCard(result)
+		return self.chooseCard(ctx, result)
+	}
+	if len(result.Cards) == 1 {
+		// one strong match, which shows its card as the only match does
+		fmt.Fprintf(self.tty, "%d more. Use /open with more words to find them.\n", result.More)
+		return self.chooseCard(ctx, result)
 	}
 	for _, gap := range result.Coverage {
 		fmt.Fprintln(self.tty, urSearchSafe(gap))
@@ -46,8 +51,7 @@ func (self *urFileEditor) chooseConsoleCard(ctx context.Context, selection sidec
 	for i, card := range result.Cards {
 		fmt.Fprintf(self.tty, "%d. %s  %s\n", i+1, urSearchSafe(card.Path), urSearchSafe(card.Why))
 	}
-	fmt.Fprintf(self.tty, "%d more. Open number, m for more, q to return ", result.More)
-	response, err := self.tty.readLine()
+	response, err := self.ask(ctx, fmt.Sprintf("%d more. Open number, m for more, Esc to the prompt ", result.More))
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +100,7 @@ func (self *urFileEditor) chooseConsoleCard(ctx context.Context, selection sidec
 			}
 			fmt.Fprintf(self.tty, "%d. %s  %s\n", i+1, urSearchSafe(card.Path), urSearchSafe(card.Why))
 		}
-		fmt.Fprint(self.tty, "Number · n next · p previous · /words filter · / clear · q return ")
-		line, err := self.tty.readLine()
+		line, err := self.ask(ctx, "Number · n next · p previous · /words filter · / clear · Esc prompt ")
 		if err != nil {
 			return nil, err
 		}

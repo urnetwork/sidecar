@@ -50,7 +50,9 @@ var gkmMatrixAllowed = map[string][]gkmMatrixClass{
 	"POST /gkm/repos/{repo_id}/forms":       {gkmClassAdmin},
 	// arriving alone: the matrix's repo is active, which the row refuses every class (migrate_test.go holds an
 	// arriving repo's admin to it)
-	"POST /gkm/repos/{repo_id}/migrate":                   {},
+	"POST /gkm/repos/{repo_id}/migrate": {},
+	// its handler takes a moving repo alone (migrate_source_test.go)
+	"GET /gkm/repos/{repo_id}/migrate":                    {gkmClassAdmin},
 	"GET /gkm/groups/{group_id}/epochs":                   {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"POST /gkm/groups/{group_id}/epochs/{n}":              {gkmClassRead, gkmClassWrite, gkmClassAdmin, gkmClassReadOnly},
 	"POST /gkm/groups/{group_id}/welcome/{n}":             {gkmClassWrite, gkmClassAdmin},

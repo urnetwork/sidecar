@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (self *AttachedHarnessHost) active(ctx context.Context, relay *AttachedHarn
 	}
 	var active *attachedReservation
 	for _, held := range session.tasks {
-		if held.started {
+		if held.inSession() {
 			if active != nil {
 				return nil, nil, nil, nil, nil, errAttachedStale
 			}
@@ -95,6 +96,11 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 	if err != nil || held == nil {
 		return err
 	}
+	return self.working(ctx, vault, held, card)
+}
+
+// The periodic notice of one started run, once its interval has passed.
+func (self *AttachedHarnessHost) working(ctx context.Context, vault *attachedVault, held *attachedReservation, card *attachedCard) error {
 	settings := vault.agents.settings.Attached
 	now := self.clock.Now()
 	if card.State == "waiting" || card.withdrawing || int(card.latest) >= settings.ProgressMaxCount-1 ||
@@ -102,7 +108,7 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 		return nil
 	}
 	text := attachedStillWorking
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
+	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
 	if err == nil {
 		held.last = now
 	}
@@ -110,27 +116,72 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 }
 
 // Only the active task can finish. An adapter reports only its final
-// message and stop reason. No later event can reopen this turn.
+// message and stop reason. No later event can reopen this turn. No error means
+// the end is the host's to tell, now or at a later poll.
 func (self *AttachedHarnessHost) Complete(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.completeWithLock(ctx, relay, name, path, id, text, reason, limit)
 }
 
-// Seal a terminal answer under the same lock as the attempted handoff.
+// Seal a terminal answer under the same lock as the attempted handoff. The run
+// is found in memory and its end kept, so a thread that can't be read or written
+// now loses no result, and no later turn of the session answers for the run.
 func (self *AttachedHarnessHost) completeWithLock(ctx context.Context, relay *AttachedHarnessRelay, name, path string, id AgentThreadId, text, reason, limit string) error {
-	vault, session, held, card, _, err := self.active(ctx, relay, name, path)
-	if err != nil {
-		return err
-	}
-	if held == nil || id != held.opening.Message.Thread || reason == "withdrawn" {
+	session, held := self.running(relay, name, id)
+	if held == nil || session.session.Path != path || held.key != session.key() || self.eligible == nil || reason == "withdrawn" {
 		return errAttachedStale
 	}
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason, Limit: limit}, AgentMessageId{})
-	if err == nil {
-		self.release(session, id)
+	if vault, err := self.vault(); err == nil && attachedPolicyRefusal(session.session.Harness, self.eligible(ctx, vault, relay)) {
+		// the policy ends the run, by its own name and with no result
+		return errAttachedStale
 	}
-	return err
+	self.endWithLock(ctx, session, held, &AgentAttachedRun{Text: &text, StopReason: reason, Limit: limit})
+	return nil
+}
+
+// The relay's session and the task it works on now, from memory alone, nil where
+// it works on another or none.
+func (self *AttachedHarnessHost) running(relay *AttachedHarnessRelay, name string, task AgentThreadId) (*attachedHostSession, *attachedReservation) {
+	session := self.sessions[name]
+	if session == nil || relay == nil || session.relay != relay {
+		return nil, nil
+	}
+	held := session.tasks[task]
+	if held == nil || !held.inSession() {
+		return nil, nil
+	}
+	return session, held
+}
+
+// Finish task with the turn it ran in, whose hook did not stay for the next, or
+// had no route to one. A stop that came first is what ended a turn that is done.
+// A follow-up has no hook to go to, so it ends unanswered with the run. An app
+// server reports its own turns' ends.
+func (self *AttachedHarnessHost) EndTurn(ctx context.Context, relay *AttachedHarnessRelay, name string, task AgentThreadId, text, reason, limit string) error {
+	// a policy that stands against the session ends the run first, by its name; a
+	// route that can't be read, as while the store is away, still ends the turn
+	_, refused := self.Route(ctx, relay, name)
+	self.stateLock.Lock()
+	session, held := self.running(relay, name, task)
+	path := ""
+	if held != nil {
+		path = session.session.Path
+	}
+	self.stateLock.Unlock()
+	switch path {
+	case "":
+		return refused
+	case "app-server":
+		return nil
+	}
+	if reason == "done" {
+		// a control that cannot be read or answered leaves the result as it is
+		if action, err := self.Control(ctx, relay, name, path, true); err == nil && action != nil && action.Op == "stop" {
+			reason = "stopped"
+		}
+	}
+	return self.Complete(ctx, relay, name, path, task, text, reason, limit)
 }
 
 // An adapter may report a single permission without supplying any answer.
@@ -157,10 +208,70 @@ func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarn
 	if err != nil {
 		return nil, AgentMessageId{}, time.Time{}, err
 	}
+	held.prompted, held.resumed = true, false
 	if at != "relay" {
 		return nil, AgentMessageId{}, time.Time{}, nil
 	}
 	return held, sent.Message.Id, deadline, nil
+}
+
+// A tool call of the active task ended, so whatever prompt it waited at was
+// answered. An answer given at the session itself is told to the asking device
+// here, whose card would wait on the prompt until the result. A word that does
+// not land is told again at each of the host's polls (arm).
+func (self *AttachedHarnessHost) Resumed(ctx context.Context, relay *AttachedHarnessRelay, name string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	session := self.sessions[name]
+	if session == nil || session.relay != relay || !session.prompted() {
+		return nil
+	}
+	for _, held := range session.tasks {
+		if held.inSession() {
+			held.resumed = held.prompted
+		}
+	}
+	return self.tellResumedWithLock(ctx, session)
+}
+
+// Tells the asking device that the session's task goes on from its prompt,
+// where that is still to be told.
+func (self *AttachedHarnessHost) tellResumedWithLock(ctx context.Context, session *attachedHostSession) error {
+	if !session.resumed() {
+		return nil
+	}
+	vault, _, held, card, _, err := self.active(ctx, session.relay, session.session.Session, session.session.Path)
+	if err != nil || held == nil {
+		return err
+	}
+	if card.State == "waiting" && int(card.latest) < vault.agents.settings.Attached.ProgressMaxCount-1 {
+		if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working"}, AgentMessageId{}); err != nil {
+			return err
+		}
+	}
+	held.prompted, held.resumed = false, false
+	return nil
+}
+
+// Whether a started task has shown a prompt that no tool call has followed.
+func (self *attachedHostSession) prompted() bool {
+	for _, held := range self.tasks {
+		if held.inSession() && held.prompted {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether a started task went on from its prompt and the asking device is still
+// to be told.
+func (self *attachedHostSession) resumed() bool {
+	for _, held := range self.tasks {
+		if held.inSession() && held.resumed {
+			return true
+		}
+	}
+	return false
 }
 
 // A later prompt replaces the earlier one even if their display text is
@@ -178,20 +289,34 @@ func (self *AttachedHarnessHost) decision(ctx context.Context, relay *AttachedHa
 	if card.Prompt != nil && card.Prompt.Id == prompt.String() && card.Prompt.Relayed {
 		return "", min(vault.agents.settings.WatchPassMinInterval, deadline.Sub(self.clock.Now())), nil
 	}
-	last := thread.Messages[len(thread.Messages)-1]
+	answer, err := self.answer(ctx, vault, session, held, card, thread, prompt, deadline)
+	return answer, 0, err
+}
+
+// The person's own answer to one prompt, taken once: signed on their input path
+// by the device that sent the run, for this prompt and before its deadline. A
+// steer may follow it in the thread.
+func (self *AttachedHarnessHost) answer(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation, card *attachedCard, thread *AgentThreadRead, prompt AgentMessageId, deadline time.Time) (string, error) {
+	index := slices.IndexFunc(thread.Messages, func(read *AgentMessageRead) bool {
+		return read.Message.Run != nil && read.Message.Run.Op == "answer" && read.Message.Run.Prompt == prompt.String()
+	})
+	if index < 0 {
+		return "", errAttachedStale
+	}
+	last := thread.Messages[index]
 	op := last.Message.Run
-	if op.Op != "answer" || op.Prompt != prompt.String() || !vault.place.attachedSender(last, true) ||
+	if !vault.place.attachedSender(last, true) ||
 		last.SignerSidecarId != held.opening.SignerSidecarId || held.handled[prompt] || op.Decision != "allow" && op.Decision != "deny" {
-		return "", 0, errAttachedStale
+		return "", errAttachedStale
 	}
 	if err := self.checkTask(ctx, vault, session, card); err != nil {
-		return "", 0, err
+		return "", err
 	}
 	if !self.clock.Now().Before(deadline) || ctx.Err() != nil {
-		return "", 0, errAttachedStale
+		return "", errAttachedStale
 	}
 	held.handled[prompt] = true
-	return op.Decision, 0, nil
+	return op.Decision, nil
 }
 
 // Only allow or deny for this one live prompt may be returned. No answer,
@@ -202,7 +327,7 @@ func (self *AttachedHarnessHost) PermissionFor(ctx context.Context, relay *Attac
 		return "", err
 	}
 	wait := &HarnessWait{Row: "K-38", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun,
-		On: "the attached session's permission prompt", Deadline: deadline}
+		On: "the connected harness's permission prompt", Deadline: deadline}
 	var answer string
 	expired := func() error { return errors.New("permission remains at the session") }
 	read := func(ctx context.Context) (time.Duration, error) {
@@ -249,6 +374,15 @@ func (self *AttachedHarnessHost) arm() {
 		for _, session := range collected {
 			ctx := context.Background()
 			self.pollDelivery(ctx, session)
+			self.pollNewSessions(ctx, session)
+			func() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				// one that ended since the pass began has nobody left to tell
+				if self.sessions[session.session.Session] == session {
+					self.tellResumedWithLock(ctx, session)
+				}
+			}()
 			self.Working(ctx, session.relay, session.session.Session, session.session.Path)
 		}
 		self.stateLock.Lock()

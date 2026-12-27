@@ -15,6 +15,11 @@
 //	          taken by the next writer that is free and sent on a goroutine of its own; a push's latency runs from its
 //	          arrival to its write's return
 //	burst     the same at BurstFactor times the rate for BurstDuration
+//	clock     the Net's clock follows real time from the world's setup on (ClockFollowInterval), under the engine
+//	          settings production runs: folds go off the reply path at 96 unfolded versions, a repo/ read lives 5 s, a
+//	          batch fills for 20 ms while another is written, hints go once an interval, an answer leaves ahead of its
+//	          step 8, and a refused device waits before it asks again. On a clock that stands still none of it passes,
+//	          and every fold is made by the one push in 64 that pages the window out, while its writer waits
 //	reader    the reader reads the cards ref from its first statement: every writer's card stands at the version and
 //	          content its last push wrote, and a read from there answers nothing more
 //
@@ -23,12 +28,13 @@
 //	          BUSY on at most 0.1% of pushes, each committing within 5 s; no FOLD_BEHIND in either
 //
 // A phase counts its latencies; the pushes evs answered 429 BUSY, as each device's transport saw the answer, with the
-// time each took to commit; FOLD_BEHIND answers; and 412 reruns as the Net's store history has them, a conditional PUT
-// of one of the repo's heads the store refused. The default rate is the Team limit's peak, 2.3 pushes a second, the
-// column whose miss blocks the gate (D-TEST-17); the stress case's 5.8 is a run its caller sets. A run that is no gate
-// reading sets Ceilings nil and reads Misses for the record: the stress case, and every run on the local stack, which
-// is one MinIO on a machine running whatever else it runs (QD-1068). T2 runs it with no ceiling: its fakes' store takes
-// no time, so only what was written and read is held there.
+// time each took to commit; FOLD_BEHIND answers; 412 reruns as the Net's store history has them, a conditional PUT of
+// one of the repo's heads the store refused; and, from the same history, what folded the index and where. The default
+// rate is the Team limit's peak, 2.3 pushes a second, the column whose miss blocks the gate (D-TEST-17); the stress
+// case's 5.8 is a run its caller sets. A run that is no gate reading sets Ceilings nil and reads Misses for the
+// record: the stress case, and every run on the local stack, which is one MinIO on a machine running whatever else it
+// runs (QD-1068). T2 runs it with no ceiling: its fakes' store takes no time, so only what was written and read is
+// held there.
 //
 // Not here: format 2, so every card version keeps its content and no push carries an index entry or writes an index
 // head; the year-one mix beside the directory's pushes; writers' streams and the companion pushes, which never contend
@@ -60,8 +66,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The world's reader, the prefix of its writers' names, and the phases' names.
+// The world's one instance, its reader, the prefix of its writers' names, and the phases' names.
 const (
+	fs86CardsEvsInstance     = "evs1"
 	fs86CardsEvsReader       = "reader"
 	fs86CardsEvsWriterPrefix = "writer"
 	fs86CardsEvsAlone        = "alone"
@@ -83,6 +90,10 @@ type Fs86CardsEvsSettings struct {
 	CardByteCount int
 	// The arrivals' randomness: one seed, one plan of arrivals.
 	Seed uint64
+	// How often the Net's clock takes real time's (EvsWorldSettings.ClockFollowInterval): 1 ms, far under what the row
+	// holds, so the engine's and the devices' intervals and waits run beside the arrivals as production's do.
+	// Non-positive leaves the clock standing: no fold runs off the reply path, and one push in 64 makes them all.
+	ClockFollowInterval time.Duration
 	// §16.11's cards ref commits row, which each phase holds; nil holds none.
 	Ceilings *sidecartest.DirectoryLoadCeilings
 }
@@ -97,6 +108,8 @@ func DefaultFs86CardsEvsSettings() *Fs86CardsEvsSettings {
 		CardByteCount:   2 * 1024,
 		Seed:            1,
 		Ceilings:        sidecartest.DefaultDirectoryLoadCeilings(),
+
+		ClockFollowInterval: time.Millisecond,
 	}
 }
 
@@ -112,6 +125,15 @@ type Fs86CardsEvsPhase struct {
 	BusyLatencies []time.Duration
 	// FOLD_BEHIND answers.
 	FoldBehindCount int
+	// The latencies, among Latencies, of the pushes whose commits paged the head's window out, one in 64 (§11.8 step
+	// 6): more than one in a hundred, so slow page-outs alone would set the p99, and a miss is read beside them.
+	PageOutLatencies []time.Duration
+	// The index entries folds wrote while a push waited for them (§11.7's when row (3)), and those they wrote off the
+	// reply path.
+	PushFoldWriteCount       int
+	BackgroundFoldWriteCount int
+	// The folds that ended off the reply path (§11.7's when row (1)).
+	BackgroundFoldCount int
 }
 
 // The mean 412 reruns a commit.
@@ -124,17 +146,32 @@ func (self *Fs86CardsEvsPhase) RerunMean() float64 {
 
 // The median latency, 0 for none.
 func (self *Fs86CardsEvsPhase) Median() time.Duration {
-	if len(self.Latencies) == 0 {
+	return fs86CardsEvsMedian(self.Latencies)
+}
+
+func fs86CardsEvsMedian(latencies []time.Duration) time.Duration {
+	if len(latencies) == 0 {
 		return 0
 	}
-	sorted := slices.Clone(self.Latencies)
+	sorted := slices.Clone(latencies)
 	slices.Sort(sorted)
 	return sorted[len(sorted)/2]
 }
 
+// Whether the commit of version finds the head's window full and pages out its oldest page (evsservice's PageOut),
+// which holds while no page-out was put off.
+func fs86CardsEvsPagesOut(version uint64) bool {
+	if version <= evsservice.EvsWindowPageOutEntryCount {
+		return false
+	}
+	first, _ := evsservice.EvsLogPageVersions(evsservice.EvsLogPageOf(version - evsservice.EvsWindowPageOutEntryCount))
+	return version == first+evsservice.EvsWindowPageOutEntryCount
+}
+
 func (self *Fs86CardsEvsPhase) String() string {
-	return fmt.Sprintf("%s: %d commits, median %s, p99 %s, %d reruns (%.3f a commit), %d BUSY, %d FOLD_BEHIND",
-		self.Name, len(self.Latencies), self.Median(), sidecartest.DirectoryLoadP99(self.Latencies), self.RerunCount, self.RerunMean(), self.BusyCount, self.FoldBehindCount)
+	return fmt.Sprintf("%s: %d commits, median %s, p99 %s, %d reruns (%.3f a commit), %d BUSY, %d FOLD_BEHIND, %d page-outs of median %s, %d index entries folded on a push's path and %d by %d background folds",
+		self.Name, len(self.Latencies), self.Median(), sidecartest.DirectoryLoadP99(self.Latencies), self.RerunCount, self.RerunMean(), self.BusyCount, self.FoldBehindCount,
+		len(self.PageOutLatencies), fs86CardsEvsMedian(self.PageOutLatencies), self.PushFoldWriteCount, self.BackgroundFoldWriteCount, self.BackgroundFoldCount)
 }
 
 // See the file header.
@@ -148,13 +185,15 @@ type Fs86CardsEvs struct {
 	versions map[string]uint64
 	contents map[string][]byte
 	counts   map[string]uint64
+	// the cards ref's version each writer's last push committed, which its card's own version is not
+	commitVersions map[string]uint64
 	// the writers whose push in flight was answered 429 BUSY, and the FOLD_BEHIND answers since the phase began
 	busy            map[string]bool
 	foldBehindCount int
 	phases          []*Fs86CardsEvsPhase
 }
 
-// A device's transport: every refusal of a push is noted by its code.
+// A device's transport: every push's answer is noted, a commit by its version and a refusal by its code.
 type fs86CardsEvsTransport struct {
 	state  *Fs86CardsEvs
 	device string
@@ -163,7 +202,7 @@ type fs86CardsEvsTransport struct {
 
 func (self *fs86CardsEvsTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := self.lb.RoundTrip(request)
-	if err != nil || response.StatusCode == http.StatusOK || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
+	if err != nil || request.Method != http.MethodPost || !strings.HasSuffix(request.URL.Path, "/push") {
 		return response, err
 	}
 	body, err := io.ReadAll(response.Body)
@@ -172,11 +211,24 @@ func (self *fs86CardsEvsTransport) RoundTrip(request *http.Request) (*http.Respo
 		return nil, err
 	}
 	response.Body = io.NopCloser(bytes.NewReader(body))
+	if response.StatusCode == http.StatusOK {
+		reply := &protocol.EvsPushReply{}
+		if err := proto.Unmarshal(body, reply); err == nil {
+			self.state.noteCommit(self.device, reply.GetVersion())
+		}
+		return response, nil
+	}
 	reply := &protocol.EvsRefusalReply{}
 	if err := proto.Unmarshal(body, reply); err == nil {
 		self.state.noteRefusal(self.device, reply.GetCode())
 	}
 	return response, nil
+}
+
+func (self *Fs86CardsEvs) noteCommit(device string, version uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.commitVersions[device] = version
 }
 
 func (self *Fs86CardsEvs) noteRefusal(device string, code protocol.EvsRefusalCode) {
@@ -292,6 +344,11 @@ func (self *Fs86CardsEvs) phase(name string, rate float64, duration time.Duratio
 			defer self.stateLock.Unlock()
 			self.foldBehindCount = 0
 		}()
+		engine, err := self.world.Engine(fs86CardsEvsInstance)
+		if err != nil {
+			return err
+		}
+		foldMark, _ := engine.Folder().BackgroundFolds()
 		historyMark := net.BlobHistoryCount()
 		pushErrs := []error{}
 		var group sync.WaitGroup
@@ -313,9 +370,10 @@ func (self *Fs86CardsEvs) phase(name string, rate float64, duration time.Duratio
 			group.Add(1)
 			go func() {
 				defer group.Done()
+				// free once this push is noted, whose version the writer's next replaces
+				defer func() { free <- writer }()
 				busy, err := self.put(ctx, writer)
 				latency := time.Since(arrival)
-				free <- writer
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
 				if err != nil {
@@ -323,6 +381,9 @@ func (self *Fs86CardsEvs) phase(name string, rate float64, duration time.Duratio
 					return
 				}
 				phase.Latencies = append(phase.Latencies, latency)
+				if fs86CardsEvsPagesOut(self.commitVersions[writer]) {
+					phase.PageOutLatencies = append(phase.PageOutLatencies, latency)
+				}
 				if busy {
 					phase.BusyCount += 1
 					phase.BusyLatencies = append(phase.BusyLatencies, latency)
@@ -330,13 +391,12 @@ func (self *Fs86CardsEvs) phase(name string, rate float64, duration time.Duratio
 			}()
 		}
 		group.Wait()
-		headPrefix := evsservice.HeadRepoPrefix(self.world.RepoId)
+		// the answers left ahead of their step 8s, whose head cache the next phase and the reader read
+		restErr := self.world.awaitStepEights(engine)
+		foldCount, _ := engine.Folder().BackgroundFolds()
+		phase.BackgroundFoldCount = foldCount - foldMark
 		history := net.BlobHistory()
-		for _, entry := range history[min(historyMark, len(history)):] {
-			if entry.Op == sidecartest.BlobHistoryPutIfMatch && entry.Outcome == sidecartest.BlobOutcomePrecondition && strings.HasPrefix(entry.Key, headPrefix) {
-				phase.RerunCount += 1
-			}
-		}
+		self.countWrites(phase, history[min(historyMark, len(history)):], sidecartest.ActorName(ctx))
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -349,7 +409,32 @@ func (self *Fs86CardsEvs) phase(name string, rate float64, duration time.Duratio
 		if 0 < len(pushErrs) {
 			return fmt.Errorf("%s: %d of %d pushes failed: %w", name, len(pushErrs), len(offsets), errors.Join(pushErrs[:min(len(pushErrs), 3)]...))
 		}
-		return nil
+		return restErr
+	}
+}
+
+// Counts a phase's writes in the store's history of it: a head's refused PUTs and the index entries folds wrote.
+// A push's requests are served under its device's context (EvsWorld.serveHelper), so what a push
+// waited for is the pushes' actor's, and what the instance did off the reply path is the instance's own.
+func (self *Fs86CardsEvs) countWrites(phase *Fs86CardsEvsPhase, history []*sidecartest.BlobHistoryEntry, pushActor string) {
+	repoKeyId := sidecar.EvsKeyId(self.world.RepoId)
+	headPrefix, indexPrefix := evsservice.HeadRepoPrefix(self.world.RepoId), "idx/"+repoKeyId+"/"
+	for _, entry := range history {
+		if entry.Op != sidecartest.BlobHistoryPutIfMatch && entry.Op != sidecartest.BlobHistoryPutIfNoneMatch {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(entry.Key, headPrefix):
+			if entry.Op == sidecartest.BlobHistoryPutIfMatch && entry.Outcome == sidecartest.BlobOutcomePrecondition {
+				phase.RerunCount += 1
+			}
+		case strings.HasPrefix(entry.Key, indexPrefix):
+			if entry.Actor == pushActor {
+				phase.PushFoldWriteCount += 1
+			} else {
+				phase.BackgroundFoldWriteCount += 1
+			}
+		}
 	}
 }
 
@@ -488,6 +573,10 @@ func RunFs86CardsEvs(tb testing.TB, netSettings *sidecartest.NetSettings, settin
 	barriers.AwaitTimeout = max(barriers.AwaitTimeout, 2*(settings.PeakDuration+settings.BurstDuration))
 	barriers.StallTimeout = 0
 	netSettings.Barriers = &barriers
+	if 0 < settings.ClockFollowInterval {
+		// T3's stores and tokens keep real time, so the clock that follows it starts there too
+		netSettings.ClockStart = time.Now()
+	}
 	net := sidecartest.NewNet(ctx, netSettings)
 	defer net.Close()
 	schedule, state := Fs86CardsEvsCommitsOf(net, settings)
@@ -509,18 +598,26 @@ func Fs86CardsEvsCommitsOf(net *Net, settings *Fs86CardsEvsSettings) (*Schedule,
 		versions: map[string]uint64{},
 		contents: map[string][]byte{},
 		counts:   map[string]uint64{},
-		busy:     map[string]bool{},
+
+		commitVersions: map[string]uint64{},
+		busy:           map[string]bool{},
 	}
 	worldSettings := DefaultEvsWorldSettings()
 	worldSettings.Kind = protocol.RepoKind_REPO_KIND_DIRECTORY
-	worldSettings.Instances = []string{"evs1"}
+	worldSettings.Instances = []string{fs86CardsEvsInstance}
 	worldSettings.Devices = []*EvsWorldDeviceSettings{}
 	for index := range settings.WriterCount {
-		worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{Name: fs86CardsEvsWriter(index), Instances: []string{"evs1"}, Writer: true})
+		worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{Name: fs86CardsEvsWriter(index), Instances: []string{fs86CardsEvsInstance}, Writer: true})
 	}
-	worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{Name: fs86CardsEvsReader, Instances: []string{"evs1"}})
+	worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{Name: fs86CardsEvsReader, Instances: []string{fs86CardsEvsInstance}})
 	worldSettings.DeviceTransport = func(device string, lb http.RoundTripper) http.RoundTripper {
 		return &fs86CardsEvsTransport{state: state, device: device, lb: lb}
+	}
+	if 0 < settings.ClockFollowInterval {
+		worldSettings.ClockFollowInterval = settings.ClockFollowInterval
+		// no Advance passes them here, so the HDD share's loop and the usage producer's reports run as production's
+		worldSettings.HddInterval = 0
+		worldSettings.UsageReportTimeout = sidecar.DefaultQuotaUsageBatcherSettings().ReportTimeout
 	}
 	state.world = NewEvsWorld(net, worldSettings)
 	return &Schedule{

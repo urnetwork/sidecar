@@ -9,6 +9,9 @@
 //
 // All three are the person's own sign-in on the terminal (person_sign_in.go): the server lets ur's one-command token make
 // a key, and neither list nor end one.
+//
+// The daemon's methods over the names of a team's auth keys (the root's daemon_auth_key_names.go), which the Team page of
+// an app that follows this daemon calls, stand here too.
 
 package cli
 
@@ -229,4 +232,17 @@ func runUrAsPersonBy(ctx context.Context, cli *urCli, why string, name string, p
 		return err
 	}
 	return run(person)
+}
+
+func init() {
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminAuthKeyMethods)
+}
+
+// The auth key name methods over target's daemon, each finding its network's Sidecar per call.
+func urAdminAuthKeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	devices, ok := target.(urDevicesTarget)
+	if !ok || devices.devicesDaemon() == nil {
+		return nil
+	}
+	return sidecar.DaemonAuthKeyNameMethods()
 }

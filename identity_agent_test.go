@@ -85,12 +85,13 @@ func agentTestWithdrawnSignedCert(t *testing.T, sidecar *Sidecar, keys *sidecarI
 func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
 	sidecar, clock, _ := newAgentTestSidecar(t)
 	maxLifetime := 30 * 24 * time.Hour
+	lifetime := sidecar.settings.AgentSubkeys.Lifetime
 	agentId := NewId()
 	cert, err := sidecar.AgentSubkey(agentId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cert.NotAfter.Equal(clock.Now().Add(maxLifetime)) {
+	if maxLifetime <= lifetime || !cert.NotAfter.Equal(clock.Now().Add(lifetime)) {
 		t.Fatalf("a default certificate runs to %s", cert.NotAfter)
 	}
 	if sum := sha256.Sum256(cert.PublicKey); !bytes.Equal(cert.KeyId, sum[:]) {
@@ -136,18 +137,66 @@ func TestSubkeyNotAfterAtMostThirtyDays(t *testing.T) {
 		}
 	}
 
+	// a new subkey also covers what was written up to a day before it was made, an agent's first entry and one that
+	// waited in the spool; for an older one it signs nothing, since every reader would refuse the signature
+	sidecar.settings.AgentSubkeys.Lifetime = DefaultSidecarAgentSubkeySettings().Lifetime
+	late := NewId()
+	for _, c := range []struct {
+		waited time.Duration
+		signed bool
+	}{
+		{waited: 0, signed: true},
+		{waited: time.Millisecond, signed: true},
+		{waited: 24 * time.Hour, signed: true},
+		{waited: 24*time.Hour + time.Millisecond, signed: false},
+	} {
+		entryTime := clock.Now().Add(-c.waited)
+		signature, err := sidecar.signProvenance(late, AgentProvenancePurposeRecord, message, entryTime.UnixMilli())
+		if !c.signed {
+			if !errors.Is(err, errAgentProvenanceTime) {
+				t.Errorf("an entry of %s before its subkey: %v", c.waited, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("an entry of %s before its subkey: %v", c.waited, err)
+		}
+		if provenance, err := VerifyAgentProvenance(agentTestCheck(sidecar, signature, entryTime, message)); err != nil || provenance != AgentProvenanceVerified {
+			t.Errorf("an entry of %s before its subkey reads %v, %v", c.waited, provenance, err)
+		}
+	}
+
 	// within RenewBefore of its end the next use draws a new subkey under a new certificate
-	clock.advance(maxLifetime - sidecar.settings.AgentSubkeys.RenewBefore + time.Second)
+	sidecar.settings.AgentSubkeys.Lifetime = lifetime
+	clock.advance(lifetime - sidecar.settings.AgentSubkeys.RenewBefore + time.Second)
 	renewed, err := sidecar.AgentSubkey(agentId)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Equal(renewed.PublicKey, cert.PublicKey) || !renewed.NotAfter.Equal(clock.Now().Add(maxLifetime)) {
+	if bytes.Equal(renewed.PublicKey, cert.PublicKey) || !renewed.NotAfter.Equal(clock.Now().Add(lifetime)) {
 		t.Fatal("a subkey near its end was not replaced")
 	}
 	again, err := sidecar.AgentSubkey(agentId)
 	if err != nil || !bytes.Equal(again.PublicKey, renewed.PublicKey) {
 		t.Fatalf("a fresh subkey was replaced again: %v", err)
+	}
+}
+
+// DUE-17. An entry keeps the time it was captured, and its agent's first subkey is minted only when the entry is
+// signed. The certificate still covers it, so what an agent files first is attributed to it.
+func TestSubkeyCoversTheEntryBeforeItsMint(t *testing.T) {
+	sidecar, clock, _ := newAgentTestSidecar(t)
+	message := []byte("synthetic log_id || entry_id || body")
+	for _, late := range []time.Duration{0, time.Millisecond, time.Minute, time.Hour} {
+		entryTime := clock.Now()
+		clock.advance(late)
+		signature, err := sidecar.SignProvenance(NewId(), AgentProvenancePurposeRecord, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if provenance, err := VerifyAgentProvenance(agentTestCheck(sidecar, signature, entryTime, message)); err != nil || provenance != AgentProvenanceVerified {
+			t.Errorf("an entry captured %s before its agent's first subkey: %v, %v", late, provenance, err)
+		}
 	}
 }
 

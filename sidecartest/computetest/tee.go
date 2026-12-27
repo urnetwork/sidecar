@@ -19,7 +19,9 @@
 //	            CollateralHost (CollateralClient), and at the vendors' own paths on their hosts (AttestSettings,
 //	            HttpClient), so a test builds a device's collateral client over the fake, or points the broker's own
 //	            cache at it, and both ask the very urls ATTEST's format writes
-//	roots       FakeTeeRoots: the root certificates, and the policy's roots line pinning them (ApplyPolicy)
+//	gpus        NVIDIA GPU evidence and an NRAS that answers it (GpuEvidence, tee_gpu.go; CTEST-M15-01)
+//	roots       FakeTeeRoots: the root certificates, and the policy's roots line pinning them (ApplyPolicy for the CPU
+//	            vendors', ApplyGpuPolicy for NVIDIA's)
 //	faults      §18's negative vectors as options of one quote or report (FakeTeeFault): debug set, a measurement or
 //	            RTMR off the profile, a stale or revoked TCB, a PCK (or VCEK) on its CRL, collateral past its own next
 //	            update, older than the policy's maximum age or under its minimum TCB evaluation data number, wrong
@@ -53,8 +55,6 @@ package computetest
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -62,7 +62,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -123,9 +122,46 @@ const (
 	// The previous quote or report made on the platform or chip, answered again byte for byte, as a TEE replaying an
 	// earlier nonce's evidence would. Refused at binding, its report data the earlier nonce's.
 	FakeTeeFaultReplayedNonce FakeTeeFault = "replayed_nonce"
+	// The states §5.3's CPU floors refuse (D-TEE-13), first on TDX. A platform whose TCB level Intel calls
+	// ConfigurationAndSWHardeningNeeded or OutOfDateConfigurationNeeded: refused at tcb.
+	FakeTeeFaultConfigurationAndSwHardening FakeTeeFault = "configuration_and_sw_hardening"
+	FakeTeeFaultOutOfDateConfiguration      FakeTeeFault = "out_of_date_configuration"
+	// A platform whose TCB level Intel calls SWHardeningNeeded for the advisory FakeTeeSwHardeningAdvisory (TDX alone).
+	// Refused at tcb by a policy that does not admit the status, or that admits it and does not name the advisory; it
+	// passes one that does both.
+	FakeTeeFaultSwHardening FakeTeeFault = "sw_hardening"
+	// A TD launched under a TDX module Intel has called OutOfDate since and not relaunched under the platform's current
+	// one, which Intel's own verifier calls TD_RELAUNCH_ADVISED: a version 5 quote whose TEE_TCB_SVN is the old module's
+	// and whose TEE_TCB_SVN2 is the current one's. Refused at tcb.
+	FakeTeeFaultTdRelaunchAdvised FakeTeeFault = "td_relaunch_advised"
+	// A TD under profiling, one of TD_ATTRIBUTES' TUP bits, or one that may migrate, MIGRATABLE. Refused at
+	// td_attributes.
+	FakeTeeFaultTdProfiling  FakeTeeFault = "td_profiling"
+	FakeTeeFaultTdMigratable FakeTeeFault = "td_migratable"
+	// A service TD bound to the TD: a version 5 quote whose SERVTD_HASH is not zero. Refused at measurement by a profile
+	// that names no service TD.
+	FakeTeeFaultServiceTd FakeTeeFault = "service_td"
+	// The rest are SEV-SNP's. A guest policy without PAGE_SWAP_DISABLE, bit 25: refused at guest_policy.
+	FakeTeeFaultPageSwap FakeTeeFault = "page_swap"
+	// PLATFORM_INFO without ALIAS_CHECK_COMPLETE, bit 5: refused at platform_info.
+	FakeTeeFaultAliasCheck FakeTeeFault = "alias_check"
+	// A chip whose VCEK or VLEK certifies StaleUcodeSpl, under the microcode floor ApplyPolicy signs: refused at
+	// firmware.
+	FakeTeeFaultMicrocodeLow FakeTeeFault = "microcode_low"
+	// Firmware without its family's newest mitigation active, neither now nor at the guest's launch: refused at
+	// firmware.
+	FakeTeeFaultMitigationMissing FakeTeeFault = "mitigation_missing"
+	// A report the host asked for, not the guest: VMPL 0xffffffff. Refused at vmpl.
+	FakeTeeFaultHostRequested FakeTeeFault = "host_requested"
+	// SMT on, in the guest policy and on the platform: refused at platform_info for an enclave, whose guest holds keys,
+	// and only reported for any other guest.
+	FakeTeeFaultSmt FakeTeeFault = "smt"
 )
 
-// Every fault, in the order §18's list gives them, an expired item beside the revocations.
+// The advisory FakeTeeFaultSwHardening's TCB level names: a synthetic number, none of Intel's.
+const FakeTeeSwHardeningAdvisory = "INTEL-SA-99001"
+
+// Every fault, in the order §18's list gives them, an expired item beside the revocations, then §5.3's CPU floors.
 var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultDebug,
 	FakeTeeFaultMeasurement,
@@ -138,6 +174,42 @@ var FakeTeeFaults = []FakeTeeFault{
 	FakeTeeFaultTcbEvaluationLow,
 	FakeTeeFaultReportData,
 	FakeTeeFaultReplayedNonce,
+	FakeTeeFaultConfigurationAndSwHardening,
+	FakeTeeFaultOutOfDateConfiguration,
+	FakeTeeFaultSwHardening,
+	FakeTeeFaultTdRelaunchAdvised,
+	FakeTeeFaultTdProfiling,
+	FakeTeeFaultTdMigratable,
+	FakeTeeFaultServiceTd,
+	FakeTeeFaultPageSwap,
+	FakeTeeFaultAliasCheck,
+	FakeTeeFaultMicrocodeLow,
+	FakeTeeFaultMitigationMissing,
+	FakeTeeFaultHostRequested,
+	FakeTeeFaultSmt,
+}
+
+// The faults with no form on a CPU type: SEV-SNP's alone, which no TDX quote has, and TDX's alone, which no SEV-SNP
+// report has.
+var (
+	fakeTeeSnpOnlyFaults = []FakeTeeFault{
+		FakeTeeFaultPageSwap, FakeTeeFaultAliasCheck, FakeTeeFaultMicrocodeLow, FakeTeeFaultMitigationMissing,
+		FakeTeeFaultHostRequested, FakeTeeFaultSmt,
+	}
+	fakeTeeTdxOnlyFaults = []FakeTeeFault{
+		FakeTeeFaultRtmr, FakeTeeFaultTcbEvaluationLow, FakeTeeFaultConfigurationAndSwHardening,
+		FakeTeeFaultOutOfDateConfiguration, FakeTeeFaultSwHardening, FakeTeeFaultTdRelaunchAdvised,
+		FakeTeeFaultTdProfiling, FakeTeeFaultTdMigratable, FakeTeeFaultServiceTd,
+	}
+)
+
+// Every fault a quote of cpu has a form of.
+func FakeTeeFaultsOf(cpu string) []FakeTeeFault {
+	others := fakeTeeSnpOnlyFaults
+	if cpu == sidecar.ComputePolicyCpuSnp {
+		others = fakeTeeTdxOnlyFaults
+	}
+	return slices.DeleteFunc(slices.Clone(FakeTeeFaults), func(fault FakeTeeFault) bool { return slices.Contains(others, fault) })
 }
 
 // The faults a platform's or chip's collateral carries, as against those of the quote's own bytes.
@@ -148,6 +220,9 @@ var fakeTeeCollateralFaults = []FakeTeeFault{
 	FakeTeeFaultCollateralExpired,
 	FakeTeeFaultCollateralAged,
 	FakeTeeFaultTcbEvaluationLow,
+	FakeTeeFaultConfigurationAndSwHardening,
+	FakeTeeFaultOutOfDateConfiguration,
+	FakeTeeFaultSwHardening,
 }
 
 // The fake's settings (QD-702).
@@ -162,6 +237,15 @@ type FakeTeeEvidenceSettings struct {
 	IntelPcsHost          string
 	IntelCertificatesHost string
 	AmdKdsHost            string
+	// NRAS's host (tee_gpu.go). A world whose evidence passes the broker's tunnel, which reaches NRAS at the one
+	// authority it knows, names the host of sidecar.DefaultAttestSettings' NrasUrl.
+	NrasHost string
+	// The driver and VBIOS versions a GPU reports unless its evidence is asked for others: the pair ATTEST's own test
+	// tokens carry.
+	GpuDriverVersion string
+	GpuVbiosVersion  string
+	// How long an NRAS token lasts from its issue: an hour, as NRAS's.
+	NrasTokenLifetime time.Duration
 	// How long before the fake's clock each item of collateral was issued: an hour, under the client's own-fetch age
 	// of a day, so a device takes the cache's copy.
 	CollateralAge time.Duration
@@ -184,6 +268,9 @@ type FakeTeeEvidenceSettings struct {
 	// The certified SNP firmware level FakeTeeFaultTcbStale gives a chip: 0x07, under every family's minimum §5.3
 	// gives (0x1F, 0x1E, 0x08).
 	StaleSnpSpl uint8
+	// The certified microcode level FakeTeeFaultMicrocodeLow gives a chip: 0x01, under every family's SnpTcbs level,
+	// which ApplyPolicy signs as the policy's floor.
+	StaleUcodeSpl uint8
 	// How long before the fake's start the vendors' certificates' validity begins, and how long it lasts: 30 days, and
 	// 10 years, past any test's clock.
 	CertificateBackdate time.Duration
@@ -207,6 +294,10 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 		IntelPcsHost:               "pcs.tee.example",
 		IntelCertificatesHost:      "certificates.tee.example",
 		AmdKdsHost:                 "kds.tee.example",
+		NrasHost:                   "nras.tee.example",
+		GpuDriverVersion:           "570.86.15",
+		GpuVbiosVersion:            "97.00.88.00.0f",
+		NrasTokenLifetime:          time.Hour,
 		CollateralAge:              time.Hour,
 		IntelCollateralLifetime:    30 * 24 * time.Hour,
 		CrlLifetime:                7 * 24 * time.Hour,
@@ -219,6 +310,7 @@ func DefaultFakeTeeEvidenceSettings() *FakeTeeEvidenceSettings {
 			sidecar.ComputePolicyAmdGenoa: {BlSpl: 4, TeeSpl: 0, SnpSpl: 0x1f, UcodeSpl: 0x54},
 		},
 		StaleSnpSpl:         0x07,
+		StaleUcodeSpl:       0x01,
 		CertificateBackdate: 30 * 24 * time.Hour,
 		CertificateLifetime: 10 * 365 * 24 * time.Hour,
 		ProfileLifetime:     180 * 24 * time.Hour,
@@ -247,6 +339,9 @@ type FakeTeeRoots struct {
 	IntelSgx *x509.Certificate
 	// Each family's ARK, by family (milan, genoa, turin).
 	AmdArks map[string]*x509.Certificate
+	// The roots of a GPU's device certificate and of NRAS's signing key (tee_gpu.go).
+	NvidiaDevice *x509.Certificate
+	NvidiaNras   *x509.Certificate
 }
 
 // The SHA-256 of a certificate in lowercase hex, as the policy pins a root (§5.4).
@@ -255,13 +350,13 @@ func fakeTeeCertificateSha256(certificate *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The policy's roots line pinning these roots, by SHA-256 of each certificate; NVIDIA's lines empty (CTEST-M15-01's).
+// The policy's roots line pinning these roots, by SHA-256 of each certificate.
 func (self *FakeTeeRoots) PolicyRoots() sidecar.ComputePolicyRoots {
 	roots := sidecar.ComputePolicyRoots{
 		IntelSgx:     []string{fakeTeeCertificateSha256(self.IntelSgx)},
 		AmdArks:      []*sidecar.ComputePolicyAmdArk{},
-		NvidiaDevice: []string{},
-		NvidiaNras:   []string{},
+		NvidiaDevice: []string{fakeTeeCertificateSha256(self.NvidiaDevice)},
+		NvidiaNras:   []string{fakeTeeCertificateSha256(self.NvidiaNras)},
 	}
 	families := []string{}
 	for family := range self.AmdArks {
@@ -290,13 +385,19 @@ type FakeTeeEvidence struct {
 	start  time.Time
 	intel  *fakeIntelPki
 	amd    map[string]*fakeAmdPki
+	nvidia *fakeNvidiaPki
 	roots  *FakeTeeRoots
+	beacon *FakeBeacon
 	server *fakeHttpsServer
 
 	stateLock    sync.Mutex
 	tdxPlatforms map[string]*fakeTdxPlatform
 	snpChips     map[string]*fakeSnpChip
 	requests     []*FakeTeeRequest
+	gpus         map[string]*fakeGpu
+	nrasFaults   []FakeNrasFault
+	nrasCalls    []*FakeNrasCall
+	nrasKeyIndex int
 }
 
 // A fake over args, its roots made and its listener serving.
@@ -329,6 +430,7 @@ func NewFakeTeeEvidence(args *FakeTeeEvidenceArgs) (*FakeTeeEvidence, error) {
 		amd:          map[string]*fakeAmdPki{},
 		tdxPlatforms: map[string]*fakeTdxPlatform{},
 		snpChips:     map[string]*fakeSnpChip{},
+		gpus:         map[string]*fakeGpu{},
 	}
 	intel, err := self.newIntelPki()
 	if err != nil {
@@ -344,8 +446,22 @@ func NewFakeTeeEvidence(args *FakeTeeEvidenceArgs) (*FakeTeeEvidence, error) {
 		self.amd[family] = amd
 		roots.AmdArks[family] = amd.ark
 	}
+	nvidia, err := self.newNvidiaPki()
+	if err != nil {
+		return nil, err
+	}
+	self.nvidia = nvidia
+	roots.NvidiaDevice, roots.NvidiaNras = nvidia.deviceRoot.certificate, nvidia.nrasRoot.certificate
 	self.roots = roots
-	server, err := newFakeHttpsServer(seed + " tee")
+	if self.beacon, err = newFakeBeacon(seed, settings.Attest.BeaconPeriod, self.start, clock); err != nil {
+		return nil, err
+	}
+	// a device's own TLS meets this chain inside the evidence tunnel
+	authority, err := newFakeTlsAuthorityP384(seed + " tee")
+	if err != nil {
+		return nil, err
+	}
+	server, err := newFakeHttpsServerWithAuthority(authority)
 	if err != nil {
 		return nil, err
 	}
@@ -354,6 +470,7 @@ func NewFakeTeeEvidence(args *FakeTeeEvidenceArgs) (*FakeTeeEvidence, error) {
 	for _, host := range []string{settings.IntelPcsHost, settings.IntelCertificatesHost, settings.AmdKdsHost} {
 		server.handle(host, http.HandlerFunc(self.serveVendor))
 	}
+	server.handle(settings.NrasHost, http.HandlerFunc(self.serveNras))
 	return self, nil
 }
 
@@ -379,7 +496,7 @@ func (self *FakeTeeEvidence) Roots() *FakeTeeRoots {
 
 // Pins the fake's roots in policy's roots line, in place of what it held for Intel and AMD, and gives it each vendor's
 // maximum ages where it names none: the edit that makes a test policy trust this fake's evidence. NVIDIA's lines are
-// left as they were.
+// left as they were (ApplyGpuPolicy).
 func (self *FakeTeeEvidence) ApplyPolicy(policy *sidecar.ComputePolicy) {
 	// Apply the synthetic microcode floors only to this test issuer.
 	// A generic policy still has the legacy representation.
@@ -399,13 +516,15 @@ func (self *FakeTeeEvidence) ApplyPolicy(policy *sidecar.ComputePolicy) {
 	}
 }
 
-// A copy of the settings' AttestSettings with its vendor urls pointed at the fake's hosts, for a broker's collateral
-// cache or a device's own fetch that HttpClient's transport reaches.
+// A copy of the settings' AttestSettings with its vendor urls pointed at the fake's hosts and its beacon the fake's own,
+// for a broker's collateral cache or a device's own fetch that HttpClient's transport reaches.
 func (self *FakeTeeEvidence) AttestSettings() *sidecar.AttestSettings {
 	copied := *self.settings.Attest
 	copied.CollateralIntelPcsUrl = "https://" + self.settings.IntelPcsHost
 	copied.CollateralIntelCertificatesUrl = "https://" + self.settings.IntelCertificatesHost
 	copied.CollateralAmdKdsUrl = "https://" + self.settings.AmdKdsHost
+	copied.NrasUrl = "https://" + self.settings.NrasHost
+	copied.BeaconPublicKey, copied.BeaconGenesisUnixSeconds, copied.BeaconPeriod = self.beacon.publicKey, self.beacon.genesis.Unix(), self.beacon.period
 	return &copied
 }
 
@@ -629,21 +748,6 @@ func fakeTeeCheckFaults(faults []FakeTeeFault, allowed ...FakeTeeFault) error {
 		}
 	}
 	return nil
-}
-
-// A P-384 key from seed and label: the first scalar of the label's stream that P-384 takes.
-func fakeP384Key(seed string, label string) (*ecdsa.PrivateKey, error) {
-	stream := newFakeStream(seed, "p384 "+label)
-	scalar := make([]byte, 48)
-	for range 64 {
-		if _, err := io.ReadFull(stream, scalar); err != nil {
-			return nil, err
-		}
-		if key, err := ecdsa.ParseRawPrivateKey(elliptic.P384(), scalar); err == nil {
-			return key, nil
-		}
-	}
-	return nil, fmt.Errorf("computetest: no P-384 scalar in the stream for %q", label)
 }
 
 // A certificate serial from seed and label: 63 bits, positive.

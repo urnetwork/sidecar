@@ -6,8 +6,8 @@
 // cancelling once this device reads that table (EVS2's drop listing), and until then the command says the lock voids
 // them at their start.
 //
-//	ur evs lock <repo_id>
-//	ur evs unlock <repo_id>
+//	ur evs lock <repo_id> [--network=<network>]
+//	ur evs unlock <repo_id> [--network=<network>]
 
 package cli
 
@@ -28,14 +28,14 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsLockMethods)
 }
 
-// What the lock method acts on.
+// What the lock method acts on, of the network a call names (namedSidecar).
 type urEvsLockTarget interface {
-	fileRepoLock(ctx context.Context, repoId sidecar.Id, lock bool) error
+	fileRepoLock(ctx context.Context, network string, repoId sidecar.Id, lock bool) error
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) fileRepoLock(ctx context.Context, repoId sidecar.Id, lock bool) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) fileRepoLock(ctx context.Context, network string, repoId sidecar.Id, lock bool) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -43,8 +43,10 @@ func (self *urDaemonNetwork) fileRepoLock(ctx context.Context, repoId sidecar.Id
 }
 
 type urEvsLockParams struct {
-	RepoId string `json:"repo_id"`
-	Lock   bool   `json:"lock"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id"`
+	Lock    bool   `json:"lock"`
 }
 
 // The lock method over target, when it hosts a Sidecar: a Confirm one, so nothing but a confirmed control call files.
@@ -65,7 +67,7 @@ func urEvsLockMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, errors.New("no repo id")
 			}
-			return nil, locks.fileRepoLock(ctx, repoId, params.Lock)
+			return nil, locks.fileRepoLock(ctx, params.Network, repoId, params.Lock)
 		},
 	}}
 }
@@ -89,7 +91,8 @@ func runUrEvsLock(ctx context.Context, cli *urCli, options docopt.Opts, lock boo
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodEvsLock, &urEvsLockParams{RepoId: repoId.String(), Lock: lock}, true, nil); err != nil {
+	params := &urEvsLockParams{Network: urOptionString(options, "--network"), RepoId: repoId.String(), Lock: lock}
+	if err := cli.callDaemon(ctx, urMethodEvsLock, params, true, nil); err != nil {
 		return err
 	}
 	if lock {

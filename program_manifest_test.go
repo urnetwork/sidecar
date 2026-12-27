@@ -384,7 +384,7 @@ func TestProgramPreviousReaderSkipsValidDeclaredWorkVersion(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(protocol.File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 21 {
+			if len(message.GetField()) != 22 {
 				t.Fatal("unexpected ProgramBody field count")
 			}
 			for index, field := range message.GetField() {

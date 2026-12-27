@@ -71,6 +71,7 @@ func testVaultConfigCanary(t *testing.T, log *SupportLog) {
 	}
 	support := vaultSupport{log: log}
 	support.configWithheld()
+	support.configRolledBack()
 	support.configBase()
 }
 

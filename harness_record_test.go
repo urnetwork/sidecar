@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -314,8 +315,131 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	coverages, _ := world.record.ofKind(RecordKindCoverage)
 	coverage := harnessRecordBody(t, coverages[len(coverages)-1], &protocol.Coverage{})
 	if !slices.Contains(coverage.GetSources(), RecordCoverageSourceHarness) || coverage.GetHarness() != HarnessRunHarnessName ||
-		coverage.GetFirstSeq() == 0 || coverage.GetLastSeq() < coverage.GetFirstSeq() {
+		coverage.GetRulesVersion() != ScrubRulesVersion || coverage.GetFirstSeq() == 0 || coverage.GetLastSeq() < coverage.GetFirstSeq() {
 		t.Fatalf("the coverage: %v", coverage)
+	}
+}
+
+// A call's record says no less than the time it took, also where the wall clock was set back while it ran, and keeps the
+// times of a machine that slept meanwhile, which its count of elapsed time may leave out (PAR-5).
+func TestHarnessRecordCallTimeOutlastsAClockSetBack(t *testing.T) {
+	started := time.UnixMilli(1_700_000_000_123)
+	for _, test := range []struct {
+		wall, elapsed, want time.Duration
+	}{
+		{wall: 30 * time.Second, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 29975 * time.Millisecond, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: -time.Hour, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 8 * time.Hour, elapsed: 30 * time.Second, want: 8 * time.Hour},
+	} {
+		ended := started.Add(test.wall)
+		if took := ended.UnixMilli() - harnessRecordStartedMillis(started, ended, test.elapsed); took != test.want.Milliseconds() {
+			t.Errorf("a call of %v, %v by the wall clock, is recorded with %d ms, want %v", test.elapsed, test.wall, took, test.want)
+		}
+	}
+}
+
+// A recorder's clock that a test sets by itself. The times carry both of the process's clocks, as time.Now's do.
+type harnessRecordTestSetClock struct {
+	RealClock
+	now atomic.Pointer[time.Time]
+}
+
+func (self *harnessRecordTestSetClock) Now() time.Time {
+	return *self.now.Load()
+}
+
+// PAR-5. The wall clock is set back by 25 ms while a tool runs for 30 s. The run's record holds the 30 s, at which the
+// call becomes a job, and the call's end by the wall clock. It held 29.975 s, both times being the wall clock's.
+func TestHarnessRunRecordsAToolCallOverAClockSetBack(t *testing.T) {
+	const took, setBack = 30 * time.Second, 25 * time.Millisecond
+	started := time.Now()
+	ended := testClockSlept(t, started, took, -setBack)
+	clock := &harnessRecordTestSetClock{}
+	clock.now.Store(&started)
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	tools := map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			// the recorder has the call's start: the loop emits it, and the recorder reads it there, before the tool runs
+			clock.now.Store(&ended)
+			return &HarnessToolResult{Text: "42", Trust: HarnessToolTrusted}, nil
+		})}
+	world := newHarnessRecordTestWorld(t, router, tools)
+	world.recorder.args.Clock = clock
+	router.script(harnessToolsCall([3]string{"call_1", "lookup", `{}`}), harnessTextCall("It is 42."))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "researcher"})
+	if err := agent.Prompt(t.Context(), "What is the answer?", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := world.record.ofKind(RecordKindToolCall)
+	if len(calls) != 1 {
+		t.Fatalf("%d tool calls are recorded, not one", len(calls))
+	}
+	body := harnessRecordBody(t, calls[0], &protocol.ToolCallBody{})
+	if recorded := body.GetEndedMillis() - body.GetStartedMillis(); recorded != took.Milliseconds() || body.GetEndedMillis() != ended.UnixMilli() {
+		t.Fatalf("a call of %v, over a clock set back by %v, is recorded with %d ms, ended at %d, not %d", took, setBack, recorded, body.GetEndedMillis(), ended.UnixMilli())
+	}
+}
+
+// A compaction's summary call is the run's own model_call (§24.4): its context is the path its instruction closes, as it
+// was sent, it names no output, and the run's cost counts it.
+func TestHarnessCompactionRecordsSummaryCall(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	world := newHarnessRecordTestWorld(t, router, nil)
+	router.script(harnessTextCall("Reserve the music room."), harnessTextCall("The room is reserved."), harnessTextCall("Start at three."))
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	harnessPromptIdle(t, agent, "Plan the rehearsal.")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "When should we start?")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	calls, _ := world.record.ofKind(RecordKindModelCall)
+	if len(requests) != 3 || len(calls) != 3 {
+		t.Fatalf("the record holds %d model calls of %d", len(calls), len(requests))
+	}
+	entries, _ := world.record.ofKind(RecordKindSessionEntry)
+	for index, draft := range calls {
+		body := harnessRecordBody(t, draft, &protocol.ModelCallBody{})
+		call := body.GetContext()
+		hash, err := SessionRequestSha256Of(requests[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		outputs := 1
+		if index == 1 {
+			outputs = 0
+		}
+		if !call.GetExact() || !bytes.Equal(call.GetRequestSha256(), hash[:]) || len(call.GetOutputNodeIds()) != outputs ||
+			body.GetInputTokens() != 10 || *draft.RunId != agent.Run().Id() {
+			t.Fatalf("model call %d: %v", index+1, body)
+		}
+		if index != 1 {
+			continue
+		}
+		at := slices.IndexFunc(entries, func(entry *RecordDraft) bool {
+			return bytes.Equal(harnessRecordBody(t, entry, &protocol.SessionEntryBody{}).GetNodeId(), call.GetInputNodeId())
+		})
+		if at < 0 || !bytes.Contains(harnessRecordBody(t, entries[at], &protocol.SessionEntryBody{}).GetItem(), []byte(harnessCompactionInstruction)) {
+			t.Fatal("the summary's model_call does not end at its instruction")
+		}
+	}
+	costs, _ := world.record.ofKind(RecordKindCost)
+	cost := harnessRecordBody(t, costs[len(costs)-1], &protocol.RunCostBody{})
+	if usage := cost.GetUsage(); len(usage) != 1 || usage[0].GetCalls() != 3 || usage[0].GetInputTokens() != 30 {
+		t.Fatalf("the run's cost: %v", cost)
 	}
 }
 
@@ -391,6 +515,114 @@ func TestHarnessModelChangeWritesStageTwoWithPrompts(t *testing.T) {
 	}
 }
 
+// The context entry of a model change holds the run's first 2 KiB of prompts, all the record's format takes, so a run of
+// long prompts records its change of model as any does.
+func TestHarnessModelChangeCutsLongPrompts(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	world.router.script(harnessTextCall("first"), harnessTextCall("second"), harnessTextCall("third"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	long := strings.Repeat("Count the blue boxes, größte first. ", 100)
+	harnessPromptIdle(t, agent, "one")
+	harnessPromptIdle(t, agent, long)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.SetModel("chutes-kimi-3-high"); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "three")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 2 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	changed := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, changed); err != nil {
+		t.Fatalf("the record refuses the change of model: %v", err)
+	}
+	room := DefaultRecordBodySettings().ContextPromptByteCount - len("one")
+	prompts := changed.GetPrompts()
+	if changed.GetModel() != "chutes-kimi-3-high" || len(prompts) != 2 || prompts[0] != "one" || !strings.HasPrefix(long, prompts[1]) ||
+		!utf8.ValidString(prompts[1]) || len(prompts[1]) < room-1 {
+		t.Fatalf("the change of model holds %q", prompts)
+	}
+}
+
+// A record that refuses the context entries while it is told to.
+type harnessTestRefusingRecord struct {
+	RecordWriter
+	refuses atomic.Bool
+}
+
+// Refuses a context entry while the test says so.
+func (self *harnessTestRefusingRecord) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
+	if draft.Kind == RecordKindContext && self.refuses.Load() {
+		return nil, ErrRecordDraftInvalid
+	}
+	return self.RecordWriter.Append(draft)
+}
+
+// A run's context entries hold each of its prompts once, however often its model changes, since its card joins what they
+// hold. The prompts of an entry that the record refuses stand in the next one.
+func TestHarnessModelChangesWriteEachPromptOnce(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	record := &harnessTestRefusingRecord{RecordWriter: world.record}
+	world.recorder.args.Writer = func() (RecordWriter, error) { return record, nil }
+	prompts := []string{"one", "two", "three", "four", "five"}
+	for _, prompt := range prompts {
+		world.router.script(harnessTextCall("answer " + prompt))
+	}
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	models := []string{HarnessAgentModel(agent), "chutes-kimi-3-high"}
+	for i, prompt := range prompts {
+		// the change before the third prompt does not record
+		record.refuses.Store(i == 2)
+		if 0 < i {
+			if err := agent.SetModel(models[i%2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		harnessPromptIdle(t, agent, prompt)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	held := [][]string{}
+	for _, draft := range contexts {
+		held = append(held, harnessRecordBody(t, draft, &protocol.ContextBody{}).GetPrompts())
+	}
+	if len(held) != 4 || len(held[0]) != 0 || !slices.Equal(slices.Concat(held...), prompts) || len(held[2]) != 2 {
+		t.Fatalf("the context entries hold %q", held)
+	}
+}
+
+// A context entry names a model whose name is longer than the format's 64 bytes by its start.
+func TestHarnessContextCutsALongModelName(t *testing.T) {
+	entry := testInferRemoteEntry("chutes", "dolphin-mistral-24b-venice-edition-with-a-longer-context-window", ComputeLabelNone, InferEffortHigh)
+	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, entry), nil)
+	world.router.script(harnessTextCall("first"))
+	model := entry.Name(InferEffortHigh)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "namer", Model: model})
+	harnessPromptIdle(t, agent, "one")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 1 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	body := harnessRecordBody(t, contexts[0], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, body); err != nil {
+		t.Fatalf("the record refuses the run's context: %v", err)
+	}
+	if held := body.GetModel(); held != model[:DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the run's context names %q", held)
+	}
+}
+
 // A built-in's keep: false result, a web search's, is journaled as its stub: the session entry holds neither its text
 // nor its details, and its call is not exact.
 func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
@@ -432,6 +664,86 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	requests := router.made()
 	if text := requests[len(requests)-1].Messages[len(requests[len(requests)-1].Messages)-1].Text(); !strings.Contains(text, resultText) {
 		t.Fatalf("the model read %q", text)
+	}
+}
+
+// Runs one call of a tool of tier whose details are too large for a session entry and hold no string to keep apart.
+func testHarnessDetailsPastCap(t *testing.T, tier string) (world *harnessRecordTestWorld, router *harnessScriptedRouter, events []*HarnessEvent, details []byte) {
+	t.Helper()
+	days := []map[string]int64{}
+	for day := range int64(1024) {
+		days = append(days, map[string]int64{"amount_nano_usd": day, "count": day})
+	}
+	details, err := json.Marshal(map[string]any{"days": days})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := DefaultRecordBodySettings().SessionItemByteCount; len(details) <= limit {
+		t.Fatalf("details of %d bytes fit an entry of %d", len(details), limit)
+	}
+	router = newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	lookup := &harnessTestTool{name: "lookup", tier: tier, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: "the result text", Details: details, Trust: HarnessToolTrusted}, nil
+	}}
+	world = newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{"lookup": harnessTestSpec(lookup, true, HarnessProfileLocal)})
+	router.script(harnessToolsCall([3]string{"call_d", "lookup", `{}`}), harnessTextCall("found"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "reader"})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(context.Background(), "look", nil); err != nil {
+		t.Fatal(err)
+	}
+	return world, router, log.until(t, HarnessEventAgentSettled), details
+}
+
+// A read whose details no session entry can hold does not end its run: the model reads the text, the screen gets the
+// details, and the entry keeps the text alone (PAY-1's compute_spend, 30 days of figures).
+func TestHarnessReadDetailsPastEntryCap(t *testing.T) {
+	world, router, events, details := testHarnessDetailsPastCap(t, HarnessToolTierRead)
+	var stop string
+	if settled := events[len(events)-1]; !settled.Decode("stopReason", &stop) || stop != HarnessStopEnded {
+		t.Fatalf("the run ended with %q", stop)
+	}
+	requests := router.made()
+	messages := requests[len(requests)-1].Messages
+	last := messages[len(messages)-1]
+	// the turn's status follows the result as a part of its own
+	if len(requests) != 2 || last.ToolCallId != "call_d" || len(last.Parts) == 0 || last.Parts[0].Text != "the result text" || strings.Contains(last.Text(), "amount_nano_usd") {
+		t.Fatalf("after %d requests the model read %q of %q", len(requests), last.Text(), last.ToolCallId)
+	}
+	shown := false
+	for _, event := range events {
+		if message := event.Message(); event.Type == HarnessEventMessageEnd && message != nil && message.Role() == HarnessPiRoleToolResult {
+			shown = bytes.Equal(message.Details(), details)
+		}
+	}
+	if !shown {
+		t.Fatal("the screen did not get the details")
+	}
+	kept := 0
+	sessionDrafts, _ := world.record.ofKind(RecordKindSessionEntry)
+	for _, draft := range sessionDrafts {
+		item := string(harnessRecordBody(t, draft, &protocol.SessionEntryBody{}).GetItem())
+		if !strings.Contains(item, "the result text") {
+			continue
+		}
+		kept += 1
+		if strings.Contains(item, "amount_nano_usd") {
+			t.Fatalf("the entry holds the details: %s", item)
+		}
+	}
+	if kept != 1 {
+		t.Fatalf("%d entries hold the result", kept)
+	}
+}
+
+// Another result's details may be a receipt the run reads back, so an entry that cannot hold them still ends the run.
+func TestHarnessWriteDetailsPastEntryCapRefused(t *testing.T) {
+	_, router, events, _ := testHarnessDetailsPastCap(t, HarnessToolTierWrite)
+	var stop, message string
+	settled := events[len(events)-1]
+	settled.Decode("errorMessage", &message)
+	if !settled.Decode("stopReason", &stop) || stop != HarnessStopError || !strings.Contains(message, "past its cap") || len(router.made()) != 1 {
+		t.Fatalf("after %d requests the run ended with %q: %s", len(router.made()), stop, message)
 	}
 }
 
@@ -508,6 +820,45 @@ func TestHarnessMailResultRecordedByReference(t *testing.T) {
 	if second.GetExact() || replaced != 1 || bytes.Equal(second.GetRequestSha256(), sent[:]) || !bytes.Equal(second.GetRequestSha256(), recorded[:]) {
 		t.Errorf("the call after the read: exact %t, %d texts replaced, request_sha256 %x, sent %x, recorded %x", second.GetExact(), replaced,
 			second.GetRequestSha256(), sent, recorded)
+	}
+}
+
+// Outside mail comes from its tool between markers of its own, which the render breaks inside the Harness's. The hash
+// the record keeps is of those bytes, as the model read them (§24.9; SCOPE-3).
+func TestHarnessOutsideMailHashIsOfTheBytesTheModelRead(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	repoId := NewId()
+	mail := &harnessTestTool{name: HarnessToolMailRead, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: HarnessUntrustedText("the person's mail", `{"text":"the words of a letter"}`), Details: []byte(`{"kind":"mail_read","mail_reference":{"repo_id":"` +
+			hex.EncodeToString(repoId[:]) + `","message_ids":["202612/a"],"start":0,"max_chars":16000,"sign_in_withheld":false}}`),
+			Trust: HarnessToolUntrusted}, nil
+	}}
+	world := newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{HarnessToolMailRead: harnessTestSpec(mail, true, HarnessProfileLocal)})
+	router.script(harnessToolsCall([3]string{"call_m", HarnessToolMailRead, `{"id":"202612/a"}`}), harnessTextCall("read"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "reader"})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(context.Background(), "read it", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requests := router.made()
+	last := requests[len(requests)-1]
+	read := last.Messages[len(last.Messages)-1].Parts[0].Text
+	_, read, began := strings.Cut(read, ")\n")
+	read, ended := strings.CutSuffix(read, "\n"+HarnessUntrustedEnd)
+	if !began || !ended || !strings.Contains(read, "the words of a letter") {
+		t.Fatalf("the model read the letter as %q", read)
+	}
+	digest := sha256.Sum256([]byte(read))
+	hash := hex.EncodeToString(digest[:])
+	sessionDrafts, _ := world.record.ofKind(RecordKindSessionEntry)
+	if !slices.ContainsFunc(sessionDrafts, func(draft *RecordDraft) bool {
+		return strings.Contains(string(harnessRecordBody(t, draft, &protocol.SessionEntryBody{}).GetItem()), `"text_sha256":"`+hash+`"`)
+	}) {
+		t.Errorf("no session entry holds the SHA-256 of what the model read, %s of %q", hash, read)
 	}
 }
 

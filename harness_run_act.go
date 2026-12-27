@@ -64,7 +64,10 @@ func (self *Harness) runActAgent(agentId Id) (*harnessAgent, error) {
 // alone, so the images would be lost.
 func (self *harnessQueued) isPersons() bool {
 	return self.origin != nil && self.origin.Kind == HarnessOriginPerson && self.origin.guest == nil &&
-		!self.wake && self.job == "" && self.step == nil && self.calendar == nil && len(self.images) == 0
+		!self.wake && self.job == "" && self.step == nil && self.calendar == nil && len(self.images) == 0 &&
+		// neither an answer to a question, a child's, another host's or a decided call's, nor what the agent's inbox gave
+		!self.person && self.answers == nil && self.remote == nil && self.decided == nil &&
+		len(self.decisions) == 0 && len(self.resultOf) == 0 && self.inbox == nil
 }
 
 // The rows of the messages that wait. A message gets its id as it is first shown.

@@ -40,8 +40,9 @@ func (self *Harness) urRepoPath(ctx context.Context, value string) (Id, string, 
 		}
 	}
 	var match Id
+	identity := self.network.Identity()
 	for id, remote := range self.network.EvsRepoRemotes(kinds) {
-		if _, allowed := kinds[id]; !allowed || remote.Url != authority {
+		if _, allowed := kinds[id]; !allowed || remote.Url != authority && EvsRepoIdUrl(identity, id) != authority {
 			continue
 		}
 		if match != (Id{}) {

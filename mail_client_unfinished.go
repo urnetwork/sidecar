@@ -39,10 +39,15 @@ func (self *MailClient) Unfinished(ctx context.Context) (*MailUnfinished, error)
 // which the person was shown (MailClientStatus.Unfinished) and said to start again. SidecarActConfirmed alone.
 // ErrMailNotUnfinished where that is not what stands any more, and nothing is changed.
 func (self *MailClient) EnableOver(ctx context.Context, repoId Id, origin SidecarActOrigin) (*MailEnabled, error) {
+	return self.EnableOverFiledBy(ctx, repoId, origin, nil)
+}
+
+// EnableOver, its statements filed by fileStatement as EnableFiledBy's are, nil for the binding's own.
+func (self *MailClient) EnableOverFiledBy(ctx context.Context, repoId Id, origin SidecarActOrigin, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.enable(ctx, false, &repoId)
+	return self.enableFiledBy(ctx, false, &repoId, fileStatement)
 }
 
 // Whether the network's repos are in one store, by what this device knows of it.

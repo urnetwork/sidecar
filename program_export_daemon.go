@@ -112,7 +112,9 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 	underHarness func(ctx context.Context, call *DaemonCall) bool) []*DaemonMethod {
 	source := &programDaemonSource{underHarness: underHarness}
 	editor := func(method string) *DaemonMethod {
-		return &DaemonMethod{Name: method, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		// a proposal is as long as its model's work, which nothing keeps for a second try: it ends with the review's life or
+		// with the caller who asked for it
+		return &DaemonMethod{Name: method, Long: method == DaemonMethodProgramPropose, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			var params DaemonProgramEditorParams
 			if err := programDaemonParams(call, method, &params); err != nil {
 				return nil, err
@@ -124,6 +126,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -146,6 +149,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -164,6 +168,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err
@@ -181,6 +186,7 @@ func programExportDaemonMethods(export func(ctx context.Context, call *DaemonCal
 			if err := programPersonAct(ctx, call, source); err != nil {
 				return nil, err
 			}
+			ctx = withDaemonMemberTeamScope(ctx)
 			exporter, err := export(ctx, call, params.Network)
 			if err != nil {
 				return nil, err

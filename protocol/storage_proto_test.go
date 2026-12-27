@@ -66,9 +66,10 @@ var testStorageEvsFields = map[protoreflect.Name][]string{
 	"EvsMigrateRequest": {
 		"1 statement bytes", "2 payload bytes", "3 parts repeated bytes", "4 slot_id bytes", "5 slot bytes",
 		"6 part_number uint32", "7 part_places repeated EvsPlace", "8 moved bytes",
+		"9 drops repeated EvsReseedDrop", "10 imported EvsImported",
 	},
 	"EvsObjectsReply":      {"1 objects repeated EvsListedObject", "2 after string"},
-	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes"},
+	"EvsListedObject":      {"1 key string", "2 byte_count uint64", "3 sha256 bytes", "4 entry_state string"},
 	"EvsMoveRequest":       {"1 migration_id bytes", "2 to EvsRepoState", "3 moved_to EvsStoreMode"},
 	"EvsStoreObjectsReply": {"1 objects repeated EvsListedObject", "2 after string"},
 }
@@ -157,15 +158,23 @@ func TestStorageEvsRouteBodiesDescriptor(t *testing.T) {
 		}
 		testStorageCheckMessage(t, message, want)
 	}
-	// the take route's body is the re-seed body, field for field, with the merge's EvsMoved after it
+	// The take route's body is the re-seed body's first seven fields, then the merge's EvsMoved, then the re-seed
+	// body's drops, which came later and so stand one number on, then an import's EvsReseed over the whole repo, which
+	// a re-seed has no use for (11.13.1's boundary and older rows).
 	reseed := testMessage(t, "EvsReseedRequest").Fields()
 	migrate := testMessage(t, "EvsMigrateRequest").Fields()
-	if migrate.Len() != reseed.Len()+1 {
+	if migrate.Len() != reseed.Len()+2 {
 		t.Fatalf("EvsMigrateRequest has %d fields, EvsReseedRequest %d", migrate.Len(), reseed.Len())
 	}
+	const shared = 7
 	for i := range reseed.Len() {
-		if got, want := testStorageFieldLine(migrate.Get(i)), testStorageFieldLine(reseed.Get(i)); got != want {
-			t.Errorf("EvsMigrateRequest's %q is not EvsReseedRequest's %q", got, want)
+		of, line := i, testStorageFieldLine(reseed.Get(i))
+		if shared <= i {
+			_, rest, _ := strings.Cut(line, " ")
+			of, line = i+1, fmt.Sprintf("%d %s", int(reseed.Get(i).Number())+1, rest)
+		}
+		if got := testStorageFieldLine(migrate.Get(of)); got != line {
+			t.Errorf("EvsMigrateRequest's %q is not EvsReseedRequest's %q", got, line)
 		}
 	}
 }
@@ -181,6 +190,7 @@ func TestStorageMessagesRoundTrip(t *testing.T) {
 	migrationId := testStorageBytes(0x4d, 16)
 	listed := []*EvsListedObject{
 		{Key: "seg/" + strings.Repeat("ab", 32), ByteCount: 8 * 1024 * 1024, Sha256: testStorageBytes(0x51, 32)},
+		{Key: "idx/" + strings.Repeat("cd", 16) + "/" + strings.Repeat("ef", 16) + "/00000000000000000002.e", ByteCount: 700, Sha256: testStorageBytes(0x53, 32), EntryState: "carried:1"},
 		{Key: "stmt/" + strings.Repeat("cd", 16) + "/00000000000000000007", ByteCount: 900, Sha256: testStorageBytes(0x52, 32)},
 	}
 	messages := []proto.Message{
@@ -297,8 +307,9 @@ func TestStorageFieldsTakeTheirNumbersOnTheWire(t *testing.T) {
 		{name: "EvsRepoObject.state arriving", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_ARRIVING}, want: []byte{0x20, 6}},
 		{name: "EvsRepoObject.state moving", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_MOVING}, want: []byte{0x20, 7}},
 		{name: "EvsRepoObject.state moved", message: &EvsRepoObject{State: EvsRepoState_EVS_REPO_MOVED}, want: []byte{0x20, 8}},
-		// field 10, varint; and field 2's codes, 138 a two-byte varint
+		// fields 10 and 11, varints; and field 2's codes, 138 a two-byte varint
 		{name: "EvsRefusalReply.moved_to", message: &EvsRefusalReply{MovedTo: EvsStoreMode_EVS_STORE_HOSTED}, want: []byte{0x50, 1}},
+		{name: "EvsRefusalReply.arriving", message: &EvsRefusalReply{Arriving: true}, want: []byte{0x58, 1}},
 		{name: "EvsRefusalReply.code moved", message: &EvsRefusalReply{Code: EvsRefusalCode_EVS_REFUSAL_MOVED}, want: []byte{0x10, 77}},
 		{name: "EvsRefusalReply.code moving", message: &EvsRefusalReply{Code: EvsRefusalCode_EVS_REFUSAL_MOVING}, want: []byte{0x10, 0x8a, 0x01}},
 	}

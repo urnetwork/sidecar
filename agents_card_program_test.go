@@ -8,6 +8,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -98,6 +99,36 @@ func TestCardRegistrationDoesNotInheritProgram(t *testing.T) {
 	}
 }
 
+// Two programs whose definitions name an agent alike each have one of their own on the device or enclave that runs their
+// schedules, in every later run too. A person's own session takes the name as before.
+func TestCardOfScheduledProgram(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	register := func(program string, scheduled bool) *AgentRegistration {
+		t.Helper()
+		got, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fixer", Program: testConfigId(program), Scheduled: scheduled, Harness: "native", Model: "example"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first, second := register("guardrails", true), register("sweep", true)
+	if first.Name != "fixer" || second.Name != "fixer-2" || first.AgentId == second.AgentId || first.Card.AgentRepo == second.Card.AgentRepo {
+		t.Fatalf("two programs' agents are %+v and %+v", first, second)
+	}
+	for _, again := range []struct {
+		program string
+		card    *AgentRegistration
+	}{{program: "sweep", card: second}, {program: "guardrails", card: first}} {
+		if got := register(again.program, true); got.Created || got.Name != again.card.Name || got.AgentId != again.card.AgentId || got.Card.Program != testConfigId(again.program) {
+			t.Fatalf("the next run of %s got %+v", again.program, got)
+		}
+	}
+	if got := register("her own", false); got.Name != "fixer" || got.AgentId != first.AgentId {
+		t.Fatalf("her own session got %+v", got)
+	}
+}
+
 // The first send fills a child's repo. A concurrent registration cannot redirect that write to another program.
 func TestCardProgramOnChildRepoCreation(t *testing.T) {
 	for _, moved := range []bool{false, true} {
@@ -125,6 +156,25 @@ func TestCardProgramOnChildRepoCreation(t *testing.T) {
 		if err != nil || view.Card.Program != card.Program || (view.Card.AgentRepo == (Id{})) != moved {
 			t.Fatalf("child card with moved=%t = %+v, %v", moved, view, err)
 		}
+	}
+}
+
+// The Harness's own registration says that a schedule started the agent: two programs whose agents ask for one name get
+// a card each, and neither run writes over the other's.
+func TestHarnessRegistersScheduledProgramsApart(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Harness: "ur test"})
+	names := []string{}
+	for _, program := range []Id{testConfigId("sweep"), testConfigId("guardrails")} {
+		name, err := skill.Register(env.world.ctx, &HarnessAgentRegistration{AgentId: NewId(), RunId: NewId(), Name: "fixer",
+			Model: "local-gemma", Program: &program, scheduled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if !slices.Equal(names, []string{"fixer", "fixer-2"}) {
+		t.Fatalf("two programs' agents registered as %q", names)
 	}
 }
 

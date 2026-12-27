@@ -254,7 +254,7 @@ func (self *SessionGatewayRecorder) formOf(runId Id, grantId Id, object map[stri
 	}
 	// the journal's own exceptions and cut, which it runs again on raw as it journals a new node; a node found by its
 	// chain hash was recorded with this very item, or its hash would differ
-	value, counts, err := sessionApplyExceptions(value, nil, self.journal.redactor)
+	value, counts, err := sessionApplyExceptions(value, nil, self.journal.redactor, sessionRedactWhere(runId))
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +419,7 @@ func (self *SessionGatewayCall) takeParams(params map[string]any) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionGatewayRefused, err)
 	}
-	redacted, matches := sessionRedactStrings(value, self.recorder.journal.redactor)
+	redacted, matches := sessionRedactStrings(value, self.recorder.journal.redactor, sessionRedactWhere(self.binding.RunId))
 	canonical, err := sessionCanonical(redacted)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionGatewayRefused, err)
@@ -571,15 +571,17 @@ func (self *SessionGatewayCall) takeInput(ctx context.Context, input []map[strin
 		drafts = append(drafts, draft)
 	}
 	if 0 < len(drafts) {
+		// the nodes before a refusal stand in the journal, so the index takes them too: the request sent again
+		// finds them held, each with whether its item is whole
 		journaled, err := recorder.journal.Journal(ctx, self.run, drafts...)
-		if err != nil {
-			return err
-		}
 		for i, written := range journaled {
 			node := nodes[held+i]
 			node.runId, node.nodeId = runId, written.NodeId
 			node.inexact = self.takeJournaled(node, written)
 			self.added(node.chainSha256, false, written, node.inexact)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	self.inputs = nodes

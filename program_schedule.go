@@ -40,6 +40,8 @@ type programScheduleCatalog struct {
 	// Approvals no schedule runs on for an entry whose writer's right was not judged, with that writer
 	// (programUncheckedApprovals).
 	uncheckedApprovals map[Id]Id
+	// this writer's session entries that the store had not taken when the vault was read
+	sessions []*programJournalSession
 }
 
 // An entry with no readable header could conceal a newer grant, a revocation
@@ -57,8 +59,19 @@ func programScheduleVersions(ctx context.Context, record *SidecarRecord, vaultId
 
 // programScheduleVersions, and where away is true and the store's holder cannot be reached, what this device last
 // verified of the vault, marked cached (programCommunitySync). Only a runner's read takes the cache: a write's limit
-// check never does.
+// check never does. A read whose journal this device wrote past shows that entry as a gap in its own chain, and is
+// taken again: a run reads with no writer lock held while other schedules of its minute write.
 func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vaultId Id, away bool) (*programScheduleCatalog, error) {
+	for {
+		catalog, err := programScheduleVersionsOnce(ctx, record, vaultId, away)
+		if err != nil || catalog.complete || catalog.cached || ctx.Err() != nil || !record.writer.wrotePast(vaultId, catalog.head) {
+			return catalog, err
+		}
+	}
+}
+
+// One read of programScheduleVersionsAway.
+func programScheduleVersionsOnce(ctx context.Context, record *SidecarRecord, vaultId Id, away bool) (*programScheduleCatalog, error) {
 	journal := &programJournal{}
 	pending, err := programSchedulePending(record, vaultId, journal)
 	if err != nil {
@@ -66,24 +79,25 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 	}
 	reader := record.Reader()
 	cached := false
+	// what this read's own sync left, with no other sync in between
+	synced := reader.syncPinned
 	if away {
 		cached, err = programCommunitySync(ctx, reader, vaultId)
-	} else {
-		err = reader.Sync(ctx, vaultId)
+		synced = reader.viewPinned
 	}
 	if err != nil {
 		return nil, err
 	}
 	catalog := &programScheduleCatalog{head: journal.head, cached: cached}
 	auth := record.writer.auth()
-	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
+	err = synced(ctx, vaultId, func(log *recordReadLog, pins *recordPins) {
 		if log == nil {
 			return
 		}
 		catalog.revision = log.searchRevision
 		writer := record.writer.sidecarId
 		disputed := programScheduleDisputed(log, writer, journal)
-		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
+		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, pins, writer, journal)
 		catalog.uncheckedApprovals = programUncheckedApprovals(log)
 		for _, entry := range log.shownWithLock() {
 			if !programScheduleHasHeader(entry) {
@@ -129,6 +143,14 @@ func programScheduleVersionsAway(ctx context.Context, record *SidecarRecord, vau
 					version.body = nil
 				}
 				catalog.versions = append(catalog.versions, version)
+			}
+		}
+		for _, session := range journal.sessions {
+			if !disputed[session.leaf] && log.leafEntries[session.leaf] == nil {
+				if log.erasedEntryIds[session.entryId] {
+					session.body = nil
+				}
+				catalog.sessions = append(catalog.sessions, session)
 			}
 		}
 	})
@@ -224,12 +246,13 @@ func programScheduleDisputed(log *recordReadLog, writer Id, journal *programJour
 }
 
 // A missing link, even of another kind, might conceal a newer schedule. A pin by itself
-// can locate a writer's head after compaction but cannot recover the missing entries.
-func programScheduleChainsComplete(log *recordReadLog, writer Id, journal *programJournal) bool {
-	if !log.complete || log.pins == nil {
+// can locate a writer's head after compaction but cannot recover the missing entries. pins are every writer's, as
+// viewPinned reads them.
+func programScheduleChainsComplete(log *recordReadLog, pins *recordPins, writer Id, journal *programJournal) bool {
+	if !log.complete || pins == nil {
 		return false
 	}
-	for id, pin := range log.pins.streamVersions {
+	for id, pin := range pins.streamVersions {
 		if log.streamVersions[id] < pin {
 			return false
 		}
@@ -240,7 +263,7 @@ func programScheduleChainsComplete(log *recordReadLog, writer Id, journal *progr
 			return false
 		}
 	}
-	for id, pin := range log.pins.writerHeads {
+	for id, pin := range pins.writerHeads {
 		if chain := log.writerChains[id]; chain == nil || chain.head < pin.Seq || chain.seqLeafs[pin.Seq] != pin.Leaf {
 			return false
 		}
@@ -250,7 +273,8 @@ func programScheduleChainsComplete(log *recordReadLog, writer Id, journal *progr
 }
 
 // The program history check syncs the vault again. Hold a new write if that sync discovered
-// anything, or if the device no longer reads this vault. A retry takes both views again.
+// anything (errProgramScheduleMoved), or if the device no longer reads this vault. A retry takes
+// both views again.
 func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramStore, vaultId Id,
 	schedule *ProgramStandingSchedule) (*programScheduleVersion, error) {
 	current := false
@@ -263,8 +287,12 @@ func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramSto
 	if id, err := store.readableVault(); err != nil || id != vaultId {
 		return nil, ErrProgramVaultUnavailable
 	}
-	if !current || !self.complete {
+	switch {
+	case !self.complete:
 		return nil, ErrProgramStandingHistoryUnproved
+	case !current:
+		// after a whole read, a log with entries unread is one that another sync, cut off, has begun to read
+		return nil, errProgramScheduleMoved
 	}
 	heads, err := self.heads()
 	if err != nil {

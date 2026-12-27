@@ -83,7 +83,8 @@ func NewSearchBaseRpcSource(name string, rawUrl string, client *http.Client, set
 	if client == nil {
 		return nil, fmt.Errorf("searchsigner: the Base source %s has no client", name)
 	}
-	return &searchBaseRpcSource{name: name, url: parsed, client: client, settings: settings}, nil
+	// net/http names the URL, and so the key, to a redirect's target as its Referer
+	return &searchBaseRpcSource{name: name, url: parsed, client: sidecar.HttpClientWithoutRedirects(client), settings: settings}, nil
 }
 
 // See SearchBaseSource.

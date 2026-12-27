@@ -15,7 +15,8 @@ AclComputeRows.budgets: {number: 7, type: repeated AclComputeBudgetRow, row: api
 AclComputeRows.programs_share: {number: 8, type: ProgramsShareMode, row: api-7, sees: "the compute block's projected fields"}
 AclComputeRows.direct_stopped: {number: 9, type: repeated string, row: api-7, sees: "the direct providers stopped"}
 AclComputeRows.residency: {number: 10, type: string, row: api-7, sees: "the compute block's projected fields"}
-AclComputeRows.tiers: {number: 11, type: repeated string, row: api-7, sees: "the privacy tiers allowed"}
+AclComputeRows.own_device_attach_off: {number: 11, type: bool, row: api-7, sees: "the compute block's projected fields"}
+AclComputeRows.tiers: {number: 12, type: repeated string, row: api-7, sees: "the privacy tiers allowed"}
 AclComputeBudgetRow.subject: {number: 1, type: bytes, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.per: {number: 2, type: uint32, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.day_nano_usd: {number: 3, type: uint64, row: api-7, sees: "budget amounts with their subjects"}
@@ -25,6 +26,8 @@ AclComputeBudgetRow.month_nano_usd: {number: 4, type: uint64, row: api-7, sees: 
 AclTarget.model_glob: {number: 11, type: string, row: api-7, sees: "rules with targets"}
 AclTarget.compute_resource: {number: 12, type: AclComputeResource, row: api-7, sees: "rules with targets"}
 AclTarget.listener: {number: 13, type: bytes, row: api-7, sees: "rules with targets"}
+# a compute:enclave rule's shapes, which the broker holds a create to as it does the block's list (§16.6, QD-2124)
+AclRule.enclave_shapes: {number: 15, type: repeated string, row: api-7, sees: "the enclave shapes"}
 # agent_repos' deposit rule, evs:kind:agent: a target naming a repo kind, no repo or name (QD-1433)
 AclTarget.repo_kind: {number: 14, type: RepoKind, row: api-7, sees: "rules with targets"}
 

@@ -116,6 +116,10 @@ type SidecarHostRequirement string
 const (
 	// On every rung: without it a sidecar runs nothing.
 	SidecarHostRequired SidecarHostRequirement = "required"
+	// Where a network's store is hosted (evs and gkm): on Pro and Team, and on Community in a downgrade's grace. A
+	// Community network's store is one of its own devices', reached over a stream, and runs without them (owner
+	// decision 816).
+	SidecarHostWithHostedStore SidecarHostRequirement = "hosted-store"
 	// Rungs 1 and 2: RPC, streams, sockets, mail and bridge. Without it a sidecar is on rung 3, HTTPS-only.
 	SidecarHostStreams SidecarHostRequirement = "streams"
 	// With sockets (§9).
@@ -134,6 +138,7 @@ const (
 // Every requirement a list may name.
 var sidecarHostRequirements = []SidecarHostRequirement{
 	SidecarHostRequired,
+	SidecarHostWithHostedStore,
 	SidecarHostStreams,
 	SidecarHostWithSockets,
 	SidecarHostWithDns,
@@ -161,6 +166,14 @@ type SidecarHostListEntry struct {
 // host:tcp, for a dial.
 func (self *SidecarHostListEntry) Address() string {
 	return net.JoinHostPort(self.Host, strconv.Itoa(self.Tcp))
+}
+
+// https://<host>, with :<tcp> unless it is 443: where the host's urls start.
+func (self *SidecarHostListEntry) Origin() string {
+	if self.Tcp == 443 {
+		return "https://" + self.Host
+	}
+	return "https://" + self.Address()
 }
 
 // The SHA-256 digests IssuerSpkiSha256 carries.

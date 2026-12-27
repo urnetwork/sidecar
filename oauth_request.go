@@ -315,7 +315,7 @@ func connectionRequestArgsOf(raw []byte, settings *OauthSettings) (*connectionRe
 
 // The card args ask for, read against the policy, the definitions and the member's connections now, showing nothing.
 func (self *ServiceComponent) requestCard(ctx context.Context, args *connectionRequestArgs, tainted bool) (*ConnectionRequestCard, error) {
-	view, _, err := self.connectPolicy(false)
+	view, _, err := self.connectPolicy(ctx, false)
 	if err != nil {
 		return nil, err
 	}

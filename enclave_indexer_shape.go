@@ -27,6 +27,8 @@ type EnclaveIndexerShapeSettings struct {
 	StepUpShapeId string
 	// The most mailboxes the default shape indexes: 5, past which the setup offers the step up.
 	DefaultMailboxMaxCount int
+	// The hours of the average month the sheet's monthly price counts: 730 (§48.5).
+	MonthHourCount int64
 }
 
 // The defaults, the only place one is set.
@@ -35,6 +37,7 @@ func DefaultEnclaveIndexerShapeSettings() *EnclaveIndexerShapeSettings {
 		DefaultShapeId:         "cpu-1",
 		StepUpShapeId:          "cpu-2s",
 		DefaultMailboxMaxCount: 5,
+		MonthHourCount:         730,
 	}
 }
 

@@ -33,6 +33,13 @@ func TestBenchCacheSignedRateReachesPlacementAndPicker(t *testing.T) {
 	if points, ok := policy.BenchCacheUse("teetest", model.Model); !ok || points != 6000 {
 		t.Fatalf("weighted rate %d %v", points, ok)
 	}
+	unsigned, err := parseComputePolicy(build.Document, DefaultAttestSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if points, ok := unsigned.BenchCacheUse("teetest", model.Model); ok || points != 0 {
+		t.Fatalf("the same document without its signature gave rate %d", points)
+	}
 	broker := testInferCatalogAnswerModel("teetest", model.Model, protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "A1")
 	broker.InputNanoUsdPerMillion = 1000
 	broker.CachedInputNanoUsdPerMillion = 100

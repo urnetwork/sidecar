@@ -21,18 +21,18 @@ type testUrRecordRefusedTarget struct {
 	forgotten []sidecar.Id
 }
 
-func (self *testUrRecordRefusedTarget) recordRefused(log string) (*urRecordRefusedReply, error) {
+func (self *testUrRecordRefusedTarget) recordRefused(ctx context.Context, network string, log string) (*urRecordRefusedReply, error) {
 	return &urRecordRefusedReply{Entries: self.kept}, nil
 }
 
-func (self *testUrRecordRefusedTarget) recordRefusedOpen(log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error) {
+func (self *testUrRecordRefusedTarget) recordRefusedOpen(ctx context.Context, network string, log string, depositorId sidecar.Id, entryId sidecar.Id) (*urRecordRefusedOpenReply, error) {
 	if opened := self.opened[entryId]; opened != nil {
 		return opened, nil
 	}
 	return nil, errors.New("no such entry")
 }
 
-func (self *testUrRecordRefusedTarget) recordRefusedForget(log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error) {
+func (self *testUrRecordRefusedTarget) recordRefusedForget(ctx context.Context, network string, log string, depositorId sidecar.Id) (*urRecordRefusedForgetReply, error) {
 	self.forgotten = append(self.forgotten, depositorId)
 	return &urRecordRefusedForgetReply{EntryCount: len(self.kept)}, nil
 }

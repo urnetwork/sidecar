@@ -82,6 +82,23 @@ func testEnclaveRoomDns(ctx context.Context, query []byte) ([]byte, error) {
 	return message.Pack()
 }
 
+// The overlay's resolver as the enclave's own reaches it: it answers one question.
+func dialTestEnclaveRoomDns(ctx context.Context, network string, address string) (net.Conn, error) {
+	client, overlay := net.Pipe()
+	go func() {
+		defer overlay.Close()
+		query := make([]byte, enclaveResolverTcpByteCount)
+		count, err := overlay.Read(query)
+		if err != nil {
+			return
+		}
+		if answer, err := testEnclaveRoomDns(ctx, query[:count]); err == nil {
+			_, _ = overlay.Write(answer)
+		}
+	}()
+	return client, nil
+}
+
 func TestEnclaveDaemonRunsInTheRoom(t *testing.T) {
 	settings := enclaveRoomSettings(t)
 	program, err := os.Executable()
@@ -165,7 +182,15 @@ func TestEnclaveDaemonRunsInTheRoom(t *testing.T) {
 			return nil, err
 		}
 		serve, cancel := context.WithCancel(ctx)
-		named, err := container.ServeDns(serve, nil, testEnclaveRoomDns)
+		resolver := newEnclaveResolver(serve, &enclaveResolverArgs{
+			Route: func() (*WebFetchEnclaveRoute, error) { return nil, ErrEnclaveEgressNotApplied },
+			Private: func() *EnclaveResolverPrivate {
+				return &EnclaveResolverPrivate{Resolver: netip.MustParseAddrPort("100.80.0.1:53"), Zones: []string{"home.example"}}
+			},
+			Dial: dialTestEnclaveRoomDns,
+		})
+		network := container.Plan().Network
+		named, err := resolver.Listen(serve, netip.AddrPortFrom(network.HostPrefix.Addr(), uint16(network.DnsPort)), network.ContainerAddress)
 		if err != nil {
 			cancel()
 			listener.Close()
@@ -183,10 +208,11 @@ func TestEnclaveDaemonRunsInTheRoom(t *testing.T) {
 			cancel()
 			return nil, err
 		}
-		return &EnclaveDaemonService{Done: supervisorDone, Dependencies: []<-chan struct{}{served, named}, Close: func() {
+		return &EnclaveDaemonService{Done: supervisorDone, Dependencies: []<-chan struct{}{served, named.Done}, Close: func() {
 			cancel()
 			<-served
-			<-named
+			<-named.Done
+			resolver.Close()
 			stopRole()
 			stop, finish := context.WithTimeout(context.Background(), settings.StopTimeout)
 			defer finish()

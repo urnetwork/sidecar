@@ -136,6 +136,10 @@ func (self *Subprotocol) receiveStreamOpen(
 		// the gate passed this frame under a standing Hello: its peer, under the key on this frame
 		var key [32]byte
 		var ok bool
+		// an open never reaches the queue, where a call's peer meets the state (rpc_admission.go), so a peer the state let
+		// go since its Hello loses its gate here: its stream would open under the ended admission, only for the keepalive
+		// to reset it, where INVALID has a store's caller come again over a restricted session (stream_open.go)
+		self.peerAdmissionStands(sourceId)
 		identity, key, ok = self.peerVerifiedIdentity(sourceId)
 		if !ok || !hasClientPublicKey || key != clientPublicKey || !session.ok {
 			reject(protocol.StreamRejectCode_SR_INVALID)

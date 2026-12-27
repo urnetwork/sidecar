@@ -172,7 +172,7 @@ func TestForwardingSignerRefusesEachRuleAlone(t *testing.T) {
 		"a not_after too far": func(request *ForwardingSignRequest) {
 			request.NotAfter = world.clock.Now().Add(168*time.Hour + time.Millisecond)
 		},
-		"a share link": func(request *ForwardingSignRequest) { request.ShareId = NewId() },
+		"a share link with no share signer": func(request *ForwardingSignRequest) { request.ShareId = NewId() },
 	} {
 		request := world.request()
 		mutate(request)

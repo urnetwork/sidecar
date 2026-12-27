@@ -79,6 +79,9 @@ func TestProgramImportRemoval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(review.Line, "deletes the enclave and its snapshot") || !strings.Contains(review.Line, "history, branches and open pull requests stay") {
+			t.Fatalf("the review says %q", review.Line)
+		}
 		if err := settings.RemovePack(ctx, name, review.Digest, false); err == nil || host.approvals != 0 {
 			t.Fatal("removed without confirmation")
 		}

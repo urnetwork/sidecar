@@ -181,15 +181,17 @@ type storageProgramKeeper struct {
 
 // What the store's side opens a store with.
 type storageProgramStoreArgs struct {
-	Id        Id                      `json:"id"`
-	Place     string                  `json:"place"`
-	NetworkId Id                      `json:"network_id"`
-	PlaceId   Id                      `json:"place_id"`
-	Settings  *SidecarStorageSettings `json:"settings"`
-	AppHost   bool                    `json:"app_host"`
-	Network   bool                    `json:"network"`
-	ReadOnly  bool                    `json:"read_only"`
-	Host      *storageProgramHostNow  `json:"host"`
+	Id        Id     `json:"id"`
+	Place     string `json:"place"`
+	NetworkId Id     `json:"network_id"`
+	PlaceId   Id     `json:"place_id"`
+	// See StorageHeldArgs.GenesisSha256.
+	GenesisSha256 []byte                  `json:"genesis_sha256,omitempty"`
+	Settings      *SidecarStorageSettings `json:"settings"`
+	AppHost       bool                    `json:"app_host"`
+	Network       bool                    `json:"network"`
+	ReadOnly      bool                    `json:"read_only"`
+	Host          *storageProgramHostNow  `json:"host"`
 }
 
 // What a store reads of its Sidecar with no wait, sent again whenever it may have changed.
@@ -207,20 +209,22 @@ func newStorageProgramHostNow(storeId Id, host StorageHeldHost) *storageProgramH
 	return now
 }
 
-// See StorageKeeper.
+// See StorageKeeper. The support log is this program's: of the store's events it hears that it did not open.
 func (self *storageProgramKeeper) OpenHeld(ctx context.Context, args *StorageHeldArgs) (StorageHeld, error) {
 	settings := *args.Settings
 	store := &storageProgramHeldStore{
 		page: self.page, id: NewId(), networkId: args.NetworkId, settings: &settings, host: args.Host, hostedWoken: make(chan struct{}, 1),
+		format2: StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized(),
 	}
 	// the store asks its host as it opens
 	self.page.hosts.set(store.id, store)
 	hold, err := self.page.side.hold(ctx, "open", &storageProgramStoreArgs{
-		Id: store.id, Place: self.place, NetworkId: args.NetworkId, PlaceId: args.PlaceId, Settings: args.Settings,
+		Id: store.id, Place: self.place, NetworkId: args.NetworkId, PlaceId: args.PlaceId, GenesisSha256: args.GenesisSha256, Settings: args.Settings,
 		AppHost: args.AppHost, Network: args.Network, ReadOnly: args.ReadOnly, Host: newStorageProgramHostNow(store.id, args.Host),
 	}, &store.directory, nil)
 	if err != nil {
 		self.page.hosts.remove(store.id)
+		SupportLogOrNone(args.SupportLog).Event(SupportLogCodeStorageOpenFailed)
 		return nil, err
 	}
 	store.hold = hold
@@ -438,6 +442,8 @@ type storageProgramHeldStore struct {
 	needed    func(sidecarId Id, version uint64) bool
 	// the log's state as last read, which is asked for again only where it moved
 	state *ConfigState
+	// what the store takes of format 2, as this program last gave it
+	format2 StorageFormat2
 }
 
 var _ StorageHeld = (*storageProgramHeldStore)(nil)
@@ -462,6 +468,7 @@ type storageProgramStoreCall struct {
 	MountId   Id                 `json:"mount_id,omitzero"`
 	ByteCount int64              `json:"byte_count,omitempty"`
 	On        bool               `json:"on,omitempty"`
+	Format2   StorageFormat2     `json:"format2,omitzero"`
 	// whether the store's log stopped for good, and the move and the tip it stops for
 	LogStopped  bool                     `json:"log_stopped,omitempty"`
 	MigrationId Id                       `json:"migration_id,omitzero"`
@@ -627,6 +634,24 @@ func (self *storageProgramHeldStore) Status() (*StorageServiceStatus, error) {
 // See StorageHeld.
 func (self *storageProgramHeldStore) SetCap(capByteCount int64) error {
 	return self.call(self.hold.ctx, "set_cap", &storageProgramStoreCall{ByteCount: capByteCount}, nil)
+}
+
+// See StorageHeld. It is what this program last gave the store, which nobody else gives one.
+func (self *storageProgramHeldStore) Format2() StorageFormat2 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.format2
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// the store takes it also where the purge's first pass is not queued, which is the call's error then
+		self.format2 = format2.normalized()
+	}()
+	return self.call(ctx, "set_format2", &storageProgramStoreCall{Format2: format2}, nil)
 }
 
 // See StorageHeld.
@@ -845,7 +870,7 @@ func (self *storageProgramHeldStore) Export(ctx context.Context, args *StorageHe
 	})
 	defer self.page.folders.remove(ref.Id)
 	exported := &storageProgramExported{}
-	err := self.page.side.call(ctx, "export", &storageProgramStoreCall{Id: self.id, Folder: ref}, exported, storageProgramProgress(args.Progress))
+	err := self.page.side.call(ctx, "export", &storageProgramStoreCall{Id: self.id, SidecarId: args.ExporterId, Folder: ref}, exported, storageProgramProgress(args.Progress))
 	if err != nil {
 		return nil, err
 	}
