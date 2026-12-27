@@ -173,6 +173,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesGitAway:         "A cloud computer needs this repository now. Your SSH key stays on your devices, and none of them answered. Keep the app open after you approve.",
 	ApprovalNoteDoesAssistantRead:   "This assistant can read these parts of your network from now on, and its company gets what it reads.",
 	ApprovalNoteDoesAssistantChange: "It can also change files, sessions and settings there without asking. What reaches other people still asks you.",
+	ApprovalNoteDoesAssistantCode:   "Approve only if your browser shows this code now. Somebody else who has the address can ask too.",
 	ApprovalNoteDoesPush:            "Approving sends this push to the git host, once.",
 	ApprovalNoteDoesReplaceCommits:  "This push replaces commits that the git host has now.",
 	ApprovalNoteDoesDeleteRef:       "This push deletes a branch or a tag on the git host.",
@@ -362,6 +363,7 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		use, err := parseAssistantUse(action.GetDeviceAction())
 		add(ApprovalNoteDoesAssistantRead, true)
 		add(ApprovalNoteDoesAssistantChange, err == nil && use.Change)
+		add(ApprovalNoteDoesAssistantCode, true)
 	case SidecarActionGitPush:
 		push, err := parseGitPush(action.GetDeviceAction())
 		if err != nil {

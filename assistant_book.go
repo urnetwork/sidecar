@@ -297,7 +297,7 @@ func (self *assistantBook) access(accessToken string, now time.Time) (*assistant
 	if grant == nil {
 		return nil, ErrAssistantToken
 	}
-	if grant.Before != "" && index == len(grant.Access)-1 {
+	if grant.Before != "" && grant.BeforeMs != 0 && index == len(grant.Access)-1 {
 		// the answer arrived, so the refresh token before it has had its use. Where that can't be kept it stays as it is,
 		// and is over with its time
 		_ = self.change(func(file *assistantBookFile) error {
