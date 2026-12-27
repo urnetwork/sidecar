@@ -222,7 +222,7 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	if place < 0 {
 		item := list.add(len(list.items), aclPolicyRoleText(wanted), true, self.indentation)
 		list.changed, list.writers[item] = true, i
-		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), After: item.shown()})
+		self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), After: item.shown(), FollowsGroup: DirectoryGroupShown(wanted.Directory)})
 		return nil
 	}
 	item := list.items[place]
@@ -236,7 +236,7 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 	before := item.shown()
 	item.text = text
 	list.changed, list.writers[item] = true, i
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), Before: before, After: item.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: wanted.shown(), Before: before, After: item.shown(), FollowsGroup: DirectoryGroupShown(wanted.Directory)})
 	return nil
 }
 
@@ -244,7 +244,7 @@ func (self *aclPolicyEditor) applyRole(i int, edit *AclPolicyEdit) error {
 func (self *aclPolicyEditor) takeRole(i int, edit *AclPolicyEdit, list *aclPolicyEditList, place int, role *AclOwnRole) {
 	taken := list.take(place)
 	list.changed = true
-	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: role.shown(), Before: taken.shown()})
+	self.change(AclPolicyEditChange{Act: edit.Act, Edit: i, Role: role.shown(), Before: taken.shown(), FollowsGroup: DirectoryGroupShown(role.Directory)})
 }
 
 // Gives wanted a range where it asks for a size alone: the one it has where that is of the size, else aclRoleRangeFree's.
