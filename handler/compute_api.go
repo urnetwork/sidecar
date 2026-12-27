@@ -174,7 +174,7 @@ var (
 		return nil
 	}
 	computeApiMaySee = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if _, member := caller.SeesMember(); !caller.SeesNetwork() && !member {
+		if _, member := caller.SeesMember(); !caller.SeesNetwork() && !member && !caller.readsAsOwner() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotSee)
 		}
 		return nil
@@ -184,7 +184,7 @@ var (
 			caller.MemberId != nil && caller.Role == bridge.MemberRole_MEMBER_ROLE_OWNER {
 			return computeApiMaySee(caller)
 		}
-		if !caller.ConsentedDevice() {
+		if !caller.ConsentedDevice() && !caller.readsAsOwner() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalConsentedDeviceRequired)
 		}
 		return computeApiMaySee(caller)

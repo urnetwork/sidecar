@@ -503,6 +503,17 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 	return self.labeler(ctx).StatementView(statement), nil
 }
 
+// The credits added up to the end of month (YYYY-MM, UTC), whole months back (§9.13): one page of them.
+func (self *ComputeClient) StatementLots(ctx context.Context, month string) (json.RawMessage, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	return api.ComputeStatementLots(ctx, month)
+}
+
 // Reads the spend view of the last 30 days and all time, with its IDs named on the device.
 func (self *ComputeClient) Spend(ctx context.Context, by ComputeSpendBy) (*ComputeSpendView, error) {
 	api, err := self.api()

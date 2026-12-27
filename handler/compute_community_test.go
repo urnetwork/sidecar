@@ -3,7 +3,8 @@ package handler
 // The api/compute frame on Community (D-CACL-9; owner decision 816; storage-compute-broker): api holds no projection,
 // so the network's credential, the owner's sign-in, reads the spend view that elsewhere asks for the person's
 // consented device, buys, and sees the charges, by its role; a sidecar's token there, which names no member, reads the
-// balance, plans and pay-as-you-go state (§48.17) and handles direct provider questions (§44.7).
+// balance, plans and pay-as-you-go state (§48.17) and handles direct provider questions (§44.7). Where api's records say
+// that the owner's own sign-in brought the sidecar, it reads the charges, statements and spend view too.
 // Pro's network credential is still refused the spend view.
 
 import (
@@ -114,6 +115,42 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 	if len(allowedRoutes) != 0 {
 		t.Fatalf("missing Community routes %v", allowedRoutes)
 	}
+
+	// the device that the owner's own sign-in brought reads the network's money besides, all of it, and changes nothing
+	own := *device
+	own.CommunityOwnerDevice = true
+	if _, member := own.SeesMember(); own.MayBuy() || member || own.ConsentedDevice() || !own.BuysSignedIn() {
+		t.Error("the owner's device holds more than the reads")
+	}
+	if memberId := computeApiViewMember(&own); memberId != nil {
+		t.Errorf("the owner's device sees the charges of %s alone", *memberId)
+	}
+	reads := map[string]bool{"GET /compute/charges": true, "GET /compute/statement": true, "GET /compute/spend": true}
+	for _, route := range ComputeApiRoutes(nil) {
+		key := route.Method + " " + route.Path
+		if before, now := route.authorize(device) == nil, route.authorize(&own) == nil; now != (before || reads[key]) {
+			t.Errorf("the owner's device at %s: allowed %v, before %v", key, now, before)
+		}
+	}
+	for label, change := range map[string]func(caller *ComputeApiCaller){
+		"tagged":           func(caller *ComputeApiCaller) { caller.Tagged = true },
+		"ephemeral":        func(caller *ComputeApiCaller) { caller.Ephemeral = true },
+		"an enclave":       func(caller *ComputeApiCaller) { caller.Enclave = true },
+		"delegated":        func(caller *ComputeApiCaller) { caller.DelegationAdmitted = true },
+		"an agent's token": func(caller *ComputeApiCaller) { caller.Credential = ComputeApiCredentialAgent },
+		"hosted":           func(caller *ComputeApiCaller) { caller.Community = false },
+		"no sidecar":       func(caller *ComputeApiCaller) { caller.SidecarId = nil },
+	} {
+		caller := own
+		change(&caller)
+		for key := range reads {
+			method, path, _ := strings.Cut(key, " ")
+			if testComputeApiRoute(t, method, path).authorize(&caller) == nil {
+				t.Errorf("%s: %s is open", label, key)
+			}
+		}
+	}
+
 	device.Tagged = true
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		if testComputeApiRoute(t, method, "/compute/overruns").authorize(device) == nil {

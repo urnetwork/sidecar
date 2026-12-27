@@ -28,9 +28,11 @@
 // a Member's grant is never read (fails closed).
 //
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
-// resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
-// the network credential, the owner's own sign-in, which names the network's one member, its owner, whom every charge
-// there counts to and who pays (ComputeApiCaller.Community). A Community sidecar can read the balance.
+// resolves no sidecar's member, role or consent: the routes that ask for one take the network credential, the owner's
+// own sign-in, which names the network's one member, its owner, whom every charge there counts to and who pays
+// (ComputeApiCaller.Community). The charges, the statement and the spend view take that sign-in too, and each device
+// that it brought (CommunityOwnerDevice), which reads what the owner reads and changes nothing; never a server, an
+// agent, an enclave or a key's client. A Community sidecar can read the balance.
 // An untagged personal device can also read plans, pay-as-you-go status, its own overruns and the compute terms, which it
 // asks for before each web search; it accepts none.
 // Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above.
@@ -99,6 +101,10 @@ type ComputeApiCaller struct {
 	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
 	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
 	CommunityOwnerSignedIn bool
+	// The Community sidecar's client was made by the personal owner's own sign-in, as api's records of its mint say, and
+	// not by a key, an enrollment or another sidecar. Read only for the routes that show the network's money. It names
+	// no member and gives no right to buy or change anything.
+	CommunityOwnerDevice bool
 }
 
 // The roles that see the network's charges and spend view (§9.10).
@@ -167,6 +173,13 @@ func (self *ComputeApiCaller) MayBuy() bool {
 func (self *ComputeApiCaller) BuysSignedIn() bool {
 	return self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil && self.MemberId == nil &&
 		!self.Tagged && !self.Enclave && !self.DelegationAdmitted
+}
+
+// Whether the caller is the owner's own device on a network that keeps its own storage, which reads the network's
+// charges, statements and spend view as the owner's sign-in does there, and nothing more.
+func (self *ComputeApiCaller) readsAsOwner() bool {
+	return self.CommunityOwnerDevice && self.Community && self.Credential == ComputeApiCredentialSidecar && self.SidecarId != nil &&
+		!self.Tagged && !self.Enclave && !self.Ephemeral && !self.DelegationAdmitted
 }
 
 // Whether the caller sees the network's charges, statements and spend view: an Owner, Billing admin, Admin, Network
