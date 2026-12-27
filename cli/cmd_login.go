@@ -48,6 +48,14 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		defer parsed.erase()
+		goesOn, err := cli.reviewInvite(ctx, cli, parsed)
+		if err != nil {
+			return err
+		}
+		if !goesOn {
+			cli.printf("not joined\n")
+			return nil
+		}
 		invite = parsed
 	}
 	if done, err := urLoginThroughApp(ctx, cli, options, invite); done || err != nil {

@@ -295,6 +295,8 @@ type urCli struct {
 	login urLoginFunction
 	// ur login --device's: the same login by RFC 8628's device grant (cmd_login_device.go)
 	loginDevice urLoginFunction
+	// shows what an invitation is for, and asks whether to go on (cmd_login_invite_review.go)
+	reviewInvite func(ctx context.Context, cli *urCli, invite *urLoginInvite) (bool, error)
 	// §16.7's hook bounds, which ur hook reads
 	ingest *sidecar.SidecarIngestSettings
 	// §16's offer to register a presence key after a login (cmd_keys_presence.go)
@@ -345,6 +347,7 @@ func newUrCli() *urCli {
 		spawnCopy:       spawnDetached,
 		login:           urcliLoginEntry,
 		loginDevice:     urcliDeviceLoginEntry,
+		reviewInvite:    reviewUrLoginInvite,
 		ingest:          sidecar.DefaultSidecarSettings().Ingest,
 		// §16.6's first run row (cmd_keys_presence.go)
 		offerPresenceKey: urOfferPresenceKey,
