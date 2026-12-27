@@ -4,6 +4,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,5 +74,44 @@ func TestUrFindDeletedMail(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "\x1b") || !strings.Contains(stderr.String(), "2 more from deleted mail.") {
 		t.Errorf("output %q, %q", stdout.String(), stderr.String())
+	}
+}
+
+// The folder the person is in goes with a find, so its names lead. What the daemon ranks last stands below its count.
+func TestUrFindFromHereAndFoldedMatches(t *testing.T) {
+	froms := make(chan string, 1)
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodFind, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			var params struct {
+				From string `json:"from"`
+			}
+			if err := json.Unmarshal(call.Params, &params); err != nil {
+				return nil, err
+			}
+			froms <- params.From
+			return &sidecar.FileFindResult{Hidden: 1, Files: []*sidecar.FileFindMatch{{Path: "/w/report.md", Why: "name: report.md"},
+				{Path: "/w/node_modules", Kind: "folder", Why: "ignored folder"}, {Path: "/w/.report.md", Folded: true, Why: "name: .report.md"}}}, nil
+		}})
+		if err != nil {
+			panic(err)
+		}
+	})
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(folder)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	stdout, stderr := &strings.Builder{}, &strings.Builder{}
+	cli.stdout, cli.stderr = stdout, stderr
+	if code := testUrRun(cli, "find", "report.md"); code != 0 {
+		t.Fatalf("find %d, %s", code, stderr.String())
+	}
+	if from := <-froms; from != filepath.ToSlash(folder) {
+		t.Errorf("the find is made from %q, want %q", from, folder)
+	}
+	want := []string{"/w/report.md — name: report.md", "/w/node_modules/ — ignored folder", "1 hidden", "  /w/.report.md — name: .report.md"}
+	if lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n"); !slices.Equal(lines, want) {
+		t.Errorf("the find prints %q, want %q", lines, want)
 	}
 }

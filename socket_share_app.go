@@ -296,11 +296,8 @@ func (self *SidecarFileShares) addAt(ctx context.Context, params *DaemonShareAdd
 // The live shares, and the tokens of records that don't read. Never a link. The records are read now, so an error is
 // a store that is locked.
 func (self *SidecarFileShares) List() ([]*DaemonShareStatus, []string, error) {
-	if !self.shares.read() {
-		if _, err := self.shares.openLedger(); err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, ErrSidecarStoreFailed
+	if err := self.shares.read(); err != nil {
+		return nil, nil, err
 	}
 	statuses, failedTokens := self.shares.list()
 	return statuses, failedTokens, nil

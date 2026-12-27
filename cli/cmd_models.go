@@ -47,11 +47,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/docopt/docopt-go"
 
@@ -211,11 +213,12 @@ func startUrLocalInference(ctx context.Context, stateDirectory string, settings 
 	}
 	local.pull, local.engine = pull, engine
 	local.pulls = sidecar.NewInferPulls(ctx, pull.Pull, inferSettings)
-	local.check = startUrLocalCheck(stateDirectory, settings, daemon, local, log)
+	local.check = startUrLocalCheck(stateDirectory, settings, inferSettings, daemon, local, log)
 	return local
 }
 
-// Makes the instance's engine running's local engine.
+// Makes the instance's engine running's local engine, and its classifier the one that decides running's tainted
+// actions.
 func (self *urLocalInference) attach(running *sidecar.Sidecar, log sidecar.Logger) {
 	if self == nil {
 		return
@@ -321,7 +324,7 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if id == "" {
-			for _, line := range urModelsUnderLines(listing) {
+			for _, line := range append(urModelsUnderLines(listing), urModelsMissingLines(listing)...) {
 				cli.printf("%s\n", line)
 			}
 			return nil
@@ -461,7 +464,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		if entry.Kind == sidecar.InferCatalogKindLocal {
 			lines = append(lines, "    Local · free · on this device")
 		}
-		if entry.Signed && entry.HarnessStrength != "" {
+		// a plan's list is the company's own and unsigned, but its models' strengths are not the company's word: the signed
+		// policy marks or measured them, and any other runs strong
+		if (entry.Signed || entry.Kind == sidecar.InferCatalogKindPlan) && entry.HarnessStrength != "" {
 			source := "not yet measured"
 			switch {
 			case entry.Measured && entry.MeasuredOn != "":
@@ -474,6 +479,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			lines = append(lines, fmt.Sprintf("    harness: %s (%s)", entry.HarnessStrength, source), "    "+urHarnessStrengthExplanation)
 			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
 				lines = append(lines, "    "+line)
+			}
+			if entry.Probe.Refuses() {
+				lines = append(lines, "    "+sidecar.HarnessSanitizeLine("no harness runs: "+entry.Probe.Refusal()))
 			}
 		}
 		if entry.Tuned != nil {
@@ -490,6 +498,12 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 		lines = append(lines, "no model is offered here")
 	}
 	lines = append(lines, urModelsUnderLines(listing)...)
+	return append(lines, urModelsMissingLines(listing)...)
+}
+
+// Why listing offers no local or no remote model, whichever view shows the models it does offer.
+func urModelsMissingLines(listing *sidecar.InferModelsListing) []string {
+	lines := []string{}
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
@@ -590,6 +604,18 @@ func urModelsPullError(pullErr *sidecar.InferPullError) error {
 	return fmt.Errorf("%s%s: %s%s", pullErr.Code, where, sidecar.HarnessSanitizeLine(pullErr.Message), fix)
 }
 
+// What a watch says that ended before its pull did. An interrupt leaves the pull to the daemon; a daemon that stopped
+// took it along, and what passed is kept.
+func urModelsPullCut(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return &urExitError{code: urExitInterrupted, err: errors.New("no longer watching: the daemon goes on with the pull, and ur models pull again shows it")}
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+		return urModelsPullError(&sidecar.InferPullError{Code: string(sidecar.InferErrorCanceled), Message: "the daemon stopped"})
+	}
+	return err
+}
+
 // ur models pull: the daemon's pull of name followed to its end, a line at each chunk.
 func runUrModelsPull(ctx context.Context, cli *urCli, network string, name string) error {
 	params := &sidecar.DaemonModelsPullParams{Network: network, Name: name, Follow: true}
@@ -604,7 +630,7 @@ func runUrModelsPull(ctx context.Context, cli *urCli, network string, name strin
 		}
 	})
 	if err != nil {
-		return err
+		return urModelsPullCut(ctx, err)
 	}
 	if reply.State != sidecar.DaemonModelsPullDone {
 		return urModelsPullError(reply.Error)
@@ -721,9 +747,11 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 func urModelsEgressAddress(addressKind string) string {
 	switch addressKind {
 	case sidecar.ModelEgressAddressDevice:
-		return "this device's own address"
+		return "this device's address, through your VPN while it is on"
 	case sidecar.ModelEgressAddressNetworkExit:
 		return "an exit's address, the network choosing it"
+	case sidecar.ModelEgressAddressEnclave:
+		return "your enclave's address"
 	}
 	return sidecar.HarnessSanitizeLine(addressKind)
 }
@@ -938,6 +966,14 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	return lines
 }
 
+// What the terminal asks once the change is shown: a pick, which the command takes alone, by its task type (§40.16).
+func urModelsSetQuestion(params *sidecar.DaemonModelsSetParams) string {
+	for task := range params.Picks {
+		return "Pick this for " + sidecar.PickerTask(task).Label() + "?"
+	}
+	return "set the models key?"
+}
+
 // ur models set: the change printed, a yes taken on /dev/tty, then the Confirm method; refused without a terminal.
 func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts,
 	callDaemon func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error) error {
@@ -989,7 +1025,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	tty, err := cli.openTty()
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
+		return fmt.Errorf("nothing changed: %w: %w", errUrNoTty, err)
 	}
 	if params.Egress != nil {
 		lines = append([]string{"network " + params.Network}, lines...)
@@ -999,7 +1035,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "set the models key?")
+	confirmed, err := confirmOnTty(cli, urModelsSetQuestion(params))
 	if err != nil {
 		return err
 	}

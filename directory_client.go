@@ -28,12 +28,17 @@ package sidecar
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A sync that panicked, which its log line tells more of.
+var errDirectorySyncPanicked = errors.New("directory: the sync panicked")
 
 // What a DirectoryClient reads and writes with.
 type DirectoryClientArgs struct {
@@ -87,6 +92,9 @@ type DirectoryClientArgs struct {
 	// Each run's taint, which a run's item carries as written (directory_run.go, RECORD-M6-16); nil reads every run
 	// tainted.
 	Runs RecordRunView
+	// Where SetRuns keeps the member's value: a DirectoryRunsConfig, held as any since the forwarding leg links none; nil
+	// keeps none.
+	RunsConfig any
 	// The network the directory is of, which every card and repo file names (directory_card.go): zero judges none of
 	// them, and writes none.
 	NetworkId Id
@@ -124,9 +132,15 @@ type DirectoryClient struct {
 	networkId Id
 	sign      func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 
+	// for a view's own copy, which binds no evs of its own, the evs its phone's client is bound to, asked of a loss alone
+	// (directory_loss.go); nil asks this client's
+	lossCards func() DirectoryCards
+
 	syncLock sync.Mutex
 	// the record reader over the copy, replaced at a lost read
 	reader *RecordReader
+	// whether evs could not answer the last sync's look at a stream it listed below the copy (directory_loss.go)
+	lookFailed bool
 
 	stateLock sync.Mutex
 	cards     DirectoryCards
@@ -139,6 +153,8 @@ type DirectoryClient struct {
 	readId Id
 	// See HoldUpkeep, nil for never
 	upkeepHeld func() (held bool, changed <-chan struct{})
+	// no loop syncs this client, so what a person asks is synced for first (syncForAsk)
+	syncOnAsk bool
 	// the fold of the directory read now, nil until one is asked for and after a lost read
 	fold *DirectoryFold
 	// the highest version of each repo's item this client wrote, until the copy reads it back
@@ -148,6 +164,8 @@ type DirectoryClient struct {
 	// this sidecar's run announcements (directory_run.go, which no ios_extension leg links), made at the first Runs:
 	// held as any, so this file, which the forwarding leg links, names none of their types
 	runs any
+	// where SetRuns keeps the member's value (DirectoryClientArgs.RunsConfig), a DirectoryRunsConfig
+	runsConfig any
 	// the client's other parts by name, each made at its first use and held as any for the same reason: the worker
 	// item (directory_worker.go), the requests (directory_request.go) and the decisions (directory_decide.go)
 	parts map[string]any
@@ -222,6 +240,7 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 		holdUnasked:     args.HoldUnasked,
 		unshownRepos:    args.UnshownRepos,
 		runView:         runView,
+		runsConfig:      args.RunsConfig,
 		networkId:       args.NetworkId,
 		sign:            args.Sign,
 
@@ -236,6 +255,10 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 // format 2's card and repo file versions for a fold of this client's, set by directory_card.go, which no ios_extension
 // leg links: each new file judged by its path's rules, then every accepted one's items. Nil folds entries alone.
 var directoryFoldFiles func(client *DirectoryClient, fold *DirectoryFold) []*directoryVersion
+
+// Where a Sidecar's directory client keeps the member's claims value (DirectoryClientArgs.RunsConfig), set by
+// directory_runs_config.go, which neither the ios_extension nor the sidecar_http leg links. Nil keeps none.
+var directoryRunsConfigOf func(sidecar *Sidecar) any
 
 // §16.11's readers row for the directory's ERASEs, set by directory_revoke.go, which no ios_extension leg links: the
 // ERASEs the reader takes, those of a directory admin, the rest alarming. Nil takes every one.
@@ -278,7 +301,8 @@ func (self directoryReaderStreams) ReadErasures(ctx context.Context, repoId Id, 
 }
 
 // The client's part of name, made by build at its first ask and kept: nil when build answers nil, which is asked
-// again at the next call.
+// again at the next call. build runs under the client's stateLock, so it calls nothing of the client's: a build that
+// does goes through composedPart.
 func (self *DirectoryClient) part(name string, build func() any) any {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -290,6 +314,25 @@ func (self *DirectoryClient) part(name string, build func() any) any {
 		self.parts[name] = part
 	}
 	return part
+}
+
+// A part whose build asks the client for its other parts or adds a hook.
+type directoryComposedPart struct {
+	// one build at a time; the client's stateLock is only ever taken under it, never the other way
+	buildLock sync.Mutex
+	// what build answered, nil until it answers one
+	made any
+}
+
+// part for such a build, which part itself cannot run: it builds under the stateLock those calls take.
+func (self *DirectoryClient) composedPart(name string, build func() any) any {
+	composed := self.part(name, func() any { return &directoryComposedPart{} }).(*directoryComposedPart)
+	composed.buildLock.Lock()
+	defer composed.buildLock.Unlock()
+	if composed.made == nil {
+		composed.made = build()
+	}
+	return composed.made
 }
 
 // Adds what a part runs after each sync the loop finished without error, with no lock held.
@@ -439,19 +482,25 @@ func (self *DirectoryClient) readableDirectory() (Id, error) {
 // Deletes the copy and the reader's state: this sidecar no longer reads the directory (§5.9). The caller holds
 // syncLock.
 func (self *DirectoryClient) loseRead(directoryId Id, cause error) error {
+	if err := self.dropCopy(); err != nil {
+		return err
+	}
+	self.log.Infof("[directory]%s: the read is lost, its copy deleted", recordChainIdText(directoryId))
+	return fmt.Errorf("%w: %w", ErrDirectoryReadLost, cause)
+}
+
+// Deletes the copy, and what this client holds of it with it. The caller holds syncLock.
+func (self *DirectoryClient) dropCopy() error {
 	if err := self.store.Reset(); err != nil {
 		return err
 	}
 	self.reader = self.newReader()
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.fold = nil
-		self.readId = Id{}
-		clear(self.repoWrittenVersions)
-	}()
-	self.log.Infof("[directory]%s: the read is lost, its copy deleted", recordChainIdText(directoryId))
-	return fmt.Errorf("%w: %w", ErrDirectoryReadLost, cause)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.fold = nil
+	self.readId = Id{}
+	clear(self.repoWrittenVersions)
+	return nil
 }
 
 // The directory's entries this copy verified, in read order (RecordReader.Entries), for RECORD-M6-14's fold.
@@ -532,6 +581,61 @@ func (self *DirectoryClient) ViewSync() {
 	self.signal()
 }
 
+// Whether each ask syncs first, for a host that runs no loop: an app's, which keeps the directory only as fresh as what
+// the person last asked of it.
+func (self *DirectoryClient) setSyncOnAsk(on bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.syncOnAsk = on
+}
+
+// Whether what a person asks is synced for first, since no loop syncs this client.
+func (self *DirectoryClient) syncsOnAsk() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.syncOnAsk
+}
+
+// Syncs and runs the parts' upkeep before a person's ask where no loop does, once a ViewCoalesce for a list and at once
+// for an act (fresh). A sync that fails leaves the ask the copy as it stands.
+func (self *DirectoryClient) syncForAsk(ctx context.Context, fresh bool) {
+	nowMillis := self.clock.Now().UnixMilli()
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.syncOnAsk || (!fresh && self.lastSyncMillis != 0 && nowMillis < self.lastSyncMillis+self.settings.ViewCoalesce.Milliseconds()) {
+			return false
+		}
+		self.lastSyncMillis = nowMillis
+		self.viewPending = false
+		return true
+	}()
+	if !due {
+		return
+	}
+	err := func() (err error) {
+		// the person sees the copy as it stands, whatever a member wrote since
+		defer self.endPanickedSync(&err)
+		if err := self.Sync(ctx); err != nil {
+			return err
+		}
+		self.runSyncHooks(ctx)
+		return nil
+	}()
+	if err != nil {
+		self.log.Infof("[directory]the sync before an ask: %s", err)
+	}
+}
+
+// Deferred around a sync and what follows it: a panic in it, over what members wrote in the directory, is a sync that
+// stopped, with errDirectorySyncPanicked in err.
+func (self *DirectoryClient) endPanickedSync(err *error) {
+	if panicked := recover(); panicked != nil {
+		self.log.Warningf("[directory]a sync panicked: %v\n%s", panicked, debug.Stack())
+		*err = errDirectorySyncPanicked
+	}
+}
+
 // One alarm through the record's sink.
 func (self *DirectoryClient) raise(reason SidecarRecordAlarm, logId Id, sidecarId *Id) {
 	if self.alarm != nil {
@@ -586,27 +690,7 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 				self.lastSyncMillis = nowMillis
 				self.viewPending = false
 			}()
-			err := self.Sync(ctx)
-			if err != nil && self.log.V(1).Enabled() {
-				self.log.Infof("[directory]a sync stopped: %s", err)
-			}
-			if err == nil {
-				// a wake's sync reads alone: what this device writes comes as its person does
-				owed, _ = self.upkeepWaits()
-			}
-			if err == nil && !owed {
-				// what this device's repo rights call for once it has read the directory (RECORD-M6-15)
-				if _, maintainErr := self.MaintainRepos(ctx); maintainErr != nil {
-					self.log.Infof("[directory]repo items: %s", maintainErr)
-				}
-				if !self.readOnly && self.writer != nil {
-					if err := self.reconcileRuns(); err != nil {
-						self.log.Infof("[directory]run items: %s", err)
-					}
-				}
-				// the worker item's upkeep, the requests' repair and receipts and the decisions' resume
-				self.runSyncHooks(ctx)
-			}
+			err := self.syncAndKeep(ctx, &owed)
 			if self.afterSync != nil {
 				self.afterSync(err)
 			}
@@ -628,6 +712,35 @@ func (self *DirectoryClient) Run(ctx context.Context) {
 		}
 		stop()
 	}
+}
+
+// One sync of the loop and what follows it. A panic in it, over what members wrote in the directory, is a sync that
+// stopped: the next one is due as after any other, and the daemon, or the app, and its other networks run on.
+// While the upkeep is held (HoldUpkeep) it reads alone, and owed says so.
+func (self *DirectoryClient) syncAndKeep(ctx context.Context, owed *bool) (err error) {
+	defer self.endPanickedSync(&err)
+	if err := self.Sync(ctx); err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[directory]a sync stopped: %s", err)
+		}
+		return err
+	}
+	// a wake's sync reads alone: what this device writes comes as its person does
+	if *owed, _ = self.upkeepWaits(); *owed {
+		return nil
+	}
+	// what this device's repo rights call for once it has read the directory (RECORD-M6-15)
+	if _, err := self.MaintainRepos(ctx); err != nil {
+		self.log.Infof("[directory]repo items: %s", err)
+	}
+	if !self.readOnly && self.writer != nil {
+		if err := self.reconcileRuns(); err != nil {
+			self.log.Infof("[directory]run items: %s", err)
+		}
+	}
+	// the worker item's upkeep, the requests' repair and receipts and the decisions' resume
+	self.runSyncHooks(ctx)
+	return nil
 }
 
 // The network's team directory: nil in a personal network, before its directory exists, before the record does, and
@@ -668,6 +781,10 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 	if spool, err := self.Spool(); err == nil {
 		redactor = spool.Redactor()
 	}
+	var runsConfig any
+	if directoryRunsConfigOf != nil {
+		runsConfig = directoryRunsConfigOf(self)
+	}
 	self.records.stateLock.Lock()
 	defer self.records.stateLock.Unlock()
 	self.records.forNetworkWithLock(*networkId)
@@ -691,6 +808,7 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		Writer:         record.Writer(),
 		Redactor:       redactor,
 		Runs:           self,
+		RunsConfig:     runsConfig,
 		NetworkId:      *networkId,
 		Sign:           self.Sign,
 	})

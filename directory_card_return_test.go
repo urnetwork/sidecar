@@ -72,7 +72,7 @@ func TestDirectoryCardReturnRaisesEveryItemAboveTheRemoval(t *testing.T) {
 		t.Fatalf("a card before any removal carries %v", versions)
 	}
 
-	// the reader is the directory's creator, so a directory admin: its removal is a moderation
+	// the reader made the directory and writes config heads, so it is a directory admin: its removal is a moderation
 	path := sidecar.DirectoryCardPath(writer.sidecarId)
 	world.removeFile(world.readerId, path)
 	world.clock.Advance(time.Minute)

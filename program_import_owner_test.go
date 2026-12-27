@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Exercise the encrypted store on an actual enrolled test instance.
@@ -200,6 +203,145 @@ func TestProgramImportOwnerEarlyRefusal(t *testing.T) {
 	state.rollback = nil
 	if err := owner.saveNewImport(ctx, state); err == nil || releases != 2 {
 		t.Fatal(err, releases)
+	}
+}
+
+// A vault that holds one record its person removed.
+type importRemovedFixture struct {
+	*importRunnerFixture
+	versions []*ProgramVersion
+}
+
+// The record the person removed, by its name.
+func (self *importRemovedFixture) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
+	version, err := removedImportVersion(self.versions, name)
+	if err != nil || version == nil {
+		return nil, err
+	}
+	return version.Program.Import.clone(), nil
+}
+
+// The name reads as removed only once nothing is installed under it, from its newest removal. The list of installations
+// and every act still find nothing.
+func TestProgramImportShownAfterRemoval(t *testing.T) {
+	removal := func(push int64, commit string) *ProgramVersion {
+		p, _ := testProgramImportDefinition(t)
+		p.Import.Removed, p.Import.Enclave, p.Import.Snapshot = true, "", ""
+		p.Import.Fields.Commit = strings.Repeat(commit, 40)
+		return &ProgramVersion{Program: p, EntryId: NewId(), Source: RecordSourceApprover, PushTimeMillis: push}
+	}
+	host := &importRemovedFixture{importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
+		versions: []*ProgramVersion{removal(2, "c"), removal(3, "d"), removal(1, "a")}}
+	settings := DefaultProgramSettings()
+	settings.ImportHost = host
+	name := host.versions[0].Program.Import.Name
+	rows, err := settings.ShownPacks(t.Context(), name)
+	if err != nil || len(rows) != 1 || rows[0].Phase != "removed" || !rows[0].Reference.Removed || rows[0].Live != nil ||
+		rows[0].Reference.Fields.Commit != strings.Repeat("d", 40) {
+		t.Fatalf("removed row %+v, %v", rows, err)
+	}
+	// the daemon answers ur import show with the same row
+	methods := programPackDaemonMethods(func(context.Context, *DaemonCall) bool { return false }, func(*DaemonCall, string) (*ProgramSettings, error) { return settings, nil })
+	index := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == DaemonMethodPackList })
+	params, err := json.Marshal(&ProgramPackRequest{Input: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := methods[index].Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: params})
+	if answered, _ := answer.([]*ProgramImportProgress); err != nil || len(answered) != 1 || answered[0].Phase != "removed" || answered[0].Reference.Fields.Commit != strings.Repeat("d", 40) {
+		t.Fatalf("the daemon's answer on the removed import: %+v, %v", answer, err)
+	}
+	if rows, err := settings.ShownPacks(t.Context(), ""); err != nil || len(rows) != 0 {
+		t.Fatalf("the installed list holds a removed row: %+v, %v", rows, err)
+	}
+	if _, err := settings.ShownPacks(t.Context(), "never-installed"); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := settings.InstalledPacks(t.Context(), name); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatal(err)
+	}
+	live, _ := testProgramImportDefinition(t)
+	host.saved = []*ProgramImportProgress{{Phase: "ready", Reference: live.Import}}
+	if rows, err := settings.ShownPacks(t.Context(), name); err != nil || len(rows) != 1 || rows[0].Phase != "ready" {
+		t.Fatalf("installed again %+v, %v", rows, err)
+	}
+	host.saved = nil
+	host.versions[0].Source = RecordSourceUnknown
+	if _, err := settings.ShownPacks(t.Context(), name); !errors.Is(err, ErrProgramImportChanged) {
+		t.Fatalf("an unapproved removal: %v", err)
+	}
+}
+
+// A published update ends the enclave it replaced: a running machine is stopped before its snapshot goes, a stopped one
+// loses its snapshot alone, and neither outlives a refusal unsaid (§43.16; IMP-12).
+func TestProgramImportOwnerRetiresReplaced(t *testing.T) {
+	errErase := errors.New("the archive is still there")
+	for _, c := range []struct {
+		state  protocol.EnclaveState
+		other  bool
+		hangs  bool
+		erase  error
+		events []string
+		err    error
+	}{
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, events: []string{"record", "stop", "ended", "erase"}},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, events: []string{"erase"}},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, erase: errErase, events: []string{"record", "stop", "ended", "erase"}, err: errErase},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, hangs: true, events: []string{"record", "stop"}, err: ErrEnclaveRemovalPending},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, other: true, err: ErrProgramImportChanged},
+	} {
+		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+		world.facts.View.State = c.state
+		card, err := world.keeper.Card(t.Context(), world.enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := ProgramSha256{7}
+		var events []string
+		lifecycle := &EnclaveLifecycle{
+			Store: world.keeper.Store, Keeper: world.keeper,
+			RecordStop: func(ctx context.Context, target EnclaveLifecycleTarget, stop EnclaveStopRecord) error {
+				if target != card.Target || stop != (EnclaveStopRecord{Cause: EnclaveStopPerson}) {
+					t.Fatalf("recorded %+v of %+v", stop, target)
+				}
+				events = append(events, "record")
+				return nil
+			},
+			RequestStop: func(ctx context.Context, target EnclaveLifecycleTarget) error {
+				if target != card.Target {
+					t.Fatalf("stopped %+v", target)
+				}
+				events = append(events, "stop")
+				// the provider answers while its machine still ends, which the device sees at its next look, or never
+				world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPING
+				armed, settings := world.clock.armed(), world.keeper.Store.settings
+				go func() {
+					world.clock.awaitArmedPast(armed + 1)
+					if c.hangs {
+						world.clock.Advance(settings.ReplacedEndTimeout)
+						return
+					}
+					world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+					events = append(events, "ended")
+					world.clock.Advance(settings.ReadinessPollInterval)
+				}()
+				return nil
+			},
+		}
+		facts := &programImportFacts{target: card.Target, lifecycle: lifecycle, observation: &programImportObservation{snapshot: snapshot}}
+		if c.other {
+			facts.target.SidecarId = NewId()
+		}
+		err = facts.retire(t.Context(), func(ctx context.Context, target EnclaveLifecycleTarget, erased ProgramSha256) error {
+			if target != card.Target || erased != snapshot {
+				t.Fatalf("erased %x of %+v", erased, target)
+			}
+			events = append(events, "erase")
+			return c.erase
+		})
+		if !errors.Is(err, c.err) || (c.err == nil) != (err == nil) || !slices.Equal(events, c.events) {
+			t.Fatalf("%s: %v, %v", c.state, events, err)
+		}
 	}
 }
 

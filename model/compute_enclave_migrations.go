@@ -8,7 +8,26 @@ package model
 import operator "github.com/urnetwork/operator-core"
 
 func init() {
-	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, computeEnclaveMigrations())
+	// each step's position is its version, so a month's follow the rest (compute_reserve.go), and a charge's follow those
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc,
+		append(append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...), computeEnclaveChargeMigrations()...))
+}
+
+// What an incarnation's charges name, written with its row and never after (§9.6): the member whose device launched it,
+// the catalog's version, the hour of the stored read its price came from and the seller's own price. All or none: a row
+// an earlier build accepted has none.
+func computeEnclaveChargeMigrations() []*operator.Migration {
+	return []*operator.Migration{{
+		Id: "compute_enclave_charge",
+		Sql: `
+			ALTER TABLE compute_enclave
+				ADD COLUMN charge_member_id uuid,
+				ADD COLUMN charge_catalog_version bigint CHECK (charge_catalog_version >= 0),
+				ADD COLUMN charge_price_read bigint CHECK (charge_price_read > 0),
+				ADD COLUMN charge_cost_per_hour_nano_usd bigint CHECK (charge_cost_per_hour_nano_usd > 0),
+				ADD CHECK (num_nulls(charge_member_id, charge_catalog_version, charge_price_read, charge_cost_per_hour_nano_usd) IN (0, 4))
+		`,
+	}}
 }
 
 // Additive statements in the order server's pending migrations apply them.
@@ -101,6 +120,12 @@ func computeEnclaveMigrations() []*operator.Migration {
 			Id:  "compute_enclave_event_time",
 			Sql: `CREATE INDEX compute_enclave_event_time ON compute_enclave_event (state, state_time)`,
 		},
+		{
+			Id: "compute_enclave_balance_stop",
+			Sql: `ALTER TABLE compute_enclave
+    ADD COLUMN balance_stop_time timestamptz,
+    ADD COLUMN balance_restart boolean NOT NULL DEFAULT false`,
+		},
 		// A network's one MCP enclave (DESIGN-MCP.md §51.6, §51.7): its enclave and current incarnation, that
 		// incarnation's sidecar, whether the network is still agent-only, the idle stop, a make-before-break successor
 		// and a birth's agent call, by its hash. No content, key or recovery code.
@@ -141,21 +166,30 @@ func computeEnclaveMigrations() []*operator.Migration {
 				)
 			`,
 		},
+		// The idle sweep reads what still runs, marked idle-stopped or not, so a stop that did not take is made again:
+		// compute_mcp_enclave_idle, which holds the unmarked rows alone, serves no query.
 		{
-			Id: "compute_enclave_balance_stop",
-			Sql: `ALTER TABLE compute_enclave
-    ADD COLUMN balance_stop_time timestamptz,
-    ADD COLUMN balance_restart boolean NOT NULL DEFAULT false`,
+			Id: "compute_mcp_enclave_session",
+			Sql: `
+				CREATE INDEX compute_mcp_enclave_session ON compute_mcp_enclave (last_session_time)
+				WHERE NOT agent_only
+			`,
+		},
+		// The enclave a replacement left behind, named until its removal is taken.
+		{
+			Id: "compute_mcp_enclave_predecessor",
+			Sql: `
+				ALTER TABLE compute_mcp_enclave
+					ADD COLUMN predecessor_enclave_id uuid,
+					ADD COLUMN predecessor_incarnation bigint CHECK (predecessor_incarnation > 0),
+					ADD CHECK ((predecessor_enclave_id IS NULL) = (predecessor_incarnation IS NULL))
+			`,
 		},
 		{
-			// What an incarnation's charges are made by and the chip it was started on, written once with its row.
-			Id: "compute_enclave_terms",
-			Sql: `ALTER TABLE compute_enclave
-    ADD COLUMN member_id uuid,
-    ADD COLUMN catalog_version bigint,
-    ADD COLUMN price_read bigint,
-    ADD COLUMN cost_per_hour_nano_usd bigint,
-    ADD COLUMN chip_id text`,
+			// The chip an incarnation was started on, written once with its row. What its charges name follows in a step of
+			// its own (computeEnclaveChargeMigrations).
+			Id:  "compute_enclave_terms",
+			Sql: `ALTER TABLE compute_enclave ADD COLUMN chip_id text`,
 		},
 		{
 			// How an incarnation started and ended where no approval and no state shows it, and the one enrollment key

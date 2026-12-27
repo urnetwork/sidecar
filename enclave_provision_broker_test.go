@@ -101,7 +101,7 @@ func TestEnclaveRecordedStop(t *testing.T) {
 		{name: "an invalid body", entries: []*RecordReadEntry{invalid}},
 	}
 	for _, testCase := range cases {
-		stop := enclaveRecordedStop(testCase.entries, target, func(writer Id) bool { return writer == device || writer == room })
+		stop := enclaveStopOfTarget(testCase.entries, target, func(writer Id) bool { return writer == device || writer == room })
 		if stop.Cause != testCase.want {
 			t.Errorf("%s: %+v", testCase.name, stop)
 		}
@@ -119,8 +119,9 @@ func (self *testEnclaveIncarnations) latestIncarnation(ctx context.Context, encl
 	return self.latest, self.err
 }
 
-// A start that this device saved and the broker never took is made under its own number again, one the broker holds is
-// followed by the next, and anything else is a conflict: no number is ever used for two machines.
+// A start that this device saved and the broker never took is made under its own number again, one the broker holds, also a
+// later one that was never saved, is followed by the next, and anything else is a conflict: no number is ever used for two
+// machines.
 func TestEnclaveNextIncarnationAfterACutOffStart(t *testing.T) {
 	sidecarId := testConfigId("the first room")
 	admitted := &EnclaveProvisionState{Incarnation: 4, Step: EnclaveStepRunning, SidecarId: &sidecarId}
@@ -139,7 +140,7 @@ func TestEnclaveNextIncarnationAfterACutOffStart(t *testing.T) {
 		{name: "never taken", last: unfinished, latest: 4, want: 5},
 		{name: "taken", last: unfinished, latest: 5, want: 6},
 		{name: "behind", last: unfinished, latest: 3, fails: ErrEnclaveSettingsConflict},
-		{name: "ahead", last: unfinished, latest: 6, fails: ErrEnclaveSettingsConflict},
+		{name: "ahead", last: unfinished, latest: 6, want: 7},
 		{name: "unknown", last: unfinished, err: refused, fails: refused},
 	}
 	for _, testCase := range cases {
@@ -153,7 +154,8 @@ func TestEnclaveNextIncarnationAfterACutOffStart(t *testing.T) {
 	}
 }
 
-// What a removal names after an attempt that was never admitted: the last room that was, or none.
+// What a removal names after an attempt that was never admitted: that attempt, as the last sidecar that was, or as the
+// enclave itself where none ever was.
 func TestEnclaveRemovalAfterAnUnadmittedStart(t *testing.T) {
 	settings := DefaultEnclaveSettings()
 	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
@@ -167,20 +169,28 @@ func TestEnclaveRemovalAfterAnUnadmittedStart(t *testing.T) {
 	if err != nil || want.SidecarId != sidecarId {
 		t.Fatalf("the running room: %+v, %v", want, err)
 	}
-	file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: first.Incarnation + 1, Step: EnclaveStepCreate, Bootstrap: first.Bootstrap})
+	_, fields := testEnclaveBootstrap(t)
+	fields.Incarnation = first.Incarnation + 1
+	bootstrap, err := NewEnclaveBootstrap(fields, settings.Formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: first.Incarnation + 1, Step: EnclaveStepCreate, Bootstrap: bootstrap})
 	if _, _, err := enclaveAdmittedTarget(file, settings); !errors.Is(err, ErrEnclaveSettingsUnavailable) {
 		t.Fatalf("an unadmitted attempt has a target: %v", err)
 	}
+	want.Incarnation++
 	got, _, err := enclaveRemovalSubject(file, settings)
 	if err != nil || got != want || !enclaveUnfinished(file) {
 		t.Fatalf("after an unadmitted start: %+v, %v", got, err)
 	}
-	if plan, err := enclaveRemovalPlan(file, settings); err != nil || plan.Action.GetEnclave().GetIncarnation() != first.Incarnation {
+	if plan, err := enclaveRemovalPlan(file, settings); err != nil || plan.Action.GetEnclave().GetIncarnation() != want.Incarnation {
 		t.Fatalf("the removal's action: %v, %v", plan, err)
 	}
 	file.Incarnations = file.Incarnations[1:]
-	if _, _, err := enclaveRemovalSubject(file, settings); !errors.Is(err, ErrEnclaveSettingsUnavailable) || enclaveLastAdmitted(file) != nil {
-		t.Fatalf("no room was ever admitted: %v", err)
+	want.SidecarId = file.EnclaveId
+	if got, _, err := enclaveRemovalSubject(file, settings); err != nil || got != want || enclaveLastAdmitted(file) != nil {
+		t.Fatalf("no room was ever admitted: %+v, %v", got, err)
 	}
 }
 

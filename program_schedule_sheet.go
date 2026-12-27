@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The instance's bounded table contains no mutable pointers to the sheet
@@ -110,9 +111,24 @@ func (self *programScheduleCatalog) selectProgram(programId, device, vaultId Id)
 	return selection, chosen, nil
 }
 
+// The review of draft over the vault as it stands. The person's other devices, and the runs of this one, write to that
+// vault at any time, and an entry of theirs that lands between two reads refuses nothing the person asked for: all of it
+// is read again, and so is a read of the vault that they overtook. What moved the schedule or the program itself still is a
+// conflict with what the person saw.
+func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
+	var review *ProgramStandingReview
+	var devices *ProgramPageDevices
+	err := self.standing.settle(ctx, func() (err error) {
+		review, devices, err = self.prepareOnce(ctx, programId, draft, expected)
+		return err
+	})
+	return review, devices, err
+}
+
+// One such read, errProgramScheduleMoved where the vault changed under it.
 // Resolve the actual writable vault and membership together. The user
 // may pick an offline candidate, but only its own daemon can arm it.
-func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
+func (self *ProgramSchedules) prepareOnce(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest, expected *programScheduleSelection) (*ProgramStandingReview, *ProgramPageDevices, error) {
 	if draft == nil || programId == (Id{}) || self.devices == nil {
 		return nil, nil, ErrProgramStandingInvalid
 	}
@@ -253,6 +269,75 @@ func (self *ProgramSchedules) ReviewForPage(ctx context.Context, programId Id, d
 	return sheet, nil
 }
 
+// Reviews a schedule chosen where no sheet shows its tools, as at a terminal. It asks for the tools the program's own
+// agents name. A live schedule keeps its id, its scope and every term the draft leaves out, and an unchanged program
+// keeps the tools the person approved. The approval lists them all, so nothing is granted unseen.
+func (self *ProgramSchedules) ReviewOwn(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleReview, error) {
+	if draft == nil || programId == (Id{}) {
+		return nil, ErrProgramStandingInvalid
+	}
+	var own *ProgramPageScheduleRequest
+	if err := self.standing.settle(ctx, func() (err error) {
+		own, err = self.ownDraft(ctx, programId, draft)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return self.Review(ctx, programId, own)
+}
+
+// draft with the terms it leaves out, from one read of the program and its schedule.
+func (self *ProgramSchedules) ownDraft(ctx context.Context, programId Id, draft *ProgramPageScheduleRequest) (*ProgramPageScheduleRequest, error) {
+	record, store, err := self.standing.open()
+	if err != nil {
+		return nil, err
+	}
+	versions, err := store.standingView(ctx, programId)
+	if err != nil {
+		return nil, err
+	}
+	if versions.current == nil {
+		return nil, ErrProgramNotFound
+	}
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return nil, err
+	}
+	_, head, err := view.catalog.selectProgram(programId, record.writer.sidecarId, view.vaultId)
+	if err != nil {
+		return nil, err
+	}
+	own := *draft
+	own.Tools = nil
+	for _, agent := range versions.current.Program.Agents {
+		own.Tools = append(own.Tools, agent.Spec.Tools...)
+	}
+	if head != nil && head.body.GetState() != programScheduleStateOff {
+		approved, err := self.effective(ctx, view.history, head)
+		if err != nil {
+			return nil, err
+		}
+		schedule := &approved.Schedule
+		own.ScheduleId, own.Scope = schedule.ScheduleId.String(), &approved.Scope
+		if schedule.ProgramEntryId == versions.current.EntryId {
+			own.Tools = approved.Tools
+		}
+		if own.CatchUpMinutes == nil {
+			own.CatchUpMinutes = &schedule.CatchUpMinutes
+		}
+		if own.PauseLimitMinutes == nil {
+			own.PauseLimitMinutes = &schedule.PauseLimitMinutes
+		}
+		if own.RunBudgetNanoUsd == 0 {
+			own.RunBudgetNanoUsd = approved.RunBudget.Amount
+		}
+		if own.MonthBudgetNanoUsd == 0 {
+			own.MonthBudgetNanoUsd = approved.MonthBudget.Amount
+		}
+	}
+	return &own, nil
+}
+
 // Retain the canonical action and timing proof separately from every
 // presentation field. Never accept a rendered estimate as permission.
 func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices *ProgramPageDevices, current func() bool) (*ProgramPageScheduleReview, error) {
@@ -368,7 +453,8 @@ func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*Program
 // Compare with the latest effective terms, including any prior narrowing,
 // and bind the write to the same predecessor seen at review. This is also how
 // a person sets a paused schedule going again, with its terms as they were or
-// narrower: the approval still covers it.
+// narrower: the approval still covers it. Another entry between the read and
+// the write has both made again.
 func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandingReview) (*ProgramPageScheduleFiled, error) {
 	chosen := review.Approval
 	narrowed, err := NewProgramStandingNarrowed(chosen.Tools, &chosen.Scope, chosen.RunBudget.Amount, chosen.MonthBudget.Amount, &self.standing.actions)
@@ -383,34 +469,37 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 	if err != nil {
 		return nil, err
 	}
-	record.programWriteLock.Lock()
-	defer record.programWriteLock.Unlock()
-	view, err := readProgramScheduleView(ctx, record, store)
-	if err != nil {
-		return nil, err
-	}
-	vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
-	if !ok || vault != view.vaultId {
-		return nil, ErrProgramVaultUnavailable
-	}
-	selected, head, err := view.catalog.selectProgram(chosen.Schedule.ProgramId, record.writer.sidecarId, vault)
-	if err != nil {
-		return nil, err
-	}
-	if selected != *review.selection || head == nil || head.body.GetState() == programScheduleStateOff ||
-		chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
-		return nil, ErrProgramVersionConflict
-	}
-	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
-	body.Replaces = head.entryId.Bytes()
-	if body.GetState() == programScheduleStatePaused {
-		body.State, body.OffReason = programScheduleStateActive, ""
-	}
-	body.NarrowedScopeJson = canonical
-	body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
-	body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
-	entryId, err := view.appendVersion(ctx, body)
-	if err != nil {
+	var entryId Id
+	if err := self.standing.settle(ctx, func() error {
+		record.programWriteLock.Lock()
+		defer record.programWriteLock.Unlock()
+		view, err := readProgramScheduleView(ctx, record, store)
+		if err != nil {
+			return err
+		}
+		vault, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
+		if !ok || vault != view.vaultId {
+			return ErrProgramVaultUnavailable
+		}
+		selected, head, err := view.catalog.selectProgram(chosen.Schedule.ProgramId, record.writer.sidecarId, vault)
+		if err != nil {
+			return err
+		}
+		if selected != *review.selection || head == nil || head.body.GetState() == programScheduleStateOff ||
+			chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
+			return ErrProgramVersionConflict
+		}
+		body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
+		body.Replaces = head.entryId.Bytes()
+		if body.GetState() == programScheduleStatePaused {
+			body.State, body.OffReason = programScheduleStateActive, ""
+		}
+		body.NarrowedScopeJson = canonical
+		body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
+		body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
+		entryId, err = view.appendVersion(ctx, body)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	self.standing.changes.changed()
@@ -419,10 +508,21 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 
 // Narrow by turning the exact current schedule off. Preserve its approval,
 // last run, scope and history. A subsequent edit cannot silently rearm it.
+// Another entry between the read and the write has both made again.
 func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*ProgramUnscheduleResult, error) {
 	if programId == (Id{}) {
 		return nil, ErrProgramStandingInvalid
 	}
+	var result *ProgramUnscheduleResult
+	err := self.standing.settle(ctx, func() (err error) {
+		result, err = self.unscheduleOnce(ctx, programId)
+		return err
+	})
+	return result, err
+}
+
+// One read and one write, errProgramScheduleMoved and nothing written where another entry came between.
+func (self *ProgramSchedules) unscheduleOnce(ctx context.Context, programId Id) (*ProgramUnscheduleResult, error) {
 	record, store, err := self.standing.open()
 	if err != nil {
 		return nil, err
@@ -459,6 +559,44 @@ func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*Pr
 	return result, nil
 }
 
+// What a schedule row says a held schedule waits on, an identifier the surfaces read.
+const programScheduleWaitsOnApproval = "approval"
+
+// Whether the program now differs from the manifest the person approved, which holds the next run at its start
+// (§29.10). An approval or a history this device cannot read leaves the row as its signed state says. The runner reads
+// both again at the start and refuses there.
+func (self *ProgramSchedules) changed(ctx context.Context, store *ProgramStore, approvalId Id) bool {
+	if self.decision == nil {
+		return false
+	}
+	canonical, err := self.decision(ctx, approvalId)
+	if err != nil {
+		return false
+	}
+	approval, err := ParseProgramScheduleAction(canonical, &self.standing.actions)
+	if err != nil {
+		return false
+	}
+	start, err := self.standing.check(ctx, store, approvalId, approval)
+	return err == nil && start.Verdict == ProgramStandingChanged
+}
+
+// Whether runner is a device of the network's no longer, so that it starts nothing again. The approval names its runner,
+// so another device takes the schedule over only once the person approves it there (§29.10). A device list that doesn't
+// read leaves the row as its signed state says.
+func (self *ProgramSchedules) runnerGone(runner Id) bool {
+	if self.devices == nil {
+		return false
+	}
+	devices, err := self.devices()
+	if err != nil || devices == nil || devices.Devices == nil || len(devices.Devices.Rows) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(devices.Devices.Rows, func(row *bridge.SidecarRow) bool {
+		return bytes.Equal(row.GetSidecarId(), runner[:]) && row.GetRevokedAt() == 0
+	})
+}
+
 // Read T14's status directly from the selected member's verified history.
 // An off schedule stays on its program for history but has no next run.
 func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule, error) {
@@ -485,6 +623,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		scheduleId := recordIdOf(body.GetScheduleId())
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
+			LastResult:     view.history.templateResult(head, &self.standing.program),
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
 		if 0 < body.GetLastTimeMillis() {
 			row.LastTime = time.UnixMilli(body.GetLastTimeMillis()).UTC()
@@ -514,8 +653,14 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			}
 			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
 			row.NextRun = times.next
-			if !times.due.IsZero() && !now.After(times.due.Add(time.Duration(body.GetCatchUpMinutes())*time.Minute)) {
+			if !times.due.IsZero() && !now.After(times.due.Add(max(time.Duration(body.GetCatchUpMinutes())*time.Minute, self.standing.program.ScheduleStartGrace))) {
 				row.NextRun = times.due
+			}
+			// The runner refuses this start until the person approves the program as it is now, and a revoked one starts none.
+			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
+				row.State = "paused"
+				row.Paused = true
+				row.WaitsOn = programScheduleWaitsOnApproval
 			}
 		}
 		rows = append(rows, row)

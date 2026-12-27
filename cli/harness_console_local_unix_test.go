@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/creack/pty"
-	"github.com/urnetwork/sidecar"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
@@ -110,10 +109,6 @@ func testUrHarnessConsoleLocalChild(t *testing.T, path string) {
 		t.Fatal("the admitted CLI opened the legacy line input")
 		return nil, nil
 	}
-	cli.dialDaemon = func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		t.Fatal("the synthetic console reached a daemon")
-		return nil, nil
-	}
 	cli.spawnDaemon = func([]string) error {
 		t.Fatal("the synthetic console tried to start a daemon")
 		return nil
@@ -126,6 +121,7 @@ func testUrHarnessConsoleLocalChild(t *testing.T, path string) {
 		want.agentName = "fixture-agent"
 		want.modelName = "fixture-model"
 	}
+	cli.dialDaemon = testUrHarnessConsoleDial(t, args, "the synthetic console reached a daemon")
 	displayCalls, runCalls := 0, 0
 	var chunks <-chan []byte
 	var resizes <-chan struct{}

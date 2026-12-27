@@ -70,7 +70,7 @@ func TestHookRegistrySelectsCurrentAdapters(t *testing.T) {
 		},
 		{
 			id:      "grok",
-			payload: `{"conversation_id":"s1","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"mail_send"}`,
+			payload: `{"conversation_id":"s1","hook_event_name":"beforeMCPExecution","server":"ur","tool_name":"dns_set"}`,
 			kind:    HookEventPreToolUse,
 			answer:  `{"permission":"ask"}`,
 		},
@@ -297,12 +297,14 @@ func TestHarnessDescriptorsKeepTheirTables(t *testing.T) {
 			t.Errorf("%s's gateway: %v", harness, err)
 		}
 	}
-	// Claude Code's gateway is its overlay alone: ur install claude --gateway is checked through, --default is refused
-	if err := CheckHarnessGatewayInstall(claudeHookHarness, false); err != nil {
-		t.Errorf("claude's gateway install: %v", err)
-	}
-	if err := CheckHarnessGatewayInstall(claudeHookHarness, true); !errors.Is(err, ErrHarnessGatewayRefused) {
-		t.Errorf("claude's gateway --default: %v", err)
+	// Claude Code's and Codex's gateway stands beside the person's own settings, or becomes the default where they ask
+	// (DESIGN-COMPUTE §8.8): ur install <h> --gateway is checked through with --default and without
+	for _, harness := range []string{claudeHookHarness, codexHookHarness} {
+		for _, makeDefault := range []bool{false, true} {
+			if err := CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
+				t.Errorf("%s's gateway install, its default %t: %v", harness, makeDefault, err)
+			}
+		}
 	}
 	for _, harness := range []string{geminiHookHarness, agyHookHarness, copilotHookHarness} {
 		if entry := mcpHarnesses[harness]; entry.evidenceEvent != "" || entry.evidenceByAnswer {

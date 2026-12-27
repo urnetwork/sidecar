@@ -23,6 +23,8 @@ type rgWalkIgnoreFiles struct {
 	Ignore    []byte
 	GitIgnore []byte
 	GitRoot   bool
+	// The rules match without regard to case.
+	IgnoreCase bool
 }
 
 // An ignore-file or command-line glob diagnostic, split for the caller's output budget.
@@ -104,7 +106,7 @@ func (self rgWalkIgnore) enter(name string, files rgWalkIgnoreFiles, visitIssue 
 	for family, content := range contents {
 		// Ripgrep reports malformed .gitignore rules outside a repository as well.
 		keepPatterns := family != rgWalkIgnoreGitFamily || self.inGit
-		patterns, complete := rgWalkIgnoreParse(content, fileNames[family], keepPatterns, visitIssue)
+		patterns, complete := rgWalkIgnoreParse(content, fileNames[family], keepPatterns, files.IgnoreCase, visitIssue)
 		if !complete {
 			return rgWalkIgnore{}, false
 		}
@@ -138,6 +140,32 @@ func (self rgWalkIgnore) match(name string, isDirectory bool) rgWalkIgnoreMatch 
 		}
 	}
 	return rgWalkIgnoreUnmatched
+}
+
+// What the files of --ignore-file say of a path counted from the root, the last one named first.
+func rgWalkIgnoreFilesMatch(files []*rgWalkIgnoreRuleFile, path string, isDirectory bool) rgWalkIgnoreMatch {
+	if len(files) == 0 {
+		return rgWalkIgnoreUnmatched
+	}
+	text := rgWalkIgnoreByteText(path)
+	for _, file := range files {
+		for index := len(file.patterns) - 1; 0 <= index; index -= 1 {
+			pattern := file.patterns[index]
+			if (!pattern.directoryOnly || isDirectory) && pattern.expression.MatchString(text) {
+				return pattern.match
+			}
+		}
+	}
+	return rgWalkIgnoreUnmatched
+}
+
+// Compiles a translated glob against a whole path.
+func rgWalkGlobExpression(translated rgWalkIgnoreGlob, ignoreCase bool) (*regexp.Regexp, error) {
+	flags := "(?s)"
+	if ignoreCase {
+		flags = "(?si)"
+	}
+	return regexp.Compile(flags + `\A` + string(translated.expression) + `\z`)
 }
 
 // Gives each path byte its own regexp character, including invalid UTF-8 in a directory entry.
@@ -223,7 +251,7 @@ func (self *rgWalkGlobBuild) add(fileName string, translated rgWalkIgnoreGlob) {
 }
 
 // Reads valid UTF-8 lines and visits diagnostics in order. Active files retain each valid glob's last occurrence.
-func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, visitIssue rgWalkIgnoreIssueVisitor) ([]rgWalkIgnorePattern, bool) {
+func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, ignoreCase bool, visitIssue rgWalkIgnoreIssueVisitor) ([]rgWalkIgnorePattern, bool) {
 	var patternsByKey map[rgWalkIgnorePatternKey]rgWalkIgnorePattern
 	var build rgWalkGlobBuild
 	hadMalformedRule := false
@@ -271,7 +299,7 @@ func rgWalkIgnoreParse(content []byte, fileName string, keepPatterns bool, visit
 		key := globLine.key
 		pattern, exists := patternsByKey[key]
 		if !exists {
-			expression, err := regexp.Compile(`(?s)\A` + string(translated.expression) + `\z`)
+			expression, err := rgWalkGlobExpression(translated, ignoreCase)
 			if err != nil {
 				build.issue = rgWalkIgnoreIssue{File: fileName, Message: "Sidecar could not compile the ignore match set"}
 				patternsByKey = nil

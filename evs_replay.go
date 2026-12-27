@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -48,22 +49,62 @@ func evsCheckExactHeadVersion(push *protocol.EvsPush, version uint64) error {
 
 // The rules every walk holds, from the chain at fromVersion on.
 func evsCheckWalkRules(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte) error {
-	return evsCheckWalkRulesMoved(walked, fromVersion, fromChain, nil)
+	return evsCheckWalkRulesMoved(walked, fromVersion, fromChain, nil, nil)
+}
+
+// What a reader's walk that starts past a ref's first statement knows of the ones before it, from its own walk of them,
+// so that its first statements take the checks a walk from C_0 gives them. Not changed once a walk is read with it.
+type evsWalkBefore struct {
+	// the last push before the walk's start, as evsWalkPushOf keeps it
+	push *protocol.EvsPush
+	// C at the versions up to the walk's start, the start's last, as far down as a push after it may be based
+	chains [][sha256.Size]byte
+}
+
+// Drops every chain no push after the start may be based on.
+func (self *evsWalkBefore) trim() {
+	if lag := int(DefaultEvsFormatSettings().FileBaseMaxLag) + 1; lag < len(self.chains) {
+		self.chains = slices.Clone(self.chains[len(self.chains)-lag:])
+	}
+}
+
+// C at version of a walk that starts at fromVersion, false where none is kept. False of nil.
+func (self *evsWalkBefore) chainAt(fromVersion uint64, version uint64) ([sha256.Size]byte, bool) {
+	if self == nil || fromVersion < version || uint64(len(self.chains)) <= fromVersion-version {
+		return [sha256.Size]byte{}, false
+	}
+	return self.chains[uint64(len(self.chains))-1-(fromVersion-version)], true
+}
+
+// The fields of push that evsCheckWalkStep holds the next one to, and none of its changes.
+func evsWalkPushOf(push *protocol.EvsPush) *protocol.EvsPush {
+	return &protocol.EvsPush{
+		RefMode: push.GetRefMode(), RefKind: push.GetRefKind(), OwnerSidecarId: push.GetOwnerSidecarId(), Auth: push.GetAuth(),
+		Generation: push.GetGeneration(), GroupId: push.GetGroupId(), GenerationCommitment: push.GetGenerationCommitment(),
+		PathEpoch: push.GetPathEpoch(),
+	}
 }
 
 // A signed moved prefix and the first link after it can contain pins from older independent logs. The ref's
-// base chain, kind, owner, generation and path epoch still check throughout the walk.
-func evsCheckWalkRulesMoved(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte, boundary *EvsMovedBoundary) error {
+// base chain, kind, owner, generation and path epoch still check throughout the walk. before is what the reader's own
+// walk of the statements up to fromVersion left, nil for a walk that knows none of them.
+func evsCheckWalkRulesMoved(walked []*EvsVerifiedStatement, fromVersion uint64, fromChain [sha256.Size]byte, boundary *EvsMovedBoundary, before *evsWalkBefore) error {
 	chainAt := func(version uint64) ([sha256.Size]byte, bool) {
 		if version == fromVersion {
 			return fromChain, true
 		}
-		if version < fromVersion || fromVersion+uint64(len(walked)) < version {
+		if version < fromVersion {
+			return before.chainAt(fromVersion, version)
+		}
+		if fromVersion+uint64(len(walked)) < version {
 			return [sha256.Size]byte{}, false
 		}
 		return walked[version-fromVersion-1].Chain, true
 	}
 	var previous *protocol.EvsPush
+	if before != nil {
+		previous = before.push
+	}
 	for _, statement := range walked {
 		waiveAuth := boundary != nil && statement.Version-1 <= boundary.Version
 		if err := evsCheckWalkStep(previous, statement, waiveAuth, chainAt); err != nil {

@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -49,6 +50,9 @@ var testEgressDohAddr = netip.MustParseAddr("192.0.2.53")
 type testEgressDoh struct {
 	server *httptest.Server
 	pool   *x509.CertPool
+
+	// called with each name asked, before its answer; nil for none
+	hold func(name string)
 
 	stateLock sync.Mutex
 	answers   map[string][]netip.Addr
@@ -139,6 +143,9 @@ func (self *testEgressDoh) serve(writer http.ResponseWriter, request *http.Reque
 		addrs, known := self.answers[name]
 		return slices.Clone(addrs), known
 	}()
+	if self.hold != nil {
+		self.hold(name)
+	}
 	responseHeader := dnsmessage.Header{ID: header.ID, Response: true, RecursionDesired: header.RecursionDesired, RecursionAvailable: true}
 	if !known {
 		responseHeader.RCode = dnsmessage.RCodeNameError
@@ -175,8 +182,12 @@ type testEgressWorld struct {
 	clock   *sidecartest.FakeClock
 	links   *testEgressLinks
 	network *testEgressNetwork
+	// what every egress of the world logged, with every level on
+	logged *sidecartest.PrivacyCapture
 	// Where to route approved non-DoH dials, when not using the fake web.
 	publicDial func(ctx context.Context, network, address string) (net.Conn, error)
+	// An exit's dial of the DoH server, when not to its listener.
+	dohDial func(ctx context.Context) (net.Conn, error)
 
 	stateLock sync.Mutex
 	// every dial an exit made, as exit id and address
@@ -199,6 +210,7 @@ func newTestEgressWorld(t *testing.T) *testEgressWorld {
 		doh:     newTestEgressDoh(t),
 		clock:   sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
 		network: &testEgressNetwork{known: true},
+		logged:  sidecartest.NewPrivacyCapture(),
 	}
 	world.links = &testEgressLinks{world: world, exits: []sidecar.Id{sidecar.NewId()}}
 	return world
@@ -223,6 +235,7 @@ func (self *testEgressWorld) egress(edit func(settings *sidecar.FetchSettings), 
 		ExitDialer:          func() sidecar.SidecarEgressExitDialer { return exitDialer },
 		DnsResolverSettings: resolverSettings,
 		Clock:               self.clock,
+		Log:                 self.logged.Logger("the egress"),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -240,6 +253,9 @@ func (self *testEgressWorld) route(exitId sidecar.Id) func(ctx context.Context, 
 			self.dials = append(self.dials, exitId.String()+" "+address)
 		}()
 		if address == net.JoinHostPort(testEgressDohAddr.String(), "443") {
+			if self.dohDial != nil {
+				return self.dohDial(ctx)
+			}
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "tcp", self.doh.server.Listener.Addr().String())
 		}
@@ -326,6 +342,8 @@ type testEgressLinks struct {
 	country   string
 	asked     []*sidecar.SidecarEgressLinkArgs
 	refuse    error
+	// an ask that leaves no exit opens a link that names none while set, as the live links wait for a provider
+	silent bool
 	// links name no exit while set; askedExit closes at the first such link's first ask
 	unnamed   bool
 	askedExit chan struct{}
@@ -360,12 +378,16 @@ func (self *testEgressLinks) OpenLink(ctx context.Context, args *sidecar.Sidecar
 			break
 		}
 	}
-	if exitId == nil {
+	if exitId == nil && !self.silent {
 		return nil, errors.New("no exit offered")
+	}
+	unnamed := self.unnamed || exitId == nil
+	if exitId == nil {
+		exitId = &sidecar.Id{}
 	}
 	link := newTestEgressLink(ctx, *exitId, self.world.route(*exitId), receive)
 	link.country = self.country
-	if self.unnamed {
+	if unnamed {
 		link.unnamed = true
 		link.askedExit = self.askedExit
 	}
@@ -493,6 +515,34 @@ func TestEgressThroughExit(t *testing.T) {
 	}
 	if requests := world.web.Requests(); len(requests) != 1 || requests[0].Host != "page.example" || requests[0].Path != "/" {
 		t.Errorf("the site's requests: %d", len(requests))
+	}
+}
+
+// A device's log names no host its egress looked up and no address it dialed, even with every level on (IMP-2).
+func TestEgressLogNamesNoHost(t *testing.T) {
+	world := newTestEgressWorld(t)
+	const name = "read.example"
+	open, closed := netip.MustParseAddr("192.0.2.81"), netip.MustParseAddr("192.0.2.82")
+	world.site(name, open, "read through the exit")
+	session, err := world.egress(nil, nil).Session(t.Context(), &sidecar.SidecarEgressSessionArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	response, err := world.client(session).Get("https://" + name + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if connection, err := session.DialPinned(t.Context(), name, 443, []netip.Addr{closed}); err == nil {
+		// the exit accepts and then finds nothing there
+		connection.Close()
+	}
+	world.logged.Forbid("the host", []byte(name))
+	world.logged.Forbid("its address", []byte(open.String()))
+	world.logged.Forbid("the address that serves nothing", []byte(closed.String()))
+	for _, finding := range world.logged.Scan() {
+		t.Errorf("%s stands in the log of %s", finding.Needle, finding.Source)
 	}
 }
 
@@ -651,6 +701,88 @@ func TestEgressFreshExit(t *testing.T) {
 	}
 }
 
+// Where an exit is the only one, a session that avoids it waits for another once and then, for a while, takes it at once;
+// a second exit is looked for again after that while, in another country and beside an exclusion, and ends it once found.
+func TestEgressOnlyExitIsRemembered(t *testing.T) {
+	world := newTestEgressWorld(t)
+	exitA, exitB := sidecar.NewId(), sidecar.NewId()
+	world.links.exits = []sidecar.Id{exitA}
+	egress := world.egress(nil, nil)
+	type opening struct {
+		session *sidecar.SidecarEgressSession
+		err     error
+	}
+	// how many links one session asked for, and the exit it left by, the clock passing the wait for one that names none
+	open := func(args *sidecar.SidecarEgressSessionArgs) (int, sidecar.Id) {
+		t.Helper()
+		before := len(world.links.askedArgs())
+		waits := make(chan struct{})
+		world.links.askedExit = waits
+		openings := make(chan opening, 1)
+		go func() {
+			session, err := egress.Session(context.Background(), args)
+			openings <- opening{session: session, err: err}
+		}()
+		var opened opening
+		select {
+		case opened = <-openings:
+		case <-waits:
+			world.clock.Advance(egress.Settings().EgressWindowOpenTimeout)
+			opened = <-openings
+		}
+		if opened.err != nil {
+			t.Fatal(opened.err)
+		}
+		defer opened.session.Close()
+		clientId, _ := opened.session.Exit()
+		return len(world.links.askedArgs()) - before, clientId
+	}
+	avoiding := &sidecar.SidecarEgressSessionArgs{Avoid: &exitA}
+	// links that fail at once say nothing of the exits there are
+	for range 2 {
+		if asked, exit := open(avoiding); asked != 2 || exit != exitA {
+			t.Fatalf("after a link that failed at once a session asked for %d links and left by %s", asked, exit)
+		}
+	}
+	world.links.silent = true
+	for i, want := range []int{2, 1, 1} {
+		if asked, exit := open(avoiding); asked != want || exit != exitA {
+			t.Fatalf("session %d asked for %d links and left by %s", i, asked, exit)
+		}
+	}
+	if asked, _ := open(&sidecar.SidecarEgressSessionArgs{Fresh: true}); asked != 1 {
+		t.Fatalf("a fresh session asked for %d links", asked)
+	}
+	// what another exclusion leaves isn't known
+	if asked, _ := open(&sidecar.SidecarEgressSessionArgs{Avoid: &exitA, Exclude: []sidecar.Id{exitB}}); asked != 2 {
+		t.Fatalf("a session with an exclusion asked for %d links", asked)
+	}
+	world.clock.Advance(egress.Settings().EgressOnlyExitKeepTimeout)
+	if asked, _ := open(avoiding); asked != 2 {
+		t.Fatalf("once that is old a session asked for %d links", asked)
+	}
+	world.links.exits = []sidecar.Id{exitB, exitA}
+	if _, exit := open(&sidecar.SidecarEgressSessionArgs{}); exit != exitB {
+		t.Fatalf("a session with both exits left by %s", exit)
+	}
+	if asked, exit := open(avoiding); asked != 1 || exit != exitB {
+		t.Fatalf("with a second exit found, a session asked for %d links and left by %s", asked, exit)
+	}
+
+	// a country's only exit is left by at once, and the last session's exit is still avoided beside it
+	world.links.exits, world.links.country = []sidecar.Id{exitA}, "US"
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "us", Avoid: &exitA}); asked != 2 || exit != exitA {
+		t.Fatalf("a country with one exit: %d links, left by %s", asked, exit)
+	}
+	world.links.exits = []sidecar.Id{exitB, exitA}
+	if _, exit := open(&sidecar.SidecarEgressSessionArgs{}); exit != exitB {
+		t.Fatalf("a session of any country left by %s", exit)
+	}
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "us", Avoid: &exitA, Fresh: true}); asked != 1 || exit != exitA {
+		t.Fatalf("a fresh session beside the country's only exit asked for %d links and left by %s", asked, exit)
+	}
+}
+
 // Nothing falls back to a dial from the device's own stack: direct is refused with no link opened; a link that does not
 // open, or names no exit within the window's bound on the egress's clock, refuses the session and closes what it
 // started; and a closed session dials nothing more.
@@ -778,6 +910,71 @@ func TestEgressExitUnansweredIsExitUnknown(t *testing.T) {
 	}
 	if links := waiting.openedLinks(); len(links) != 1 || !links[0].isClosed() {
 		t.Errorf("the waiting exit's link was left open")
+	}
+}
+
+// A lookup that gets no address says whether the exit was silent: one that carries nothing, or has no way out itself, is,
+// and one whose resolver took the question and waits for the name's own servers is not.
+func TestEgressLookupTellsASilentExitFromASlowName(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		silent bool
+		plant  func(world *testEgressWorld, asked func(), end chan struct{})
+	}{
+		{name: "an exit that carries nothing", silent: true, plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.dohDial = func(ctx context.Context) (net.Conn, error) {
+				asked()
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+		}},
+		{name: "an exit with no way out", silent: true, plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.dohDial = func(ctx context.Context) (net.Conn, error) {
+				asked()
+				return nil, syscall.EHOSTUNREACH
+			}
+		}},
+		{name: "a name whose servers are slow", plant: func(world *testEgressWorld, asked func(), end chan struct{}) {
+			world.doh.hold = func(name string) {
+				asked()
+				<-end
+			}
+		}},
+	} {
+		world := newTestEgressWorld(t)
+		asked, end := make(chan struct{}), make(chan struct{})
+		// the DoH server's close waits for its held answers, so they are let go before it however the test ends
+		release := sync.OnceFunc(func() { close(end) })
+		t.Cleanup(release)
+		c.plant(world, sync.OnceFunc(func() { close(asked) }), end)
+		session, err := world.egress(nil, nil).Session(context.Background(), &sidecar.SidecarEgressSessionArgs{Egress: sidecar.AclComputeEgressAuto})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		answers := make(chan error, 1)
+		go func() {
+			_, err := session.Resolve(context.Background(), "page.example")
+			answers <- err
+		}()
+		select {
+		case <-asked:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: the lookup never left", c.name)
+		}
+		world.clock.Advance(sidecar.DefaultFetchSettings().EgressResolveTimeout)
+		select {
+		case err = <-answers:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s: the lookup did not end at its bound", c.name)
+		}
+		if code := sidecar.SidecarEgressCodeOf(err); code != sidecar.SidecarEgressCodeTimeout && code != sidecar.SidecarEgressCodeUnreachable {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if silent := errors.Is(err, sidecar.ErrSidecarEgressExitSilent); silent != c.silent {
+			t.Errorf("%s: silent %t, want %t: %v", c.name, silent, c.silent, err)
+		}
+		release()
+		session.Close()
 	}
 }
 

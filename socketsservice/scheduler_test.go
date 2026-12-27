@@ -174,9 +174,9 @@ func TestOutcomes(t *testing.T) {
 	}{
 		{name: "no listeners", candidates: nil, outcome: SocketPickNoListener},
 		{name: "none live and matching", candidates: []*SocketCandidate{notServing, draining}, outcome: SocketPickNoListener},
-		{name: "only est excludes", candidates: []*SocketCandidate{full, otherFull}, outcome: SocketPickBusy},
-		{name: "est excludes the only match", candidates: []*SocketCandidate{notServing, full, draining}, outcome: SocketPickBusy},
-		{name: "ignoring ejections leaves est", candidates: []*SocketCandidate{ejected}, outcome: SocketPickBusy},
+		{name: "only their reports exclude", candidates: []*SocketCandidate{full, otherFull}, outcome: SocketPickBusy},
+		{name: "its report excludes the only match", candidates: []*SocketCandidate{notServing, full, draining}, outcome: SocketPickBusy},
+		{name: "ignoring ejections leaves its report", candidates: []*SocketCandidate{ejected}, outcome: SocketPickBusy},
 	}
 	for _, c := range cases {
 		testWantPick(t, c.name, PickSocketListeners(c.candidates, testRequest(), settings), c.outcome, -1, -1)
@@ -271,6 +271,62 @@ func TestPickTakesTheLowerLoadPerWeight(t *testing.T) {
 				continue
 			}
 			testWantPick(t, c.name, result, SocketPickFound, c.primary, c.backup)
+		}
+	}
+}
+
+// Three new visitors, a server that reports none and another of its weight that holds six (WEB-3). With all six in the
+// other's lease, as its count or as tickets since, each visitor goes to the empty one. Where one does not, the lease held
+// less, or the empty server was excluded, and §9.7's estimate allows each of these: a count that was on its way as
+// visitors came has them neither in it nor as tickets since, until the next one, at most a heartbeat later; tickets run
+// out where no new count comes; and an exclusion stands where an open timed out. A count that stays older than the
+// streams is the listener's fault and not the pick's (TestSocketListenReportsTheNewestCountOfItsStreams).
+func TestPickSendsNewVisitorsToTheServerThatReportsNone(t *testing.T) {
+	settings := DefaultSocketSchedulerSettings()
+	for _, c := range []struct {
+		name string
+		// the other server's lease: its last count, how long ago that came, and its tickets, by how long ago each was given
+		inflight    int
+		reportedAgo int64
+		ticketsAgo  []int64
+		// the empty server is excluded for the edge that asks
+		excluded bool
+		// where each visitor is sent, and whether with no backup
+		want      [3]int
+		wantAlone bool
+	}{
+		{name: "six reported", inflight: 6, reportedAgo: 100, want: [3]int{1, 1, 1}},
+		{name: "six tickets since its first report", reportedAgo: 15_000, ticketsAgo: []int64{14_900, 14_800, 14_700, 14_600, 14_500, 14_400}, want: [3]int{1, 1, 1}},
+		{name: "two reported, four since", inflight: 2, reportedAgo: 14_700, ticketsAgo: []int64{14_600, 14_500, 14_400, 14_300}, want: [3]int{1, 1, 1}},
+		// a tie goes to the one drawn first, here the other server
+		{name: "a count of two, the last four coming on its way", inflight: 2, reportedAgo: 14_000, ticketsAgo: []int64{14_600, 14_500, 14_400, 14_300}, want: [3]int{1, 1, 2}},
+		{name: "a count of none, all six coming on its way", reportedAgo: 14_000, ticketsAgo: []int64{14_900, 14_800, 14_700, 14_600, 14_500, 14_400}, want: [3]int{2, 1, 2}},
+		{name: "tickets that ran out with no new count", reportedAgo: 31_000, ticketsAgo: []int64{30_900, 30_800, 30_700, 30_600, 30_500, 30_400}, want: [3]int{2, 1, 2}},
+		{name: "the empty server excluded", inflight: 6, reportedAgo: 100, excluded: true, want: [3]int{2, 2, 2}, wantAlone: true},
+	} {
+		empty, other := testCandidate(1), testLoad(testCandidate(2), c.inflight)
+		empty.ReportMillis = testNowMillis
+		other.ReportMillis = testNowMillis - c.reportedAgo
+		for _, ago := range c.ticketsAgo {
+			testIssue(other, testDialerId, testNowMillis-ago)
+		}
+		if c.excluded {
+			empty.DialerClientIdShares[testDialerId] = &SocketDialerShare{Exclusion: SocketEjectionState{ConsecutiveCount: 1, StartMillis: testNowMillis}}
+		}
+		for index, want := range c.want {
+			request := testRequest()
+			// the draw that samples the other server first
+			request.FirstDraw = 100
+			result := PickSocketListeners([]*SocketCandidate{empty, other}, request, settings)
+			backup := 3 - want
+			if c.wantAlone {
+				backup = -1
+			}
+			testWantPick(t, c.name, result, SocketPickFound, want, backup)
+			if t.Failed() {
+				t.Fatalf("%s: visitor %d", c.name, index+1)
+			}
+			testIssue(result.Primary, testDialerId, testNowMillis)
 		}
 	}
 }
@@ -598,14 +654,14 @@ func TestADialerThatRedeemsNothingMovesEstByAtMostTheClamp(t *testing.T) {
 	}
 }
 
-// What does hold a dialer: est reaching max_streams, by step 1. Ten dialers at c and six tickets of an
-// eleventh's fill a 256-stream listener's est, and the next Find is busy, with no count of anything
-// capped along the way.
-func TestOnlyEstAtMaxStreamsHoldsADialer(t *testing.T) {
+// What does hold a dialer: the listener's own report of max_streams, by step 1. Eleven dialers at c take a
+// 256-stream listener's est past what it serves, since their streams may be short and over, and the next Find
+// still reaches it. The report that says it is full is what answers busy.
+func TestOnlyTheReportAtMaxStreamsHoldsADialer(t *testing.T) {
 	settings := DefaultSocketSchedulerSettings()
 	listener := testCandidate(1)
 	clampCount := SocketClampCount(listener.MaxStreams, settings)
-	for dialerIndex := range 10 {
+	for dialerIndex := range 11 {
 		for range clampCount {
 			result := PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings)
 			if result.Outcome != SocketPickFound {
@@ -614,15 +670,13 @@ func TestOnlyEstAtMaxStreamsHoldsADialer(t *testing.T) {
 			testIssue(listener, testId(0x200+dialerIndex), testNowMillis)
 		}
 	}
-	for range 6 {
-		if result := PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings); result.Outcome != SocketPickFound {
-			t.Fatalf("est %d: outcome %d", SocketEstimate(listener, testNowMillis, settings), result.Outcome)
-		}
-		testIssue(listener, testId(0x300), testNowMillis)
-	}
-	if est := SocketEstimate(listener, testNowMillis, settings); est != 256 {
+	if est := SocketEstimate(listener, testNowMillis, settings); est != 275 {
 		t.Fatalf("est %d", est)
 	}
+	testWantPick(t, "past max_streams by tickets", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickFound, 1, -1)
+	testLoad(listener, listener.MaxStreams-1)
+	testWantPick(t, "room for one", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickFound, 1, -1)
+	testLoad(listener, listener.MaxStreams)
 	testWantPick(t, "full", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickBusy, -1, -1)
 }
 

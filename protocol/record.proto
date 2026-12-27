@@ -333,13 +333,15 @@ message SupportFields {
   string product = 1;                       // urnetwork
   string entry = 2;                         // the item it continues; empty opens one
   uint32 kind = 3;                          // FB section 4's hint: 1 bug, 2 feature, 3 question, 4 praise, 5 security,
-                                            // 6 other; 0 none
+                                            // 6 other, 7 review, 8 fix_check; 0 none
   string text = 4;                          // whole, at most 16 KiB of UTF-8
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
   uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage, 3 a person and URnetwork's own AI
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
+  uint32 rating = 10;                       // kind 7 alone, always: 1 to 5 (DESIGN-MCP §51.24)
+  uint32 worked = 11;                       // kind 8 alone, always: 1 yes, 2 no (DESIGN-MCP §51.24)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
 message BundleManifest {
@@ -387,6 +389,7 @@ message ImportFields {
   FeaturedRef featured = 18;
   repeated ImportLicence licences = 19;
   string update_of = 20;
+  uint32 setup_minutes = 21;
 }
 message ImportEnv {
   string name = 1;
@@ -499,7 +502,7 @@ message ReachReceipt {                      // coalesced per (grant, peer) per 5
                                             // receipts per server name too
   bytes grant_id = 1; uint64 policy_version = 2; uint32 kind = 3; bytes owner = 4; bytes approver = 5;
   int64 window_start_millis = 6; repeated bytes peers = 7; uint64 stream_count = 8; uint64 byte_count = 9;
-  repeated string relays = 10;              // host, IP and operator of each relay or edge in the path
+  repeated string relays = 10;              // host, IP and operator of each relay the endpoint proved, mail's alone; empty: none known
   string server_name = 11;                  // the name the visitor asked for, the TLS SNI, which only the TLS
                                             // front's publish receipts set (§13.7; QD-850); never a relay
   // kind 7 ssh alone, one receipt a session, never coalesced (DESIGN-COMPUTE §12.7; compute-plan-enc-readings (3)):
@@ -516,6 +519,45 @@ message Coverage {                          // at run end, or after 10 min idle 
   uint64 first_seq = 6; uint64 last_seq = 7;
   repeated SeqRange bodies_dropped = 8;     // DESIGN-COMPUTE §24.5, §24.10: the writer's seqs in this log whose
                                             // session bodies its spool dropped, gap spool_drop, ascending, apart
+  FileCounts files = 9;                     // absent where the run found, opened and saved nothing
+  PrivateCounts private = 10;               // V: absent where the run met no such value and asked for none
+  uint32 rules_version = 11;                // DESIGN-COMPUTE §37.5: the version of the redaction rules the run's
+                                            // bodies were sealed under, 0 where the writer named none
+}
+message FileCounts {                        // DESIGN-COMPUTE §39.21: a run's finds, and what the person did with the
+                                            // files they opened from it. Counts alone: never a path, a word of a
+                                            // find or a file's text
+  repeated FileFindCount finds = 1;         // each tier and linked once, by tier and then linked, ascending
+  uint64 opens = 2;
+  uint64 saves = 3; uint64 merges = 4;      // a save that took in another's change is a merge, and no other save
+  uint64 conflicts = 5; uint64 drafts = 6;  // edits both kept for the person to choose from, and edits left unsaved
+  uint64 exports = 7;                       // copies given to another app or folder
+}
+message FileFindCount {
+  uint32 tier = 1;                          // how the first result's name matched (§39.7), 6 the whole path, 5 the
+                                            // name, 4 its start, 3 words in it, 2 a part of it, 1 the characters in
+                                            // order; 0 a pattern's match, one by history alone, or no result
+  bool linked = 2;                          // whether a link from history served one of the results (§39.8)
+  uint64 count = 3;
+}
+message PrivateCounts {                     // DESIGN-COMPUTE §37.22: what a run met of the person's secrets and asked them
+                                            // for. Counts and rules' names alone: never a value, its hash or marker, a
+                                            // field's label or where a value went
+  repeated PrivateValueCount values = 1;    // each kind once, by its name, ascending
+  uint64 own_redacted = 2;                  // of the redacted ones, those of ur's formats and private keys, never asked
+                                            // about
+  uint64 fills = 3; uint64 fills_kept_back = 4;  // markers whose value went to its own service in a call, and markers
+                                            // a call was made without
+  uint64 inputs_asked = 5;                  // stand-ins the person was asked to fill: answered, declined or waiting
+  uint64 inputs_answered = 6;
+  uint64 inputs_declined = 7;               // cancelled, not answered in time, or answered for a call that had changed
+  uint64 values_in_logs = 8;                // results of calls given a private value that still held it on their way to
+                                            // the record. Always 0; another number is a fault of ur's
+}
+message PrivateValueCount {                 // the different values of one kind that a run met, each counted once
+  string kind = 1;                          // the rule that found them (§37.5)
+  uint64 found = 2; uint64 asked = 3;       // asked: those the person was asked about, answered or not
+  uint64 redacted = 4; uint64 kept = 5;     // as they stood at the entry
 }
 message SeqRange { uint64 first = 1; uint64 last = 2; }   // first <= last, from 1
 message RetentionPolicy {                   // Signed (purpose record-entry) by the log's admin
@@ -552,6 +594,7 @@ enum SidecarActionKind {
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // the person approves one plan or a repository policy (§36.12)
   SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;    // an agent's use of a repository on an outside git host (CO-191)
   SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (CO-191)
+  SIDECAR_ACTION_KIND_ASSISTANT_USE = 35;     // an outside assistant's use of the private tools (owner decision 1597)
 }
 // ApprovalRequest.risk: numeric order is the max §5.4 takes, and an agent may only raise it.
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
@@ -720,7 +763,7 @@ message ReadBody {                          // read: §16.8's read receipt
 message ErasureBody {                       // erasure: §16.8's entry in the eraser's stream
   bytes erasure_id = 1;                     // §11.12's id; its ERASE and CLOSURE notes name it
   repeated bytes entry_ids = 2;             // <= 1,024; a larger erasure writes several
-  uint32 reason = 3;                        // 1 person, 2 retention, 3 moderation, 4 revocation
+  uint32 reason = 3;                        // 1 person, 2 retention, 3 moderation, 4 revocation, 5 redaction
   bytes request_id = 4;                     // reason 4: the DirectoryErasureRequest
   repeated bytes announcement_ids = 5;      // reason 3 (QD-1148): the 16 B announcement ids a moderation took off a
                                             // card, which its ERASEs' notes name and whose writer journals each its last
@@ -1080,6 +1123,8 @@ message ThreadBody {                        // thread (second pass, entry 4)
   string default_choice = 16;               // for a question, the choice the agent takes meanwhile (§7.5)
   bool found = 17;                          // the end check found it and the agent did not file it (§36.10)
   bool unverified = 18;                     // the check could not decide it (§36.10)
+  int64 drop_ms = 19;                       // when the person dropped it from a device that does not hold its folder, the drop waiting for that one (K-99); 0 for none
+  repeated bytes joins = 20;                // the entry ids of the thread's other versions that nothing had replaced, written by devices apart from each other, which this one settles too; a reader from before it goes by replaces alone
 }
 
 message ThreadSource {
@@ -1116,7 +1161,7 @@ message ThreadClose {
   string who = 5;                           // the host's name for who closed it, else empty
 }
 
-// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+// QD-2021. The owner's vault alone holds these, kinds 62, 63 and 44, each written by the owner's own daemon or sdk.
 message RedactionBody {                     // redaction: one version for (epoch, value_hmac)
   bytes value_hmac = 1;                     // whole 32 B HMAC-SHA256(K_r, value)
   ContentRef replaces = 2;                  // absent on the first, otherwise the preceding decision
@@ -1144,4 +1189,22 @@ message RedactedBody {                      // redacted: replacement for one sig
   uint32 original_kind = 2;
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
+  ContentRef first = 5;                     // the first entry, where original is itself a replacement
+  bool reasoning_dropped = 6;               // a provider's encrypted reasoning went from the body as well
+}
+message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
+  repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this
+  repeated bytes erasure_ids = 2;           // <= 256 reason-5 erasures no copy this holder keeps outlives
+  repeated RedactionSweep sweeps = 3;       // <= 64, by the device that rewrote
+  repeated bytes full_ids = 4;              // <= 256 redaction entries this holder's list has no room for, so it cannot apply
+  uint32 rules_version = 5;                 // the detector's rules this holder looked all of the history through with; 0 = says nothing
+  int64 rules_read_ms = 6;                  // evs's time up to which it had read every push then
+}
+message RedactionSweep {                    // one decision's rewrite of the whole log, read past confirm_ids
+  bytes decision_id = 1;                    // the redaction entry
+  repeated bytes confirm_ids = 2;           // <= 256 holders' confirmations of it that the sweep read past
+  repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
+  uint32 place_count = 4;                   // the entries it rewrote
+  uint32 reasoning_count = 5;               // the entries of their runs that encrypted reasoning went from
+  int64 read_ms = 6;                        // evs's time up to which the sweep read every push; 0 = unknown, read anew
 }

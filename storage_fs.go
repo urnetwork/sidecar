@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // The file system a local store is kept on (§11.13.1's backend row, D-EVS-72; owner decision 816): this device's own
-// disk (NewStorageOsFs), the browser's origin private file system under ur.io's page Worker (sdk's cmd/sidecarwasm,
-// §18.8's Islands row), or sidecartest's FakeFs, which can lose its power (§22.4). The backend (storage_backend.go)
+// disk (NewStorageOsFs), a browser's origin private file system under ur.io's page Worker (sdk's cmd/sidecarwasm, §18.8's
+// Islands row; D-SDK-36), or sidecartest's FakeFs, which can lose its power (§22.4). The backend (storage_backend.go)
 // reaches its files only through this, so one code path runs on all, and sidecartest's storagefssuite holds each to it.
 //
 // A store is one directory, and every name is relative to it, with '/' between its parts. "." is the store's own
@@ -16,6 +16,7 @@
 //     own name is one of its parent's.
 //   - After a power cut, what no sync covered may be there, be missing or be half there.
 //   - A rename moves a name from the old file to the new one at once, for every process.
+//   - A browser has no sync of a directory: its names are as durable as it makes its own record of them.
 //
 // Errors never name a path outside the store. A missing name is fs.ErrNotExist, a name already taken is fs.ErrExist, and
 // a full disk is ErrStorageDiskFull. Implementations are safe for concurrent use. A StorageFile or a StorageDirectory is

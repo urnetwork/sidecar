@@ -52,6 +52,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -249,6 +250,15 @@ func (self *EvsClient) noteRefEpoch(repoId Id, refId Id, head *protocol.EvsHeadS
 	}
 }
 
+// The signed mode of a shared ref at version, which a read of that head left; unspecified where none did.
+func (self *EvsClient) heldRefMode(repoId Id, refId Id, version uint64) protocol.EvsRefMode {
+	held := self.refEpochState(repoId, refId)
+	if held == nil || held.version != version || held.signedMode == nil {
+		return protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED
+	}
+	return held.signedMode.mode
+}
+
 // The signed modes that ordinary reads have already observed at the held main pins of the requested repos.
 // Reads no keys or remote heads. Callers also apply their own access and exposure rules to the repo listing.
 func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode {
@@ -378,6 +388,7 @@ func (self *EvsClient) forgetRefHead(repoId Id, refId Id, headVersion uint64) {
 		key := evsRefKey{repoId: repoId, refId: refId}
 		delete(self.refEpochs, key)
 		delete(self.hintedVersions, key)
+		self.searchNotes[key] = slices.DeleteFunc(self.searchNotes[key], func(note *evsSearchNote) bool { return headVersion < note.version })
 	}()
 	self.epochs.forgetAbove(repoId, refId, headVersion)
 }
@@ -649,6 +660,9 @@ type evsClientEpochs struct {
 	// leaves it until its reseed, and reads are held to it in committed's place (ownFloor). It only rises, so no
 	// verified head lowers the floor below what another showed
 	shown map[evsRefKey]uint64
+	// per ref, the paths this device's own committed pushes wrote and removed, which a listing cached before them is
+	// brought up by while the store's holder is away (evs_list_offline.go)
+	ownChanges map[evsRefKey]*evsOwnChanges
 	// per repo, the newest generation this device's own EnsureWritable returned, which a mapper starts at once for
 	writable map[Id]uint64
 	// what this device wrote last at a path (evs_read_along.go)
@@ -661,6 +675,25 @@ type evsListingKey struct {
 	refId       Id
 	headVersion uint64
 	directory   string
+}
+
+// One path a committed push of this device wrote or removed, at the ref version it committed at: a file, or a directory
+// whose names it changed, with the entry version it gave the directory, 0 where it removed it.
+type evsOwnChange struct {
+	version      uint64
+	path         string
+	remove       bool
+	directory    bool
+	entryVersion uint64
+}
+
+// What this device's own pushes changed on a ref, as far as it is remembered.
+type evsOwnChanges struct {
+	// a listing made at a head below it may lack a change of this device's that is not in changes: one past the count
+	// kept, or a push whose paths were not told
+	floor uint64
+	// in the order of their versions
+	changes []*evsOwnChange
 }
 
 // A held REMOVE generation's key.
@@ -678,6 +711,7 @@ func newEvsClientEpochs() *evsClientEpochs {
 		waiters:      map[evsRefKey]chan struct{}{},
 		committed:    map[evsRefKey]uint64{},
 		shown:        map[evsRefKey]uint64{},
+		ownChanges:   map[evsRefKey]*evsOwnChanges{},
 		writable:     map[Id]uint64{},
 		along:        map[evsAlongKey]*evsAlong{},
 	}
@@ -705,11 +739,77 @@ func (self *evsClientEpochs) rotatedTo(repoId Id, generation uint64) bool {
 // Notes a push of this device committed on a ref at version. At or past the newest one noted, evs's cluster holds
 // that newest, so what fresh reads found of the push before it (shown) says nothing of it; below it, a late answer or
 // a push planned on a cluster behind, it raises what they found to the version the cluster committed, and lowers
-// nothing.
+// nothing. No listing cached before it is brought up by it, since its paths are not told (noteCommittedPlan).
 func (self *evsClientEpochs) noteCommitted(repoId Id, refId Id, version uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	key := evsRefKey{repoId: repoId, refId: refId}
+	self.noteCommittedWithLock(key, version)
+	own := self.ownChangesWithLock(key)
+	own.floor = max(own.floor, version)
+}
+
+// Notes a push of this device committed on its plan's ref at version, and the files and directories it changed, of
+// which the newest count of the ref stay remembered. A plan that names no file is noted as one whose paths are not told.
+func (self *evsClientEpochs) noteCommittedPlan(repoId Id, plan *EvsWritePlan, version uint64, count int) {
+	changes := []*evsOwnChange{}
+	fileCount := 0
+	for _, planned := range plan.Paths {
+		change := &evsOwnChange{version: version, path: planned.Path, remove: planned.Remove, entryVersion: planned.Version}
+		change.directory = planned.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY
+		if !change.directory {
+			fileCount += 1
+		}
+		changes = append(changes, change)
+	}
+	if fileCount == 0 {
+		self.noteCommitted(repoId, plan.RefId, version)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key := evsRefKey{repoId: repoId, refId: plan.RefId}
+	self.noteCommittedWithLock(key, version)
+	own := self.ownChangesWithLock(key)
+	own.changes = append(own.changes, changes...)
+	// a late answer's version may be below another's noted already
+	slices.SortStableFunc(own.changes, func(a *evsOwnChange, b *evsOwnChange) int { return cmp.Compare(a.version, b.version) })
+	if excess := len(own.changes) - max(0, count); 0 < excess {
+		own.floor = max(own.floor, own.changes[excess-1].version)
+		own.changes = slices.Clone(own.changes[excess:])
+	}
+}
+
+// What is remembered of this device's pushes on a ref, made at its first. Under stateLock.
+func (self *evsClientEpochs) ownChangesWithLock(key evsRefKey) *evsOwnChanges {
+	own := self.ownChanges[key]
+	if own == nil {
+		own = &evsOwnChanges{}
+		self.ownChanges[key] = own
+	}
+	return own
+}
+
+// The changes of this device's own pushes to a ref past headVersion, in the order of their versions; false where one
+// of them may not be remembered.
+func (self *evsClientEpochs) ownChangesAfter(repoId Id, refId Id, headVersion uint64) ([]*evsOwnChange, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	own := self.ownChanges[evsRefKey{repoId: repoId, refId: refId}]
+	if own == nil {
+		return nil, true
+	}
+	if headVersion < own.floor {
+		return nil, false
+	}
+	first, _ := slices.BinarySearchFunc(own.changes, headVersion+1, func(change *evsOwnChange, version uint64) int {
+		return cmp.Compare(change.version, version)
+	})
+	return slices.Clone(own.changes[first:]), true
+}
+
+// noteCommitted's versions, under stateLock.
+func (self *evsClientEpochs) noteCommittedWithLock(key evsRefKey, version uint64) {
 	if self.committed[key] <= version {
 		self.committed[key] = version
 		delete(self.shown, key)
@@ -780,6 +880,10 @@ func (self *evsClientEpochs) forgetAbove(repoId Id, refId Id, headVersion uint64
 	key := evsRefKey{repoId: repoId, refId: refId}
 	if headVersion < self.committed[key] {
 		self.committed[key] = headVersion
+	}
+	if own := self.ownChanges[key]; own != nil {
+		own.floor = min(own.floor, headVersion)
+		own.changes = slices.DeleteFunc(own.changes, func(change *evsOwnChange) bool { return headVersion < change.version })
 	}
 	delete(self.shown, key)
 }
@@ -1015,6 +1119,24 @@ func (self *EvsRepo) openListingRuled(ctx context.Context, result *evsReadResult
 // A read that took more rounds than ReadEpochRoundCount: evs moving the epoch state or the walk's needs each round.
 var errEvsReadRounds = errors.New("evs: a read past its rounds")
 
+// Whether err ended a read that the ref's other writers overtook each time it was made again. evs answered and nothing
+// it answered was refused, so a caller that can't go on without the read makes it once more.
+func evsReadOvertaken(err error) bool {
+	return errors.Is(err, ErrEvsReadStale) || errors.Is(err, errEvsReadRounds)
+}
+
+// Makes read, one its caller ends without, again where the ref's other writers overtook it (evsReadOvertaken):
+// attemptCount times in all, since a store that fell behind the device's own pin overtakes every one. Any other failure
+// stands, and the last try's.
+func evsReadAgain[T any](ctx context.Context, attemptCount int, read func() (T, error)) (T, error) {
+	for attempt := 1; ; attempt += 1 {
+		result, err := read()
+		if !evsReadOvertaken(err) || ctx.Err() != nil || attemptCount <= attempt {
+			return result, err
+		}
+	}
+}
+
 // Reads paths of a ref by DESIGN-DETAILS 9.2.4's loop (see the file header's read row): each path's request named by
 // the rules, a path with no floor looked up first where they need it, the head verified, the round started again on a
 // head of another epoch state once it is pinned, each path verified in its statements' own epochs and asked once more
@@ -1028,7 +1150,8 @@ var errEvsReadRounds = errors.New("evs: a read past its rounds")
 // Other reads of the client may run beside it: each round is judged against the pin and records this call held when
 // it asked, and a head another read raised the pin past while this one was in flight stands as read where the pin
 // store places it on the pinned history; where it cannot, the whole call is read again, fresh, from the records as
-// they then stand, at most ReadStaleRetryCount times before it answers ErrEvsReadStale (evs_pin_store.go's header).
+// they then stand, at most ReadStaleRetryCount times before it answers ErrEvsReadStale (evs_pin_store.go's header). So
+// is one whose epoch state moved at each of its rounds, which answers errEvsReadRounds past them.
 func (self *EvsRepo) readPaths(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool) (*evsReadResult, error) {
 	return self.readPathsWithin(ctx, refId, paths, fresh, nil)
 }
@@ -1039,7 +1162,7 @@ func (self *EvsRepo) readPathsWithin(ctx context.Context, refId Id, paths []*evs
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
 		result, err := self.readPathsOnce(ctx, refId, paths, fresh, budget)
-		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+		if !evsReadOvertaken(err) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
 		fresh = true
@@ -1090,8 +1213,9 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		return self.finishRead(ctx, refId, keys, round, nil)
 	}
-	// the caller's fresh goes to the first request this call sends
-	roundFresh := fresh
+	// The caller's fresh goes with every request this call sends. evs's cache takes a head only as its version rises, so for
+	// minutes it may answer with the newest version as it stood before its last names moved to their new tokens, and a
+	// round asked of the cache would take back the state that the fresh one before it read.
 	for roundCount := 0; ; roundCount += 1 {
 		if self.client.settings.ReadEpochRoundCount <= roundCount {
 			return nil, errEvsReadRounds
@@ -1104,10 +1228,9 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		}
 		state := self.client.refEpochState(self.repoId, refId)
 		if state == nil {
-			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, fresh); err != nil {
 				return nil, err
 			}
-			roundFresh = false
 			continue
 		}
 		asked, needFresh, err := self.choose(ctx, refId, keys, state, paths)
@@ -1115,21 +1238,19 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 			return nil, err
 		}
 		if needFresh {
-			if _, err := self.readHeadSummary(ctx, refId, roundFresh); err != nil {
+			if _, err := self.readHeadSummary(ctx, refId, fresh); err != nil {
 				return nil, err
 			}
-			roundFresh = false
 			continue
 		}
 		if moved := self.client.refEpochState(self.repoId, refId); moved != state && !evsSamePathEpoch(moved.epoch, state.epoch) {
 			// a lookup's read pinned a head of another epoch state: choose again on it
 			continue
 		}
-		round, err := self.readRound(ctx, refId, keys, asked, roundFresh, budget)
+		round, err := self.readRound(ctx, refId, keys, asked, fresh, budget)
 		if err != nil {
 			return nil, err
 		}
-		roundFresh = false
 		if self.client.pins.reseedCount(self.repoId, refId) != reseedCount {
 			// the pin fell to a re-seeded head while the round ran: again from the records as the reseed left them
 			round.objects.close()
@@ -1492,5 +1613,7 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 		round.objects.close()
 		return nil, err
 	}
-	return &evsReadResult{refId: refId, head: head, keys: keys, paths: paths, replies: verifiedPaths, objects: round.objects}, nil
+	return &evsReadResult{
+		refId: refId, head: head, keys: keys, paths: paths, replies: verifiedPaths, objects: round.objects, takesWritesMs: round.reply.takesWritesMs,
+	}, nil
 }

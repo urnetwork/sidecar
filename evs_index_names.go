@@ -13,6 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"io"
 	"io/fs"
 	"slices"
 	"strings"
@@ -35,6 +37,22 @@ type FileName struct {
 	Binary         bool
 	Tainted        bool
 	Outside        bool
+	// The names a workspace or folder saw the file move from, the newest first. A ref's names carry none.
+	Former []string `json:",omitempty"`
+}
+
+// Keeps the name a file moved from, so a find for it gives the file. A name it takes again is former no more.
+func (self *FileName) movedFrom(previous *FileName, count int) {
+	names := []string{}
+	for _, name := range append([]string{previous.Path}, previous.Former...) {
+		if name != self.Path && len(names) < count {
+			names = append(names, name)
+		}
+	}
+	self.Former = nil
+	if len(names) != 0 {
+		self.Former = names
+	}
 }
 
 // A file's identity has no clock bits.
@@ -232,10 +250,23 @@ func (self *indexView) readNames(ctx context.Context, refKey []byte) ([]*indexLa
 
 // Fold removals before appending replacements. Copies that merely have identical
 // content are distinct files and never inherit one another's links.
-func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, changes []*indexWriterChange, refKey []byte, writerId Id, signedTimeMs int64, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+//
+// since, nil for none, is what pushes without the partition changed after it was written, which this push folds in: the
+// partition then holds every push up to the version this one is planned on (namesThrough). Where that is more than one
+// reading takes, the partition stays as it is, and a find reads this push's names from the push.
+func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, changes []*indexWriterChange, since func(after uint64) (*evsNamesSince, error), refKey []byte, writerId Id, signedTimeMs int64, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
 	layout, files, err := self.readNames(ctx, refKey)
 	if err != nil {
 		return nil, nil, err
+	}
+	earlier := &evsNamesSince{complete: true}
+	if since != nil {
+		if earlier, err = since(self.namesThrough()); err != nil {
+			return nil, nil, err
+		}
+		if !earlier.complete {
+			return nil, nil, nil
+		}
 	}
 	byPath := map[string]*indexWriterChange{}
 	for _, change := range changes {
@@ -283,7 +314,46 @@ func (self *indexView) writeNames(ctx context.Context, plan *EvsWritePlan, chang
 		changed[key] = true
 		appended = append(appended, &indexLayoutEntry{document: document})
 	}
+	planned := map[string]bool{}
+	for _, path := range plan.Paths {
+		planned[path.Path] = true
+	}
+	for key, file := range files {
+		if !planned[file.Path] && earlier.gone(file.Path) {
+			changed[key] = true
+		}
+	}
+	for _, file := range earlier.files {
+		key := indexNameKey(refKey, plan.RefId, file.Path)
+		old := files[key]
+		if planned[file.Path] || self.erased(key, file.Version) || old != nil && file.Version <= old.Version {
+			continue
+		}
+		row := *file
+		row.FileId = earlier.identity(old, file)
+		document, err := row.document(normalizer, refKey, plan.RefId, self.companion)
+		if err != nil {
+			return nil, nil, err
+		}
+		changed[key] = true
+		appended = append(appended, &indexLayoutEntry{document: document})
+	}
 	return self.layoutNames(layout, changed, appended, padKey)
+}
+
+// The ref version a file-mode ref's partition holds every name through, 0 for none: its manifest's own push, where that
+// committed right after the version it was planned on. evs takes a push that shares no path with those that landed in
+// between, and one of them that wrote no names is not in the partition, so there it holds every name through the base
+// alone, and whoever reads on from there meets its own push's names again.
+func (self *indexView) namesThrough() uint64 {
+	manifest := self.writeRoot().namesManifestFile
+	switch {
+	case manifest == nil:
+		return 0
+	case manifest.baseVersion+1 < manifest.commitVersion:
+		return manifest.baseVersion
+	}
+	return manifest.commitVersion
 }
 
 // The file writer and git companion use identical padded layout and
@@ -316,75 +386,119 @@ func (self *indexView) layoutNames(layout []*indexLayoutShard, changed map[[inde
 	return writes, result.removals, nil
 }
 
-// The companion has already checked the path against the effective head.
-// Only sources removed in this same commit can be rename candidates.
-type indexNameChange struct {
-	ref   *indexCompanionRef
-	unit  *indexJournalUnit
-	name  string
-	state *indexContentState
+// What a push folds into the names partition of one content ref: the names that the pushes it covers changed.
+type indexNamesFold struct {
+	refId Id
+	since *evsNamesSince
+	// The files among them that are no text, as their content showed.
+	binaries map[string]bool
+	// Where a file that a push moved was before, nil for one no push moved, and whether the pushes made it there, so that a
+	// row the partition has of that name is another file's.
+	movedFrom func(name string) (*indexJournalMove, bool)
+	// Every name that stands, where since holds them all rather than some pushes'; nil otherwise.
+	whole map[string]bool
 }
 
-// The bundled git supplies its rename detector on hosts that run git.
-var indexGitNameMoves func(context.Context, []*indexNameChange) (map[string]string, error)
+// What the pushes at versions fold into the partition, or, for whole, every name that stands: what a push that deleted
+// the ref leaves, and all that a partition too far behind can take.
+func indexNamesFoldOf(ctx context.Context, content indexContentRef, named indexNamedContent, refKey []byte, versions map[uint64]bool, whole bool) (*indexNamesFold, error) {
+	fold := &indexNamesFold{refId: content.RefId(), binaries: map[string]bool{}}
+	if !whole {
+		since, err := named.NamesOf(ctx, refKey, versions)
+		if err != nil {
+			return nil, err
+		}
+		fold.since = since
+		return fold, nil
+	}
+	head, err := content.Head(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files, err := named.NamesAt(ctx, refKey, head.version)
+	if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+		return nil, err
+	}
+	fold.since, fold.whole = &evsNamesSince{complete: true, files: files}, map[string]bool{}
+	for _, file := range files {
+		fold.whole[file.Path] = true
+	}
+	return fold, nil
+}
 
-// Apply a commit at a time so a matching removal in another ref, or
-// another version on this ref, never transfers a link to a copy.
-func (self *indexView) companionNames(ctx context.Context, args *indexCompanionArgs, changes []*indexNameChange, deleted map[Id]*indexJournalDocument, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
-	layout, old, err := self.readNames(ctx, args.refKey)
+// Whether the fold's pushes left no such name.
+func (self *indexNamesFold) gone(name string) bool {
+	return self.since.gone(name) || self.whole != nil && !self.whole[name]
+}
+
+// The partition as it is, under a manifest of a new version: no name changed since the last.
+func (self *indexView) rewriteNames(ctx context.Context, refKey []byte, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+	layout, _, err := self.readNames(ctx, refKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	// no name's key, so every shard stays as it is
+	return self.layoutNames(layout, map[[indexIdByteCount]byte]bool{{}: true}, nil, padKey)
+}
+
+// Whether a content's first bytes show it is no text.
+func indexContentBinary(state *indexContentState, settings *IndexFormatSettings) (bool, error) {
+	if state.content == nil {
+		return false, nil
+	}
+	prefix := make([]byte, min(uint64(settings.SniffByteCount), state.byteCount))
+	if len(prefix) > 0 {
+		if _, err := state.content.ReadAt(prefix, 0); err != nil && err != io.EOF {
+			return false, err
+		}
+	}
+	_, text := indexSniff(prefix, settings)
+	return !text, nil
+}
+
+// The files and removals that bring the partition to what the folds' pushes left of their refs' names. A name keeps its
+// row's identity through each new version, and through a move, so what links it opens it still. A copy, and a name made
+// anew, is another file.
+func (self *indexView) foldNames(ctx context.Context, refKey []byte, folds []*indexNamesFold, normalizer *indexNormalizer, padKey *indexPadKey) ([]*indexPushFile, []*indexPushRemoval, error) {
+	layout, names, err := self.readNames(ctx, refKey)
 	if err != nil {
 		return nil, nil, err
 	}
 	changed := map[[indexIdByteCount]byte]bool{}
-	for id := range deleted {
-		for key, file := range old {
-			if indexNameKey(args.refKey, id, file.Path) == key {
+	appended := []*indexLayoutEntry{}
+	for _, fold := range folds {
+		for key, file := range names {
+			if fold.gone(file.Path) && (!self.companion || indexNameKey(refKey, fold.refId, file.Path) == key) {
 				changed[key] = true
 			}
 		}
-	}
-	commits := map[*indexJournalUnit][]*indexNameChange{}
-	for _, change := range changes {
-		commits[change.unit] = append(commits[change.unit], change)
-	}
-	appended := []*indexLayoutEntry{}
-	for unit, paths := range commits {
-		var moved map[string]string
-		if indexGitNameMoves != nil {
-			moved, err = indexGitNameMoves(ctx, paths)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		for _, change := range paths {
-			state := change.state
-			key := indexNameKey(args.refKey, unit.refId, change.name)
-			changed[key] = true
-			if state.removed || state.unopenable || state.content == nil || self.erased(key, state.version) {
+		for _, file := range fold.since.files {
+			key := indexNameKey(refKey, fold.refId, file.Path)
+			old := names[key]
+			if self.erased(key, file.Version) || old != nil && file.Version == old.Version || fold.whole == nil && old != nil && file.Version < old.Version {
 				continue
 			}
-			file := &FileName{Path: change.name, Kind: "file", Version: state.version, WriterId: args.writer, Size: state.byteCount, ChangedSeconds: int64(indexEntrySeconds(unit.signedTimeMs)), Hidden: strings.Contains("/"+change.name, "/."), Tainted: state.tainted, Outside: state.outside}
-			previous := old[key]
-			if from := moved[file.Path]; from != "" {
-				previous = old[indexNameKey(args.refKey, unit.refId, from)]
+			row := *file
+			row.Binary = fold.binaries[file.Path]
+			var from *indexJournalMove
+			made := false
+			if fold.movedFrom != nil {
+				from, made = fold.movedFrom(file.Path)
 			}
-			if previous != nil {
-				file.FileId = previous.FileId
-			} else {
-				file.FileId = newFileIdentity()
+			switch {
+			case from == nil:
+				row.FileId = fold.since.identity(old, file)
+			case !made && names[indexNameKey(refKey, fold.refId, from.From)] != nil:
+				row.FileId = names[indexNameKey(refKey, fold.refId, from.From)].FileId
+			default:
+				// no partition held the file before it moved, and this is what a reader took for its identity
+				row.FileId = initialIndexFileIdentity(refKey, fold.refId, from.From, from.Version, from.CommitVersion)
 			}
-			prefix := make([]byte, min(uint64(self.settings.SniffByteCount), state.byteCount))
-			if len(prefix) > 0 {
-				if _, err := state.content.ReadAt(prefix, 0); err != nil {
-					return nil, nil, err
-				}
-			}
-			_, text := indexSniff(prefix, self.settings)
-			file.Binary = !text
-			document, err := file.document(normalizer, args.refKey, unit.refId, true)
+			document, err := row.document(normalizer, refKey, fold.refId, self.companion)
 			if err != nil {
 				return nil, nil, err
 			}
+			changed[key] = true
 			appended = append(appended, &indexLayoutEntry{document: document})
 		}
 	}

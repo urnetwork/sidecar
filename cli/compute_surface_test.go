@@ -39,6 +39,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "harness rpc --manage", owner: "HARN-M14-02"},
 	{form: "harness ls --enclave --live --json", owner: "HARN-M14-04"},
 	{form: "harness ls --device --live --json", owner: "HARN-M14-08"},
+	{form: "harness request --device --for --status", owner: "HARN-M14-08"},
 	{form: "harness export", owner: "CTXH-M11-05"},
 	{form: "harness runs --agent --size", owner: "CTXH-M11-06"},
 	{form: "harness show --call", owner: "CTXH-M11-04"},
@@ -121,6 +122,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "agents broadcast", owner: "SKILL-M11-08"},
 	{form: "agents inbox --thread", owner: "SKILL-M11-08"},
 	{form: "agents reply", owner: "SKILL-M11-08"},
+	{form: "agents revoke", owner: "SKILL-M11-08"},
 	// web search (§21.6), under a verb of its own (QD-1382), and web fetch (§22)
 	{form: "web-search --objective --mode --json", owner: "SRCH-M13-11"},
 	{form: "fetch --json", owner: "FETCH-M13-03"},
@@ -180,6 +182,10 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "support settings", owner: "support-skill"},
 	{form: "support set --agents --agent-logs", owner: "support-skill"},
 	{form: "support report", owner: "support-skill"},
+	{form: "support auto --json", owner: "support-skill"},
+	{form: "support auto on --agent --indexer --days", owner: "support-skill"},
+	{form: "support auto off --agent --indexer", owner: "support-skill"},
+	{form: "support auto preview", owner: "support-skill"},
 }
 
 // The forms whose owners have not registered them. Each area's command task builds its own; this file's lines are

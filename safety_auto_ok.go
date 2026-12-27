@@ -43,10 +43,13 @@
 // compute-plan-safe-copied-span, QD-1369): each view, raw and normalized, loses the spans it shares with the same view
 // of the person's words, the pieces left joined by a line break, so the person's words never make their own action ask.
 //
+// A verdict decides nothing by itself: the decision is signed on it only while auto still stands for the action
+// (safetyAutoStands), so what the person or the network changed after the verdict holds.
+//
 // Every source not yet built asks: no auto_capable predicate (CACL-M13-01), no reader of the person's key and
-// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no calendar facts
-// (MAILCAL), no inputs, no limits, no classifier. A verdict never returns an error: every failure is an ask with its
-// reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
+// acknowledgment (SafetyModes, SAFE-M13-10), no evidence check (CACL-M13-01), no known destinations (SAFE-M13-07), no
+// inputs, no limits, no classifier; so does a calendar write whose facts (calendar_safety.go) cannot be read. A
+// verdict never returns an error: every failure is an ask with its reason. The agent learns none of it (§27.8): the verdict is the device's and the person's view's alone.
 //
 // Safe for concurrent use: SafetyAutoOk holds no state of its own, and its sources are each safe for concurrent use.
 
@@ -469,21 +472,57 @@ func SafetyAutoOk(ctx context.Context, args *SafetyAutoArgs, sources *SafetyAuto
 	return verdict
 }
 
+// Why auto may no longer decide action for memberId in runId, nil where it may: the person's setting and acknowledgment,
+// the network's switch and evidence list, the person's marks and the run's flag, read again as a decision is signed on a
+// verdict made before. A check may score for DecisionTimeout, and a restart may leave its verdict unsigned for as long as the device
+// is off; meanwhile the person can have set ask, which holds for every approval not yet decided (§27.10), marked an
+// act as one that should have been asked, or declined another of the run's actions. Every source not there, or that does not read, asks, as at the verdict.
+func safetyAutoStands(ctx context.Context, memberId Id, runId Id, action *protocol.CanonicalAction, sources *SafetyAutoSources) error {
+	if action == nil || sources == nil || sources.Mode == nil || sources.Policy == nil || sources.Marks == nil || sources.Limits == nil {
+		return errors.New("nothing reads what lets auto decide")
+	}
+	kind := SidecarActionKind(action.GetKind())
+	personAuto, acknowledged, err := sources.Mode.Mode(ctx, memberId, kind)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the person's approvals setting does not read: %w", err)
+	case !personAuto:
+		return errors.New("the person's approvals setting asks for this kind")
+	case !acknowledged:
+		return errors.New("approvals:auto is not acknowledged at its current version")
+	case !sources.Policy.ApprovalAutoAllowed(kind):
+		return errors.New("the network sends this kind to a person")
+	}
+	if admits, err := sources.Policy.EvidenceAdmitsAuto(action); err != nil || !admits {
+		return errors.New("the evidence list governing the action does not admit auto")
+	}
+	markedRun, markedPlace, err := sources.Marks.Marked(ctx, memberId, runId, kind, SafetyPlaceOf(action))
+	if err != nil {
+		return fmt.Errorf("what the person marked does not read: %w", err)
+	}
+	if markedRun || markedPlace {
+		return errors.New("the person said that such an act should have been asked")
+	}
+	if flagged, err := sources.Limits.Flagged(runId); err != nil || flagged {
+		return errRunAutoFlagged
+	}
+	return nil
+}
+
 // Waits up to timeout on clock for runId's inputs to be scored; one still waiting after reads as unscored.
 func safetyWaitScored(ctx context.Context, inputs *SafetyInputs, runId Id, clock Clock, timeout time.Duration) {
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		inputs.Wait(waitCtx, runId)
-	}()
-	select {
-	case <-done:
-	case <-clock.After(timeout):
-		cancel()
-		<-done
+	if !inputs.awaitsScore(runId) {
+		return
 	}
+	waitForWork(ctx, clock, safetyDecisionWait(clock, timeout), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, inputs.Wait(ctx, runId)
+	})
+}
+
+// The wait for the classifier, which decides first in auto mode; past timeout the verdict is ask.
+func safetyDecisionWait(clock Clock, timeout time.Duration) *HarnessWait {
+	return &HarnessWait{Row: "K-60", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "the safety check",
+		Deadline: clock.Now().Add(timeout)}
 }
 
 // The action's text's score (see the file comment): each view less the spans copied from the same view of the person's

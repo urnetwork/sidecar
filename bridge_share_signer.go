@@ -15,7 +15,9 @@
 //	        Certify(share_id, g), whose cert ends with the share, in a base that changes nothing else and that every
 //	        reader holds to that (config_share_renewal.go). evs refuses a head sealed at g once g no longer covers the
 //	        config's holders_shrunk_at (§10.6's write gate): the signer that did not land is dropped, the device reads
-//	        the generation again, and starts over with a new seed. Not due is nothing: a second pass at g is a no-op
+//	        the generation again, and starts over with a new seed, as it does at once where another writer's head
+//	        landed first. A pass that left a due signer unwritten is followed by another after ShareRenewRetryInterval,
+//	        since a removed device holds the old signer until then. Not due is nothing: a second pass at g is a no-op
 //	use     a sidecar signs with a share's file only when its share_id is the path's, its cert parses as a ShareCert
 //	        of that share whose generation is the file's and whose signer key is the seed's public key, its cert is
 //	        unexpired, and its generation is at least the newest this sidecar has used for the share (the floor), so
@@ -33,18 +35,16 @@
 // holds 7's key, reads no seed whose cert outlives its removal by more than a cert's lifetime. The holder's own view
 // cannot be that fence, since its view is what is stale.
 //
-// A seed never leaves the sidecar role: a BridgeShareSignerFile is not in BridgeState, crosses no device RPC and prints
-// as its ids alone. testHookSecret runs where a seed is read from a file. Safe for concurrent use.
+// The use and resign rows are bridge_share_signer_use.go's, which an app's VPN component links too. Safe for concurrent
+// use.
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
+	"runtime/debug"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -52,173 +52,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-var (
-	// A bridge/share file a sidecar does not sign with: not its path's share, a cert that is no ShareCert of the share
-	// at the file's generation, a seed the cert does not certify, an expired cert, or a generation below one this
-	// sidecar already used.
-	ErrBridgeShareSignerRefused = errors.New("bridge share signer refused")
-	// The renewal did not land: no config writer runs here, this device holds no ShareKey of the share, or the write
-	// was refused. A signer that did not land is dropped, never written again.
-	ErrBridgeShareSignerRenew = errors.New("bridge share signer renewal did not land")
-)
-
-// A share's signer as a sidecar role may sign with it (the file's use row). Its seed stays inside: nothing prints
-// or exports it.
-type BridgeShareSignerFile struct {
-	ShareId Id
-	// g, the config generation the cert names.
-	Generation uint64
-	// When the cert stops admitting: a delegation it signs is admitted until the earlier of this and its own.
-	NotAfterMs int64
-	// The Signed ShareCert as the file carries it, which every delegation the signer signs carries too.
-	CertSigned []byte
-
-	seed []byte
-}
-
-// The use's ids alone: never the seed (I-7).
-func (self BridgeShareSignerFile) String() string {
-	return fmt.Sprintf("BridgeShareSignerFile(share %s, generation %d)", self.ShareId, self.Generation)
-}
-
-// As String, so %#v prints no seed either.
-func (self BridgeShareSignerFile) GoString() string {
-	return self.String()
-}
-
-// The ids alone, as String: the seed is in no encoding of a use.
-func (self BridgeShareSignerFile) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]any{"share_id": self.ShareId.String(), "generation": self.Generation, "not_after_ms": self.NotAfterMs})
-}
-
-// Signs body as the share's signer (bridge.ShareSignerSign), for WindowDelegationSigned.
-func (self *BridgeShareSignerFile) sign(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
-	if purpose != bridge.SignedPurposeWindowDelegation || signedType != bridge.SignedType_SIGNED_WINDOW_DELEGATION {
-		return nil, fmt.Errorf("%w: a share signer signs only share-link window delegations", ErrBridgeShareSignerRefused)
-	}
-	return bridge.ShareSignerSign(self.ShareId.Bytes(), self.seed, body)
-}
-
-// Reads a share's signer file from a head as the use row holds it, but the floor and the cert's expiry, which
-// BridgeShareSignerUsable judges at a time. Nil and no error for a head with no file for the share.
-func ReadBridgeShareSigner(head *ConfigHead, shareId Id) (*BridgeShareSignerFile, error) {
-	if head == nil || shareId == (Id{}) {
-		return nil, nil
-	}
-	fileBytes, err := head.fileBytes(ConfigHeadBridgeSharePath(shareId))
-	if err != nil || fileBytes == nil {
-		return nil, err
-	}
-	file := &bridge.BridgeShareSigner{}
-	if err := proto.Unmarshal(fileBytes, file); err != nil || bridgeLedgerUnknownFields(file) {
-		return nil, fmt.Errorf("%w: the file is no BridgeShareSigner", ErrBridgeShareSignerRefused)
-	}
-	if !bytes.Equal(file.GetShareId(), shareId.Bytes()) {
-		return nil, fmt.Errorf("%w: a file of another share than its path's", ErrBridgeShareSignerRefused)
-	}
-	if len(file.GetSignerSeed()) != bridge.SigningKeySeedSize {
-		return nil, fmt.Errorf("%w: a seed of %d bytes", ErrBridgeShareSignerRefused, len(file.GetSignerSeed()))
-	}
-	// The host verifies the signature under the pinned ShareKey. Here, check the envelope's form and its
-	// consistency with the file.
-	signed := &bridge.Signed{}
-	if err := proto.Unmarshal(file.GetShareCert(), signed); err != nil || signed.GetType() != uint32(bridge.SignedType_SIGNED_SHARE_CERT) ||
-		signed.GetWebauthn() != nil {
-		return nil, fmt.Errorf("%w: a cert that is no Signed ShareCert", ErrBridgeShareSignerRefused)
-	}
-	if len(signed.GetSignature()) != bridge.SigningSignatureSize || len(signed.GetKeyId()) != bridge.SigningKeyHashSize {
-		return nil, fmt.Errorf("%w: a cert with an invalid signature or key ID length", ErrBridgeShareSignerRefused)
-	}
-	if len(signed.GetPublicKey()) != bridge.SigningPublicKeySize {
-		return nil, fmt.Errorf("%w: a cert with an invalid public key length", ErrBridgeShareSignerRefused)
-	}
-	if keyHash := bridge.SigningKeyHash(signed.GetPublicKey()); !bytes.Equal(signed.GetKeyId(), keyHash[:]) {
-		return nil, fmt.Errorf("%w: a cert whose key ID and public key differ", ErrBridgeShareSignerRefused)
-	}
-	cert := &bridge.ShareCert{}
-	if err := proto.Unmarshal(signed.GetBody(), cert); err != nil || 0 < len(cert.ProtoReflect().GetUnknown()) {
-		return nil, fmt.Errorf("%w: a cert that does not decode", ErrBridgeShareSignerRefused)
-	}
-	seed := bytes.Clone(file.GetSignerSeed())
-	testHookSecret("bridge-share-signer", seed)
-	signerPublicKey, err := bridgeShareSigningPublicKey(seed)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBridgeShareSignerRefused, err)
-	}
-	switch {
-	case !bytes.Equal(cert.GetShareId(), shareId.Bytes()) || !bytes.Equal(signed.GetSignerId(), shareId.Bytes()):
-		return nil, fmt.Errorf("%w: a cert of another share", ErrBridgeShareSignerRefused)
-	case cert.GetConfigGeneration() != file.GetConfigGeneration() || cert.GetConfigGeneration() == 0:
-		return nil, fmt.Errorf("%w: a cert of another generation than the file's", ErrBridgeShareSignerRefused)
-	case !bytes.Equal(cert.GetSignerPublicKey(), signerPublicKey):
-		return nil, fmt.Errorf("%w: a seed the cert does not certify", ErrBridgeShareSignerRefused)
-	}
-	return &BridgeShareSignerFile{
-		ShareId: shareId, Generation: cert.GetConfigGeneration(), NotAfterMs: cert.GetNotAfterMs(),
-		CertSigned: bytes.Clone(file.GetShareCert()), seed: seed,
-	}, nil
-}
-
-// Whether a sidecar signs with use at nowMs given the newest generation it already used for the share (the file's
-// use row): its cert unexpired and its generation no lower than the floor.
-func BridgeShareSignerUsable(use *BridgeShareSignerFile, floor uint64, nowMs int64) error {
-	switch {
-	case use == nil:
-		return fmt.Errorf("%w: no signer", ErrBridgeShareSignerRefused)
-	case use.NotAfterMs <= nowMs:
-		return fmt.Errorf("%w: its cert expired: the share lapsed until its holder renews", ErrBridgeShareSignerRefused)
-	case use.Generation < floor:
-		return fmt.Errorf("%w: a generation below one this sidecar already used", ErrBridgeShareSignerRefused)
-	}
-	return nil
-}
-
-// The newest generation a sidecar has signed with, a share: the floor of the use row, kept across restarts in the
-// store it is given so a restart never signs below it. Safe for concurrent use.
-type BridgeShareSignerFloors struct {
-	stateLock sync.Mutex
-	floors    map[Id]uint64
-	// nil keeps the floors in memory alone
-	save func(floors map[Id]uint64) error
-}
-
-// Floors starting from loaded, saved through save at each rise; a nil save keeps them in memory alone.
-func NewBridgeShareSignerFloors(loaded map[Id]uint64, save func(floors map[Id]uint64) error) *BridgeShareSignerFloors {
-	floors := map[Id]uint64{}
-	for shareId, generation := range loaded {
-		floors[shareId] = generation
-	}
-	return &BridgeShareSignerFloors{floors: floors, save: save}
-}
-
-// The newest generation used for a share, 0 for none.
-func (self *BridgeShareSignerFloors) Floor(shareId Id) uint64 {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.floors[shareId]
-}
-
-// Notes that a signer of generation is about to sign for the share: the floor rises to it, saved before the caller
-// signs, so a kill after the signature leaves the floor at least there. An error leaves the floor as it was.
-func (self *BridgeShareSignerFloors) Use(shareId Id, generation uint64) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if generation <= self.floors[shareId] {
-		return nil
-	}
-	if self.save != nil {
-		next := map[Id]uint64{}
-		for held, floor := range self.floors {
-			next[held] = floor
-		}
-		next[shareId] = generation
-		if err := self.save(next); err != nil {
-			return err
-		}
-	}
-	self.floors[shareId] = generation
-	return nil
-}
+// The renewal did not land: no config writer runs here, this device holds no ShareKey of the share, or the write was
+// refused. A signer that did not land is dropped, never written again.
+var ErrBridgeShareSignerRenew = errors.New("bridge share signer renewal did not land")
 
 // Tunables of the renewal.
 type BridgeShareSignerSettings struct {
@@ -228,17 +64,24 @@ type BridgeShareSignerSettings struct {
 	// A cert with less than this left is renewed at its generation: 144 h, so a device that runs now and then renews at
 	// each start, and its 7 days begin anew each day it runs (ShareRenewBelow).
 	RenewBelow time.Duration
-	// How many times one renewal starts over after the write gate refused its head and the generation moved: 3.
-	// Each start makes a new seed. Non-positive tries once.
+	// How many times one renewal starts over at once, after the write gate refused its head and the generation moved, or
+	// after another writer's head landed first: 3. Each start makes a new seed. Non-positive tries once.
 	RenewAttemptCount int
+	// How long after a pass that left a due signer unwritten the next one runs, doubling at each further one up to
+	// RenewRetryMaxInterval: 5 s to 5 min. A removed device holds the old signer until one lands, so a renewal another
+	// save or an outage refused never waits out RenewInterval.
+	RenewRetryInterval    time.Duration
+	RenewRetryMaxInterval time.Duration
 }
 
 // DESIGN-DETAILS 12.2.2's values.
 func DefaultBridgeShareSignerSettings() *BridgeShareSignerSettings {
 	return &BridgeShareSignerSettings{
-		RenewInterval:     time.Hour,
-		RenewBelow:        144 * time.Hour,
-		RenewAttemptCount: 3,
+		RenewInterval:         time.Hour,
+		RenewBelow:            144 * time.Hour,
+		RenewAttemptCount:     3,
+		RenewRetryInterval:    5 * time.Second,
+		RenewRetryMaxInterval: 5 * time.Minute,
 	}
 }
 
@@ -292,6 +135,12 @@ func NewBridgeShareSignerRenewer(args *BridgeShareSignerRenewerArgs) (*BridgeSha
 			settings.RenewBelow = args.Settings.RenewBelow
 		}
 		settings.RenewAttemptCount = args.Settings.RenewAttemptCount
+		if 0 < args.Settings.RenewRetryInterval {
+			settings.RenewRetryInterval = args.Settings.RenewRetryInterval
+		}
+		if 0 < args.Settings.RenewRetryMaxInterval {
+			settings.RenewRetryMaxInterval = args.Settings.RenewRetryMaxInterval
+		}
 	}
 	clock := args.Clock
 	if clock == nil {
@@ -362,6 +211,8 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
 		}
+		// whose word on the share counts is the accept's to say, and stays as it is
+		file.Vouchers = self.vouchers(ctx, shareId)
 		fileBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(file)
 		if err != nil {
 			return false, fmt.Errorf("%w: %w", ErrBridgeShareSignerRenew, err)
@@ -375,6 +226,10 @@ func (self *BridgeShareSignerRenewer) Renew(ctx context.Context, shareId Id) (bo
 			return true, nil
 		}
 		failed = errors.Join(failed, err)
+		if errors.Is(err, ErrConfigHeadConflict) && ctx.Err() == nil {
+			// another writer's head landed first, as the save that follows a removal does: start over on that one
+			continue
+		}
 		// the write was refused: start over only where the generation moved, which is what the write gate refuses
 		// a stale one for; anything else waits for the next pass
 		next, generationErr := self.args.Generation(ctx)
@@ -397,29 +252,57 @@ func (self *BridgeShareSignerRenewer) look(ctx context.Context, shareId Id, fail
 
 // Whether the share's file is of generation and its cert runs to the share's end, so a new one would end no later.
 func (self *BridgeShareSignerRenewer) endsWithShare(ctx context.Context, shareId Id, generation uint64, endsMs int64) bool {
-	state := self.args.Config.State()
-	if endsMs == 0 || state == nil || state.Base() == nil {
+	if endsMs == 0 {
 		return false
+	}
+	use := self.held(ctx, shareId)
+	return use != nil && generation <= use.Generation && endsMs <= use.NotAfterMs
+}
+
+// The share's file as the newest verified head holds it, nil for none that reads.
+func (self *BridgeShareSignerRenewer) held(ctx context.Context, shareId Id) *BridgeShareSignerFile {
+	state := self.args.Config.State()
+	if state == nil || state.Base() == nil {
+		return nil
 	}
 	head, err := self.args.Heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
 	if err != nil {
-		return false
+		return nil
 	}
 	use, err := ReadBridgeShareSigner(head, shareId)
-	return err == nil && use != nil && generation <= use.Generation && endsMs <= use.NotAfterMs
+	if err != nil {
+		return nil
+	}
+	return use
+}
+
+// Whose word on the share the file that stands takes.
+func (self *BridgeShareSignerRenewer) vouchers(ctx context.Context, shareId Id) []*bridge.BridgeShareVoucher {
+	if use := self.held(ctx, shareId); use != nil {
+		return use.Vouchers
+	}
+	return nil
 }
 
 // One pass over every share this device holds the ShareKey of. Answers the shares renewed, and the passes that failed
-// joined.
+// joined. A renewal that panics is one that did not land, as is a listing: the other shares are renewed all the same, and
+// Run tries again, or every share this device renews would end with its signer's cert.
 func (self *BridgeShareSignerRenewer) RenewAll(ctx context.Context) ([]Id, error) {
-	shareIds, err := self.args.Keyring.Shares(ctx)
-	if err != nil {
+	shareIds := []Id{}
+	if err := self.contain(func() (err error) {
+		shareIds, err = self.args.Keyring.Shares(ctx)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	renewed := []Id{}
 	var failed error
 	for _, shareId := range shareIds {
-		landed, err := self.Renew(ctx, shareId)
+		landed := false
+		err := self.contain(func() (err error) {
+			landed, err = self.Renew(ctx, shareId)
+			return err
+		})
 		if err != nil {
 			failed = errors.Join(failed, err)
 			continue
@@ -431,23 +314,41 @@ func (self *BridgeShareSignerRenewer) RenewAll(ctx context.Context) ([]Id, error
 	return renewed, failed
 }
 
+// Runs part of a pass, a panic in it answered as a renewal that did not land.
+func (self *BridgeShareSignerRenewer) contain(run func() error) (err error) {
+	defer func() {
+		if panicked := recover(); panicked != nil {
+			self.log.Errorf("bridge share signers: a renewal panicked: %v\n%s", panicked, debug.Stack())
+			err = fmt.Errorf("%w: it panicked", ErrBridgeShareSignerRenew)
+		}
+	}()
+	return run()
+}
+
 // Runs passes each RenewInterval, and at once at each signal of wake, a new generation's, until ctx ends. A failed
-// pass is logged by its shares' ids and tried again at the next. No pass starts once ctx has ended, a wake or a
-// timer taken as it ended included, so no due share certifies a seed on the dead context that never lands; an ended
-// ctx asks the clock for nothing.
+// pass is logged by its shares' ids and tried again after RenewRetryInterval, doubling at each further failure up to
+// RenewRetryMaxInterval. No pass starts once ctx has ended, a wake or a timer taken as it ended included, so no due share
+// certifies a seed on the dead context that never lands; an ended ctx asks the clock for nothing.
 func (self *BridgeShareSignerRenewer) Run(ctx context.Context, wake <-chan struct{}) {
 	// select takes any of its ready cases at random: a wake or a timer taken as ctx ended reads as the end
+	retryInterval := time.Duration(0)
 	for ctx.Err() == nil {
-		if _, err := self.RenewAll(ctx); err != nil && ctx.Err() == nil {
-			self.log.Warningf("bridge share signers: a renewal did not land: %v", err)
-		}
+		interval := self.settings.RenewInterval
+		_, err := self.RenewAll(ctx)
 		if ctx.Err() != nil {
 			return
+		}
+		if err != nil {
+			self.log.Warningf("bridge share signers: a renewal did not land: %v", err)
+			retryInterval = min(max(2*retryInterval, self.settings.RenewRetryInterval), self.settings.RenewRetryMaxInterval)
+			interval = min(interval, retryInterval)
+		} else {
+			retryInterval = 0
 		}
 		select {
 		case <-ctx.Done():
 		case <-wake:
-		case <-self.clock.After(self.settings.RenewInterval):
+		case <-self.clock.After(interval):
 		}
 	}
 }

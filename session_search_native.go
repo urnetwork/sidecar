@@ -25,14 +25,7 @@ func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFi
 	if !self.sessionSearchDeviceMatches(network, record.writer.sidecarId) {
 		return nil, errSessionSearchVault
 	}
-	storage, err := NewSessionStorage(&SessionStorageArgs{Record: record, Settings: self.settings.Session,
-		Harness: func() *Harness {
-			component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
-			if err != nil {
-				return nil
-			}
-			return component.harness
-		}})
+	storage, err := self.sessionSearchStorage(record)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +37,18 @@ func (self *Sidecar) searchSessions(ctx context.Context, filter *SessionSearchFi
 		return nil, errSessionSearchVault
 	}
 	return result, err
+}
+
+// The storage view a search reads: the record, with the runs this device's Harness has open.
+func (self *Sidecar) sessionSearchStorage(record *SidecarRecord) (*SessionStorage, error) {
+	return NewSessionStorage(&SessionStorageArgs{Record: record, Settings: self.settings.Session,
+		Harness: func() *Harness {
+			component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
+			if err != nil {
+				return nil
+			}
+			return component.harness
+		}})
 }
 
 // Checks held text in the selected runs under the session settings' budgets.

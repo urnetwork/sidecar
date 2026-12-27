@@ -107,3 +107,27 @@ func TestUrRunSteerAndStop(t *testing.T) {
 		t.Fatal(names)
 	}
 }
+
+// A run that waits for something nobody here can end says what (DESIGN-COMPUTE §34.5).
+func TestUrRunSummaryNamesItsWait(t *testing.T) {
+	card := &sidecar.DaemonRunCard{Id: "run-id", State: "sent", Device: "dana-laptop", Waits: "dana-laptop, which is away"}
+	if text := urRunSummary(card); !strings.HasSuffix(text, "  waits for dana-laptop, which is away") {
+		t.Fatalf("a request its device has not taken reads %q", text)
+	}
+}
+
+// A prompt the harness can't relay names the device it waits at, and gives no
+// id a person would answer from here in vain (BOT-6).
+func TestUrRunPromptAtSession(t *testing.T) {
+	card := &sidecar.DaemonRunCard{State: "waiting", Harness: "Codex", Device: "dana-laptop"}
+	if err := json.Unmarshal([]byte(`{"prompt":{"id":"prompt-id","text":"shell\nmake","device":"dana-laptop","personal":true,"local":true,"relayed":false}}`), card); err != nil {
+		t.Fatal(err)
+	}
+	if text := urRunSummary(card); !strings.Contains(text, "It waits for your answer at dana-laptop") || !strings.Contains(text, "make") || strings.Contains(text, "prompt-id") {
+		t.Fatalf("an unrelayed prompt reads %q", text)
+	}
+	card.Prompt.Relayed = true
+	if text := urRunSummary(card); !strings.Contains(text, "Prompt prompt-id") || strings.Contains(text, "waits for your answer") {
+		t.Fatalf("a relayed prompt reads %q", text)
+	}
+}

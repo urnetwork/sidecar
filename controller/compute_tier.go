@@ -4,17 +4,21 @@
 // change of its renewal:
 //
 //	Stripe     invoice.paid (ComputeMonthlyGrant) writes the period, active; invoice.payment_failed
-//	           (ComputeMonthlyPaymentFailed) the retry; customer.subscription.deleted (ComputeMonthlyEnded), and auto-renew
-//	           turned off (which cancels it at once), the end
-//	the stores each report of a subscription (ComputeMonthlyStoreReport) its period and state as the store answered it:
+//	           (ComputeMonthlyPaymentFailed) the retry; customer.subscription.updated (ComputeMonthlyStateChanged) whether
+//	           it renews, ending where it is set to cancel at its period's end; customer.subscription.deleted
+//	           (ComputeMonthlyEnded), and auto-renew turned off (which cancels it at once), the end
+//	the stores each month credited (ComputeCreditTierPeriod) its period, active, whichever of the app's report and the
+//	           store's notice credits it; each report of a subscription (ComputeMonthlyStoreReport) its period and state
+//	           as the store answered it:
 //	           active, in the store's billing retry, ending at its period's end, or ended; a refunded or revoked period
 //	           (ComputeTierChanged) ends it
 //
 // One row a network, which stands for the subscription the network's plan is, the newest (compute_other_plan.go), so a
-// second subscription renewing beside it never moves the row but by the days its holder already paid for there. Within one subscription a period only moves forward: an earlier period, replayed or late,
-// changes nothing; the same period again keeps its first start and the higher tier, since an upgrade takes effect at
-// once and a downgrade only at the next renewal (D-BAL-8); and a period, once ended by a refund, stays ended. A change
-// of state alone needs the row to hold its subscription already, and an ended tier comes back only with a paid period.
+// second subscription renewing beside it never moves the row but by the days its holder already paid for there. Within
+// one subscription a period only moves forward: an earlier period, replayed or late, changes nothing; the same period
+// again keeps its first start and the higher tier, since an upgrade takes effect at once and a downgrade only at the
+// next renewal (D-BAL-8); and a period, once ended by a refund, stays ended. A change of state alone needs the row to
+// hold its subscription already, and an ended tier comes back only with a paid period.
 //
 // The tiers' prices and grants are the ledger's settings (ComputeLedgerSettings' TierPlans, QD-702):
 // ComputeTierProductSettings gives the root's store products from them, so what the server sells, credits and checks
@@ -141,6 +145,14 @@ func computeTierNext(current *model.ComputeTier, change *ComputeTierChange) *mod
 		PeriodEnd:   change.PeriodEnd.UTC(),
 		State:       change.State,
 	}
+	if own {
+		// the subscription's device stays the one that first reported it (§48.6)
+		next.StoreSidecarId = current.StoreSidecarId
+	}
+	if own && change.Market == model.ComputeMarketStripe && change.State == model.ComputeTierStateActive && current.State == model.ComputeTierStateEnding {
+		// a paid invoice, as an upgrade's, says nothing of the next one: the subscription's own update does
+		next.State = model.ComputeTierStateEnding
+	}
 	if own && change.PeriodEnd.Equal(current.PeriodEnd) {
 		// the same period again, or an upgrade within it: its first start, the higher tier, and an end that stays
 		if current.PeriodStart.Before(next.PeriodStart) {
@@ -164,6 +176,19 @@ func computeTierSamePeriod(current *model.ComputeTier, change *ComputeTierChange
 		(change.PeriodEnd.Before(current.PeriodEnd) && !change.PeriodStart.Before(current.PeriodStart))
 }
 
+// Whether change's subscription may hold the network's tier beside monthly, its plan's row, nil for none: it is the
+// plan's own, or no plan renews.
+func computeMonthlyLeavesTier(monthly *model.ComputeAutoRenew, change *ComputeTierChange) bool {
+	if monthly == nil || !monthly.Enabled {
+		return true
+	}
+	ref := monthly.StripeSubscriptionId
+	if change.Market.Store() {
+		ref = monthly.StoreRef
+	}
+	return ref != nil && *ref == change.MarketRef
+}
+
 // Writes change in tx (computeTierNext), the network's row read locked; nothing where it changes nothing.
 func computeTierChangeInTx(env operator.Env, ctx context.Context, tx operator.DbTx, ledger *model.ComputeLedgerSettings, change *ComputeTierChange, now time.Time) error {
 	if err := change.check(ledger); err != nil {
@@ -178,6 +203,24 @@ func computeTierChangeInTx(env operator.Env, ctx context.Context, tx operator.Db
 		return nil
 	}
 	return model.ComputeTierPutInTx(env, ctx, tx, next, now)
+}
+
+// Runs write, which records a paid period, in tx and, where the network's tier begins one with it, its own plan's or that
+// of another plan which takes its place, reserves the mail enclave's month for it (compute_tier_reserve.go), under the
+// network's fence. Whether a month was made, which lowers what the projection admits on.
+func computeTierReservingInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id, now time.Time, write func() error) (bool, error) {
+	before, err := model.ComputeTierGetInTx(env, ctx, tx, networkId, true)
+	if err != nil {
+		return false, err
+	}
+	if err := write(); err != nil {
+		return false, err
+	}
+	tier, err := model.ComputeTierGetInTx(env, ctx, tx, networkId, true)
+	if err != nil || tier == nil || (before != nil && before.PeriodEnd.Equal(tier.PeriodEnd)) {
+		return false, err
+	}
+	return computeTierMonthInTx(env, ctx, tx, settings, tier, now)
 }
 
 // Ends a refunded, revoked or voided period of a tier (the stores' refund paths): the row's state ended where it holds

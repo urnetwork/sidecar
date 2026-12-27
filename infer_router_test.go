@@ -749,6 +749,46 @@ func TestRouterEventsCarryOnlyTheirFields(t *testing.T) {
 	}
 }
 
+// PICK-17. ur.io's page has no local engine, and says of each of the release's local models that the person's computers
+// run it. It recommends none, and refuses a call that names one with the same words. A host with an engine of its own
+// lists what that engine runs.
+func TestRouterBrowserTabListsLocalModels(t *testing.T) {
+	world := newTestInferRouterWorld(t, func(world *testInferRouterWorld) {
+		world.engine, world.settings.BrowserTab = nil, true
+	})
+	catalog, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	locals := []string{}
+	for _, entry := range catalog.Entries() {
+		if entry.Kind != InferCatalogKindLocal {
+			continue
+		}
+		locals = append(locals, entry.Model)
+		if entry.Unavailable != inferBrowserUnavailable {
+			t.Errorf("a browser tab lists %s as %q", entry.Model, entry.Unavailable)
+		}
+	}
+	if len(locals) != len(world.router.manifest.Models) {
+		t.Errorf("a browser tab lists the local models %v", locals)
+	}
+	if name, _ := catalog.Recommended(); name != "" {
+		t.Errorf("a browser tab recommends %s", name)
+	}
+	_, err = world.router.Infer(t.Context(), testInferRequest("local-gemma-4-e4b-off", ""))
+	if refused := testInferErrorOf(t, err, InferErrorModelRefused); !strings.Contains(refused.Message, inferBrowserUnavailable) {
+		t.Errorf("a call to a local model from a browser tab: %+v", refused)
+	}
+	world.router.setLocalEngine(&testInferEngine{capabilities: testInferDevice("linux/amd64", InferDeviceClassLaptop, 24, false)})
+	if catalog, err = world.router.Catalog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if name, _ := catalog.Recommended(); name != "local-gemma-4-e4b-off" {
+		t.Errorf("with an engine of its own the host recommends %q", name)
+	}
+}
+
 // The local view says why it lists no local model, and a local name answers that reason: no engine, an engine that
 // cannot say what the device runs, and a model the device lacks the memory for, which stays the local model's error,
 // never a move to another (Q-INFER-1).
@@ -806,8 +846,8 @@ func TestRouterLocalUnavailableSaysWhy(t *testing.T) {
 	}
 }
 
-// The catalog lists the local view and the remote catalog's entries, and a remote catalog that fails or is refused
-// leaves the local view, saying why no remote model is offered.
+// The catalog lists the local view and the remote catalog's entries, and a remote catalog that fails, is refused or
+// lists no model leaves the local view, saying why no remote model is offered.
 func TestRouterCatalogJoinsRemote(t *testing.T) {
 	world := newTestInferRouterWorld(t, nil)
 	catalog, err := world.router.Catalog(context.Background())
@@ -824,6 +864,7 @@ func TestRouterCatalogJoinsRemote(t *testing.T) {
 	for _, remote := range []*testInferRemoteCatalog{
 		{err: errors.New("the broker is unreachable")},
 		{entries: append(testInferRemoteEntries(), testInferRemoteEntries()[0])},
+		{entries: []*InferCatalogEntry{}},
 	} {
 		world.router.remoteCatalog = remote
 		catalog, err := world.router.Catalog(context.Background())
@@ -871,5 +912,47 @@ func TestComputeNeededOnRemoteInference(t *testing.T) {
 			len(actions) != 0 && actions[0] != ComputeActionModel {
 			t.Fatalf("%s, %s ended %v, prompts %v", test.model, test.reason, last, actions)
 		}
+	}
+}
+
+// Checks that pass every call and count what each was charged.
+type testInferCountingChecker struct {
+	testInferPassChecker
+	counted []uint64
+}
+
+// See inferChargeChecker.
+func (self *testInferCountingChecker) charging(ctx context.Context, call *InferCall) *inferBudgetCharge {
+	return &inferBudgetCharge{count: func(chargeNanoUsd uint64) { self.counted = append(self.counted, chargeNanoUsd) }}
+}
+
+// A remote call's charge reaches the device's budgets once, before the stream ends, a local model's never does, and a
+// charge that has not come counts nothing yet.
+func TestInferRouterCountsRemoteCharges(t *testing.T) {
+	checker := &testInferCountingChecker{}
+	charged := func(usages ...*InferUsage) testInferScript {
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			emit(&InferEvent{Kind: InferEventStart})
+			for _, usage := range usages {
+				emit(&InferEvent{Kind: InferEventUsage, Usage: usage})
+			}
+			return nil
+		}
+	}
+	world := newTestInferRouterWorld(t, func(world *testInferRouterWorld) {
+		world.checker = checker
+		world.engine.script = charged(&InferUsage{ChargeNanoUsd: 7})
+		world.tee.script = charged(&InferUsage{ChargeNanoUsd: 5}, &InferUsage{ChargeNanoUsd: 5})
+		world.direct.script = charged(&InferUsage{InputTokens: 3, chargeUnknown: true})
+	})
+	for _, model := range []string{"chutes-qwen3.8-27b-tee-low", "engy-glm-5.2-off", "local-gemma-4-e4b-off"} {
+		events, err := world.router.Infer(t.Context(), &InferRequest{Model: model})
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		testInferDrain(t, events)
+	}
+	if !slices.Equal(checker.counted, []uint64{5}) {
+		t.Fatalf("the budgets counted %v, want the TEE call's charge once", checker.counted)
 	}
 }

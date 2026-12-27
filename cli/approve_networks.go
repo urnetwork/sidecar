@@ -112,11 +112,11 @@ func printUrApproveNetwork(tty urTty, network string) {
 func urPendingApprovals(ctx context.Context, cli *urCli, networks []string) ([]*urApprovalItem, error) {
 	return urOfEachNetwork(networks, func(network string) ([]*urApprovalItem, error) {
 		reply := &urApprovalsReply{}
-		if err := cli.callDaemon(ctx, urMethodApprovalsList, &urApprovalsListParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodApprovalsList, &sidecar.DaemonApprovalsParams{Network: network}, false, reply); err != nil {
 			return nil, err
 		}
 		for _, item := range reply.Items {
-			item.network = network
+			item.Network = network
 		}
 		return reply.Items, nil
 	})

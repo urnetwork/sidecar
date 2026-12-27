@@ -18,9 +18,10 @@ import (
 )
 
 var (
-	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6), refused whole until the verified
-	// log can give its Delegation's row (TEAM-M2-10), rather than half-applied: FAILED_PRECONDITION.
-	ErrSidecarEnrollBundle = errors.New("a pre-approved auth key's bundle cannot be applied until admission lands")
+	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6; identity_bundle.go), that is not
+	// whole, does not belong with what came beside it, or meets a log this device cannot take it to: refused whole, never
+	// half-applied.
+	ErrSidecarEnrollBundle = errors.New("the pre-approved auth key's bundle cannot be used")
 	// A child token minted elsewhere, which carries no admin_refused this sidecar saw (D-CORE-7): an sdk host enrolls
 	// through MintChild (CORE-M8-01), and a pairing's token waits for CORE-M8-02.
 	ErrSidecarEnrollChild = errors.New("a child token alone cannot be enrolled: its mint must be this sidecar's")
@@ -114,7 +115,7 @@ type SidecarEnrollCredential struct {
 	// credential, is refused (D-CORE-7).
 	AuthKey string
 	// A pre-approved key's decoded #<bundle>, client-only, which a caller that parsed the key itself may set
-	// (TEAM-M1-05's ParseAuthKey). Refused until CORE-M2-01, as one in AuthKey is.
+	// (TEAM-M1-05's ParseAuthKey), in place of one in AuthKey (identity_bundle.go).
 	Bundle *AuthKeyBundle
 	// A child token minted elsewhere, as a pairing's would be (§5.8). It carries no mint answer this sidecar saw
 	// confirm admin_refused (D-CORE-7), so Enroll refuses it alone; an sdk host enrolls through MintChild.
@@ -124,6 +125,9 @@ type SidecarEnrollCredential struct {
 	// generation's ClientKey. The device's token stays the host's; only the child's answer comes back, and Enroll keeps
 	// nothing unless it confirms both marks.
 	MintChild func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error)
+	// Told the child an earlier try of this device minted, before its binding is posted again in place of a mint: that
+	// try's bind got no answer (identity_enroll_child.go). Nil to be told nothing.
+	UseChild func(result *SidecarAuthClientResult)
 	// The client the device's mint names as its parent, for the local enrollment record. Zero if unknown.
 	ParentClientId Id
 	// The member the host's own sign-in names (SidecarTokenMemberId), which must be the enrolled identity's before
@@ -209,6 +213,7 @@ func (self *SidecarEnrollCredential) Erase() {
 	self.AuthKey = ""
 	self.ChildJwt = ""
 	self.MintChild = nil
+	self.UseChild = nil
 	if self.Bundle != nil {
 		self.Bundle.Erase()
 	}
@@ -259,8 +264,17 @@ const (
 	sidecarEnrollCodeNotPreview = "not_preview"
 )
 
-// The reason and api's status and code, none of the server's text.
+// api's code for a key that enrolls nobody: unknown, spent, expired or revoked, or its maker may make no such key
+// now, which api says alike (§7.8).
+const sidecarEnrollCodeAuthKeyInvalid = "auth_key_invalid"
+
+// The reason and api's status and code, none of the server's text. A key that enrolls nobody says what can be wrong
+// with it and what to do.
 func (self *SidecarEnrollError) Error() string {
+	if self.Api.Code == sidecarEnrollCodeAuthKeyInvalid {
+		return fmt.Sprintf("enrollment %s: the auth key is not valid: it is spent, expired or revoked, or its maker may not make it any more. "+
+			"Make a new key and use that one (%s)", self.Reason, self.Api.Error())
+	}
 	return fmt.Sprintf("enrollment %s: %s", self.Reason, self.Api.Error())
 }
 

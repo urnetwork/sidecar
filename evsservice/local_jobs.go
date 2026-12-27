@@ -20,9 +20,16 @@ const (
 type LocalEvsJobSettings struct {
 	LeaseSweepInterval time.Duration
 	ReconcileInterval  time.Duration
-	DropScanInterval   time.Duration
-	DropHintCount      int
-	DropHintRetry      time.Duration
+	// The wait before the walk runs again after one that left a repo as it was for an error: 1 min, doubling with each
+	// such walk in a row to ReconcileInterval. The first walk comes as the store opens, before its authorization state
+	// has loaded, and a day is longer than many a device runs.
+	ReconcileRetryInterval time.Duration
+	DropScanInterval       time.Duration
+	DropHintCount          int
+	DropHintRetry          time.Duration
+	// The wait before a sweep's pass looks at the clock check again while it is unsure: 10 s. A store that has just
+	// opened is sure a second later; after a step the check holds for an hour or more (storage_clock.go).
+	SweepClockWait time.Duration
 	// The number of durable heads one startup copy recovery job checks.
 	EpochRecoveryPageCount int
 }
@@ -32,9 +39,11 @@ func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
 	return &LocalEvsJobSettings{
 		LeaseSweepInterval:     24 * time.Hour,
 		ReconcileInterval:      24 * time.Hour,
+		ReconcileRetryInterval: 1 * time.Minute,
 		DropScanInterval:       24 * time.Hour,
 		DropHintCount:          10000,
 		DropHintRetry:          10 * time.Second,
+		SweepClockWait:         10 * time.Second,
 		EpochRecoveryPageCount: 128,
 	}
 }
@@ -47,7 +56,7 @@ type localEvsJob struct {
 
 // Starts the same job chains a hosted taskworker runs, within this store's task queue.
 func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
-	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.EpochRecoveryPageCount <= 0 {
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.SweepClockWait <= 0 || settings.EpochRecoveryPageCount <= 0 {
 		return errors.New("local evs needs positive maintenance intervals, a drop hint queue, and an epoch recovery page size")
 	}
 	clock := host.ClockOrReal()
@@ -57,8 +66,8 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		EvsSettings: self.settings, Format2: self.format2, Newest: self.PurgeNewest(),
 		Usage: self.usage.batcher, Drops: self.drops, Log: deps.Log,
 	}
-	nightly := &NightlyPassDeps{EvsSettings: self.settings, Holds: self.holds, SegmentClusterBusy: segmentBusy, Log: deps.Log}
-	closeNight := &NightlyCloseDeps{Counts: localEvsNightlyCounts{}, Log: deps.Log}
+	// the store's cap recounts its files (storage_cap.go), so no night has a count to close
+	nightly := &NightlyPassDeps{EvsSettings: self.settings, Holds: self.holds, SegmentClusterBusy: segmentBusy, NoStoredCounts: true, Log: deps.Log}
 	collector := &MarkerCollectorDeps{EvsSettings: self.settings, Log: deps.Log}
 	copyEpoch := &EvsEpochCopyDeps{Settings: self.settings, Log: deps.Log}
 	shred := &EvsShredDeps{ShredGroup: deps.ShredGroup, Deletions: authState, Settings: self.settings, Log: deps.Log}
@@ -66,6 +75,8 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 	repeat := func(ctx context.Context, name string, interval time.Duration) error {
 		return host.Tasks.Schedule(ctx, localEvsJobStart(name, clock.Now().Add(interval)))
 	}
+	// the walk's own, whose runs never overlap
+	walkRetry := settings.ReconcileRetryInterval
 	jobs := []localEvsJob{
 		{name: EvsEvacuateTaskName, first: EvsEvacuateStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
 			_, err := RunEvacuation(ctx, host, evacuator, args)
@@ -73,10 +84,6 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		}},
 		{name: EvsNightlyTaskName, first: EvsNightlyStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
 			_, err := RunNightlyPass(ctx, host, nightly, args)
-			return err
-		}},
-		{name: EvsNightlyCloseTaskName, run: func(ctx context.Context, args []byte) error {
-			_, err := RunNightlyClose(ctx, host, closeNight, args)
 			return err
 		}},
 		{name: EvsCollectTaskName, run: func(ctx context.Context, args []byte) error {
@@ -105,8 +112,18 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			if err := repeat(ctx, EvsReconcileTaskName, settings.ReconcileInterval); err != nil {
 				return err
 			}
-			_, err := RunReconcile(ctx, host, reconcile)
-			return err
+			counts, err := RunReconcile(ctx, host, reconcile)
+			if err != nil {
+				return err
+			}
+			if counts.Failed == 0 {
+				walkRetry = settings.ReconcileRetryInterval
+				return nil
+			}
+			wait := walkRetry
+			walkRetry = min(2*walkRetry, settings.ReconcileInterval)
+			// asked beside the daily one under the same once key, it takes the sooner time
+			return repeat(ctx, EvsReconcileTaskName, wait)
 		}},
 		{name: EvsErasureFinishTaskName, run: func(ctx context.Context, args []byte) error {
 			repoId, through, ok := ParseErasureFinishArgs(args)
@@ -121,12 +138,34 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		if err != nil {
 			return err
 		}
+		// The turn-on's own wait is for a hosted worker, which reads its gates again. A held store that observes at open
+		// has none to run, and one would only wake the device to say so: PurgeTurnedOn queues it when its person turns
+		// the purge on.
+		var turnOn *sidecar.TaskRequest
+		if self.format2.PurgeMode() == sidecar.Format2On {
+			turnOn = EvsSweepTurnOnTaskRequest()
+		}
 		sweep := &SweepDeps{EvsSettings: self.settings, Format2: self.format2, Holds: self.holds, Newest: self.PurgeNewest(), Log: deps.Log}
 		jobs = append(jobs,
 			localEvsJob{name: EvsDropTaskName, first: localEvsJobStart(EvsDropTaskName, now), run: drop},
-			localEvsJob{name: EvsSweepTaskName, first: EvsSweepTurnOnTaskRequest(), run: func(ctx context.Context, args []byte) error {
+			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
-				return err
+				if errors.Is(err, errSweepPurgeOff) {
+					// turned off since its start: PurgeTurnedOn queues another once it is on again
+					return nil
+				}
+				if !errors.Is(err, errSweepClockUnsure) {
+					return err
+				}
+				// The clock check is unsure until it has measured, so this comes at every open of a store that purges.
+				// The pass waits as planned: no run failed.
+				parsed, err := parseEvsSweepArgs(args)
+				if err != nil {
+					return err
+				}
+				request := parsed.request()
+				request.RunAt = clock.Now().Add(settings.SweepClockWait)
+				return host.Tasks.Schedule(ctx, request)
 			}},
 		)
 	}
@@ -168,6 +207,17 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		})
 	}
 	return nil
+}
+
+var _ sidecar.StorageFormat2Engine = (*LocalEvs)(nil)
+
+// Queues the pass that deletes what the purge kept while it observed, as the person who holds the store turns the purge
+// on (sidecar.StorageFormat2Engine). An instance that runs as format 1 has no such pass.
+func (self *LocalEvs) PurgeTurnedOn(ctx context.Context) error {
+	if self.settings.InstanceFormat != sidecar.EvsRepoFormat2 {
+		return nil
+	}
+	return self.host.Tasks.Schedule(ctx, EvsSweepTurnOnTaskRequest())
 }
 
 func localEvsJobStart(name string, runAt time.Time) *sidecar.TaskRequest {
@@ -218,17 +268,6 @@ func (self *LocalEvs) recoverEpochCopies(ctx context.Context, host *sidecar.Serv
 		return host.Tasks.Schedule(ctx, localEpochRecoveryRequest(objects[len(objects)-1].Key, now))
 	}
 	return nil
-}
-
-// Local bytes are read from the store itself. The nightly close consumes its sums without a billing write.
-type localEvsNightlyCounts struct{}
-
-func (self localEvsNightlyCounts) SetStoredByteCount(ctx context.Context, networkId sidecar.Id, storedByteCount int64) error {
-	return nil
-}
-
-func (self localEvsNightlyCounts) NetworkIdsWithStoredByteCount(ctx context.Context, after *sidecar.Id, limit int) ([]sidecar.Id, error) {
-	return nil, nil
 }
 
 // Builds one drop worker for this store, including its daily scan and each repo's preview and deletion work.

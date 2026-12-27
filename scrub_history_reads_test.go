@@ -60,7 +60,7 @@ func TestScrubHistoryReads(t *testing.T) {
 	page := func(_ context.Context, from, limit int) ([]*RecordReadEntry, int, error) {
 		return entries[from:min(len(entries), from+limit)], len(entries), nil
 	}
-	if err := preview.scanHistory(t.Context(), query, settings, page); err != nil {
+	if err := preview.scanHistory(t.Context(), query, settings, page, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"direct", "platform", "system", "copy", "continued", "params", "large"}

@@ -6,8 +6,13 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
+	"net"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A device probe stops after verifying the signed origin. Neither a
@@ -96,5 +101,111 @@ func TestSshDeviceProbeInterval(t *testing.T) {
 	}
 	if answered, known := probes.observe(t.Context(), target, now.Add(time.Minute), interval, ask); !known || !answered || calls != 2 {
 		t.Fatal("the probe was not refreshed at the interval")
+	}
+}
+
+// A device that refused its probe while it woke, and then took the link a person opened, reads as answering at once, under
+// the configuration the link opened in, and not for its interval as the probe left it (IMP-7).
+func TestSshDeviceProbeHearsAnOpenedLink(t *testing.T) {
+	probes := &sshDeviceProbes{}
+	before, state := &ConfigState{}, &ConfigState{}
+	target := RemoteHarnessTarget{DeviceId: NewId(), CallerId: NewId(), scope: &MemberTeamScope{state: before}}
+	target.writer = target.DeviceId
+	now := time.Unix(10, 0)
+	interval := DefaultSshSettings().RemoteHarnessProbeInterval
+	calls := 0
+	refused := func() bool {
+		calls += 1
+		return false
+	}
+	if answered, known := probes.observe(t.Context(), target, now, interval, refused); answered || !known {
+		t.Fatal("a refused probe was no answer")
+	}
+	if !probes.newCause(target.DeviceId, "refused") {
+		t.Fatal("the refusal was not told")
+	}
+
+	probes.opened(target, state, now, interval)
+	target.scope = &MemberTeamScope{state: state}
+	if answered, known := probes.observe(t.Context(), target, now.Add(interval/2), interval, refused); !answered || !known || calls != 1 {
+		t.Fatalf("after the link opened the device answers %t, known %t, asked %d times", answered, known, calls)
+	}
+	if !probes.newCause(target.DeviceId, "refused") {
+		t.Fatal("the same refusal after an answer was not told again")
+	}
+	// the answer stands for no other caller, no other configuration and no longer than a probe's
+	other := target
+	other.CallerId = NewId()
+	if answered, known := probes.observe(t.Context(), other, now, interval, nil); answered || known {
+		t.Fatal("another caller read the opened link's answer")
+	}
+	other = target
+	other.scope = &MemberTeamScope{state: before}
+	if answered, known := probes.observe(t.Context(), other, now, interval, nil); answered || known {
+		t.Fatal("another configuration read the opened link's answer")
+	}
+	if answered, known := probes.observe(t.Context(), target, now.Add(interval), interval, refused); answered || !known || calls != 2 {
+		t.Fatal("the opened link's answer outlived the interval")
+	}
+	// a target whose enrollment no longer stands leaves nothing
+	target.writer = NewId()
+	probes.opened(target, nil, now, interval)
+	if len(probes.entries) != 1 {
+		t.Fatalf("%d devices are held", len(probes.entries))
+	}
+}
+
+// DUE-17. The installed roster hears of each link its host opens: the desktop refused the list's probe, the person opens
+// its harness all the same, and the next list, which asks nobody, says that the desktop answers.
+func TestSshDeviceRosterHearsTheLinkItsHostOpened(t *testing.T) {
+	core, world := testRemoteHarnessController(t)
+	core.settings = DefaultSidecarSettings()
+	desktop := world.admitRemoteHarnessDevice("desktop")
+	world.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	detach, err := core.InstallDeviceSshRoster(func(context.Context, Id, Id) (net.Conn, error) {
+		return nil, errors.New("the desktop does not listen yet")
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	_, targets, host, err := core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := targets["device:"+desktop.sidecarId.String()]
+	passive := context.WithValue(t.Context(), harnessPagePassiveRoster{}, true)
+	if seen, err := host.Observe(passive, target); err != nil || seen == nil || seen.Answered {
+		t.Fatalf("after a refused probe the desktop reads as %+v, %v", seen, err)
+	}
+	link, far := NewHarnessAttachPipe(&HarnessAttachHeader{}, nil)
+	defer far.Close()
+	host.Manage = func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+		return &HarnessRemoteSessionArgs{Link: link}, nil
+	}
+	if session, err := core.openRemoteHarnessTarget(t.Context(), host, target, Id{}); err == nil {
+		session.Close()
+		t.Fatal("a link that authorizes nobody became a session")
+	}
+	if seen, err := host.Observe(passive, target); err != nil || seen == nil || !seen.Answered {
+		t.Fatalf("after its link opened the desktop reads as %+v, %v", seen, err)
+	}
+}
+
+// Why a device does not answer is told once for each device and cause, and again once it has answered in between.
+func TestSshDeviceProbeTellsACauseOnce(t *testing.T) {
+	probes := &sshDeviceProbes{}
+	laptop, phone := NewId(), NewId()
+	for i, step := range []struct {
+		device Id
+		cause  string
+		told   bool
+	}{
+		{device: laptop, cause: "", told: false}, {device: laptop, cause: "no route", told: true}, {device: laptop, cause: "no route", told: false}, {device: phone, cause: "no route", told: true},
+		{device: laptop, cause: "refused", told: true}, {device: laptop, cause: "", told: false}, {device: laptop, cause: "refused", told: true}, {device: phone, cause: "no route", told: false},
+	} {
+		if told := probes.newCause(step.device, step.cause); told != step.told {
+			t.Errorf("step %d, the cause %q: told %t", i, step.cause, told)
+		}
 	}
 }

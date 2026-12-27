@@ -144,43 +144,20 @@ var (
 // A world whose D has fs137IdD, its receivers' Community intervals a little off the round hour and minute: a step names
 // a receiver's own wait by its time, and the world's engines keep periodic waits of their own on the hour and on 5 s
 // steps, which a goroutine arms again only once it runs, so a wait at the same time could stand in for one not yet
-// armed. The rule is the same at any interval.
-func newFs137World(t testing.TB) *mailworld.MailCommunityWorld {
+// armed. The rule is the same at any interval. tier gives a tier's own clock, label and Redis; nil for T2's.
+func newFs137World(t testing.TB, tier *mailworld.MailCommunityWorldSettings) *mailworld.MailCommunityWorld {
 	t.Helper()
-	return newFs137WorldOn(t, nil)
-}
-
-// Where a mail case of a network that keeps its own storage runs. nil is T2: everything is the fixtures' own. T3 gives
-// its Net, whose clock the world takes, and server's Redis, which the router reads the mailbox's route in, with a label
-// of the run's own there; the mail repos stay on the receiver's disk, where such a network has them.
-type MailIslandTier struct {
-	Net   *Net
-	Redis sidecar.Redis
-	Label string
-}
-
-// newFs137World on tier.
-func newFs137WorldOn(t testing.TB, tier *MailIslandTier) *mailworld.MailCommunityWorld {
-	t.Helper()
-	settings := fs137WorldSettings()
+	resolved := mailworld.MailCommunityWorldSettings{}
 	if tier != nil {
-		settings.Clock, settings.Redis = tier.Net.Clock(), tier.Redis
-		settings.Mail = mailworld.DefaultMailWorldSettings()
-		settings.Mail.Label = tier.Label
-		settings.Mail.Addresses = []string{"ann@" + tier.Label + "." + settings.Mail.Root}
+		resolved = *tier
 	}
-	return mailworld.NewMailCommunityWorld(t, settings)
-}
-
-func fs137WorldSettings() *mailworld.MailCommunityWorldSettings {
-	return &mailworld.MailCommunityWorldSettings{
-		ReceiverId: fs137IdD,
-		Community: &sidecar.MailCommunitySettings{
-			RelistInterval: 61 * time.Minute,
-			SettleInterval: 61 * time.Second,
-			ListTimeout:    30 * time.Second,
-		},
+	resolved.ReceiverId = fs137IdD
+	resolved.Community = &sidecar.MailCommunitySettings{
+		RelistInterval: 61 * time.Minute,
+		SettleInterval: 61 * time.Second,
+		ListTimeout:    30 * time.Second,
 	}
+	return mailworld.NewMailCommunityWorld(t, &resolved)
 }
 
 // One message to the mailbox's address, its subject naming what it is.
@@ -246,9 +223,9 @@ func fs137ExpectOpens(t testing.TB, device *mailworld.MailCommunityDevice, opens
 }
 
 // FS-137's main case, its offline receiver (see the file header).
-func Fs137OfflineReceiver(t testing.TB) {
+func Fs137OfflineReceiver(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	settings := world.Mail.Settings()
 	d := world.Receiver
 	e := world.Device("E", fs137IdE, false)
@@ -283,9 +260,9 @@ func Fs137OfflineReceiver(t testing.TB) {
 }
 
 // FS-137's main case, 250 only once durable and a PowerLoss after it losing nothing (see the file header).
-func Fs137DurableDeposit(t testing.TB) {
+func Fs137DurableDeposit(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	world.StartServing(world.Receiver)
 	settings := world.Mail.Settings()
 	stepTimeout := settings.StepTimeout
@@ -358,9 +335,9 @@ func Fs137DurableDeposit(t testing.TB) {
 }
 
 // FS-137's main case, another network's deposit (see the file header).
-func Fs137OtherNetwork(t testing.TB) {
+func Fs137OtherNetwork(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	world.StartServing(world.Receiver)
 
 	other := world.OtherNetworkDepositor(sidecartest.NewFakeGkmSigner())
@@ -395,9 +372,9 @@ func Fs137OtherNetwork(t testing.TB) {
 }
 
 // FS-137's one-receiver case, a second device while one is listed (see the file header).
-func Fs137SecondDevice(t testing.TB) {
+func Fs137SecondDevice(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	d := world.Receiver
 	world.StartServing(d)
 	receiverSettings := world.ReceiverSettings()
@@ -439,9 +416,9 @@ func Fs137SecondDevice(t testing.TB) {
 }
 
 // FS-137's one-receiver case, the race (see the file header), with D registering first where dFirst says.
-func Fs137Race(t testing.TB, dFirst bool) {
+func Fs137Race(t testing.TB, tier *mailworld.MailCommunityWorldSettings, dFirst bool) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	d := world.Receiver
 	r := world.DeviceWith("R", fs137IdR, true, fs137OwnSettings(world))
 	first, second := d, r
@@ -502,9 +479,9 @@ func Fs137Race(t testing.TB, dFirst bool) {
 }
 
 // FS-137's one-receiver case, a newcomer before a serving receiver (see the file header).
-func Fs137Newcomer(t testing.TB) {
+func Fs137Newcomer(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	d := world.Receiver
 	world.StartServing(d)
 
@@ -529,9 +506,9 @@ func Fs137Newcomer(t testing.TB) {
 }
 
 // FS-137's one-receiver case, a serving receiver never yielding (see the file header).
-func Fs137NeverYields(t testing.TB) {
+func Fs137NeverYields(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137World(t, tier)
 	d := world.Receiver
 	world.StartServing(d)
 	servingAt := world.Mail.Clock.Now()
@@ -730,9 +707,9 @@ func fs137DepositsOf(t testing.TB, world *mailworld.MailCommunityWorld, deposito
 }
 
 // FS-137's main case, a same-network deposit while D is away (see the file header).
-func Fs137QueuedDeposit(t testing.TB, tier *MailIslandTier) {
+func Fs137QueuedDeposit(t testing.TB, tier *mailworld.MailCommunityWorldSettings) {
 	t.Helper()
-	world := newFs137WorldOn(t, tier)
+	world := newFs137World(t, tier)
 	mail := world.Mail
 	// P, a device of the mailbox's member, so its pushes verify against the network's config as every device's do
 	signer := mail.AdmitReader()

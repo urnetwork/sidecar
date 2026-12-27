@@ -49,8 +49,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The ur commands that file kind 24 for a message, as field 45 names them; the tools are AgentToolSend and
-// AgentToolBroadcast.
+// The ur commands that file kind 24 for a message, as field 45 names them; the tools are AgentToolSend,
+// AgentToolBroadcast and, to an agent of another Harness, HarnessToolAgentPrompt.
 const (
 	AgentTaintedSendToolUrSend      = "ur agents send"
 	AgentTaintedSendToolUrBroadcast = "ur agents broadcast"
@@ -59,7 +59,7 @@ const (
 
 // Every tool field 45 names for the message form, whose uses agentMessageEffectLookup reads.
 func agentTaintedSendTools() []string {
-	return []string{AgentToolSend, AgentToolBroadcast, AgentTaintedSendToolUrSend, AgentTaintedSendToolUrBroadcast,
+	return []string{AgentToolSend, AgentToolBroadcast, HarnessToolAgentPrompt, AgentTaintedSendToolUrSend, AgentTaintedSendToolUrBroadcast,
 		AgentTaintedSendToolUrReply}
 }
 
@@ -281,7 +281,8 @@ func (self *AgentTaintedSend) Run(ctx context.Context, effectKey []byte) ([]byte
 		defer self.stateLock.Unlock()
 		self.result, self.err, self.ran = result, err, true
 	}()
-	if errors.Is(err, ErrAgentMessageIdTaken) || errors.Is(err, ErrEvsInboxMessagesOnly) {
+	if errors.Is(err, ErrAgentMessageIdTaken) || errors.Is(err, ErrEvsInboxMessagesOnly) ||
+		errors.Is(err, errAgentMessageRefused) && !errors.Is(err, ErrAgentMessageWaits) {
 		// nothing of this message was written, and its id is given up
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
@@ -434,6 +435,9 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 		if err != nil {
 			return uncertain(err)
 		}
+		// the outbox before the path: its flush writes the path before it drops the message, so one that is in neither
+		// never landed, however the flush runs beside this
+		holds, holdsErr := agents.outboxHolds(id)
 		path := AgentMessagePath(thread, id)
 		first, err := agents.readWholeMessageFirst(ctx, repoId, repo, path)
 		switch {
@@ -445,9 +449,8 @@ func AgentMessageEffectLookup(client func() (*AgentsClient, error)) SidecarEffec
 			// another message holds the id: this one never landed there
 			return &SidecarOutcome{State: ApprovalOutcomeNotDone}, nil
 		case errors.Is(err, ErrEvsPathAbsent):
-			holds, err := agents.outboxHolds(id)
-			if err != nil {
-				return uncertain(err)
+			if holdsErr != nil {
+				return uncertain(holdsErr)
 			}
 			if holds {
 				// composed and kept: its flush lands it

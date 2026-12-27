@@ -7,8 +7,9 @@
 //	    device's recommended local model where none is named; its events rendered as terminal text (§7.11's renderer,
 //	    the root's harness_render_terminal.go), or with --json printed raw, one a line. --run-budget caps a new
 //	    agent's run in USD to the cent (the root's harness_run_budget.go); an open agent keeps its own
-//	ur harness (--enclave=<name> | --device=<device>) [--plain | --json] [--network=<net>]
-//	    an attached remote session, which runUrHarnessAttach runs (HARN-M14-03)
+//	ur harness (--enclave=<name> | --device=<device>) [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]
+//	    an attached remote session, which runUrHarnessAttach runs (HARN-M14-03): an open agent there, or a new one
+//	    where the host has none, or none of that name
 //	ur harness <subcommand> ...
 //	    each subcommand (rpc, ls, serve, show, runs, continue, export) from its own cmd_harness_<name>.go, which
 //	    registers it with registerUrHarnessSubcommand at init, as registerUrCommand does for commands
@@ -18,7 +19,8 @@
 // which taints the run it reaches (§7.10's origin); with no terminal, lines come from stdin, unconfirmed: an unknown
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
 // /abort ends the turn, /model <name> shows what changing the model costs the run's cache and /model <name> again
-// changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /close ends the run, and /quit or the end of
+// changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /compact [focus] replaces the idle agent's earlier
+// turns with a summary that keeps the focus in view (DESIGN-UI Q-UI-37), /close ends the run, and /quit or the end of
 // input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
 // (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
 // daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
@@ -37,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -48,7 +51,7 @@ import (
 
 // ur harness's own forms.
 const urHarnessUsage = "  ur harness [--task=<type>] [--plan] [--agent=<name>] [--model=<name>] [--run-budget=<usd>] [--plain | --json] [--network=<net>]\n" +
-	"  ur harness (--enclave=<name> | --device=<device>) [--plain | --json] [--network=<net>]"
+	"  ur harness (--enclave=<name> | --device=<device>) [--agent=<name>] [--model=<name>] [--plain | --json] [--network=<net>]"
 
 var (
 	// The run the view watched closed: the view ends without an error.
@@ -152,6 +155,9 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	runBudget, _ := options.String("--run-budget")
 	planFirst, _ := options.Bool("--plan")
+	if err := cli.harnessRecordVault(ctx, network); err != nil {
+		return err
+	}
 	jsonOut, _ := options.Bool("--json")
 	plain, _ := options.Bool("--plain")
 	// the full-screen console names no run budget, so a budgeted agent opens in the line view
@@ -180,7 +186,7 @@ func runUrHarness(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	agent := &sidecar.HarnessAgentReply{}
 	params := &sidecar.HarnessAgentParams{
-		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget,
+		Network: network, Name: name, Task: task, Model: model, Watch: view.person, RunBudgetUsd: runBudget, Folder: urHarnessFolder(),
 	}
 	combination.apply(params)
 	client, err := view.openEventSession(ctx, params, agent)
@@ -225,6 +231,15 @@ func (self *urHarnessView) tellNotesNotStored() {
 	}
 }
 
+// The folder ur runs in, whose open threads a new session starts with (§36.14); "" where it cannot be read.
+func urHarnessFolder() string {
+	folder, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return folder
+}
+
 // One view of an agent: its input, its renderer or raw output, and what it tracks of the run.
 type urHarnessView struct {
 	planFirst bool
@@ -242,6 +257,8 @@ type urHarnessView struct {
 	work *urHarnessWorkView
 	// Person answers and event snapshots share the terminal question view.
 	questions urHarnessQuestionView
+	// The run's approvals that wait. The goroutine that reads the events owns them.
+	approvals []urHarnessWaitingApproval
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
 	// takes one token once a view with no person reads that the run waits for one
@@ -250,8 +267,11 @@ type urHarnessView struct {
 	stateLock sync.Mutex
 	// whether the agent runs a prompt now, from its agent_start and agent_settled
 	running bool
-	// whether a prompt this view sent has not settled yet
-	awaiting bool
+	// whether this view sent a prompt, and the seq its last one started after
+	prompted      bool
+	promptedAfter uint64
+	// the seq of the last agent_settled the view read
+	settledSeq uint64
 	// the last mail summary card this view showed that cites a message, which /read marks
 	mailSummary *sidecar.HarnessMailSummary
 	// the model whose switch this view showed the cost of, which /model of it again takes
@@ -320,7 +340,7 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 		}
 	}
 	humanFeed := self.humanFeed(ctx)
-	var asked []*sidecar.HumanInputRequest
+	var asked []*sidecar.DaemonHumanRequest
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -374,10 +394,14 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 				humanFeed = nil
 				continue
 			}
-			if urHumanAsksAnew(asked, waiting) {
+			if waiting == nil {
+				// the daemon doesn't answer: what it listed is asked for again only if it is new then
+				continue
+			}
+			if urHumanAsksAnew(asked, waiting.Requests) {
 				self.notice("An agent asks for private input. Answer it in another terminal: ur secrets answer")
 			}
-			asked = waiting
+			asked = waiting.Requests
 		case err := <-eventsDone:
 			return ended(err)
 		case <-self.held:
@@ -475,11 +499,12 @@ func (self *urHarnessView) followUnattended(event *sidecar.HarnessEvent) {
 	}
 }
 
-// Whether a prompt this view sent has not settled yet.
+// Whether the last prompt this view sent has not settled yet. The first poll replays the run's earlier turns, so only an
+// agent_settled past the prompt's start is its own.
 func (self *urHarnessView) awaitingSettle() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.awaiting
+	return self.prompted && self.settledSeq <= self.promptedAfter
 }
 
 // Long-polls the agent's events on a session of its own, which the daemon takes as the person's view while it lasts,
@@ -509,13 +534,16 @@ func (self *urHarnessView) events(ctx context.Context, client *sidecar.DaemonCli
 	}
 }
 
+// What a view says where the run's host dropped events that the view never showed.
+const urHarnessGapNotice = "(some of the run's events are no longer kept, so they are not shown)"
+
 // Applies one poll to the line or console renderer on its owning goroutine.
 func (self *urHarnessView) presentEvents(ctx context.Context, reply *sidecar.HarnessEventsReply, after uint64) {
 	if self.work != nil {
 		self.work.setActivity(reply.Activity, reply.Closed)
 	}
 	if reply.Gap {
-		self.notice("(some of the run's events are no longer kept, so they are not shown)")
+		self.notice(urHarnessGapNotice)
 		self.questions.clear(sidecar.Id{})
 	}
 	for _, raw := range reply.Events {
@@ -576,6 +604,8 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 	case sidecar.HarnessEventQuestion, sidecar.HarnessEventQuestionAnswered:
 		self.showQuestion(ctx, event)
 		return
+	case sidecar.HarnessEventApprovalPending, sidecar.HarnessEventApprovalResolved:
+		self.trackApproval(event)
 	case sidecar.HarnessEventAgentEnd:
 		self.showQuestionDecisions(event)
 		if event.Enclave == "" {
@@ -592,7 +622,7 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			self.running = false
-			self.awaiting = false
+			self.settledSeq = max(self.settledSeq, event.Seq)
 		}()
 		select {
 		case self.settled <- struct{}{}:
@@ -676,6 +706,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 				return urHarnessContinue, errUrNoTty
 			}
 			// Clear the line just echoed by the terminal, including any argument.
+			urFileSurface(tty)
 			fmt.Fprint(tty, "\x1b[1A\r\x1b[2K/redact\n")
 			tty.Close()
 			value = value[1:]
@@ -696,12 +727,13 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessContinue, nil
 	}
 	trimmed := strings.TrimSpace(line)
+	reply := &sidecar.HarnessPromptReply{}
 	prompt := func(mode string, text string) error {
 		if self.planFirst && mode == sidecar.HarnessPromptModePrompt && !strings.HasPrefix(text, "/plan ") {
 			text = "/plan " + text
 		}
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
-		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &sidecar.HarnessPromptReply{})
+		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, reply)
 	}
 	switch {
 	case trimmed == "":
@@ -719,7 +751,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/cache-longer [auto|off] shows or changes provider retention. /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
+			"/cache-longer [auto|off] shows or changes provider retention. /compact [focus] replaces the earlier turns with a summary; /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
 			"/redact asks privately for text to mask; /quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
@@ -747,6 +779,8 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil
+	case trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact "):
+		return urHarnessContinue, self.compact(ctx, agentId, strings.TrimSpace(strings.TrimPrefix(trimmed, "/compact")))
 	case trimmed == "/cache-longer" || strings.HasPrefix(trimmed, "/cache-longer "):
 		return urHarnessContinue, self.cacheLonger(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/cache-longer")))
 	case trimmed == "/read":
@@ -760,28 +794,17 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 	case strings.HasPrefix(trimmed, "/"):
 		return urHarnessContinue, fmt.Errorf("no command %s: /help lists them", strings.Fields(trimmed)[0])
 	}
-	running := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.running
-	}()
-	if running {
-		return urHarnessContinue, prompt(sidecar.HarnessPromptModeSteer, line)
-	}
-	// marked before the call, so a run that settles before its answer still counts
-	setAwaiting := func(awaiting bool) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.awaiting = awaiting
-	}
-	setAwaiting(true)
+	// The daemon says whether the agent runs, not what this view read last: its first poll replays the run's earlier
+	// turns, and a line that steered an idle agent would wait for a turn nobody starts.
 	err := prompt(sidecar.HarnessPromptModePrompt, line)
-	if err != nil {
-		setAwaiting(false)
-	}
 	if err != nil && strings.Contains(err.Error(), sidecar.ErrHarnessAgentRunning.Error()) {
-		// the run started from another view since this one last read: the line steers it
 		return urHarnessContinue, prompt(sidecar.HarnessPromptModeSteer, line)
+	}
+	if err == nil {
+		// a run that settled before this answer counts: its agent_settled is past After
+		self.stateLock.Lock()
+		self.prompted, self.promptedAfter = true, reply.After
+		self.stateLock.Unlock()
 	}
 	return urHarnessContinue, err
 }

@@ -52,9 +52,10 @@ type urHarnessHistoryTarget interface {
 	harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error)
 }
 
-// The network's continuer.
-func (self *urDaemonNetwork) sessionContinue() (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
-	running, err := self.onlySidecar()
+// The continuer of the network a call names, of the only one hosted where it names none, once that network's log stands:
+// before that the vault a run is read from has no name.
+func (self *urDaemonNetwork) sessionContinue(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
+	running, _, err := self.standingRecordOf(ctx, network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -66,7 +67,7 @@ func (self *urDaemonNetwork) sessionContinue() (*sidecar.Sidecar, *sidecar.Sessi
 }
 
 func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *sidecar.HarnessContinueParams) (*sidecar.SessionContinuePlan, error) {
-	_, continues, err := self.sessionContinue()
+	_, continues, err := self.sessionContinue(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,7 @@ func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *si
 
 // The person's act alone: confirmed, with no harness process among the caller's ancestors.
 func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sidecar.HarnessContinueParams, pid int, confirmed bool) (*sidecar.SessionContinued, error) {
-	running, continues, err := self.sessionContinue()
+	running, continues, err := self.sessionContinue(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -97,15 +98,11 @@ func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sideca
 
 // A harness ancestor's runs tainted first, then the run exported under the network's capture redactor.
 func (self *urDaemonNetwork) harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error) {
-	running, err := self.onlySidecar()
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
 	if err := urHarnessTaintError(running.TaintAncestorRuns(ctx, pid)); err != nil {
-		return nil, err
-	}
-	record, err := running.Record()
-	if err != nil {
 		return nil, err
 	}
 	args := &sidecar.SessionPiExportArgs{RunId: params.Run, Confirmed: confirmed}
@@ -244,6 +241,8 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		where = fmt.Sprintf("in enclave %q", params.Enclave)
 	}
 	switch {
+	case plan.Live && plan.HeldBy != "":
+		return fmt.Errorf("run %s is live: %s holds it; fork it with --at, or continue once that device is done", plan.RunId, plan.HeldBy)
 	case plan.Live:
 		return fmt.Errorf("run %s is live: its agent is %s; fork it with --at, or continue once it is idle", plan.RunId, plan.LiveState)
 	case plan.LiveUnknown != "":

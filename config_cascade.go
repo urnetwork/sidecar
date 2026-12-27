@@ -51,6 +51,10 @@ import (
 const (
 	configConfirmAdmission uint32 = 1
 	configConfirmOwner     uint32 = 2
+	// A signer of an admission of the device, at that admission's entry, and the entry by which the network's store left
+	// it. Only the row of a device the store left and that was admitted again keeps them (configRecordReadmission).
+	configRecordAdmitted uint32 = 3
+	configRecordLeft     uint32 = 4
 )
 
 // Why a cascade's P holds a sidecar.
@@ -229,20 +233,20 @@ func (self *ConfigCascadeClosure) recordEntry(state *ConfigState, row *bridge.Si
 		}
 	}
 	admittedAt := row.GetAdmittedAt()
-	if self.SinceN <= admittedAt {
-		for _, signer := range row.GetAdmissionSigners() {
-			if !self.voidsRecord(state, signer, admittedAt) {
-				continue
-			}
-			switch {
-			case len(signer) == len(Id{}):
-				consider(admittedAt, ConfigCascadeAdmitted)
-			case state.delegations[string(signer)] != nil:
-				consider(admittedAt, ConfigCascadeDelegation)
-			default:
-				consider(admittedAt, ConfigCascadeRecovery)
-			}
+	for at, signer := range configRowAdmissions(row) {
+		if at < self.SinceN || !self.voidsRecord(state, signer, at) {
+			continue
 		}
+		switch {
+		case len(signer) == len(Id{}):
+			consider(at, ConfigCascadeAdmitted)
+		case state.delegations[string(signer)] != nil:
+			consider(at, ConfigCascadeDelegation)
+		default:
+			consider(at, ConfigCascadeRecovery)
+		}
+	}
+	if self.SinceN <= admittedAt {
 		if len(targetDelegationId) != 0 && bytes.Equal(row.GetDelegationId(), targetDelegationId) {
 			consider(admittedAt, ConfigCascadeDelegation)
 		}
@@ -281,16 +285,14 @@ func (self *ConfigCascadeClosure) consentEntries(state *ConfigState, acl *AclSta
 			continue
 		}
 		best, found := uint64(0), false
-		if self.SinceN <= row.GetAdmittedAt() {
-			for _, signer := range row.GetAdmissionSigners() {
-				if self.voidsRecord(state, signer, row.GetAdmittedAt()) {
-					best, found = row.GetAdmittedAt(), true
-				}
+		for at, signer := range configRowAdmissions(row) {
+			if self.SinceN <= at && self.voidsRecord(state, signer, at) && (!found || at < best) {
+				best, found = at, true
 			}
 		}
 		for _, confirmation := range row.GetConfirmations() {
 			at := confirmation.GetAt()
-			if row.GetAdmittedAt() <= at && self.SinceN <= at && self.voidsRecord(state, confirmation.GetSigner(), at) && (!found || at < best) {
+			if confirmation.GetKind() != configRecordAdmitted && confirmation.GetKind() != configRecordLeft && row.GetAdmittedAt() <= at && self.SinceN <= at && self.voidsRecord(state, confirmation.GetSigner(), at) && (!found || at < best) {
 				best, found = at, true
 			}
 		}
@@ -439,6 +441,7 @@ func configApplyCompromise(next *configStateBuilder, statement *configStatement,
 		}
 	}
 	configRoleRightsVoid(next, closure, statement.n)
+	configRoleFollowVoid(next, closure, statement.n)
 	configVoidBindings(next)
 	configCloseVoidedProposals(next, statement.n)
 	return nil
@@ -576,6 +579,8 @@ type ConfigCascadePlan struct {
 	EndedDelegationIds [][]byte
 	// The own roles whose rights P helped sign, which nobody has from here until they are given again.
 	VoidedRoleRights []*bridge.RoleRightsRow
+	// The roles whose RoleFollow P helped sign: they follow no group from here until people say so again.
+	VoidedRoleFollows []*bridge.RoleFollowRow
 	// What P signed that stands.
 	Stands []ConfigCascadeStanding
 	// The devices that sealed to a voided binding.
@@ -671,6 +676,7 @@ func (self *ConfigState) cascadePlan(targetId Id, sinceN uint64, keepsOwners boo
 	}
 
 	plan.VoidedRoleRights = configRoleRightsVoided(self, closure)
+	plan.VoidedRoleFollows = configRoleFollowsVoided(self, closure)
 	plan.Stands = configCascadeStands(self.aclRows, closure)
 	return plan, nil
 }
@@ -684,7 +690,12 @@ func configCascadeStands(rows *protocol.AclRows, closure *ConfigCascadeClosure) 
 		if len(signer) != len(Id{}) || len(id) != len(Id{}) || !closure.holdsAt(Id(signer), at) {
 			return
 		}
-		stands = append(stands, ConfigCascadeStanding{Kind: kind, Id: Id(id), Signer: Id(signer), At: at})
+		standing := ConfigCascadeStanding{Kind: kind, Id: Id(id), Signer: Id(signer), At: at}
+		if !slices.Contains(stands, standing) {
+			// an enclave's RepoCreate of an agent repo gives each of its sponsor's devices a row (DESIGN-COMPUTE §16.6):
+			// one entry, told once
+			stands = append(stands, standing)
+		}
 	}
 	for _, suspension := range rows.GetSuspensions() {
 		add("suspension", suspension.GetSubject(), suspension.GetSigner(), suspension.GetAt())
@@ -735,6 +746,13 @@ func (self *ConfigCascadePlan) Items() []DeviceRevokeItem {
 	}
 	for _, row := range self.VoidedRoleRights {
 		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_rights", Id: bytes.Clone(row.GetRoleId()), Position: row.GetAt()})
+	}
+	for _, row := range self.VoidedRoleFollows {
+		id := row.GetRoleId()
+		if len(id) == 0 {
+			id = []byte(teamAccessRoleName(row.GetBuiltIn()))
+		}
+		items = append(items, DeviceRevokeItem{Effect: "void", Kind: "role_follow", Id: bytes.Clone(id), Position: row.GetAt()})
 	}
 	for _, standing := range self.Stands {
 		items = append(items, DeviceRevokeItem{Effect: "stands", Kind: standing.Kind, Id: standing.Id.Bytes(), Position: standing.At})

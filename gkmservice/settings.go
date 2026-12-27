@@ -52,6 +52,10 @@ type GkmServiceSettings struct {
 	// most RepoCacheTtl, FormCacheTtl and GroupInfoCacheTtl may be. The design's value (QD-702): a deployment never
 	// raises it alone, since the shred's argument counts on it.
 	RepoCacheMaxTtl time.Duration
+	// How long after a whole move's cut the source serves the mover nothing (GET /gkm/repos/<id>/migrate): a write
+	// admitted on a cached active state may be sent for RepoCacheMaxTtl after the cut, and lands within the store's
+	// request timeout of that, 10 s (FileClusterSettings.RequestTimeout) or never. 15 s; at least RepoCacheMaxTtl.
+	MigrateSourceSettleTimeout time.Duration
 	// How long a repo/ read stays cached in a process: §10.6's "cached at most 5 s". At most RepoCacheMaxTtl;
 	// non-positive caches nothing, every check reading the cluster.
 	RepoCacheTtl time.Duration
@@ -59,7 +63,8 @@ type GkmServiceSettings struct {
 	// creator's activation ends right after KF1's deliveries, and no repo/ yet, which evs writes right after place/. A
 	// write judged against either after the change would be refused for the rest of RepoCacheTtl: a LATE delivery right
 	// after the activation 409 as keying ("a keying repo takes only its creation's deliveries"), which its deliverer
-	// drops until the recipient asks again, a LateAskInterval later. Its default 0, so the window does not occur: each
+	// drops until the recipient asks again, a LateAskInterval later. A repo a migration is bringing stays cached no
+	// longer: its driver delivers the keys right after the activation, and a 403 there fails the move. Its default 0, so the window does not occur: each
 	// write to a repo in its creation reads repo/ as it issues, a creation's few. At most RepoCacheTtl; non-positive
 	// caches neither.
 	RepoKeyingCacheTtl time.Duration
@@ -97,6 +102,8 @@ type GkmServiceSettings struct {
 	StatementMaxByteCount int64
 	// How many keys one LIST page asks for.
 	ListPageCount int
+	// How many objects one page of GET .../migrate names, each read whole for its hash.
+	MigratePageCount int
 
 	// How long Drain waits for requests in flight before it returns. Non-positive returns at once.
 	DrainTimeout time.Duration
@@ -229,8 +236,10 @@ type GkmServiceSettings struct {
 	// this old, to at most LateAskOtherHolderMaxCount of them (§10.6's late wraps: 15 min, 64).
 	LateAskWidenAge            time.Duration
 	LateAskOtherHolderMaxCount int
-	// A recipient's late asks for one generation hint at most once per this per process, as its client asks at most
-	// once a minute (§10.6's late wraps), so a client that asks faster costs the writers nothing more.
+	// A recipient's late asks for one generation hint at most once per this per process, so a client that asks faster
+	// than once a minute (§10.6's late wraps) costs the writers little more. Half the asker's interval, 30 s: the asker
+	// counts its minute from when it asked, so an ask right after one that took longer on its way arrives here less than
+	// a minute after it, and one that was passed over would wait another minute.
 	LateAskHintInterval time.Duration
 	// A drop key with under this left before drop_not_after_ms hints pending to the repo's writers at a drop-key read,
 	// at most once per DropKeyRenewalHintInterval per group and process (QD-065: 7 days, 1 h).
@@ -252,21 +261,23 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		CommitSecondsBuckets: []float64{0.3},
 		Place:                sidecar.DefaultEvsRepoPlaceSettings(),
 
-		RepoCacheMaxTtl:          5 * time.Second,
-		RepoCacheTtl:             5 * time.Second,
-		RepoKeyingCacheTtl:       0,
-		RepoCacheCount:           100 * 1000,
-		RepoObjectMaxByteCount:   sidecar.EvsRepoObjectMaxByteCount,
-		FormCacheTtl:             5 * time.Second,
-		FormCacheCount:           100 * 1000,
-		FormMaxCount:             1000,
-		GroupRepoCacheCount:      1000 * 1000,
-		GroupResolveRepoMaxCount: 64,
+		RepoCacheMaxTtl:            5 * time.Second,
+		MigrateSourceSettleTimeout: 15 * time.Second,
+		RepoCacheTtl:               5 * time.Second,
+		RepoKeyingCacheTtl:         0,
+		RepoCacheCount:             100 * 1000,
+		RepoObjectMaxByteCount:     sidecar.EvsRepoObjectMaxByteCount,
+		FormCacheTtl:               5 * time.Second,
+		FormCacheCount:             100 * 1000,
+		FormMaxCount:               1000,
+		GroupRepoCacheCount:        1000 * 1000,
+		GroupResolveRepoMaxCount:   64,
 
 		RequestBodyMaxByteCount: 4 * 1024 * 1024,
 		ObjectMaxByteCount:      4 * 1024 * 1024,
 		StatementMaxByteCount:   16 * 1024,
 		ListPageCount:           1000,
+		MigratePageCount:        100,
 
 		DrainTimeout:          30 * time.Second,
 		UnavailableRetryAfter: 1 * time.Second,
@@ -323,7 +334,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		WrapsReplyMaxCount:         64,
 		LateAskWidenAge:            15 * time.Minute,
 		LateAskOtherHolderMaxCount: 64,
-		LateAskHintInterval:        1 * time.Minute,
+		LateAskHintInterval:        sidecar.DefaultGkmSettings().LateAskInterval / 2,
 		DropKeyRenewalWindow:       7 * 24 * time.Hour,
 		DropKeyRenewalHintInterval: 1 * time.Hour,
 		RecoveryWrapsReplyMaxCount: 4096,
@@ -361,6 +372,9 @@ func (self *GkmServiceSettings) Validate() error {
 	if self.RepoCacheMaxTtl < self.RepoCacheTtl || self.RepoCacheMaxTtl < self.FormCacheTtl || self.RepoCacheMaxTtl < self.GroupInfoCacheTtl {
 		return fmt.Errorf("%w: repo/, GroupForms or group-info cached past §10.6's %s", ErrGkmSettings, self.RepoCacheMaxTtl)
 	}
+	if self.MigrateSourceSettleTimeout < self.RepoCacheMaxTtl {
+		return fmt.Errorf("%w: a move's source serves its keys %s after the cut, inside repo/'s cache of %s", ErrGkmSettings, self.MigrateSourceSettleTimeout, self.RepoCacheMaxTtl)
+	}
 	if self.RepoCacheTtl < self.RepoKeyingCacheTtl {
 		return fmt.Errorf("%w: a keying repo/ cached past RepoCacheTtl", ErrGkmSettings)
 	}
@@ -378,6 +392,7 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "ObjectMaxByteCount", value: self.ObjectMaxByteCount},
 		{name: "StatementMaxByteCount", value: self.StatementMaxByteCount},
 		{name: "ListPageCount", value: int64(self.ListPageCount)},
+		{name: "MigratePageCount", value: int64(self.MigratePageCount)},
 		{name: "StoreProbeTimeout", value: int64(self.StoreProbeTimeout)},
 		{name: "HintQueueCount", value: int64(self.HintQueueCount)},
 		{name: "HintWorkerCount", value: int64(self.HintWorkerCount)},

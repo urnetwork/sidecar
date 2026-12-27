@@ -430,6 +430,37 @@ func TestTlsNamesOfTheTerminalComeBack(t *testing.T) {
 	}
 }
 
+// The listener of one of the terminal's ended by itself, and the name was given to another port since. A start opens that
+// port alone, and an agent's publication in its place doesn't come back.
+func TestTlsNamesOfTheTerminalLeadToTheirNewPort(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	world.gate.approve()
+	settings := &TlsPublishSettings{Host: "blog", Target: fmt.Sprintf("127.0.0.1:%d", world.port), Expires: AclMaxExpiryNone, stays: true}
+	if _, err := world.publisher.publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	world.gate.endpoints[0].closed = true
+	world.gate.grantId = bytes.Repeat([]byte{5}, 32)
+	settings.Target = server.Listener.Addr().String()
+	if _, err := world.publisher.publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if rows := world.names.rows; len(rows) != 1 || rows[0].State != TlsNameOpen || rows[0].Back == nil || rows[0].Back.Target != settings.Target ||
+		!bytes.Equal(rows[0].GrantId, world.gate.grantId) {
+		t.Fatalf("%d kept, %+v", len(rows), rows)
+	}
+	world.gate.endpoints[1].closed = true
+	world.gate.grantId = bytes.Repeat([]byte{6}, 32)
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: settings.Target}); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.names.rows) != 0 {
+		t.Fatalf("%+v", world.names.rows[0])
+	}
+}
+
 // At the network's log: the very grant counts, for exactly its name, while it is in force and this device is one.
 func TestTlsNameGrantAtIsThatVeryGrant(t *testing.T) {
 	fixture := newAclTestFixture()

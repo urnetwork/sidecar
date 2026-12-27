@@ -6,4 +6,4 @@ package sidecar
 type sidecarNetworkShares struct{}
 
 // It took none either.
-func (self *Sidecar) runShareRenewals(client *ConfigClient) {}
+func (self *Sidecar) runShareRenewals(client *ConfigClient, taken func() <-chan struct{}) {}

@@ -15,9 +15,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,5 +190,65 @@ func TestFakeCloudAwsRefusesUnsignedCalls(t *testing.T) {
 		if call.Refused == "" || call.StackId != (sidecar.Id{}) || strings.Contains(call.Resource+call.Action, "synthetic-token") {
 			t.Errorf("a refused call kept as %+v", call)
 		}
+	}
+}
+
+// The release's template opens nothing on a stack's VM, and each way a template could open one, or bill a NAT gateway by
+// the hour, is named. A stack the account does not hold has no answer.
+func TestFakeCloudAwsReadsWhatATemplateLetsIn(t *testing.T) {
+	aws := NewFakeAws(time.Now, fakeAwsTestTemplateUrl)
+	stackId := sidecar.NewId()
+	if openings, ok := aws.Openings(stackId); ok || len(openings) != 0 {
+		t.Errorf("a stack nobody made answers %q", openings)
+	}
+	if _, err := aws.ApproveQuickCreate(fakeAwsTestLink(t, fakeAwsTestTemplateUrl, stackId, "us-east-2", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if openings, ok := aws.Openings(stackId); !ok || len(openings) != 0 {
+		t.Errorf("the release's template lets in %q, found %t", openings, ok)
+	}
+
+	// as json.Marshal writes it back
+	const rule = `{"IpProtocol":"tcp","FromPort":25,"ToPort":25,"CidrIp":"0.0.0.0/0"}`
+	for _, c := range []struct {
+		name string
+		// what the template's resources get, by name, over the release's
+		resources map[string]string
+		want      []string
+	}{
+		{name: "an inline rule", resources: map[string]string{
+			"EgressOnly": `{"Type": "AWS::EC2::SecurityGroup", "Properties": {"SecurityGroupIngress": [` + rule + `]}}`,
+		}, want: []string{"EgressOnly lets in [" + rule + "]"}},
+		{name: "a rule of its own", resources: map[string]string{
+			"Mail": `{"Type": "AWS::EC2::SecurityGroupIngress", "Properties": ` + rule + `}`,
+		}, want: []string{"Mail is an AWS::EC2::SecurityGroupIngress"}},
+		{name: "a NAT gateway", resources: map[string]string{
+			"Nat": `{"Type": "AWS::EC2::NatGateway", "Properties": {"SubnetId": {"Ref": "Subnet"}}}`,
+		}, want: []string{"Nat is an AWS::EC2::NatGateway"}},
+		{name: "the network's default group", resources: map[string]string{
+			"Vm": `{"Type": "AWS::EC2::Instance", "Properties": {"SubnetId": {"Ref": "Subnet"}}}`,
+		}, want: []string{"Vm is outside the template's own security groups"}},
+		{name: "a group from elsewhere", resources: map[string]string{
+			"Vm": `{"Type": "AWS::EC2::Instance", "Properties": {"SecurityGroupIds": [{"Ref": "EgressOnly"}, "sg-0a1b2c3d"]}}`,
+		}, want: []string{"Vm is outside the template's own security groups"}},
+	} {
+		template := map[string]any{}
+		if err := json.Unmarshal(sidecar.CloudAwsStackTemplate(), &template); err != nil {
+			t.Fatal(err)
+		}
+		resources, _ := template["Resources"].(map[string]any)
+		for name, resource := range c.resources {
+			resources[name] = json.RawMessage(resource)
+		}
+		encoded, err := json.Marshal(template)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if openings := fakeAwsTemplateOpenings(encoded); !slices.Equal(openings, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, openings, c.want)
+		}
+	}
+	if openings := fakeAwsTemplateOpenings([]byte("no template")); len(openings) != 1 || !strings.Contains(openings[0], "does not read") {
+		t.Errorf("a template that does not read: %q", openings)
 	}
 }

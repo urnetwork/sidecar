@@ -10,12 +10,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,8 +38,8 @@ type testMemberConfigVersion struct {
 }
 
 // A vault holding harness/config.json's versions, oldest first, as an EvsRepo serves them: History newest first, a
-// round with evs for each version, whole or as far as its caller's bound, ReadHead by version, WritePaths held to its
-// base version.
+// round with evs for each version, as far as its caller's bound and on from the last one, ReadHead by version, WritePaths
+// held to its base version.
 type testMemberConfigVault struct {
 	versions []*testMemberConfigVersion
 	// the pin the next versions are signed at, and when
@@ -55,6 +58,9 @@ type testMemberConfigVault struct {
 	historyErr  error
 	// History says nothing below the version asked from
 	isBelowUnknown bool
+	// the versions History gave and the contents ReadHead was asked for, each a round or more of evs
+	versionReads atomic.Int64
+	contentReads atomic.Int64
 }
 
 // The newest version's number, 0 for none.
@@ -98,6 +104,7 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 	}
 	history := testVaultHistory(versions, args)
 	self.roundCount += len(history.Versions)
+	self.versionReads.Add(int64(len(history.Versions)))
 	return history, nil
 }
 
@@ -124,6 +131,7 @@ func testVaultHistory(versions []*EvsHistoryVersion, args *EvsReadArgs) *EvsHist
 
 // One version's content.
 func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	self.contentReads.Add(1)
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
 			self.roundLock.Lock()
@@ -173,6 +181,10 @@ type testMemberConfigAuthority struct {
 	vaults          map[Id]Id
 	// where each was admitted; none where no test asks
 	admittedAt map[Id]uint64
+	// the log position each device since removed was revoked at
+	removedAt map[Id]uint64
+	// the devices their member has yet to consent to
+	unconsented map[Id]bool
 	// the browsers, the presence keys and the network, where a test asks
 	browsers     map[Id]bool
 	presenceKeys []*bridge.KeyRow
@@ -232,8 +244,24 @@ func (self *testMemberConfigAuthority) OwnDevice(sidecarId Id, memberId Id) bool
 	return found && owner == memberId && !self.enclaves[sidecarId]
 }
 
+// Whether the device wrote the member's config until after authPosition.
+func (self *testMemberConfigAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	owner, found := self.members[sidecarId]
+	return found && owner == memberId && !self.consented[sidecarId] && !self.enclaves[sidecarId] && authPosition < self.removedAt[sidecarId]
+}
+
+// Whether the device was removed.
+func (self *testMemberConfigAuthority) Removed(sidecarId Id) bool {
+	return self.removedAt[sidecarId] != 0
+}
+
 func (self *testMemberConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	return self.approvalCapable[sidecarId] && !self.enclaves[sidecarId]
+}
+
+// Whether the device is this member's and has not consented yet.
+func (self *testMemberConfigAuthority) Unconsented(sidecarId Id, memberId Id) bool {
+	return self.unconsented[sidecarId] && self.members[sidecarId] == memberId
 }
 
 // A member with a vault, its phone (this device), its laptop, a read-only device of it, a tagged sidecar it sponsors
@@ -410,6 +438,47 @@ func TestHarnessConfigEditsKeepBytes(t *testing.T) {
 		if _, err := applyHarnessConfigEdit([]byte(file), edit); err == nil {
 			t.Errorf("%v: %q made", edit.Path, edit.Value)
 		}
+	}
+}
+
+// A member with no vault yet gets one filed for the first change they confirm, and for nothing else.
+func TestHarnessConfigFirstChangeFilesTheVault(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	delete(world.authority.vaults, world.member)
+	filed, refused := 0, errors.New("the log is away")
+	allow := func(key *HarnessModelsKey) error { key.TeeOnly = true; return nil }
+	for _, row := range []struct {
+		name      string
+		sidecarId Id
+		act       *MemberHarnessConfigUpdateArgs
+		file      func(ctx context.Context) error
+		filed     int
+		want      error
+	}{
+		{name: "no person", sidecarId: world.phone, act: &MemberHarnessConfigUpdateArgs{}, want: ErrHarnessConfigRefused},
+		{name: "read-only", sidecarId: world.readOnly, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
+		{name: "enclave", sidecarId: world.enclave, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
+		{name: "refused", sidecarId: world.phone, act: testMemberConfigConfirmed, file: func(context.Context) error { return refused }, filed: 1, want: refused},
+		{name: "phone", sidecarId: world.phone, act: testMemberConfigConfirmed, filed: 1},
+		{name: "laptop", sidecarId: world.laptop, act: testMemberConfigConfirmed},
+	} {
+		filed = 0
+		store := world.storeOf(t, row.sidecarId)
+		store.args.FileVault = func(ctx context.Context) error {
+			filed += 1
+			if row.file != nil {
+				return row.file(ctx)
+			}
+			world.authority.vaults[world.member] = world.vaultId
+			return nil
+		}
+		written, err := SetHarnessModelsKey(t.Context(), store, world.settings, world.infer, row.act, allow)
+		if !errors.Is(err, row.want) || filed != row.filed || err == nil && !written.TeeOnly {
+			t.Errorf("%s: %+v, %v, with %d vaults filed", row.name, written, err, filed)
+		}
+	}
+	if world.vault.writeCount != 1 {
+		t.Errorf("%d writes for one change made twice", world.vault.writeCount)
 	}
 }
 
@@ -706,5 +775,334 @@ func TestMemberHarnessConfigAuthorityJudgesRows(t *testing.T) {
 	row := &bridge.SidecarRow{MemberId: net.ownerMemberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)}
 	if !configRowEnclave(row) || configRowEnclave(&bridge.SidecarRow{Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)}) {
 		t.Fatal("bit 3 misread")
+	}
+}
+
+// What a device signed before the member removed or lost it is known from what it signed after, and from a compromised
+// device's: only the first is still the member's (FormerConfigWriter). The device's settings end with it all the same.
+func TestMemberHarnessConfigAuthorityFormerWriter(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	judge := func() MemberHarnessConfigAuthority {
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return authority
+	}
+	for _, reason := range []bridge.SidecarRevokeReason{
+		bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
+	} {
+		phone := net.device("m phone "+reason.String(), member)
+		net.admitDevice(first, phone, 0)
+		admittedAt := net.n
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Fatalf("%s: a standing device is a former one", reason)
+		}
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, reason))
+		authority := judge()
+		if authority.ConfigWriter(phone.sidecarId, member) {
+			t.Fatalf("%s: the device's settings outlast it", reason)
+		}
+		for _, c := range []struct {
+			memberId     Id
+			authPosition uint64
+			want         bool
+		}{
+			{memberId: member, authPosition: admittedAt - 1},
+			{memberId: member, authPosition: admittedAt, want: true},
+			{memberId: member, authPosition: net.n},
+			{memberId: net.ownerMemberId, authPosition: admittedAt},
+		} {
+			if got := authority.FormerConfigWriter(phone.sidecarId, c.memberId, c.authPosition); got != c.want {
+				t.Errorf("%s: signed at %d for %s, removed at %d: %v, want %v", reason, c.authPosition, c.memberId, net.n, got, c.want)
+			}
+		}
+		compromise := net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE)
+		compromise.SinceN = net.n
+		net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+		if judge().FormerConfigWriter(phone.sidecarId, member, admittedAt) {
+			t.Errorf("%s: a compromised device's word still counts", reason)
+		}
+	}
+}
+
+// The log alone says that a device is out of it: not that it is suspended, nor that this copy of the log doesn't know it.
+// One that the store indexer left on an island of its own reads as removed (DESIGN §7.9, SidecarRevokeReason) until the
+// store admits it again, and a member's removal takes each of their devices along.
+func TestMemberHarnessConfigAuthorityRemoved(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, first := net.consentedMember("m")
+	check := func(when string, device testConfigDevice, want bool) {
+		t.Helper()
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authority.Removed(device.sidecarId) != want {
+			t.Errorf("%s: removed is %t", when, !want)
+		}
+	}
+	desktop := net.device("m desktop", member)
+	check("before the log names it", desktop, false)
+	net.admitDevice(first, desktop, 0)
+	check("admitted", desktop, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("m desktop"),
+	})
+	check("suspended", desktop, false)
+	net.mustPost(first, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(desktop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	check("removed", desktop, true)
+	check("the member's other device", first, false)
+
+	laptop := net.device("laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(laptop))
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, testReasonUnpaired))
+	check("left by the store", first, true)
+	net.admitDevice(laptop, first, 0)
+	check("admitted again", first, false)
+
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: member.Bytes()})
+	check("with its member removed", first, true)
+	check("removed before its member", desktop, true)
+}
+
+// A vault whose histories each wait for an answer, or for their caller to end.
+type testMemberConfigSlowVault struct {
+	*testMemberConfigVault
+	// nil answers at once
+	answers  chan struct{}
+	asked    chan struct{}
+	askCount atomic.Int32
+}
+
+// Counts the history, and waits for its answer where the test gives them.
+func (self *testMemberConfigSlowVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	self.askCount.Add(1)
+	if self.answers == nil {
+		return self.testMemberConfigVault.History(ctx, args)
+	}
+	self.asked <- struct{}{}
+	select {
+	case <-self.answers:
+		return self.testMemberConfigVault.History(ctx, args)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// DUE-18. An agent's start reads the file a dozen times. A read asks which version is newest and no more, however many
+// there are and unless it is a new one, and still judges that version's writer each time.
+func TestHarnessConfigReadsOnlyWhatMoved(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	text := func(name string) []byte { return []byte(`{"version":1,"models":{"default":"` + name + `"}}`) }
+	for i := range 40 {
+		world.vault.put(world.laptop, text(fmt.Sprintf("model-%d", i+1)))
+	}
+	check := func(what string, version uint64, model string, passedOver []uint64, versionReads, contentReads int64) {
+		t.Helper()
+		world.vault.versionReads.Store(0)
+		world.vault.contentReads.Store(0)
+		read, err := world.store.Read(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		value, _ := read.Key("models", "default")
+		if read.Version != version || string(value) != `"`+model+`"` || !slices.Equal(read.PassedOver, passedOver) {
+			t.Fatalf("%s: version %d, model %s, passed over %v", what, read.Version, value, read.PassedOver)
+		}
+		if versions, contents := world.vault.versionReads.Load(), world.vault.contentReads.Load(); versions != versionReads || contents != contentReads {
+			t.Fatalf("%s: %d versions and %d contents read, want %d and %d", what, versions, contents, versionReads, contentReads)
+		}
+	}
+	check("the first read", 40, "model-40", nil, 1, 1)
+	check("the same file again", 40, "model-40", nil, 1, 0)
+	world.vault.put(world.phone, text("newer"))
+	check("a new version", 41, "newer", nil, 1, 1)
+	world.vault.put(world.enclave, text("forged"))
+	// the walk goes on where the last read ended, so of the older versions the next one alone is asked for
+	check("a version of an enclave's above it", 41, "newer", []uint64{42}, 1+1, 0)
+	world.authority.consented[world.phone] = false
+	// what the revoked device's version says still limits the settings, so its bytes are read beside the taken one's
+	check("its writer revoked", 40, "model-40", []uint64{42, 41}, 1+1, 2)
+	world.vault.put(world.laptop, nil)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceMissing || read.Version != 43 {
+		t.Fatalf("a removed file: %+v, %v", read, err)
+	}
+}
+
+// While the store is away a run goes on with the file as this device last read it (R-HARN-13), and nothing else does: a
+// plain read, a store that never read the file, an error of the vault's own and a file whose writer was revoked fail.
+func TestHarnessConfigReadKeptWhileStoreAway(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.laptop, []byte(`{"version":1,"models":{"default":"first"}}`))
+	if read, err := world.store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	away := storeTransportFailure{error: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}
+	world.vault.historyErr = away
+	read, err := world.store.ReadKept(t.Context())
+	if err != nil || read.Version != 1 || read.WriterSidecarId != world.laptop || read.Source != MemberHarnessConfigSourceFile {
+		t.Fatalf("the store away: %+v, %v", read, err)
+	}
+	if _, err := world.store.Read(t.Context()); !errors.Is(err, away.error) {
+		t.Fatalf("a plain read answered with the store away: %v", err)
+	}
+	if _, err := world.storeOf(t, world.phone).ReadKept(t.Context()); !errors.Is(err, away.error) {
+		t.Fatalf("a store that never read the file answered: %v", err)
+	}
+	world.vault.historyErr = errors.New("the vault refused")
+	if _, err := world.store.ReadKept(t.Context()); !errors.Is(err, world.vault.historyErr) {
+		t.Fatalf("a refusal answered with the kept file: %v", err)
+	}
+	world.vault.historyErr = away
+	world.authority.consented[world.laptop] = false
+	if _, err := world.store.ReadKept(t.Context()); !errors.Is(err, away.error) {
+		t.Fatalf("a revoked writer's file still answers: %v", err)
+	}
+	world.authority.consented[world.laptop] = true
+	world.vault.historyErr = nil
+	world.vault.put(world.phone, []byte(`{"version":1,"models":{"default":"second"}}`))
+	if read, err := world.store.ReadKept(t.Context()); err != nil || read.Version != 2 {
+		t.Fatalf("the store back: %+v, %v", read, err)
+	}
+}
+
+// A slow store costs a run one wait: the read goes on beside it, each call meanwhile answers at once and asks nothing,
+// and the file it brings is used from then on. A file this device wrote meanwhile is not replaced by the older read.
+func TestHarnessConfigReadKeptWhileStoreSlow(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	world.settings.ConfigReadWaitTimeout = time.Millisecond
+	slow := &testMemberConfigSlowVault{testMemberConfigVault: world.vault, asked: make(chan struct{}, 8)}
+	store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
+		Self:      func() (Id, error) { return world.phone, nil },
+		Authority: func() (MemberHarnessConfigAuthority, error) { return world.authority, nil },
+		Vault:     func(Id) MemberHarnessConfigVault { return slow },
+		Lifetime:  t.Context(),
+		Settings:  world.settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.put(world.laptop, []byte(`{"version":1,"models":{"default":"first"}}`))
+	if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+
+	slow.answers = make(chan struct{})
+	callCtx, endCall := context.WithCancel(t.Context())
+	if read, err := store.ReadKept(callCtx); err != nil || read.Version != 1 {
+		t.Fatalf("the slow read: %+v, %v", read, err)
+	}
+	// the caller's end does not end the read it left
+	endCall()
+	<-slow.asked
+	for range 5 {
+		if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+			t.Fatalf("a call beside the slow read: %+v, %v", read, err)
+		}
+	}
+	if asks := slow.askCount.Load(); asks != 2 {
+		t.Fatalf("the store was asked %d times, want the first read and the slow one", asks)
+	}
+	world.vault.put(world.laptop, []byte(`{"version":1,"models":{"default":"second"}}`))
+	close(slow.answers)
+	for {
+		read, err := store.ReadKept(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the store answers in time again, so no read is left beside the calls
+		if read.Version == 2 && !store.isSlow() {
+			break
+		}
+	}
+
+	file := memberHarnessConfigFile{memberId: world.member, vaultId: world.vaultId, path: MemberHarnessConfigPath}
+	place, _, err := store.place()
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, _, writeCount := store.keptFile(place, file)
+	written, err := store.Update(t.Context(), testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		return []*MemberHarnessConfigEdit{{Path: []string{"harness"}, Value: json.RawMessage(`{}`)}}, nil
+	})
+	if err != nil || written.Version != 3 {
+		t.Fatalf("the write: %+v, %v", written, err)
+	}
+	store.keepFile(file, older, writeCount)
+	if kept, _, _ := store.keptFile(place, file); kept.Version != 3 {
+		t.Fatalf("a read begun before the write replaced it: %+v", kept)
+	}
+}
+
+// A file a run goes on without, its memory, holds a prompt no longer than a kept file's read does where this device has
+// never read it (D-PAR-10): the read goes on beside the prompt and a later one has the file. Once the store has answered
+// one file late, no call waits for another until it answers in time.
+func TestHarnessConfigOptionalFileWhileStoreSlow(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	newStore := func(slow *testMemberConfigSlowVault, wait time.Duration) (*MemberHarnessConfig, *memberHarnessConfigPlace) {
+		settings := *world.settings
+		settings.ConfigReadWaitTimeout = wait
+		store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
+			Self:      func() (Id, error) { return world.phone, nil },
+			Authority: func() (MemberHarnessConfigAuthority, error) { return world.authority, nil },
+			Vault:     func(Id) MemberHarnessConfigVault { return slow },
+			Lifetime:  t.Context(),
+			Settings:  &settings,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		place, _, err := store.place()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store, place
+	}
+
+	slow := &testMemberConfigSlowVault{testMemberConfigVault: world.vault, answers: make(chan struct{}), asked: make(chan struct{}, 8)}
+	store, place := newStore(slow, time.Millisecond)
+	for range 5 {
+		if read, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true); !errors.Is(err, errHarnessConfigLate) || read != nil {
+			t.Fatalf("a memory the store has not given: %+v, %v", read, err)
+		}
+	}
+	if asks := slow.askCount.Load(); asks != 1 || !store.isSlow() {
+		t.Fatalf("the store was asked %d times for one file, known slow: %t", asks, store.isSlow())
+	}
+	close(slow.answers)
+	for {
+		read, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true)
+		if err == nil {
+			if read.Source != MemberHarnessConfigSourceMissing {
+				t.Fatalf("the memory read beside the prompt: %+v", read)
+			}
+			break
+		}
+		if !errors.Is(err, errHarnessConfigLate) {
+			t.Fatal(err)
+		}
+	}
+
+	// an hour's wait would show: a store known slow is waited for by no call
+	world.vault.put(world.laptop, []byte(`{"version":1,"models":{"default":"first"}}`))
+	slow = &testMemberConfigSlowVault{testMemberConfigVault: world.vault, asked: make(chan struct{}, 8)}
+	store, place = newStore(slow, time.Hour)
+	if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	slow.answers = make(chan struct{})
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("a kept file of a store known slow: %+v, %v", read, err)
+	}
+	if _, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true); !errors.Is(err, errHarnessConfigLate) {
+		t.Fatalf("a memory of a store known slow: %v", err)
 	}
 }

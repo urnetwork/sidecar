@@ -254,6 +254,7 @@ func (self *Sidecar) RegisterSshKey(ctx context.Context, publicKeyFile []byte, o
 	if err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return nil, err
 	}
+	self.followAct(ctx, pins)
 	registered := &SidecarSshKey{
 		KeyId:                bytes.Clone(key.KeyId),
 		Alg:                  key.Alg,

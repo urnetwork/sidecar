@@ -87,13 +87,18 @@ type SearchRepoCoverage struct {
 	// push is indexed; 0 where not known, which claims nothing.
 	PinVersion     uint64
 	IndexedThrough uint64
+	// The ref's pushes past the index that this device holds no text of, and one for each index file gone from its cache
+	// until a round brings it again: changes not yet searchable here.
+	Uncovered int
+	// The pushes were counted, so a 0 says that every one is searchable here.
+	UncoveredCounted bool
 	// The start of the oldest bucket held: what the buckets alone cover from.
 	LatestFrom time.Time
 	// all's state: "current", "stale" (held, not usable), "absent", or "fetching" with AllSearched of AllTotal shards.
 	All         string
 	AllSearched int
 	AllTotal    int
-	// "searched", or one of the exclusion reasons for a ref outside the search.
+	// searchCoverageSearched, or one of the exclusion reasons for a ref outside the search.
 	State string
 	// What a search without its index left out of the ref; nil for nothing, and where nothing is known of it.
 	LeftOut *SearchLeftOut
@@ -101,6 +106,9 @@ type SearchRepoCoverage struct {
 
 // A record row's field 7, its writer's sidecar_id (§16.10's records doc table): a field number.
 const searchFieldWriter = indexFieldFirstRegistered + 1
+
+// A ref's state in coverage where the search read it whole, from its index or from what this device holds of it.
+const searchCoverageSearched = "searched"
 
 // all's states in coverage.
 const (

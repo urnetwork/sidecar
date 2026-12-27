@@ -58,14 +58,18 @@ func TestEvsStorageStatusPastADroppedSmallFile(t *testing.T) {
 	if err != nil || len(before.Paths) != 2 || len(after.Paths) != 2 {
 		t.Fatalf("storage %+v before evs withheld a version, %+v after, %v", before, after, err)
 	}
-	// the paths come largest first, and what evs withheld changes their order
 	byteCounts := map[string]uint64{}
 	for _, path := range before.Paths {
 		byteCounts[path.Path] = path.ByteCount
 	}
 	for _, path := range after.Paths {
-		if fewer := path.ByteCount < byteCounts[path.Path]; path.ByteCount == 0 || fewer != (path.Path == "notes.md") {
+		// an executed drop's versions count for nothing before evs withholds them too
+		if path.ByteCount == 0 || byteCounts[path.Path] < path.ByteCount || path.Path != "notes.md" && path.ByteCount != byteCounts[path.Path] {
 			t.Errorf("%s holds %d bytes, %d before evs withheld its versions", path.Path, path.ByteCount, byteCounts[path.Path])
 		}
+	}
+	// the paths come largest first: beside.md's two versions, then the one the drop left of notes.md
+	if after.Paths[0].Path != "beside.md" || after.Paths[0].ByteCount <= after.Paths[1].ByteCount {
+		t.Errorf("%s holds %d bytes, %s %d", after.Paths[0].Path, after.Paths[0].ByteCount, after.Paths[1].Path, after.Paths[1].ByteCount)
 	}
 }

@@ -10,7 +10,9 @@
 // a server originates only denials (I-4). So the claim is never trusted: it fetches the config, and only a
 // SidecarRevoke of this sidecar_id that verifies against it, a revoked row of the verified state, moves the sidecar to
 // Revoked(signed). Anything else is Unenrolled(refused) with the refused alarm, identity, keys and admission kept, so a
-// forged claim costs a client and never the identity. A revoked sidecar keeps its local keys (owner decision 64): only
+// forged claim costs a client and never the identity. api's refusal of this device's credential is one more such claim
+// where it carries the signed entry that removed it (config_removed.go): a device refused before its follower read that
+// entry asks for the refusal once more, with the refused credential alone (checkRemoval). A revoked sidecar keeps its local keys (owner decision 64): only
 // its own ur logout wipes.
 //
 // On every leg: root Id, no connect type.
@@ -21,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -47,15 +50,45 @@ type SidecarAuthorityRefresher interface {
 	Refresh(ctx context.Context) error
 }
 
+// An authority that verifies the signed removal a refusal carries and keeps it: TEAM-M2-10's adapter
+// (config_removed.go). Optional beside SidecarAuthority: with an authority that lacks it a device learns its removal
+// from the log it read before the refusal alone.
+type SidecarRemovalAuthority interface {
+	// Whether sidecarId's signed removal verified here, in the log or from a refusal.
+	Removed(sidecarId Id) bool
+	// Verifies the entry a refusal carried as sidecarId's removal and keeps it, an error leaving everything as it was.
+	TakeRemoval(ctx context.Context, sidecarId Id, entryBytes []byte) error
+}
+
+// Whether authority holds sidecarId's verified removal. A device the network's store left keeps its place in the network
+// on an island of its own (storage_leave.go), so it is no removal.
+func authorityRemoved(authority SidecarAuthority, sidecarId Id) bool {
+	if authority == nil {
+		return false
+	}
+	if admission := authority.Admission(sidecarId); admission != nil && admission.Row.GetRevokedAt() != 0 {
+		return !configLeftMemberDevice(admission.Row)
+	}
+	remover, ok := authority.(SidecarRemovalAuthority)
+	return ok && remover.Removed(sidecarId)
+}
+
 // Signs and posts this sidecar's SidecarRevoke{removed}, or posts again one an earlier logout kept: what ur logout runs
-// before it removes the client (§5.6). nil once it has landed, or when the verified log holds nothing to revoke;
+// before it removes the client (§5.6). Answers whether the log holds this sidecar removed, by this sign-out or another
+// device's word, or left by the network's store, which says nothing of its client; false with no error where the verified
+// log never admitted it, so there is nothing to revoke.
 // ErrSidecarLogoutPending while api does not answer; ErrSidecarLogoutUnverified with no verified state; api's or the
 // act's refusal otherwise.
-func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) error {
+func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) (removed bool, err error) {
+	if self.lifecycleState() == SidecarStateRevoked || authorityRemoved(self.authority(), identity.SidecarId) {
+		// nothing is left to say, and no token to say it with: a sign-out an earlier try kept is the one that landed, or
+		// says what another device said first
+		return true, nil
+	}
 	// a sign-out an earlier try kept goes again with its same bytes, never signed anew
 	pendings, err := self.pendingSignOuts(identity.SidecarId)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, pending := range pendings {
 		if _, err := self.postPendingStatement(ctx, pending); err != nil {
@@ -63,13 +96,13 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) err
 				// refused or past its not_after: dropped, and the log decides below
 				continue
 			}
-			return fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
+			return false, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
 		}
-		return nil
+		return true, nil
 	}
 	authority := self.authority()
 	if authority == nil || authority.Pin() == nil {
-		return ErrSidecarLogoutUnverified
+		return false, ErrSidecarLogoutUnverified
 	}
 	if refresher, ok := authority.(SidecarAuthorityRefresher); ok {
 		// a sign-out the generation's own repost landed shows here as revoked, and is not signed again
@@ -80,26 +113,26 @@ func (self *Sidecar) signOut(ctx context.Context, identity *SidecarIdentity) err
 	admission := authority.Admission(identity.SidecarId)
 	if admission == nil || admission.Row.GetRevokedAt() != 0 {
 		// never admitted, or revoked already: the log holds nothing to revoke
-		return nil
+		return admission != nil, nil
 	}
 	act, err := self.newAct(SidecarActConfirmed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	err = act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
 		SidecarId: identity.SidecarId.Bytes(),
 		Reason:    bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	testHookBarrier("identity.logout.sign_out.before", identity.SidecarId.String())
 	_, err = act.Run(ctx, nil)
 	testHookBarrier("identity.logout.sign_out.after", identity.SidecarId.String())
 	if errors.Is(err, ErrSidecarActPending) {
-		return fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
+		return false, fmt.Errorf("%w: %w", ErrSidecarLogoutPending, err)
 	}
-	return err
+	return err == nil, err
 }
 
 // The pending statements that are this sidecar's own sign-out.
@@ -152,24 +185,133 @@ func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
 			// the claim is judged on what the verified state holds
 			self.log.Infof("[identity]the config did not refresh for a revocation claim: %s", err)
 		}
-	}
-	if authority != nil {
-		if admission := authority.Admission(identity.SidecarId); admission != nil && admission.Row.GetRevokedAt() != 0 {
-			self.enterRevoked(generation)
-			return true, nil
+	} else if follower, ok := authority.(interface{ CatchUp(context.Context) error }); ok {
+		if err := follower.CatchUp(ctx); err != nil {
+			self.log.Infof("[identity]the config was not caught up for a revocation claim: %s", err)
 		}
 	}
-	self.log.Warningf("[identity]a revocation claim did not verify against the config: generation %d ends refused", generation)
-	self.tokenRefused(generation, SidecarReasonRefused)
-	self.generationRefused(generation)
-	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused, Generation: generation})
+	if authorityRemoved(authority, identity.SidecarId) {
+		self.enterRevoked(generation, identity.SidecarId)
+		return true, nil
+	}
+	if authority != nil {
+		if admission := authority.Admission(identity.SidecarId); admission != nil && configLeftMemberDevice(admission.Row) {
+			// the claim is of the entry by which the network's store left this device: the storage join acts on it
+			return false, nil
+		}
+	}
+	self.revocationUnverified(identity.SidecarId, generation)
 	return false, nil
 }
 
-// Revoked(signed), from a SidecarRevoke the verified state holds. The run loop then ends the generation; the keychain
-// and the identity stay this sidecar's own (owner decision 64).
-func (self *Sidecar) enterRevoked(generation int64) {
-	self.applyTransition(sidecarTransition{to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true})
+// A revocation claim about sidecarId that did not verify: its generation ends Unenrolled(refused) with the refused alarm.
+// Nothing once a logout took the identity away while the claim was checked.
+func (self *Sidecar) revocationUnverified(sidecarId Id, generation int64) {
+	self.tokenRefusedOf(&sidecarId, generation, SidecarReasonRefused)
+	if !self.generationRefusedOf(sidecarId, generation) {
+		return
+	}
+	self.log.Warningf("[identity]a revocation claim did not verify against the config: generation %d ends refused", generation)
+	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused, Generation: generation})
+}
+
+// Whether a local store holds the network's log (owner decision 816), so that api holds none of it. Nil in a build with no
+// store.
+var sidecarLogHeldLocally func(sidecar *Sidecar) bool
+
+// What follows api's confirmed refusal of generation's credential byJwt: whether this device was removed. Its follower
+// may have lost the race with the entry that removes it, and it holds no other credential to read the log by, so the
+// device asks for the log once more with the refused one, whose refusal carries that entry and nothing else. A removal
+// that verifies is Revoked(signed); a claim that does not is Unenrolled(refused) with the alarm; a refusal with no claim
+// leaves the state as the refusal made it. Off the caller's goroutine, until api answered or the check's time is up. api
+// holds no entry of a log a device's own store holds, so it is not asked for one, and the refusal says all it can. The
+// answer is closed once the check has ended, nil where api was not asked.
+func (self *Sidecar) checkRemoval(generation int64, byJwt string) <-chan struct{} {
+	identity := self.currentIdentity()
+	if identity == nil || byJwt == "" {
+		return nil
+	}
+	if sidecarLogHeldLocally != nil && sidecarLogHeldLocally(self) {
+		if authorityRemoved(self.authority(), identity.SidecarId) {
+			self.enterRevoked(generation, identity.SidecarId)
+		}
+		return nil
+	}
+	settings := self.settings.TokenRefreshSettings
+	api := self.sidecarApi.withByJwt(byJwt)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		ctx, cancel := context.WithTimeout(self.ctx, settings.RemovalCheckTimeout)
+		defer cancel()
+		for {
+			if current := self.currentIdentity(); current == nil || current.SidecarId != identity.SidecarId {
+				// signed out meanwhile: there is no device left to be removed
+				return
+			}
+			answered := self.askRemoval(ctx, generation, identity.SidecarId, api)
+			if answered || self.lifecycleGeneration() != generation {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-self.clock.After(settings.RemovalCheckRetryInterval):
+			}
+		}
+	}()
+	return ended
+}
+
+// One question of checkRemoval's; false while api did not answer or no verified state stands to judge its answer by.
+func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId Id, api *SidecarApi) (answered bool) {
+	authority := self.authority()
+	if authority == nil {
+		return false
+	}
+	if authorityRemoved(authority, sidecarId) {
+		self.enterRevoked(generation, sidecarId)
+		return true
+	}
+	remover, ok := authority.(SidecarRemovalAuthority)
+	if !ok {
+		return true
+	}
+	_, err := api.GetConfigProjection(ctx, authority.Pin().GetVersion())
+	var removed *ConfigRemovedError
+	if !errors.As(err, &removed) {
+		var refusal *SidecarApiError
+		return err == nil || errors.As(err, &refusal) && refusal.Status < http.StatusInternalServerError &&
+			refusal.Status != http.StatusTooManyRequests
+	}
+	takeErr := remover.TakeRemoval(ctx, sidecarId, removed.Entry)
+	switch {
+	case authorityRemoved(authority, sidecarId):
+		// held, whatever its store answered: the log's next save keeps it
+		self.enterRevoked(generation, sidecarId)
+	case errors.Is(takeErr, ErrConfigRemovalNoState) || ctx.Err() != nil:
+		return false
+	default:
+		if current := self.currentIdentity(); current == nil || current.SidecarId != sidecarId {
+			// a logout took the log away under the check
+			return true
+		}
+		self.log.Infof("[identity]the removal a refusal carried did not verify: %v", takeErr)
+		self.revocationUnverified(sidecarId, generation)
+	}
+	return true
+}
+
+// Revoked(signed), from a SidecarRevoke of sidecarId the verified state holds. The run loop then ends the generation; the
+// keychain and the identity stay this sidecar's own (owner decision 64). Nothing once a logout took the identity away: a
+// device's own sign-out is a SidecarRevoke too, which a check begun before the wipe can read after it.
+func (self *Sidecar) enterRevoked(generation int64, sidecarId Id) {
+	moved := self.applyTransition(sidecarTransition{
+		to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true, sidecarId: &sidecarId,
+	})
+	if !moved && self.lifecycleState() != SidecarStateRevoked {
+		return
+	}
 	self.log.Warningf("[identity]revoked: a SidecarRevoke of this sidecar verified against the config")
 	self.wake()
 }

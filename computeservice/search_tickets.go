@@ -4,13 +4,15 @@
 // under the one tag {cmpa}, each a string a single command reads or writes, so every step is one of the interface's
 // own atomic operations and none crosses a slot:
 //
-//	{cmpa}t<ticket>  the 32 random bytes the broker drew for one authorization, in hex, to its record: pending while
+//	{cmpa}t:<ticket> the 32 random bytes the broker drew for one authorization, in hex, to its record: pending while
 //	                 its hold and limits are taken, admitted once they are, then, at the signer's report, only the
 //	                 answer the broker gave, with no network, for AnswerLife
-//	{cmpa}r<index>   the admission's index, the first 16 bytes of SHA-256 over the network, request id and attempt, to
+//	{cmpa}r:<index>  the admission's index, the first 16 bytes of SHA-256 over the network, request id and attempt, to
 //	                 its ticket, so a retry of one request id and attempt finds its ticket and asks the signer again with
 //	                 it rather than holding or signing anew; dropped at the answer
-//	{cmpa}lease      which broker instance pulls the signer's reports (search_reports.go)
+//	{cmpa}lease:     which broker instance pulls the signer's reports (search_reports.go)
+//
+// The colon ends a key's family, which compute-10's row names (I-18, QD-1460).
 //
 // A pending or admitted record holds the network, sidecar and agent, the request id and attempt, the operation key, the
 // hold, the admitted amount, the authorization's minute and the engine it pays: never a payee, a nonce, a query or a transaction. A pending
@@ -39,9 +41,9 @@ import (
 
 // The keys' parts and the record's format: identifiers.
 const (
-	computeSearchTicketKeyPart = "t"
-	computeSearchIndexKeyPart  = "r"
-	computeSearchLeaseKeyPart  = "lease"
+	computeSearchTicketKeyPart = "t:"
+	computeSearchIndexKeyPart  = "r:"
+	computeSearchLeaseKeyPart  = "lease:"
 	computeSearchIndexDomain   = "ur compute search admission v1"
 	// The index keeps 16 of SHA-256's bytes: a collision of two admissions would need 2^64 of them.
 	computeSearchIndexByteCount = 16

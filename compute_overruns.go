@@ -6,8 +6,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -21,6 +24,9 @@ const SidecarEventComputeOverrun SidecarEventKind = "compute_overrun"
 
 // A request presented without a current, eligible human confirmation.
 var ErrComputeProviderChoice = errors.New("refresh model providers and confirm the choice on an untagged administrator device")
+
+// The same, to a caller with a harness process among its ancestors, who is shown no question either.
+var ErrComputeProviderUnderHarness = fmt.Errorf("%w: a person decides on a provider, never under a harness process (§44.8)", ErrComputeProviderChoice)
 
 // Counts are scoped to the caller's own charges unless their role sees the network.
 type ComputeProviderStatus struct {
@@ -41,6 +47,7 @@ type ComputeProviderStatus struct {
 type ComputeOverrunItem struct {
 	ChargeId       Id                  `json:"charge_id"`
 	AgentId        *Id                 `json:"agent_id,omitempty"`
+	MemberId       *Id                 `json:"member_id,omitempty"`
 	AgentName      *ComputeDisplayName `json:"agent_name,omitempty"`
 	ProviderSlug   string              `json:"provider_slug"`
 	Provider       int16               `json:"provider"`
@@ -50,6 +57,30 @@ type ComputeOverrunItem struct {
 	AmountNanoUsd  int64               `json:"amount_nano_usd"`
 	OverrunNanoUsd int64               `json:"overrun_nano_usd"`
 	SettleTimeMs   int64               `json:"settle_time_ms"`
+}
+
+// Names the call's provider and agent as this device may: another member's agent, whose card it does not read, by its
+// member (§9.13).
+func (self *ComputeOverrunItem) nameBy(names *ComputeLabeler) {
+	self.ProviderSlug = computeProviderSlugs[self.Provider]
+	self.AgentName = names.Agent(self.AgentId, self.MemberId)
+}
+
+// The charge in the words a call's own usage event has (§44.4).
+func (self *ComputeOverrunItem) DirectCharge() *InferDirectChargeNote {
+	note := &InferDirectChargeNote{Provider: self.ProviderSlug, ChargeNanoUsd: uint64(max(self.AmountNanoUsd, 0)),
+		OverrunNanoUsd: uint64(max(self.OverrunNanoUsd, 0)), BindingBudget: self.BindingBudget}
+	if self.AgentName != nil {
+		note.Agent = self.AgentName.Text
+	}
+	if self.DeclaredId != "" {
+		note.ServedModel = inferServedModelOther
+		if _, served := inferDirectModelPart(self.CatalogId); served != "" {
+			note.ServedModel = served
+		}
+		_, note.DeclaredModel = inferDirectModelPart(self.DeclaredId)
+	}
+	return note
 }
 
 // Provider choices with a page of the evidence the current caller may see.
@@ -68,17 +99,6 @@ type ComputeProviderDecision struct {
 	Revision int64  `json:"revision"`
 	// A local stop confirmation also names the exact preview displayed.
 	PolicyRevision string `json:"policy_revision,omitempty"`
-}
-
-// Older charges omit the binding budget. A new one carries only the
-// category and period. Never display policy text received from the wire.
-func computeBindingBudgetValid(binding string) bool {
-	switch binding {
-	case "", "agent_day", "agent_month", "device_day", "device_month", "tagged_day", "tagged_month",
-		"ceiling_day", "ceiling_month", "policy_day", "policy_month":
-		return true
-	}
-	return false
 }
 
 // Only direct providers can be stopped or paused.
@@ -159,6 +179,60 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 	return untagged && signer != nil && !configRowReadOnly(row) && signer.approvalCapable && state.Rights(memberId).Has(MemberRightPolicy)
 }
 
+// Whether the signed policy this device stands on stops the provider's direct calls.
+func (self *Sidecar) directStopped(provider string) bool {
+	state, err := self.configState()
+	if err != nil || state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil && slices.Contains(acl.Rows().GetComputeRows().GetDirectStopped(), provider)
+}
+
+// Whether the network's settings stop the provider's direct calls: the policy this device stands on, or the newest
+// config head, which holds a stop whose base never landed and puts it in force with whichever base comes next. An error
+// where the policy holds none and this device can't read the head.
+func (self *Sidecar) directStopSaved(ctx context.Context, provider string) (bool, error) {
+	if self.directStopped(provider) {
+		return true, nil
+	}
+	_, _, tip, err := self.aclSaveContext(ctx, true)
+	if err != nil {
+		return false, err
+	}
+	source, err := tip.Head.ReadFile(ConfigHeadPolicyPath)
+	if err == nil && source == nil {
+		source, err = tip.Head.ReadFile(ConfigHeadComputePath)
+	}
+	if err != nil || source == nil {
+		return false, err
+	}
+	policy, err := ParseAclPolicy(source)
+	if err != nil {
+		return false, err
+	}
+	return policy.Compute != nil && slices.Contains(policy.Compute.DirectStopped, provider), nil
+}
+
+// Takes a stop the broker has no answer of back out of the network's settings, for a person who keeps the provider: out
+// of the policy in force, or out of the head alone where its base never landed. Done once neither holds it, though the
+// base of this edit is still to land. A device that can't read the head goes by the policy it stands on.
+func (self *Sidecar) liftDirectStop(ctx context.Context, decision ComputeProviderDecision) error {
+	stopped, err := self.directStopSaved(ctx, decision.Provider)
+	if err != nil {
+		self.log.Warningf("[compute]whether the newest settings stop %s is not known: %s", decision.Provider, err)
+	}
+	if !stopped {
+		return nil
+	}
+	if err := self.setDirectStopped(ctx, decision); err != nil {
+		if stopped, readErr := self.directStopSaved(ctx, decision.Provider); readErr != nil || stopped {
+			return err
+		}
+	}
+	return nil
+}
+
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 // In a browser it takes the person's presence key once, since the work of every
@@ -193,22 +267,31 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 			return ErrComputeProviderChoice
 		}
 	}
-	return actor.setDirectStopped(ctx, decision.Provider, decision.Answer == "stop")
+	return self.finishPolicySave(ctx, actor.writer, actor.setDirectStopped(ctx, decision.Provider, decision.Answer == "stop"))
 }
 
 // The writer of a stop or a resume at the head it edits. A stop is refused
 // unless its outcomes are still those the person was shown.
 func (self *Sidecar) directStopActor(ctx context.Context, decision ComputeProviderDecision) (*computeNetworkDisclosureActor, error) {
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
-	if err != nil {
-		return nil, err
+	var writer *ConfigWriter
+	var state *ConfigState
+	var tip *ConfigHeadTip
+	at := func() (*ConfigState, *ConfigHeadTip, error) {
+		var err error
+		writer, state, tip, err = self.aclSaveContext(ctx, false)
+		return state, tip, err
 	}
 	if decision.Answer == "stop" {
+		// Check the same dispositions again at the exact head the writer will edit.
 		status := &ComputeProviderStatus{Provider: decision.Provider}
-		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
+		if err := self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, at); err != nil {
+			return nil, err
+		}
 		if !status.confirmsStop(decision) {
 			return nil, ErrComputeProviderChoice
 		}
+	} else if _, _, err := at(); err != nil {
+		return nil, err
 	}
 	return &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}, nil
 }
@@ -272,14 +355,17 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 	// current device's own permissions and carry their trust markers.
 	names := self.labeler(ctx)
 	for _, p := range result.Providers {
+		if device, ok := self.host.(*Sidecar); ok && p.Open {
+			// the person's answer, or that of anyone else who may write the policy, is what its calls wait for once paused
+			device.noteHeldWait(&HarnessWait{Row: "K-129", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "an answer about " + p.Provider})
+		}
 		p.AnsweredByName = nil
 		if p.AnsweredBy != nil {
-			p.AnsweredByName = names.Sidecar(*p.AnsweredBy)
+			p.AnsweredByName = self.answererName(names, *p.AnsweredBy)
 		}
 	}
 	for _, item := range result.Overruns {
-		item.ProviderSlug = computeProviderSlugs[item.Provider]
-		item.AgentName = names.Agent(item.AgentId, nil)
+		item.nameBy(names)
 	}
 	device, ok := self.host.(*Sidecar)
 	result.CanAnswer = result.CanAnswer && ok && device.mayAnswerOverrun()
@@ -287,16 +373,18 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		self.observeOverruns(result, identity.NetworkId)
 	}
 	if ok {
-		state, _, _ := device.computePolicySnapshot()
-		var tip *ConfigHeadTip
-		if result.CanAnswer {
-			if _, writable, head, err := device.aclSaveContext(ctx, true); err == nil {
-				state, tip = writable, head
+		// a device that reads no settings shows its providers without previews
+		_ = device.computeProviderPreviews(ctx, result, func() (*ConfigState, *ConfigHeadTip, error) {
+			if result.CanAnswer {
+				_, writable, head, err := device.aclSaveContext(ctx, true)
+				if err == nil {
+					return writable, head, nil
+				}
+				device.log.Infof("[compute]the network's settings can't be saved from this device: %s", err)
 			}
-		}
-		if state != nil {
-			device.computeProviderPreviews(ctx, result, state, tip)
-		}
+			state, _, err := device.computePolicySnapshot()
+			return state, nil, err
+		})
 		current = self.host.currentIdentity()
 		if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
 			current.ClientId != identity.ClientId || current.Generation != identity.Generation ||
@@ -305,6 +393,17 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		}
 	}
 	return result, nil
+}
+
+// Whether a read of the questions that failed asks for another. The hint that asked for it does not come twice, so a
+// person would hear nothing of an overrun whose one read the network or the service failed. A device that may not read
+// them, and a refusal, stay as they are.
+func computeOverrunReadRepeats(err error) bool {
+	if err == nil || errors.Is(err, ErrComputeProviderChoice) || errors.Is(err, ErrSidecarNoIdentity) {
+		return false
+	}
+	var refusal *SidecarApiError
+	return !errors.As(err, &refusal) || refusal.Status/100 != 4 || refusal.Status == http.StatusTooManyRequests
 }
 
 // A confirmed act. Recheck the state against what the person saw before
@@ -340,6 +439,11 @@ func (self *ComputeClient) AnswerOverrun(ctx context.Context, decision ComputePr
 		case "keep":
 			if !p.Open {
 				return ErrComputeProviderChoice
+			}
+			// A stop whose answer the broker never took leaves its question open and its edit in the policy, which
+			// would go on refusing the provider the person now keeps, with no stop on record for a resume to lift.
+			if err := device.liftDirectStop(ctx, decision); err != nil {
+				return err
 			}
 		case "stop", "resume":
 			if (decision.Answer == "resume") != (p.State == "stopped") {
@@ -379,8 +483,137 @@ func (self *ComputeClient) postOverrun(ctx context.Context, decision ComputeProv
 	if reply.Revision != decision.Revision+1 {
 		return computeReplyError(route, "unexpected revision")
 	}
+	self.answeredOverrun(decision.Provider, reply.Revision)
 	self.ask()
 	return nil
+}
+
+// Every accepted answer ends the provider's pause, so this device's next call goes out without waiting for the read
+// ask starts; revision keeps a read taken before the answer from bringing the pause back.
+func (self *ComputeClient) answeredOverrun(provider string, revision int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	last, ok := self.overrunNotices[provider]
+	if !ok || revision < last.revision {
+		return
+	}
+	last.revision = revision
+	self.overrunNotices[provider] = last
+	self.pausedProviders = slices.DeleteFunc(slices.Clone(self.pausedProviders), func(paused string) bool { return paused == provider })
+}
+
+// A host that can say whose a device of its network is.
+type computeMemberHost interface {
+	// The member the verified config admits sidecarId for, nil for a tagged device or one it does not name.
+	sidecarMember(sidecarId Id) *Id
+}
+
+// See computeMemberHost.
+func (self *Sidecar) sidecarMember(sidecarId Id) *Id {
+	authority := self.authority()
+	if authority == nil {
+		return nil
+	}
+	admission := authority.Admission(sidecarId)
+	if admission == nil || len(admission.TagIds) != 0 || admission.MemberId == (Id{}) {
+		return nil
+	}
+	memberId := admission.MemberId
+	return &memberId
+}
+
+// Who gave an answer: the person whose device signed it, as DESIGN-UI's T60 names them, or that device where the config
+// names no person for it.
+func (self *ComputeClient) answererName(names *ComputeLabeler, sidecarId Id) *ComputeDisplayName {
+	if host, ok := self.host.(computeMemberHost); ok {
+		if memberId := host.sidecarMember(sidecarId); memberId != nil {
+			if name := names.Member(memberId); name.Trust == ComputeNamePlain {
+				return name
+			}
+		}
+	}
+	return names.Sidecar(sidecarId)
+}
+
+// The UTC day each kept provider was last told of, by provider. A device that starts again reads it, so that a day has
+// one notice whatever starts it holds (D-OVR-7): a phone's app starts many times in a day.
+type computeNoticeDays struct {
+	KeptDays map[string]string `json:"kept_days"`
+}
+
+const (
+	computeNoticeStoreName = "compute-notices"
+	computeNoticeDaysName  = "overruns.json"
+)
+
+// A host that keeps this device's notices, sealed in the network's local state.
+type computeNoticeHost interface {
+	computeNoticeStore() (SidecarStore, error)
+}
+
+// See computeNoticeHost.
+func (self *Sidecar) computeNoticeStore() (SidecarStore, error) {
+	return self.LocalStore().Directory(computeNoticeStoreName, computeNoticeStoreName)
+}
+
+// The kept days of an earlier run, none on a host that keeps none. One that does not read may tell a day twice, which
+// is better than telling it never.
+func (self *ComputeClient) readKeptDays() map[string]string {
+	host, ok := self.host.(computeNoticeHost)
+	if !ok {
+		return nil
+	}
+	days, err := func() (*computeNoticeDays, error) {
+		store, err := host.computeNoticeStore()
+		if err != nil {
+			return nil, err
+		}
+		reader, err := store.Open(computeNoticeDaysName)
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		// a sealed file is whole only once its last byte has been read
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, err
+		}
+		days := &computeNoticeDays{}
+		return days, json.Unmarshal(data, days)
+	}()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	if err != nil {
+		self.log.Warningf("[compute]the days of the earlier overrun notices do not read: %s", err)
+		return nil
+	}
+	return days.KeptDays
+}
+
+// Keeps the day each kept provider was last told of.
+func (self *ComputeClient) writeKeptDays(keptDays map[string]string) {
+	host, ok := self.host.(computeNoticeHost)
+	if !ok {
+		return
+	}
+	if err := func() error {
+		store, err := host.computeNoticeStore()
+		if err != nil {
+			return err
+		}
+		writer, err := store.Create(computeNoticeDaysName)
+		if err != nil {
+			return err
+		}
+		defer writer.Close()
+		if err := json.NewEncoder(writer).Encode(&computeNoticeDays{KeptDays: keptDays}); err != nil {
+			return err
+		}
+		return writer.Commit()
+	}(); err != nil {
+		self.log.Warningf("[compute]the day of an overrun notice is not kept: %s", err)
+	}
 }
 
 // One small cursor per provider, never a list of the network's calls.
@@ -388,23 +621,61 @@ type computeOverrunNotice struct {
 	revision int64
 	chargeId Id
 	latestMs int64
-	keptDay  string
+	// how many overruns the view that moved the cursor counted
+	count   int64
+	keptDay string
+}
+
+// Whether a view whose latest overrun is item holds one the cursor has not passed. The broker keeps a settlement's time
+// to the minute (compute-1) and draws its call's id at random, so neither says which of one minute's overruns came
+// later: the view's count does, and so it does for one that settled in an earlier minute and was booked after. A view
+// read before the cursor's counts fewer.
+func (self *computeOverrunNotice) behind(item *ComputeOverrunItem, count int64) bool {
+	if item.SettleTimeMs != self.latestMs {
+		return self.latestMs < item.SettleTimeMs
+	}
+	return self.count < count || self.chargeId.Cmp(item.ChargeId) < 0
 }
 
 // Coalesce duplicate refreshes and throttle accepted providers to one notice
-// per UTC day. The event carries no account, model, agent or charge details.
+// per UTC day, whose first read after a start leaves out the days before it.
+// The event carries no account, model, agent or charge details.
 func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId Id) {
+	for _, notice := range self.overrunNoticesOf(view, networkId) {
+		self.host.emitEvent(notice)
+	}
+}
+
+// What view tells this device for the first time, with the cursors moved past it. The day of a kept provider's notice is
+// on the disk before the notice is raised, so that a run that ends between the two does not tell the day again.
+func (self *ComputeClient) overrunNoticesOf(view *ComputeOverrunsView, networkId Id) []SidecarEvent {
+	// one read's notices at a time, so that the days are kept in the order they were told
+	self.noticeLock.Lock()
+	defer self.noticeLock.Unlock()
+	started := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.overrunNetworkId == networkId
+	}()
+	var earlierDays map[string]string
+	if !started {
+		earlierDays = self.readKeptDays()
+	}
 	notices := []SidecarEvent{}
-	paused := []string{}
+	keptDays, told := map[string]string{}, false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.overrunNetworkId != networkId {
+		if !started {
 			self.overrunNetworkId = networkId
 			self.overrunNotices = map[string]computeOverrunNotice{}
 		}
+		paused := []string{}
 		for _, p := range view.Providers {
-			last := self.overrunNotices[p.Provider]
+			last, known := self.overrunNotices[p.Provider]
+			if !known {
+				last.keptDay = earlierDays[p.Provider]
+			}
 			if p.Revision < last.revision {
 				if slices.Contains(self.pausedProviders, p.Provider) {
 					paused = append(paused, p.Provider)
@@ -421,14 +692,18 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 				if computeProviderSlugs[item.Provider] != p.Provider {
 					continue
 				}
-				if item.SettleTimeMs > last.latestMs || item.SettleTimeMs == last.latestMs && last.chargeId.Cmp(item.ChargeId) < 0 {
+				if last.behind(item, p.Count) {
 					last.latestMs = item.SettleTimeMs
 					last.chargeId = item.ChargeId
+					last.count = p.Count
 					if p.State == "kept" {
 						day := time.UnixMilli(last.latestMs).UTC().Format(time.DateOnly)
-						if day != last.keptDay && item.SettleTimeMs > p.AnswerTimeMs {
-							notify = true
+						// an overrun in the answer's own minute has a time before the answer: the broker counts those since
+						if day != last.keptDay && (p.SinceAnswer > 0 || item.SettleTimeMs > p.AnswerTimeMs) {
+							// a device that starts again tells of no earlier day it may not have told of: only of today
+							notify = known || day == self.clock.Now().UTC().Format(time.DateOnly)
 							last.keptDay = day
+							told = true
 						}
 					} else if p.Open {
 						notify = true
@@ -442,10 +717,16 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 			}
 		}
 		self.pausedProviders = paused
+		for provider, last := range self.overrunNotices {
+			if last.keptDay != "" {
+				keptDays[provider] = last.keptDay
+			}
+		}
 	}()
-	for _, notice := range notices {
-		self.host.emitEvent(notice)
+	if told {
+		self.writeKeptDays(keptDays)
 	}
+	return notices
 }
 
 // A projection cached only for the currently running network. The broker

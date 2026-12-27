@@ -211,10 +211,10 @@ func (self *SafetyManifest) validate(settings *SafetySettings) error {
 		if file.ByteCount <= 0 || maxByteCount < file.ByteCount {
 			return safetyManifestFault("%s's file %s is not 1 to %d bytes", what, file.Name, maxByteCount)
 		}
-		if !inferManifestSha256Pattern.MatchString(file.Sha256) {
+		if !inferManifestSha256Pattern().MatchString(file.Sha256) {
 			return safetyManifestFault("%s's file %s has no SHA-256", what, file.Name)
 		}
-		if !inferManifestSha256Pattern.MatchString(file.IndexSha256) {
+		if !inferManifestSha256Pattern().MatchString(file.IndexSha256) {
 			return safetyManifestFault("%s's file %s pins no index", what, file.Name)
 		}
 		return nil

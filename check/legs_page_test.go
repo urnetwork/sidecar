@@ -7,7 +7,8 @@
 // neither moves.
 //
 //   - The leg's root compiles every storage_*.go and host_*.go that the apps' js leg, GOOS=js with no tag, compiles:
-//     the storage service and the server engines' host it fills (§4.4), without which a page holds no island.
+//     the storage service and the server engines' host it fills (§4.4), without which a page holds no island (§18.8's
+//     Islands; owner decision 816; D-SDK-36). It compiles no host_*.go beside them, which would be a server engine's own.
 //   - Its closure holds no <svc>service engine package, as no root does: the page Worker's main, sdk's
 //     cmd/sidecarwasm, hands the storage component its engines (§5.4). And it holds connect: the full client is what
 //     the page Worker's tools reach URnetwork's network through, so a leg whose closure lost it has lost its client.
@@ -32,7 +33,44 @@ const (
 	sidecarPageLegName = "sidecar_page js/wasm"
 )
 
-// The page legs' findings: a file of the storage service or of the engines' host left off it, an engine package in the
+// Whether name is a root file of the storage service or its host (§4.5's storage_ family and §4.4's host_*.go).
+func isStorageServiceFileName(name string) bool {
+	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") &&
+		(strings.HasPrefix(name, "storage_") || strings.HasPrefix(name, "host_"))
+}
+
+// The page leg's storage service against the apps' js leg's, GOOS=js with no tag: a file of it the page leaves out,
+// which a browser's island would lack, and a host file the page alone compiles.
+func (self *repository) pageLegStorageFindings(t testing.TB, leg *buildLeg, compiled map[string]bool) []string {
+	t.Helper()
+	entries, err := os.ReadDir(self.moduleDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appsContext := leg.buildContext()
+	appsContext.BuildTags = nil
+	findings := []string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !isStorageServiceFileName(name) {
+			continue
+		}
+		onApps, err := appsContext.MatchFile(self.moduleDirectory, name)
+		switch {
+		case err != nil:
+			findings = append(findings, findingf("matching %s on the apps' js leg: %v", name, err))
+		case onApps && !compiled[name]:
+			findings = append(findings, findingf("%s does not compile %s, which the apps' js leg compiles: a page holds a Community network's island through it, so it carries no !%s (§18.8, §18.10; owner decision 816)",
+				leg.name, name, sidecarPageTag))
+		case !onApps && compiled[name] && strings.HasPrefix(name, "host_"):
+			findings = append(findings, findingf("%s compiles %s, which the apps' js leg does not: no server engine's host but the storage service's runs in a page (§18.10; owner decisions 794, 816)",
+				leg.name, name))
+		}
+	}
+	return findings
+}
+
+// The page legs' findings: a storage service or an engines' host unlike the apps' js leg's, an engine package in the
 // root's closure, or a closure with no connect package.
 func (self *repository) pageLegStoreFindings(t testing.TB) []string {
 	t.Helper()
@@ -42,6 +80,7 @@ func (self *repository) pageLegStoreFindings(t testing.TB) []string {
 			continue
 		}
 		linksConnect := false
+		compiled := map[string]bool{}
 		for _, listed := range self.closure(t, leg) {
 			if listed.Module != nil && underPath(firstPartyBase(listed.Module.Path), connectBasePath) {
 				linksConnect = true
@@ -50,48 +89,20 @@ func (self *repository) pageLegStoreFindings(t testing.TB) []string {
 				findings = append(findings, findingf("%s links %s, a server engine: the page Worker's main hands the storage component its engines (§5.4, §18.10; owner decision 816)",
 					leg.name, listed.ImportPath))
 			}
+			if listed.ImportPath != self.modulePath {
+				continue
+			}
+			for _, goFile := range slices.Concat(listed.GoFiles, listed.CgoFiles) {
+				compiled[goFile] = true
+			}
 		}
 		if !linksConnect {
 			findings = append(findings, findingf("%s links no connect package: ur.io's page Worker carries the full connect client (§18.10; owner decision 794)",
 				leg.name))
 		}
-		findings = append(findings, self.pageLegLeftOffFindings(t, leg)...)
+		findings = append(findings, self.pageLegStorageFindings(t, leg, compiled)...)
 	}
 	slices.Sort(findings)
-	return findings
-}
-
-// Each of the root's storage_*.go and host_*.go that the apps' js leg compiles and leg, a page leg, does not.
-func (self *repository) pageLegLeftOffFindings(t testing.TB, leg *buildLeg) []string {
-	t.Helper()
-	findings := []string{}
-	pageContext, appsContext := leg.buildContext(), leg.buildContext()
-	appsContext.BuildTags = nil
-	entries, err := os.ReadDir(self.moduleDirectory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") ||
-			!strings.HasPrefix(name, "storage_") && !strings.HasPrefix(name, "host_") {
-			continue
-		}
-		onPage, err := pageContext.MatchFile(self.moduleDirectory, name)
-		if err != nil {
-			findings = append(findings, findingf("matching %s on %s: %v", name, leg.name, err))
-			continue
-		}
-		onApps, err := appsContext.MatchFile(self.moduleDirectory, name)
-		if err != nil {
-			findings = append(findings, findingf("matching %s on the apps' js leg: %v", name, err))
-			continue
-		}
-		if onApps && !onPage {
-			findings = append(findings, findingf("%s does not compile %s, which the apps' js leg compiles: a page holds a Community network's island through it, so it carries no !%s (§18.8, §18.10; owner decision 816)",
-				leg.name, name, sidecarPageTag))
-		}
-	}
 	return findings
 }
 
@@ -190,7 +201,7 @@ func (self *repository) pageTagLegFindings(t testing.TB) []string {
 	return findings
 }
 
-// The clean fixture's page leg links connect through its client file.
+// The clean fixture's page leg links connect through its client file and no host of its own.
 func TestPageLegHoldsOnTheCleanFixture(t *testing.T) {
 	fixture := newFixture(t)
 	fixture.keepLegs(sidecarPageLegName)
@@ -210,6 +221,25 @@ func TestLegsFailsOnAStoreFileOffThePageLeg(t *testing.T) {
 	wantFindings(t, fixture.open().pageLegStoreFindings(t),
 		"sidecar_page js/wasm does not compile host_planted.go, which the apps' js leg compiles",
 		"sidecar_page js/wasm does not compile storage_planted.go, which the apps' js leg compiles")
+}
+
+// The storage service's files, compiled on the page leg as on the apps' js leg, are what a browser's island runs on;
+// one the page leaves out is found, and so is a host the page alone compiles.
+func TestLegsFailsOnAStorageServiceUnlikeTheAppsOnThePageLeg(t *testing.T) {
+	fixture := newFixture(t)
+	fixture.keepLegs(sidecarPageLegName)
+	fixture.write("host_shared.go", "//go:build !sidecar_http && !ios_extension\n\npackage sidecar\n")
+	fixture.write("storage_shared.go", "//go:build !sidecar_http && !ios_extension\n\npackage sidecar\n")
+	fixture.write("storage_shared_desktop.go", "//go:build !js && !ios && !android\n\npackage sidecar\n")
+	wantFindings(t, fixture.open().pageLegStoreFindings(t))
+
+	fixture.write("host_left.go", "//go:build !sidecar_http && !sidecar_page && !ios_extension\n\npackage sidecar\n")
+	fixture.write("storage_left.go", "//go:build !sidecar_http && !sidecar_page && !ios_extension\n\npackage sidecar\n")
+	fixture.write("host_planted.go", "//go:build !sidecar_http && !ios_extension && (!js || sidecar_page)\n\npackage sidecar\n")
+	wantFindings(t, fixture.open().pageLegStoreFindings(t),
+		"sidecar_page js/wasm compiles host_planted.go, which the apps' js leg does not",
+		"sidecar_page js/wasm does not compile host_left.go, which the apps' js leg compiles",
+		"sidecar_page js/wasm does not compile storage_left.go, which the apps' js leg compiles")
 }
 
 // A server engine the page leg's root reaches is in its closure and found.

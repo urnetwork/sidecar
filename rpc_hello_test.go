@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,6 +198,8 @@ type testRpcSide struct {
 	cancel          context.CancelFunc
 
 	stateLock sync.Mutex
+	// what this side's host was told of its peers' words (SubprotocolEnv.PeerHeard), in order
+	heardWords []testRpcHeardWord
 	// envelopes this side sent, in order, and their count, which a test waits on
 	sentEnvelopes []*protocol.Envelope
 	sentCount     *MonitorValue[int]
@@ -220,6 +223,9 @@ type testRpcSide struct {
 	// what the dispatcher subscribed to connect's notice that a peer lost its session with this client, which a test
 	// calls as connect would (rpc_peer_session.go)
 	peerSessionLost func(peerId connect.Id)
+	// set by a test: hears each ask for a new contract with a silent peer (stream_keepalive.go), where connect would
+	// ask the platform for one
+	onRenewContract func(peerId connect.Id)
 	// what the dispatcher subscribed to connect's word that a session may have moved to a new epoch, which a test
 	// calls as connect would (stream_session.go)
 	sessionsMoved func()
@@ -416,12 +422,18 @@ func (self *testRpcPair) addClient(clientId connect.Id, identity *testRpcIdentit
 			side.events <- event
 		},
 		Admissions: self.admissionsFor(identity.sidecarId, clock),
+		PeerHeard: func(peer *SubprotocolPeerIdentity, answer bool) {
+			side.stateLock.Lock()
+			defer side.stateLock.Unlock()
+			side.heardWords = append(side.heardWords, testRpcHeardWord{sidecarId: peer.SidecarId, answer: answer})
+		},
 	}, &subprotocolSeams{
 		clientPublicKeyOf: testRpcClientPublicKeyOf,
 		sessionOf:         testRpcSessionOf,
 		sessionExporter:   side.sessionExporter,
 		sessionReady:      testRpcSessionReady,
 		send:              side.send,
+		renewContract:     side.renewContract,
 		clientId:          clientId,
 		peerSessionLost:   side.subscribePeerSessionLost,
 		sessionsMoved:     side.subscribeSessionsMoved,
@@ -474,6 +486,19 @@ func (self *testRpcSide) subscribePeerSessionLost(lost func(peerId connect.Id)) 
 		defer self.stateLock.Unlock()
 		self.peerSessionLost = nil
 	}
+}
+
+// The dispatcher's ask for a new contract with a silent peer, which goes out always.
+func (self *testRpcSide) renewContract(peerId connect.Id) bool {
+	renew := func() func(peerId connect.Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.onRenewContract
+	}()
+	if renew != nil {
+		renew(peerId)
+	}
+	return true
 }
 
 // The dispatcher's subscription to connect's word that a session may have moved, kept for a test to call.
@@ -800,6 +825,70 @@ func testFirstSentMessage(sent []*protocol.Envelope, messageType protocol.Messag
 		return nil
 	}
 	return nil
+}
+
+// One word of a peer's, as SubprotocolEnv.PeerHeard tells it.
+type testRpcHeardWord struct {
+	sidecarId Id
+	answer    bool
+}
+
+// What this side's host was told since the last look.
+func (self *testRpcSide) heard() []testRpcHeardWord {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	words := self.heardWords
+	self.heardWords = nil
+	return words
+}
+
+// The host hears of a peer's Hello once it verified, of its answers and of its calls, each by the sidecar the Hello showed,
+// and of nothing a peer says whose Hello was refused or stands restricted.
+func TestHelloTellsTheHostOfItsPeersWords(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(newTestRpcIdentity(), nil)
+	b := pair.add(newTestRpcIdentity(), nil)
+	expect := func(what string, side *testRpcSide, words ...testRpcHeardWord) {
+		t.Helper()
+		if heard := side.heard(); !slices.Equal(heard, words) {
+			t.Fatalf("%s: %+v, not %+v", what, heard, words)
+		}
+	}
+	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	expect("the Hello, where it came", b, testRpcHeardWord{sidecarId: a.sidecarId})
+	expect("its answer", a, testRpcHeardWord{sidecarId: b.sidecarId, answer: true})
+	remove, err := b.subprotocol.Handle(testCallType, func(ctx context.Context, request *SubprotocolRequest) ([]byte, error) {
+		return nil, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	if _, err := a.subprotocol.Call(t.Context(), Id(b.clientId), testCallType, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	expect("a call, where it came", b, testRpcHeardWord{sidecarId: a.sidecarId})
+	expect("the call's answer", a, testRpcHeardWord{sidecarId: b.sidecarId, answer: true})
+
+	// a stranger's Hello, which names another network
+	stranger := newTestRpcPair(t)
+	other := stranger.add(newTestRpcIdentity(), nil)
+	other.pair = pair
+	pair.stateLock.Lock()
+	pair.sides[other.clientId] = other
+	pair.stateLock.Unlock()
+	if err := other.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err == nil {
+		t.Fatal("a Hello of another network verified")
+	}
+	expect("a stranger's Hello", b)
+
+	_, _, joiner, admitted := newTestRestrictedPair(t, true)
+	if err := joiner.subprotocol.EnsureHello(t.Context(), Id(admitted.clientId)); err != nil {
+		t.Fatal(err)
+	}
+	expect("a restricted session's Hello", admitted)
 }
 
 // One side runs Hello with another; both gates open and each side holds the other's identity.
@@ -1178,6 +1267,118 @@ func TestEnsureHelloRunsOneHelloAtATime(t *testing.T) {
 	if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != 1 {
 		t.Errorf("%d Hellos", helloCount)
 	}
+}
+
+// A ctx that tells when its holder first waits on it, which a caller that joins a Hello in flight does only once it has
+// joined.
+type testWaitedContext struct {
+	context.Context
+	waited     chan struct{}
+	waitedOnce sync.Once
+}
+
+// That ctx over the background.
+func newTestWaitedContext() *testWaitedContext {
+	return &testWaitedContext{Context: context.Background(), waited: make(chan struct{})}
+}
+
+// Tells the first wait.
+func (self *testWaitedContext) Done() <-chan struct{} {
+	self.waitedOnce.Do(func() {
+		close(self.waited)
+	})
+	return self.Context.Done()
+}
+
+// A Hello that ends because the caller that ran it cancelled, or was given less time, fails no other caller that waits
+// on it: the one that joined runs another in its place and passes.
+func TestHelloGoesOnWithoutTheCallerThatRanIt(t *testing.T) {
+	for _, cancels := range []bool{true, false} {
+		pair := newTestRpcPair(t)
+		a := pair.add(nil, nil)
+		b := pair.add(nil, nil)
+		// the first Hello is lost
+		var lost atomic.Bool
+		a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+			if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) && lost.CompareAndSwap(false, true) {
+				return nil
+			}
+			return envelope
+		})
+		ownerCtx, cancelOwner := context.WithCancel(context.Background())
+		defer cancelOwner()
+		ownerDeadline := a.clock.Now().Add(time.Second)
+		waitCount, _ := a.clock.waitCount.Get()
+		owners := make(chan error, 1)
+		go func() {
+			owners <- a.subprotocol.ensurePeerVerifiedWithin(ownerCtx, b.clientId, ownerDeadline)
+		}()
+		a.clock.awaitWaitDue(waitCount, ownerDeadline)
+		joinerCtx := newTestWaitedContext()
+		joiners := make(chan error, 1)
+		go func() {
+			joiners <- a.subprotocol.EnsureHello(joinerCtx, Id(b.clientId))
+		}()
+		testAwait(t, joinerCtx.waited, "second caller waiting on the first's Hello")
+		wantCode := protocol.ErrorCode_ERR_DEADLINE_EXCEEDED
+		if cancels {
+			wantCode = protocol.ErrorCode_ERR_CANCELLED
+			cancelOwner()
+		} else {
+			a.clock.Advance(time.Second)
+		}
+		if code, _ := SubprotocolErrorCode(testAwait(t, owners, "end of the first caller's wait")); code != wantCode {
+			t.Errorf("cancels %t: the first caller got %s", cancels, code)
+		}
+		if err := testAwait(t, joiners, "end of the second caller's wait"); err != nil {
+			t.Errorf("cancels %t: the second caller, with time left, got %v", cancels, err)
+		}
+		if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != 2 {
+			t.Errorf("cancels %t: %d Hellos", cancels, helloCount)
+		}
+		if !a.subprotocol.peerVerified(b.clientId) {
+			t.Errorf("cancels %t: no Hello stands", cancels)
+		}
+	}
+}
+
+// A caller that joined another's Hello ends at its own deadline, however long the Hello runs, and the Hello goes on.
+func TestHelloJoinerEndsAtItsOwnDeadline(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) {
+			return nil
+		}
+		return envelope
+	})
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	defer cancelOwner()
+	start := a.clock.Now()
+	waitCount, _ := a.clock.waitCount.Get()
+	owners := make(chan error, 1)
+	go func() {
+		owners <- a.subprotocol.EnsureHello(ownerCtx, Id(b.clientId))
+	}()
+	a.clock.awaitWaitDue(waitCount, start.Add(a.settings.DefaultCallTimeout))
+	joinerCtx := newTestWaitedContext()
+	joiners := make(chan error, 1)
+	go func() {
+		joiners <- a.subprotocol.ensurePeerVerifiedWithin(joinerCtx, b.clientId, start.Add(time.Second))
+	}()
+	testAwait(t, joinerCtx.waited, "second caller waiting on the first's Hello")
+	a.clock.Advance(time.Second)
+	if code, _ := SubprotocolErrorCode(testAwait(t, joiners, "end of the second caller's wait at its own deadline")); code != protocol.ErrorCode_ERR_DEADLINE_EXCEEDED {
+		t.Errorf("the second caller got %s", code)
+	}
+	select {
+	case err := <-owners:
+		t.Errorf("the Hello ended with the caller that joined it: %v", err)
+	default:
+	}
+	cancelOwner()
+	testAwait(t, owners, "end of the first caller's wait")
 }
 
 // A send's ack error ends the peer's Hello (reading 1).

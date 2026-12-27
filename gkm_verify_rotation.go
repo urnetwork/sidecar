@@ -48,6 +48,10 @@ type GkmRotationCheckArgs struct {
 	// The parent isn't known to be of this log and no form says so: its number, repo and commitment hold the rotation,
 	// and nothing else it states poisons one. The caller judges the floors and the cause (gkm_dropkey.go).
 	parentChainOnly bool
+	// Whether the parent came with a merge and the checker reads no GroupForm, as a depositor (gkm_dropkey.go): its pin
+	// lies in the source's log, so neither the pin's floor nor a REMOVE is judged by it. The rotation's own pin, time,
+	// holders and signer are judged as any other's, and what it covers is the gate's to say.
+	ParentCarried bool
 	// The STAGED deliveries of g this device read, each parsed (ParseGkmDelivery): its own, and others' when it
 	// answers wrap-pending.
 	StagedDeliveries []*GkmDelivery
@@ -123,7 +127,7 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		if args.parentChainOnly {
 			break
 		}
-		if rotate.GetAuth().GetVersion() < floor.GetVersion() {
+		if !args.ParentCarried && rotate.GetAuth().GetVersion() < floor.GetVersion() {
 			return poison(GkmRefusalPinFloor, "pin %d below the parent's floor %d", rotate.GetAuth().GetVersion(), floor.GetVersion())
 		}
 		if rotate.GetTimeMs() < parent.GetTimeMs() {
@@ -161,12 +165,14 @@ func CheckRotation(view GkmAuthView, args *GkmRotationCheckArgs) (GkmVerdict, er
 		parent := args.Parent.Rotate
 		var required bool
 		var err error
-		if args.movedParent != nil {
+		if (args.movedParent != nil || args.ParentCarried) && GkmCause(rotate.GetCause()) == GkmCauseSchedule {
+			return poison(GkmRefusalCause, "a moved group's first rotation is a scheduled rotation")
+		}
+		if args.ParentCarried {
+			required = args.ParentPoisoned
+		} else if args.movedParent != nil {
 			required, err = GkmRemoveDue(at, args.RepoId, args.movedParent.auth, time.UnixMilli(parent.GetTimeMs()), rotateTime)
 			required = required || args.ParentPoisoned || args.movedParent.moved.Cause == GkmCauseRemove
-			if GkmCause(rotate.GetCause()) == GkmCauseSchedule {
-				return poison(GkmRefusalCause, "a moved group's first rotation is a scheduled rotation")
-			}
 		} else {
 			required, err = GkmRotationRemoveRequired(at, args.RepoId, parent, rotate, args.ParentPoisoned)
 		}

@@ -3,8 +3,9 @@
 // older version V by number answers, beside V as any older version, the drop that lists it:
 //
 //	DropOf(V)  0  drops/<repo>/_ absent (a GET cached TableCacheTtl, DropIndex.Table) and no bit-5 entry in the
-//	              head's window: none, which is all a repo that never had a drop pays. A repo's first DROP whose
-//	              append is lost has no table and stands in the window, so it reads as an empty table
+//	              head's window: none, which is all a repo that never had a drop pays. With one the table reads as an
+//	              empty one: the repo's first append was lost, or waits for a clock evs can be sure of, as a store's
+//	              that just moved to a device may
 //	           1  the live drops, newest first: each table entry on V's ref pending, executing, held, done or observed
 //	              with version > u(V), and each bit-5 entry of the head's window the table lacks (whose append is made
 //	              again, once a process, when the head came from the cluster), none a cancel in that window names:
@@ -31,11 +32,15 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"slices"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A read's answer, 503, for a version that came without its content and whose DROP no table, window or list file names yet.
+var errReadDropNotFound = errors.New("evs: a dropped version whose DROP the store has not listed yet")
 
 // A version a read serves, as DropOf judges it: where it committed and its entry hash.
 type readDropTarget struct {
@@ -83,16 +88,28 @@ func (self *readAttempt) dropTable() (*DropTableState, error) {
 		return nil, err
 	}
 	if table == nil {
-		window, err := EvsHeadWindow(self.head.Head)
+		dropped, err := self.windowHoldsDrop()
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(window, (*sidecar.EvsWindowEntry).Drop) {
+		if dropped {
 			table = &DropTableState{}
 		}
 	}
 	self.drops.loaded, self.drops.table = true, table
 	return table, nil
+}
+
+// Whether a push in the head's window is a DROP or a cancel.
+func (self *readAttempt) windowHoldsDrop() (bool, error) {
+	if self.head == nil || self.head.Absent() {
+		return false, nil
+	}
+	window, err := EvsHeadWindow(self.head.Head)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(window, func(entry *sidecar.EvsWindowEntry) bool { return entry.Drop() }), nil
 }
 
 // DropOf(V): see the file header. nil for a version no drop lists.
@@ -149,6 +166,7 @@ func (self *readAttempt) dropOf(target *readDropTarget) (*readDropVerdict, error
 		}
 		lists, err := engine.dropIndex.Lists(self.ctx, segmentCluster, self.cluster.ClusterId(), self.repoId, now)
 		if err != nil {
+			noteDropIndexCorrupt(engine.metrics.dropIndexCorrupt, engine.log, self.repoId, err)
 			return nil, err
 		}
 		self.drops.lists = lists
@@ -271,9 +289,22 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 	if version == nil || len(version.GetEntryVersion()) == 0 || !self.engine.format2Instance() {
 		return nil
 	}
+	standIn := false
+	if entry, err := parseEvsEntryVersion(version.GetEntryVersion()); err == nil {
+		if _, standIn = sidecar.EvsElidedEntrySha256(entry); standIn {
+			// a stand-in is no entry version to serve, whatever drop is found (evs_elided_entry.go)
+			defer func() { version.EntryVersion = nil }()
+		}
+	}
 	table, err := self.dropTable()
-	if err != nil || table == nil {
+	if err != nil {
 		return err
+	}
+	if table == nil {
+		if standIn {
+			return errReadDropNotFound
+		}
+		return nil
 	}
 	push, err := self.pushes.at(version.GetCommitVersion())
 	if err != nil {
@@ -291,11 +322,18 @@ func (self *readAttempt) answerDropped(path *readPath, reply *protocol.EvsReadPa
 		tokenPath:     path.tokens.In(epoch, EvsHeadCurrentEpoch(self.head.Head)),
 		version:       number,
 		commitVersion: version.GetCommitVersion(),
-		entrySha256:   sha256.Sum256(version.GetEntryVersion()),
+		entrySha256:   evsHeldEntrySha256(version.GetEntryVersion()),
 	}
 	verdict, err := self.dropOf(target)
-	if err != nil || verdict == nil {
+	if err != nil {
 		return err
+	}
+	if verdict == nil {
+		if standIn {
+			// the DROP that proved it is past the window and in no table or list file yet: no reply a reader can check
+			return errReadDropNotFound
+		}
+		return nil
 	}
 	body := verdict.body
 	history := body.Lists.History()

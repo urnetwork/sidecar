@@ -18,6 +18,8 @@ import (
 
 // DESIGN-COMPUTE §6, inference: the catalog, the router, the local engine and the remote path.
 type InferSettings struct {
+	// A test's clock for the device's model calls alone (SetClockForTest); nil for the device's.
+	clock Clock
 	// Worked examples required in an admitted pack. Non-positive permits none.
 	TeacherMinimumExamples int
 	// Maximum worked examples. Non-positive admits none.
@@ -60,6 +62,10 @@ type InferSettings struct {
 	// How much of the memory a device is sold with it may keep back from what it reports, as a fraction: 0.125, past what
 	// phones and laptops with shared graphics hold (5.4 of 6 GiB, 14.9 of 16). Clamped to 0 to 1.
 	DeviceMemoryHeldFraction float64
+	// Whether this Sidecar runs in ur.io's page Worker. No tab runs a local model in version 1 (CO-145), so its catalog
+	// lists the release's own as ones the person's computers run (§40.16), each unavailable there. False by default;
+	// the page's build sets it. An engine set on the router ends it.
+	BrowserTab bool
 
 	// §6.4's stream. The events a call's channel holds ahead of its reader: 64, a few seconds of a fast local model's
 	// deltas at the Harness's 30 renders a second, past which the router holds them, folding text, reasoning and
@@ -343,6 +349,9 @@ type InferSettings struct {
 	// Each model's cached share on this device (entry 25 §50.13; infer_cache_share.go): the days a share covers and the
 	// models a day counts, DefaultInferCacheShareSettings' values. Nil reads those defaults.
 	CacheShare *InferCacheShareSettings
+	// The runs whose counts this device keeps to estimate the next one's price. Nil reads
+	// DefaultInferProgramUsageSettings.
+	ProgramUsage *InferProgramUsageSettings
 	// The provider limits and Gemini write transition, nil for the provider defaults.
 	CacheForm *InferCacheFormSettings
 	// The minimum shared head and maximum wait before starting concurrent calls.
@@ -462,6 +471,7 @@ func DefaultInferSettings() *InferSettings {
 		DisputeAnswerMaxByteCount:      4 * 1024,
 		Tee:                            DefaultInferTeeSettings(),
 		CacheShare:                     DefaultInferCacheShareSettings(),
+		ProgramUsage:                   DefaultInferProgramUsageSettings(),
 		CacheForm:                      DefaultInferCacheFormSettings(),
 		CacheFanout:                    DefaultInferCacheFanoutSettings(),
 		DeviceMemoryHeldFraction:       0.125,

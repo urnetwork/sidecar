@@ -60,6 +60,7 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		{"boundary", harnessToolUr, `{"command":"agents send"}`},
 		{"person", harnessToolUr, `{"command":"models set"}`},
 		{"settings", harnessToolUr, `{"command":"ur settings confirm models.tee_only"}`},
+		{"values", harnessToolUr, `{"command":"redactions keep 0123456789ab"}`},
 		{"shell", harnessToolUr, `{"command":"ls; bash"}`},
 		{"input", harnessToolUr, `{"command":"ls","stdin":"⟦secret:key⟧"}`},
 	}, "Done.")
@@ -69,7 +70,8 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 		failed       bool
 	}{
 		{id: "h", contains: "ur ls", failed: false}, {id: "list", contains: "", failed: false}, {id: "boundary", contains: "agent_send", failed: true},
-		{id: "person", contains: "person", failed: true}, {id: "settings", contains: "Only the person", failed: true}, {id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
+		{id: "person", contains: "person", failed: true}, {id: "settings", contains: "Only the person", failed: true}, {id: "values", contains: "Only the person", failed: true},
+		{id: "shell", contains: "shell", failed: true}, {id: "input", contains: "stand-in", failed: true},
 	} {
 		result := harnessToolsLoadResult(t, world, agent, row.id)
 		if result.ToolName() != harnessToolUr || result.IsError() != row.failed || !strings.Contains(result.Text(), row.contains) {
@@ -78,6 +80,57 @@ func TestHarnessUrCommandThroughRun(t *testing.T) {
 	}
 	if names := world.agent(t, harnessStrengthTestStrongModel).toolSet.names; slices.Contains(names, harnessToolUr) {
 		t.Errorf("strong run declared ur: %v", names)
+	}
+}
+
+// A run an earlier release moved from a weak harness to a strong one still declares ur, before its restart and after,
+// and ur still answers there, within what the run may reach. A run that started strong has none (QD-1785, DEC-16).
+func TestHarnessUrAnswersInARunMovedToAStrongHarness(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SmallToolNames = []string{harnessToolUr, "read"}
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	script := newHarnessToolsLoadScript(world)
+	moved := world.agent(t, harnessStrengthTestWeakModel)
+	if err := moved.SetModel(harnessStrengthTestStrongModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := moved.testLegacyTransition(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewHarness(&HarnessArgs{Settings: settings, Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	again := reopened[0].(*harnessAgent)
+	// the script answers the weak model alone, which leaves the run's strength as it is
+	if err := again.SetModel(harnessStrengthTestWeakModel); err != nil {
+		t.Fatal(err)
+	}
+	script.push([][3]string{
+		{"list", harnessToolUr, `{"command":"ur ls"}`},
+		{"person", harnessToolUr, `{"command":"models set"}`},
+	}, "Done.")
+	world.prompt(t, again, "List the workspace.")
+	if again.weakHarness() {
+		t.Fatal("the moved run is weak")
+	}
+	if result := harnessToolsLoadResult(t, world, again, "list"); result.IsError() {
+		t.Errorf("ur ls in the moved run failed: %q", result.Text())
+	}
+	if result := harnessToolsLoadResult(t, world, again, "person"); !result.IsError() || !strings.Contains(result.Text(), "person") {
+		t.Errorf("a command of the person's own answered %q in the moved run", result.Text())
+	}
+
+	strong := world.agent(t, harnessStrengthTestStrongModel)
+	if _, err := strong.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], []byte(`{"command":"ur ls"}`)); !errors.Is(err, ErrHarnessToolOutsideProfile) {
+		t.Errorf("ur in a run that started strong: %v", err)
 	}
 }
 
@@ -129,6 +182,39 @@ func TestHarnessUrKeepsGateAndTaint(t *testing.T) {
 	}
 }
 
+// A parent that waits for its child through ur holds nothing the child writes in the workspace they share. A command
+// that writes still waits for the reads before it, whose taint its gate checks.
+func TestHarnessUrCommandKeys(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SmallToolNames = []string{harnessToolUr, "read"}
+	evsWrite := &harnessTestTool{name: HarnessToolEvsWrite, tier: HarnessToolTierWrite,
+		schema: []byte(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr],
+		HarnessToolEvsWrite: harnessTestSpec(evsWrite, true, HarnessProfileLocal)})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	calls := []*HarnessPiToolCall{
+		{Id: "wait", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur agents wait orbit-docs"}`)},
+		{Id: "list", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur ls"}`)},
+		{Id: "write", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur evs write ur://acme/notes.md","stdin":"A note."}`)},
+	}
+	keys := agent.batchKeys(t.Context(), calls, make([]*harnessCallResult, len(calls)))
+	queue := &agent.workspaceRef.keyQueue
+	wait := queue.reserve(keys[0], calls[0].Id)
+	edit := queue.reserve([]HarnessToolKey{harnessFileKey("docs/orbit.md", true)}, "child")
+	if len(edit.earlier) != 0 {
+		t.Errorf("the child's edit waits for its parent's wait, which touches %v", keys[0])
+	}
+	queue.release(edit)
+	queue.release(wait)
+	list := queue.reserve(keys[1], calls[1].Id)
+	write := queue.reserve(keys[2], calls[2].Id)
+	if len(write.earlier) != 1 || write.earlier[0] != list {
+		t.Errorf("a write touching %v does not wait for the list before it, which touches %v", keys[2], keys[1])
+	}
+	queue.release(write)
+	queue.release(list)
+}
+
 // The build owns the weak prompt before the skill core. Count exactly what the model receives.
 func TestHarnessUrPromptBudget(t *testing.T) {
 	text := harnessStrengthSkillText(HarnessStrengthWeak, "core")
@@ -154,7 +240,7 @@ func TestHarnessUrCardsAndCeiling(t *testing.T) {
 	if !event.Decode("commandTool", &name) || name != "ls" || !event.Decode("command", &command) || command != "ur ls" || harnessTerminalToolName(event) != "ls" {
 		t.Fatalf("card %s", name)
 	}
-	if _, _, err := agent.acceptToolsLoad(t.Context(), []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
+	if _, _, err := agent.acceptToolsLoad(t.Context(), "load", []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
 		t.Fatalf("typed load: %v", err)
 	}
 	limited, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: []string{harnessToolUr, "grep"}, Budget: &HarnessBudget{Id: NewId()}})

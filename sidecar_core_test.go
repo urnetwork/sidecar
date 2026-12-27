@@ -198,7 +198,13 @@ type testEnrollment struct {
 // An open instance holding an enrollment of generation 1, on a memory backend and a key store holding W.
 func newTestEnrolledInstance(t *testing.T) (*SidecarInstance, *testEnrollment) {
 	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	return newTestEnrolledInstanceOn(t, NewSidecarMemoryBackend())
+}
+
+// The same on backend.
+func newTestEnrolledInstanceOn(t *testing.T, backend SidecarStoreBackend) (*SidecarInstance, *testEnrollment) {
+	t.Helper()
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	return instance, enrollTestInstance(t, instance)
 }
 
@@ -276,9 +282,19 @@ func (self *testEnrollment) commitReplacement(t *testing.T, sidecar *Sidecar) {
 // A client token of networkId's clientId, issued now for 7 days, with its own jti: the owner's of a personal network,
 // whose user_id these tests make the network's own id.
 func testClientTokenOf(networkId Id, clientId Id) string {
+	return testMemberTokenOf(networkId, clientId, nil)
+}
+
+// testClientTokenOf's token, a Team member's when memberId is given.
+func testMemberTokenOf(networkId Id, clientId Id, memberId *Id) string {
 	now := time.Now()
-	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,"user_id":%q}`,
-		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), networkId))
+	// a Team member's names its member, any other's its own user
+	person := fmt.Sprintf(`"user_id":%q`, networkId)
+	if memberId != nil {
+		person = fmt.Sprintf(`"member_id":%q`, *memberId)
+	}
+	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q,%s}`,
+		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), person))
 }
 
 // Settings for a test Sidecar on platform.
@@ -439,6 +455,24 @@ func TestStatusSaysThatTheNetworksDeviceLimitHoldsTheDeviceOff(t *testing.T) {
 	platform.connected.Set(true)
 	if status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1)); !status.DeviceLimitRetryAt.IsZero() {
 		t.Error("a connected device says that it is held off")
+	}
+}
+
+// The host hears of the strategy the Sidecar dials by once, before its first client opens on it.
+func TestNewSidecarHandsItsStrategyToTheHost(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	settings := testSidecarSettings(platform)
+	var strategies []*connect.ClientStrategy
+	settings.Connect.ClientStrategyOpened = func(strategy *connect.ClientStrategy) {
+		strategies = append(strategies, strategy)
+	}
+	newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	if len(strategies) != 1 || strategies[0] == nil {
+		t.Fatalf("the host heard of %d strategies", len(strategies))
+	}
+	if opened := platform.awaitOpened(t, 1); opened.args.ClientStrategy != strategies[0] {
+		t.Error("the client dials by another strategy")
 	}
 }
 

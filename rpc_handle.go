@@ -3,13 +3,15 @@
 // Peer RPC, the receiver's half (§6.6): Handle registers a function for one request type, which the
 // dispatcher calls for each complete request of that type from a verified peer. The source's worker
 // hands each request to a handler goroutine of its own, so a long handler holds up neither that peer's
-// other requests nor the Cancel that names it; handlers in flight per peer are bounded by
-// PeerQueueMessageCount, past which a request answers RESOURCE_EXHAUSTED.
+// other requests nor the Cancel that names it; handlers in flight per peer, and the retries that wait on
+// one (rpc_idempotency.go), are bounded together by PeerQueueMessageCount, past which a request answers
+// RESOURCE_EXHAUSTED.
 //
 // A handler's ctx ends at the request's timeout_ms from its arrival, on this side's clock, at a Cancel
 // that names it (best effort, reading 4), or when the Subprotocol closes. Its answer goes back as
-// RESPONSE with the request's type + 1, chunked past 4,016 B, on the request's lane; a failure goes back
-// as RESPONSE, ERROR, type ERROR and an Error body. A mutating handler's answers are kept by
+// RESPONSE with the request's type + 1, chunked past 4,016 B, on the request's lane; one past what the
+// caller's Hello says it takes would be dropped there unanswered, so it goes back as TOO_LARGE; a failure
+// goes back as RESPONSE, ERROR, type ERROR and an Error body. A mutating handler's answers are kept by
 // rpc_idempotency.go, so a retry runs nothing twice.
 //
 // An edge's dispatcher also takes NO_REPLY envelopes from sidecars, which SendEdge sends (owner decision 624),
@@ -184,10 +186,16 @@ func (self *Subprotocol) dispatchRequest(handler SubprotocolHandler, options *Ha
 			self.sendOutcome(reply, entry.outcome, true)
 			return
 		case idempotencyJoin:
+			if !self.startJoin(message.sourceId) {
+				// the run it would wait on goes on, and a later retry finds its answer
+				self.sendRefusal(reply, &SubprotocolError{Code: protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED})
+				return
+			}
 			self.stats.idempotentJoinCount.Add(1)
 			self.handlers.Add(1)
 			go func() {
 				defer self.handlers.Done()
+				defer self.endJoin(message.sourceId)
 				select {
 				case <-entry.done:
 					self.sendOutcome(reply, entry.outcome, true)
@@ -201,10 +209,12 @@ func (self *Subprotocol) dispatchRequest(handler SubprotocolHandler, options *Ha
 	handlerCtx, cancel := context.WithCancelCause(self.ctx)
 	if !self.startRun(key, cancel) {
 		cancel(nil)
+		refusal := &SubprotocolError{Code: protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED}
 		if entry != nil {
-			self.idempotency.finish(entry, self.idempotency.outcomeOf(nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED}, nil))
+			// nothing ran, so nothing is kept: the caller's retry runs once there is room
+			self.idempotency.abandon(entry, refusal)
 		}
-		self.sendRefusal(reply, &SubprotocolError{Code: protocol.ErrorCode_ERR_RESOURCE_EXHAUSTED})
+		self.sendRefusal(reply, refusal)
 		return
 	}
 	// for the deadline itself (QD-1425); a cancel takes no lock this holds, so a deadline already passed may cancel here
@@ -316,7 +326,10 @@ func (self *Subprotocol) sendOutcome(reply *rpcReplyTarget, outcome *idempotency
 	resultType := reply.messageType + 1
 	maxBodyByteCount := int64(MaxReassemblyBodyByteCount)
 	if resultType == protocol.MessageType_HEAD_CHECK_PROOF {
+		// its caller reassembles it within a bound of its own (rpc_headcheck_proof.go)
 		maxBodyByteCount = self.settings.headCheckMaxProofBodyByteCount()
+	} else if peer, ok := self.PeerIdentity(Id(reply.destinationId)); ok && 0 < peer.MaxBodyByteCount {
+		maxBodyByteCount = min(maxBodyByteCount, int64(peer.MaxBodyByteCount))
 	}
 	envelopes, err := chunkBodyWithin(&protocol.Envelope{
 		Version:   WireVersionMajor,
@@ -392,9 +405,33 @@ func (self *Subprotocol) endRun(key rpcCallKey) {
 		return
 	}
 	delete(self.runningCalls, key)
-	self.sourceIdRunCounts[key.sourceId] -= 1
-	if self.sourceIdRunCounts[key.sourceId] <= 0 {
-		delete(self.sourceIdRunCounts, key.sourceId)
+	self.endSourceRunWithLock(key.sourceId)
+}
+
+// Counts a retry that waits on sourceId's live run among the peer's runs, since it holds a goroutine as they do:
+// false past PeerQueueMessageCount, or when the Subprotocol has closed.
+func (self *Subprotocol) startJoin(sourceId connect.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.settings.PeerQueueMessageCount <= self.sourceIdRunCounts[sourceId] {
+		return false
+	}
+	self.sourceIdRunCounts[sourceId] += 1
+	return true
+}
+
+// Ends what startJoin counted.
+func (self *Subprotocol) endJoin(sourceId connect.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.endSourceRunWithLock(sourceId)
+}
+
+// Takes one from sourceId's runs. Under stateLock.
+func (self *Subprotocol) endSourceRunWithLock(sourceId connect.Id) {
+	self.sourceIdRunCounts[sourceId] -= 1
+	if self.sourceIdRunCounts[sourceId] <= 0 {
+		delete(self.sourceIdRunCounts, sourceId)
 	}
 }
 

@@ -89,6 +89,44 @@ func TestDropKeyFollowsTheDepositorRule(t *testing.T) {
 	}
 }
 
+// A reader whose share ended and that may still deposit, as a mail receiver may once its member withdraws their mailbox,
+// goes on from the pin it kept over the depositors' route: gkm serves it the readers' ladder no more.
+func TestAReaderWhoseShareEndedStillDeposits(t *testing.T) {
+	world, _ := newGkmDropWorld(t)
+	receiver := world.flows[world.c]
+	if dropKey, err := receiver.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Fatalf("a reader's deposit: %+v, %v", dropKey, err)
+	}
+	if held, _, found, err := receiver.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || held == nil {
+		t.Fatalf("the reader opened no generation 2: found %t, %v", found, err)
+	}
+
+	world.drop(world.c)
+	world.repo.HoldersShrunkAt = world.nextPosition()
+	world.stateFor()
+	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(world.store.callsOf(world.c.label))
+	dropKey, err := receiver.client.DropKey(world.ctx, world.repoId)
+	if err != nil || dropKey.Generation != 3 {
+		t.Fatalf("a deposit after the share ended: %+v, %v", dropKey, err)
+	}
+	// page after page of the depositors' route, and nothing of the readers'
+	if calls := world.store.callsOf(world.c.label)[asked:]; !slices.Equal(slices.Compact(calls), []string{"DropKeys"}) {
+		t.Errorf("the depositor asked gkm for %q", calls)
+	}
+	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 3 {
+		t.Errorf("the pin did not rise: %d %v", pinned, err)
+	}
+	if held, _, found, err := receiver.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || held != nil {
+		t.Errorf("it holds generation 3's key after its share ended: found %t, %v", found, err)
+	}
+	if len(receiver.alarms) != 0 {
+		t.Errorf("it alarmed: %+v", receiver.alarms[0])
+	}
+}
+
 // A pin that never falls: gkm serving nothing at the depositor's pin, a generation chain rolled back, is a fork,
 // alarmed and reported, and no drop key is answered; a second commitment at the pin likewise.
 func TestADepositorsPinNeverFalls(t *testing.T) {
@@ -124,6 +162,30 @@ func TestADepositorsPinNeverFalls(t *testing.T) {
 	world.store.groupGenerations[world.groupId] = generations
 	if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmForked) {
 		t.Errorf("a deposit at a forked pin: %v", err)
+	}
+}
+
+// A depositor's pin at a store that holds the repo in part, a move's source or destination: it alarms nothing and
+// goes on sealing to the generation it holds, as while gkm is stopped, and is not stopped once a store holds the repo
+// whole.
+func TestADepositorCallsNoForkWhileTheRepoIsHeldInPart(t *testing.T) {
+	world, depositor := newGkmDropWorld(t)
+	if _, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	generations := world.store.groupGenerations[world.groupId]
+	world.store.inPart = true
+	world.store.groupGenerations[world.groupId] = nil
+	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Errorf("a store that holds the repo in part: %v", err)
+	}
+	if len(depositor.alarms) != 0 || len(depositor.forks) != 0 || world.store.callCount("PinnedDropKeys") != 1 {
+		t.Errorf("alarms %+v, forks %+v, %d pinned reads", depositor.alarms, depositor.forks, world.store.callCount("PinnedDropKeys"))
+	}
+	world.store.inPart = false
+	world.store.groupGenerations[world.groupId] = generations
+	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Errorf("a deposit once the repo is whole: %v", err)
 	}
 }
 
@@ -181,6 +243,13 @@ func TestADepositorSealsOnWhatItHoldsWhileGkmIsStopped(t *testing.T) {
 	world.stateFor()
 	if _, err := fresh.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
 		t.Errorf("a first deposit with gkm stopped: %v", err)
+	}
+	// nor has one whose store's holder is away, which its caller reads there and waits for
+	world.store.setHolderAway(&sidecar.EvsHolderOfflineError{Holder: "Laptop"})
+	if _, err := fresh.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Errorf("a first deposit with the holder away: %v", err)
+	} else if away, ok := sidecar.EvsHolderOfflineOf(err); !ok || away.Holder != "Laptop" {
+		t.Errorf("a first deposit with the holder away does not name the holder: %v", err)
 	}
 }
 

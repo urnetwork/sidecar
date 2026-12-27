@@ -56,6 +56,10 @@ var (
 		"this network's zone cannot be reached now: try again later", true)
 	errMcpDnsArguments = NewMcpError(McpCodeInvalidArguments,
 		"dns_set takes a name, a type and one value; dns_delete takes a name and a type; type is A, AAAA, CNAME, TXT, MX or SRV, and the name is at or below the zone's apex", false)
+	errMcpDnsValueCut = NewMcpError(McpCodeInvalidArguments,
+		"the zone would hold only a part of this value and nothing was asked or written: outside quotes a ; begins a comment, and ( and ) go unread, and a line break ends a record; put a TXT's text between double quotes, on one line", false)
+	errMcpDnsTextCut = NewMcpError(McpCodeInvalidArguments,
+		"readers would see this TXT without its spaces and nothing was asked or written: outside quotes each word is a string of its own, and they are joined with nothing between; put the text between double quotes", false)
 	errMcpDnsHeld = NewMcpError(McpCodeRefused,
 		"no approval of this could be spent: it was denied, cancelled, spent or expired, or no rule lets this sidecar ask", false)
 	errMcpDnsRefused = NewMcpError(McpCodeRefused,
@@ -271,6 +275,13 @@ func addDnsTools(catalog *McpCatalog) {
 	}, func(ctx context.Context, call *McpCall, in *mcpDnsSetIn, result *McpResult) (*mcpDnsWriteOut, error) {
 		if in.Value == "" {
 			return nil, errMcpDnsArguments
+		}
+		// before a person is asked: what they approve is what the zone will hold
+		if err := sidecar.CheckDnsRecordValue(in.Value); err != nil {
+			return nil, errMcpDnsValueCut
+		}
+		if err := sidecar.CheckDnsTextValue(in.Value); err != nil && strings.EqualFold(in.Type, "TXT") {
+			return nil, errMcpDnsTextCut
 		}
 		result.SetSource("dns:records")
 		return mcpDnsWrite(ctx, call, sidecar.SidecarActionDnsSet, in.Name, in.Type, in.Value)

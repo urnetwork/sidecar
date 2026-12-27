@@ -128,8 +128,11 @@ func NewHarnessPiToolCallBlock(toolCall *HarnessPiToolCall) *HarnessPiBlock {
 	return block
 }
 
-// The block's type.
+// The block's type; empty for a null in a damaged message's content, which holds nothing any reader knows.
 func (self *HarnessPiBlock) Type() string {
+	if self == nil {
+		return ""
+	}
 	return self.object.str("type")
 }
 
@@ -192,6 +195,8 @@ type HarnessPiMessage struct {
 	earlyReads []*harnessEarlyRead
 	// Only an admitted native read may count toward a batching reminder.
 	readResult bool
+	// What the Harness decided for the person in this message, where an answer came after its call. Never serialized.
+	decisions []HarnessQuestionDecision
 	// The id of the entry the message was journaled as, empty until it is. Never part of the message's JSON.
 	entryId string
 	// What it was journaled with: an untrusted writer wrote its text.

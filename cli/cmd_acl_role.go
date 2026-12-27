@@ -290,6 +290,7 @@ func (self *urCli) printAclRoles(access *sidecar.TeamAccess) {
 			self.printf("%s\n", sidecar.ApprovalPrintable(line))
 		}
 	}
+	self.printAclAddressMoves(newUrTeamNames(access, nil), access.AddressMoves, false)
 	switch {
 	case own:
 	case access.OwnRolesOn:
@@ -358,7 +359,7 @@ func (self *urCli) printAclRole(access *sidecar.TeamAccess, role *sidecar.TeamAc
 	for _, sidecarId := range role.DeviceIds {
 		line := names.device(sidecarId)
 		if device := names.devices[sidecarId]; device != nil && device.OutsideRange && device.RangeRole == role.Key {
-			line += "  (its address is from before the role had its range)"
+			line += "  (" + urAclOutsideRangeText(access.AddressMoves) + ")"
 		}
 		say("  %s", line)
 	}

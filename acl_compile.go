@@ -445,6 +445,9 @@ type AclLocalPolicy struct {
 	// DESIGN-COMPUTE §16.4's compute block, the document's or a network with no document's record, as compiled under
 	// the compute_policy feature; nil with none. What ComputePolicyView reads; the caller must not change it.
 	Compute *AclComputeBlock
+	// The sidecar whose push turned Compute's anonymous_eu on (ConfigHead.anonymousEuSignerId), zero where the head does
+	// not say. It proves who set the value and nothing of that sidecar's standing.
+	anonymousEuSignerId Id
 	// True once the compiler can apply the network switch without widening an older document's authority.
 	approvalPolicyKnown bool
 	// Whether evidenceDefault, as the document has it, takes the asking computer's unlock (approval_unlock.go).
@@ -961,6 +964,8 @@ func (self *aclCompiler) compileGrant(ruleId Id, grant *AclGrant) (*protocol.Acl
 		// a publish's sign-in fields, which §13.9's api-7 shows as it shows the audience (owner decisions 811, 812)
 		OpenRoutes:  grant.OpenRoutes,
 		VisitorPays: grant.VisitorPays,
+		// a compute:enclave rule's shapes, which the broker holds a create to as the device does (DESIGN-COMPUTE §16.6)
+		EnclaveShapes: aclSortedStrings(grant.Shapes),
 	}
 	if !grant.Expires.IsZero() {
 		rule.Expires = grant.Expires.UnixMilli()

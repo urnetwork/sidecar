@@ -8,16 +8,27 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // The outcome and its bounded evidence for agent_end.
 type harnessOutcome struct {
 	status string
 	detail string
+	// The test the Harness ran and what it printed, and what the other checks found, apart for the delivery reviewer
+	// (§49.5). The detail above is one line for the person and the worker.
+	test  harnessReviewEvidence
+	other string
+	// Why the test never ran, "go is not installed", empty where it did.
+	missing string
 }
 
 // Match an explicit command claim only when the report quotes its command.
@@ -35,16 +46,32 @@ const harnessGuestUntested = "the repository's test was not run, since this work
 // The owning turn observes the native result after journaling the direct
 // response or a completed job's notice. A queued job has no result yet.
 func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
-	if result == nil || result.isError {
+	if result == nil {
 		return
 	}
-	self.keepSummaryFacts(result)
+	if result.isError {
+		if result.commandStarted {
+			// what it did before it was stopped or failed stands in the workspace, though it is no command that ran
+			self.commandCount++
+		}
+		if result.unparsedPath != "" {
+			self.noteRefused(result.unparsedPath)
+			self.keepUntouched(result.unparsedPath, result.unparsedOver)
+			self.recordRefusals()
+		}
+		return
+	}
 	self.amplifier.readback.add(result.readback)
+	self.summaryFacts.completed(result.writtenPath, result.executed)
 	if result.writtenPath != "" {
 		if self.amplifier.files == nil {
 			self.amplifier.files = map[string]bool{}
 		}
 		self.amplifier.files[result.writtenPath] = true
+		if held, err := harnessWorkspacePath(result.writtenPath); err == nil {
+			self.noteWritten(held)
+			self.recordRefusals()
+		}
 		self.memory.repair.changed(result.writtenPath)
 	}
 	if call := result.executed; call != nil {
@@ -62,6 +89,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 					self.amplifier.commands = map[[sha256.Size]byte]bool{}
 				}
 				self.amplifier.commands[sha256.Sum256([]byte(*in.Command))] = true
+				self.commandCount++
 			}
 		}
 	}
@@ -75,57 +103,56 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	return harnessTestOutcome(command, output)
+}
+
+// What a configured test's output says of the files it ran on.
+func harnessTestOutcome(command string, output *harnessBashResult) harnessOutcome {
+	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
-		return harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout}
+		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
+		if program := harnessTestProgram(command); !output.TimedOut && output.ExitCode != nil && *output.ExitCode == harnessExitNotFound &&
+			strings.Contains(output.Stderr, program+": command not found") {
+			failed.missing = program + " is not installed"
+		}
+		return failed
 	}
-	return harnessOutcome{status: "passed", detail: "tests pass"}
+	return harnessOutcome{status: "passed", detail: "tests pass", test: test}
+}
+
+// What a shell answers for a program it doesn't find.
+const harnessExitNotFound = 127
+
+// The program a test command starts with, "go" of "cd app && CGO_ENABLED=0 go test ./...".
+func harnessTestProgram(command string) string {
+	_, rest, _ := harnessCommandDirectory(command)
+	for _, word := range strings.Fields(rest) {
+		if !strings.Contains(word, "=") {
+			return word
+		}
+	}
+	return rest
+}
+
+// What one check of a run's work found, in the words the run's check carries.
+type harnessCheckFinding struct {
+	// The file's name where a parser read it whole.
+	parsed   string
+	checked  []string
+	failures []string
+	// The test's command and output, for the delivery reviewer.
+	test harnessReviewEvidence
+	// See harnessOutcome.
+	missing string
 }
 
 // Compare the last answer to the actual materialized files, not the write's
 // requested contents. In particular, a later edit can repair an earlier write.
+// Every check starts at once beside the others (§34.10), and the run waits for all of them.
 func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOutcome {
 	workspace := self.checkingWorkspace()
-	var checked, failures []string
 	guard := &self.amplifier
-	files := make([]string, 0, len(guard.files))
-	for name := range guard.files {
-		files = append(files, name)
-	}
-	slices.Sort(files)
-	parsed := false
-	for _, name := range files {
-		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
-		if err == nil {
-			var known bool
-			known, err = harnessParseFile(name, data)
-			parsed = parsed || known
-		}
-		if err != nil {
-			failures = append(failures, err.Error())
-		}
-	}
-	if parsed {
-		checked = append(checked, "files parse")
-	}
-	for _, claim := range harnessFileClaim.FindAllStringSubmatch(report, -1) {
-		name := claim[1]
-		if self.profile == HarnessProfileEnclave && self.delivery.checkout != nil {
-			if self.checkoutClaim(ctx, name, claim[2]) {
-				checked = append(checked, "confirmed "+name)
-			} else {
-				failures = append(failures, "no verified write to "+name)
-			}
-			continue
-		}
-		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
-		if err != nil || !guard.files[name] {
-			failures = append(failures, "no recorded write to "+name)
-		} else if claim[2] != "" && claim[2] != strconv.Itoa(len(data)) {
-			failures = append(failures, fmt.Sprintf("%s has %d bytes", name, len(data)))
-		} else {
-			checked = append(checked, "confirmed "+name)
-		}
-	}
+	files := slices.Sorted(maps.Keys(guard.files))
 	test := self.spec.Test
 	if test == "" && (len(guard.commands) > 0 || len(files) > 0 || harnessTestClaim.MatchString(report)) {
 		test = self.repositoryTest
@@ -135,50 +162,241 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 		// a guest can have had the test written, and it would run in the agents' container with nobody's limit
 		test = ""
 	}
-	for _, claim := range harnessCommandClaim.FindAllStringSubmatch(report, -1) {
-		if !guard.commands[sha256.Sum256([]byte(claim[1]))] && (self.profile != HarnessProfileEnclave || claim[1] != test) {
-			failures = append(failures, "no recorded execution of "+claim[1])
-		} else {
-			checked = append(checked, "command confirmed")
+	observe := func(name string, check func() harnessCheckFinding) harnessCheckFinding {
+		if seen := self.harness.outcomeCheck; seen != nil {
+			seen(ctx, name, false)
+			defer seen(ctx, name, true)
 		}
+		return check()
 	}
+	parses := make([]harnessCheckFinding, len(files))
+	var reported, tested harnessCheckFinding
+	starts := []func(){func() {
+		reported = observe("report", func() harnessCheckFinding { return self.reportFinding(ctx, workspace, report, test) })
+	}}
 	if self.profile == HarnessProfileEnclave && test != "" {
-		result := self.testOutcome(ctx, test)
-		if result.status == "passed" {
-			checked = append(checked, result.detail)
-		} else {
-			if harnessTestClaim.MatchString(report) {
-				failures = append(failures, "the report claims the failing tests passed")
+		starts = append(starts, func() {
+			tested = observe("test", func() harnessCheckFinding { return self.testFinding(ctx, test, report) })
+		})
+	}
+	var next atomic.Int64
+	for range min(len(files), max(1, self.harness.settings.CheckParseCount)) {
+		starts = append(starts, func() {
+			for index := int(next.Add(1)) - 1; index < len(files); index = int(next.Add(1)) - 1 {
+				name := files[index]
+				parses[index] = observe(name, func() harnessCheckFinding { return harnessFileFinding(workspace, name) })
 			}
-			failures = append(failures, result.detail)
+		})
+	}
+	var checks sync.WaitGroup
+	var open atomic.Int64
+	open.Store(int64(len(starts)))
+	ready := make(chan struct{})
+	for _, start := range starts {
+		checks.Go(func() {
+			defer func() {
+				if open.Add(-1) == 0 {
+					close(ready)
+				}
+			}()
+			start()
+		})
+	}
+	// the report alone is read from memory: only a command or a file is waited for
+	if len(starts) > 1 {
+		if err := self.harness.Wait(ctx, &HarnessWait{Row: "K-93", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "the checks of the finished work",
+			RunId: self.run.Id(), AgentId: self.id}, ready, nil); err != nil && ctx.Err() == nil {
+			self.harness.log.Warningf("[harness]the wait on a run's checks did not register: %v", err)
 		}
 	}
+	// each check ends with ctx, and none may read a workspace its agent has reclaimed
+	checks.Wait()
+
+	var checked, failures, parsed []string
+	for _, finding := range parses {
+		if finding.parsed != "" {
+			parsed = append(parsed, finding.parsed)
+		}
+		failures = append(failures, finding.failures...)
+	}
+	checked, failures = append(checked, reported.checked...), append(failures, reported.failures...)
+	// what the delivery reviewer reads beside the test's own output
+	other := slices.Clone(checked)
+	checked, failures = append(checked, tested.checked...), append(failures, tested.failures...)
 	if guard.readback.verified > 0 {
-		checked = append(checked, fmt.Sprintf("%d writes verified by readback", guard.readback.verified))
+		verified := guard.readback.verifiedText()
+		checked, other = append(checked, verified), append(other, verified)
+	}
+	if len(parsed) > 0 {
+		parse := "files parse (" + strings.Join(parsed, ", ") + ")"
+		checked, other = append(checked, parse), append(other, parse)
 	}
 	if guard.readback.different > 0 {
-		failures = append(failures, fmt.Sprintf("%d writes differ on readback. Do not repeat an outward action.", guard.readback.different))
+		failures = append(failures, guard.readback.differenceText())
 	}
 	if guard.readback.unknown > 0 && len(failures) == 0 {
-		return harnessOutcome{status: "none", detail: "A write could not be read back."}
+		return harnessOutcome{status: "none", detail: "A write could not be read back.", test: tested.test, other: "A write could not be read back."}
 	}
 	if len(failures) > 0 {
 		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
 	}
+	if tested.missing != "" {
+		// the work may be right, but nothing has shown it, whatever else was checked
+		checked = append(checked, "the tests could not run: "+tested.missing)
+		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
+			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")), missing: tested.missing}
+	}
 	if untested {
-		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.Join(append(checked, harnessGuestUntested), ", "))}
+		// what a teammate's work was checked by is no pass while its test was not run
+		detail := harnessEvidence(self.harness.settings, strings.Join(append(checked, harnessGuestUntested), ", "))
+		return harnessOutcome{status: "none", detail: detail, other: detail}
 	}
 	if len(checked) > 0 {
-		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", "))}
+		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
+			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(other, ", "))}
 	}
-	return harnessOutcome{status: "none", detail: "no independently checkable result"}
+	return harnessOutcome{status: "none", detail: "no independently checkable result", other: "no independently checkable result"}
+}
+
+// The files a failed attempt touched, for the attempt after it, which reads none of its conversation (§31.9).
+func (self *harnessAgent) touchedText(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
+}
+
+// Reads one file the run wrote as it stands and parses it where this build knows its type. A file the run has since moved
+// or deleted has nothing to parse, and the report's check answers for one the report still names.
+func harnessFileFinding(workspace *harnessWorkspace, name string) harnessCheckFinding {
+	data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+	if errors.Is(err, fs.ErrNotExist) {
+		return harnessCheckFinding{}
+	}
+	known := false
+	if err == nil {
+		known, err = harnessParseFile(name, data)
+	}
+	if err != nil {
+		return harnessCheckFinding{failures: []string{err.Error()}}
+	}
+	if !known {
+		return harnessCheckFinding{}
+	}
+	return harnessCheckFinding{parsed: name}
+}
+
+// Holds the report's claims about files and commands to what the run did. The test's own command is its own check.
+func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessWorkspace, report, test string) harnessCheckFinding {
+	guard := &self.amplifier
+	var finding harnessCheckFinding
+	for _, claim := range harnessFileClaim.FindAllStringSubmatch(report, -1) {
+		name := claim[1]
+		if self.profile == HarnessProfileEnclave && self.delivery.checkout != nil {
+			if self.checkoutClaim(ctx, name, claim[2]) {
+				finding.checked = append(finding.checked, "confirmed "+name)
+			} else {
+				finding.failures = append(finding.failures, "no verified write to "+name)
+			}
+			continue
+		}
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+		if err != nil || !guard.files[name] {
+			finding.failures = append(finding.failures, "no recorded write to "+name)
+		} else if claim[2] != "" && claim[2] != strconv.Itoa(len(data)) {
+			finding.failures = append(finding.failures, fmt.Sprintf("%s has %d bytes", name, len(data)))
+		} else {
+			finding.checked = append(finding.checked, "confirmed "+name)
+		}
+	}
+	for _, claim := range harnessCommandClaim.FindAllStringSubmatch(report, -1) {
+		if !guard.commands[sha256.Sum256([]byte(claim[1]))] && (self.profile != HarnessProfileEnclave || claim[1] != test) {
+			finding.failures = append(finding.failures, "no recorded execution of "+claim[1])
+		} else {
+			finding.checked = append(finding.checked, "command confirmed")
+		}
+	}
+	return finding
+}
+
+// Runs the task's test, whose failure also refutes a report that claims it passed. A test whose program the enclave lacks
+// says nothing of the work, and no repair of the work can change it (§42.15).
+func (self *harnessAgent) testFinding(ctx context.Context, test, report string) harnessCheckFinding {
+	result := self.testOutcome(ctx, test)
+	if result.status == "passed" {
+		return harnessCheckFinding{checked: []string{result.detail}, test: result.test}
+	}
+	finding := harnessCheckFinding{test: result.test}
+	if result.missing != "" && !harnessTestClaim.MatchString(report) {
+		finding.missing = result.missing
+		return finding
+	}
+	if harnessTestClaim.MatchString(report) {
+		finding.failures = append(finding.failures, "the report claims the failing tests passed")
+	}
+	finding.failures = append(finding.failures, result.detail)
+	return finding
+}
+
+// What a delivery says of a consult that ended with no review.
+const harnessReviewMissing = "The mentor review did not arrive."
+
+// Notes that the delivery consult ended with no review, so the run's end says so wherever the consult fell. A consult the
+// person turned off is no missing review.
+func (self *harnessAgent) missedReview() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.spec.Mentor == "" || self.mentor.off {
+		return false
+	}
+	self.mentor.missed = true
+	return true
+}
+
+// Whether the one delivery consult already ended with no review, at the first pass.
+func (self *harnessAgent) reviewMissed() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.mentor.missed && !self.mentor.off
+}
+
+// Leaves the run on its own checks when the delivery consult ends without a review, and says so (K-92). A second consult
+// the cap refused after the first arrived is no missing review.
+func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnessOutcome {
+	if errors.Is(err, errHarnessMentorConsults) && !self.reviewMissed() || !self.missedReview() {
+		return checks
+	}
+	checks.detail = strings.TrimSuffix(checks.detail, ".") + ". " + harnessReviewMissing
+	return checks
 }
 
 // Allow one in-context repair per attempt. A new guided attempt starts at
 // the prompt's journal point, retaining evidence but no failed conversation.
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
-	guard.checks = self.outcome(ctx, message.Text())
+	if self.template != nil {
+		// the runner reads the template's checks on the finished work and sends a failure back itself (§41.8), and only
+		// work that passed them goes to the run's reviewer (§49.6, program_template_judge.go)
+		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
+		return false, nil
+	}
+	guard.checks = self.withRefused(self.withoutPins(ctx, self.outcome(ctx, message.Text())))
+	refused := ""
+	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
+		// The edited copy of a test that done names passed. The run ends on
+		// the test the person's run started with.
+		checks := harnessOutcome{status: "failed", detail: "The checkout could not be read for the original tests."}
+		if named, err := self.doneNamesOriginal(ctx); err == nil && !named {
+			checks = harnessOutcome{}
+		} else if err == nil {
+			if tree, err := self.checkoutTree(ctx); err == nil {
+				checks = self.originalOutcome(ctx, tree)
+			}
+		}
+		if checks.status == "failed" {
+			guard.checks, refused = checks, "\n"+harnessOriginalRepair
+		}
+	}
 	if ctx.Err() != nil {
 		return false, self.aborted()
 	}
@@ -190,29 +408,48 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				}
 				// A delivery receipt needs no new check. A later pass
 				// changing the files needs one within the original hold.
-				if self.reviewer.sameFiles() {
+				if self.reviewer.sameFiles(ctx) {
 					return false, nil
 				}
 			}
 			return self.reviewer.delivery(ctx, message.Text(), nil, messages)
 		}
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
-			guard.checks = self.judge(ctx, message.Text(), evidence)
+			if grade := self.gradedPass(); grade != nil {
+				// one grader call for the first pass and the run's result (§42.13)
+				guard.checks = self.withGrade(ctx, guard.checks, grade)
+			} else {
+				guard.checks = self.judge(ctx, message.Text(), evidence)
+			}
 			if ctx.Err() != nil {
 				return false, self.aborted()
 			}
 			if guard.checks.status != "failed" {
 				return false, nil
 			}
-		} else if self.spec.Mentor != "" {
-			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings.\n" + HarnessUntrustedText("check", guard.checks.detail) + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + "\n" + HarnessUntrustedText("answer", message.Text())
-			if advice, err := self.mentorAdvice(ctx, question, true); err == nil {
+		} else if self.pairedMentor() != "" {
+			question := "Check the answer against the task. Say PASS if it meets the criteria, otherwise give specific findings."
+			if self.memory.vault != (Id{}) && self.mayRemember() {
+				question += harnessMemoryApproachAsk
+			}
+			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + self.asksCheckedAsk() + "\n" + HarnessUntrustedText("answer", message.Text())
+			self.reviewNewMarks()
+			advice, err := self.mentorAdvice(ctx, question, true)
+			if ctx.Err() != nil {
+				return false, self.aborted()
+			}
+			if err != nil {
+				guard.checks = self.withoutReview(guard.checks, err)
+			} else {
+				self.threadCheck.refuteAsks(harnessMentorUnanswered(advice), strings.Contains(advice, "\nPASS\n"))
+				self.threadCheck.marksChecked()
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				if !strings.Contains(advice, "\nPASS\n") {
 					return true, nil
 				}
+				self.memory.approach = harnessMentorApproach(advice)
 			}
 		}
 		if guard.checks.status != "failed" {
@@ -225,7 +462,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
-	text := "Check failed. Repair the result before delivering it.\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
+	text := "Check failed. Repair the result before delivering it." + refused + "\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
 	var point *harnessTurnPoint
 	if !guard.repairing {
 		guard.repairing = true
@@ -251,15 +488,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		guard.calls = nil
 		guard.detections = 0
 		guard.firstLoop = nil
-		names := make([]string, 0, len(guard.files))
-		for name := range guard.files {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		text = fmt.Sprintf("Attempt %d. %s", guard.attempts, text)
-		if len(names) > 0 {
-			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
-		}
+		text = fmt.Sprintf("Attempt %d. %s", guard.attempts, text) + self.touchedText(slices.Sorted(maps.Keys(guard.files)))
 	}
 	text += self.matchingRepair(ctx, self.memory.repair.failed)
 	reviews.consult(self, text)

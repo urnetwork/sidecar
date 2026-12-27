@@ -12,7 +12,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -137,15 +136,15 @@ func printUrSettingsReply(cli *urCli, reply *urStatusSettingsReply) {
 		}
 		switch {
 		case network.Unknown:
-			fmt.Fprintf(cli.stdout, "team:       network %s: record_cost and record_required are not known here, since this device opens no config head: cost stays in your vault\n", network.NetworkId)
+			cli.printf("team:       network %s: record_cost and record_required are not known here, since this device opens no config head: cost stays in your vault\n", network.NetworkId)
 			continue
 		case network.RecordCost:
-			fmt.Fprintf(cli.stdout, "team:       network %s: record_cost on, the Team's default: per-run cost totals go to the team record as well as your vault\n", network.NetworkId)
+			cli.printf("team:       network %s: record_cost on, the Team's default: per-run cost totals go to the team record as well as your vault\n", network.NetworkId)
 		default:
-			fmt.Fprintf(cli.stdout, "team:       network %s: record_cost off: per-run cost totals stay in your vault\n", network.NetworkId)
+			cli.printf("team:       network %s: record_cost off: per-run cost totals stay in your vault\n", network.NetworkId)
 		}
 		if network.RecordRequired {
-			fmt.Fprintf(cli.stdout, "team:       network %s: record_required on: ur install writes fail-closed hooks\n", network.NetworkId)
+			cli.printf("team:       network %s: record_required on: ur install writes fail-closed hooks\n", network.NetworkId)
 		}
 	}
 }
@@ -177,7 +176,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 		if seal.ProjectDirectory != "" {
 			where = seal.ProjectDirectory
 		}
-		fmt.Fprintf(cli.stdout, "harness:    %s in %s: fail-open while network %s requires fail-closed hooks, so its runs are tainted until ur install %s runs again\n",
+		cli.printf("harness:    %s in %s: fail-open while network %s requires fail-closed hooks, so its runs are tainted until ur install %s runs again\n",
 			seal.Harness, where, strings.Join(ids, ", "), seal.Harness)
 	}
 }
@@ -186,7 +185,7 @@ func printUrRequiredHarnesses(cli *urCli, reply *urStatusSettingsReply) {
 func printUrStatusSettings(ctx context.Context, cli *urCli) {
 	reply := &urStatusSettingsReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusSettings, struct{}{}, false, reply); err != nil {
-		fmt.Fprintf(cli.stdout, "settings:   not read: %s\n", err)
+		cli.printf("settings:   not read: %s\n", err)
 		return
 	}
 	printUrSettingsReply(cli, reply)

@@ -278,7 +278,7 @@ func TestEvsFollowReadsAPushAgain(t *testing.T) {
 
 	writer.mustWrite(t, "docs/c", "one")
 	writer.world.stateLock.Lock()
-	writer.world.missingRecords = true
+	writer.world.noRecords = true
 	writer.world.stateLock.Unlock()
 	follower.wants(t, "a push without its record", "rescan")
 }

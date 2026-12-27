@@ -11,8 +11,11 @@
 //	         unsupported_content
 //	masked   each of the definition's masked members, at any depth and in any case, its whole value, as [credential
 //	         removed]; and in every string, member name and header the daemon's credentials in any form they match, the
-//	         call's own token among them, and whatever the record's redaction patterns take for a token, percent-encoded
-//	         forms too. A body that is not JSON loses the masked members it writes as JSON does
+//	         call's own token among them, and whatever the record's redaction patterns take for a token. A string that
+//	         holds one of the credentials only once it is percent-decoded, however often it was encoded and whatever else
+//	         stands in it, goes whole: one that holds a % of its own is looked for after each decoding, up to
+//	         ResponsePercentMaxDepth of them, since decoding all of it would decode the credential too. A body that is not
+//	         JSON loses the masked members it writes as JSON does
 //	never    any other header, so no token, Authorization, WWW-Authenticate or Set-Cookie; a redirect's path or query
 //	write    its status, ETag and the body's top-level id and etag alone, each a printable token with no space of at most
 //	         WriteValueMaxByteCount, else left out; the body past its bound or unreadable gives its status alone
@@ -32,9 +35,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -101,18 +104,71 @@ func (self *serviceMask) holds(text []byte) bool {
 	return false
 }
 
-// Masks every credential and token form in text: all of it where one shows only once it is percent-decoded.
-func (self *serviceMask) text(text string) string {
-	if strings.Contains(text, "%") {
-		if decoded, err := url.PathUnescape(text); err == nil && decoded != text && self.holds([]byte(decoded)) && !self.holds([]byte(text)) {
-			return ServiceCredentialRemoved
+// text with each percent-encoded byte decoded once, and each % that encodes nothing left as it stands.
+func servicePercentDecodedOnce(text []byte) []byte {
+	decoded := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i += 1 {
+		if text[i] == '%' && i+2 < len(text) {
+			if value, err := strconv.ParseUint(string(text[i+1:i+3]), 16, 8); err == nil {
+				decoded = append(decoded, byte(value))
+				i += 2
+				continue
+			}
+		}
+		decoded = append(decoded, text[i])
+	}
+	return decoded
+}
+
+// Whether text holds a credential once it is percent-decoded, a number of times or altogether.
+func (self *serviceMask) holdsEncoded(text []byte) bool {
+	if bytes.IndexByte(text, '%') == -1 {
+		return false
+	}
+	if self.holds(servicePercentDecoded(text)) {
+		return true
+	}
+	for range self.settings.ResponsePercentMaxDepth {
+		decoded := servicePercentDecodedOnce(text)
+		if len(decoded) == len(text) {
+			// nothing in it was encoded
+			return false
+		}
+		if self.holds(decoded) {
+			return true
+		}
+		text = decoded
+	}
+	return false
+}
+
+// text with every percent-encoded byte decoded, one whose decoding makes another among them, and each % that encodes
+// nothing left as it stands.
+func servicePercentDecoded(text []byte) []byte {
+	decoded := make([]byte, 0, len(text))
+	for _, b := range text {
+		decoded = append(decoded, b)
+		for 3 <= len(decoded) && decoded[len(decoded)-3] == '%' {
+			value, err := strconv.ParseUint(string(decoded[len(decoded)-2:]), 16, 8)
+			if err != nil {
+				break
+			}
+			decoded = append(decoded[:len(decoded)-3], byte(value))
 		}
 	}
+	return decoded
+}
+
+// Masks every credential and token form in text: all of it where a credential shows only once it is percent-decoded.
+func (self *serviceMask) text(text string) string {
 	masked := []byte(text)
 	for _, form := range self.forms {
 		if bytes.Contains(masked, form) {
 			masked = bytes.ReplaceAll(masked, form, []byte(ServiceCredentialRemoved))
 		}
+	}
+	if self.holdsEncoded(masked) {
+		return ServiceCredentialRemoved
 	}
 	matches, _ := findRedactMatches(masked, false)
 	if len(matches) == 0 {
@@ -362,7 +418,7 @@ type ServiceCallDetails struct {
 }
 
 // A read's result (see the file header): untrusted, its run already tainted.
-func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMask, settings *OauthSettings) (*HarnessToolResult, error) {
+func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMask, check func(text string) string, settings *OauthSettings) (*HarnessToolResult, error) {
 	tree, text, mediaType, err := serviceBody(answer, mask)
 	if err != nil {
 		return nil, serviceRefusal(ServiceCodeUnsupportedContent, err, "a body that is neither JSON nor text")
@@ -408,6 +464,11 @@ func serviceReadResult(call *ServiceCall, answer *serviceAnswer, mask *serviceMa
 	}
 	if shown != "" {
 		count := utf8.RuneCountInString(shown)
+		if settings.ModelBodyMaxCharacterCount < count {
+			// the live check of the finished text could not tell the beginning of a value the person hid
+			shown = check(shown)
+			count = utf8.RuneCountInString(shown)
+		}
 		if maxCount := settings.ModelBodyMaxCharacterCount; maxCount < count {
 			fmt.Fprintf(&told, "body: the first %d of %d characters\n", maxCount, count)
 			shown = string([]rune(shown)[:maxCount])

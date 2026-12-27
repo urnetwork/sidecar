@@ -67,6 +67,10 @@ func TestEvsGitFs73OverEachTransport(t *testing.T) {
 	evsgit.Fs73OverEachTransport(t, newEvsGitFs73World(t))
 }
 
+func TestEvsGitFs73OfflineWorkOutlivesThePrune(t *testing.T) {
+	evsgit.Fs73OfflineWorkOutlivesThePrune(t, newEvsGitFs73World(t))
+}
+
 func TestEvsGitFs73OwnedRefHoldsWhenPrunedMeanwhile(t *testing.T) {
 	evsgit.Fs73OwnedRefHoldsWhenPrunedMeanwhile(t, newEvsGitFs73World(t), newEvsGitFs73Barrier(t).hold)
 }

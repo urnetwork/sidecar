@@ -119,3 +119,61 @@ func TestProgramTemplateCheckObservationWindow(t *testing.T) {
 		t.Fatal("recycled evicted finding")
 	}
 }
+
+// Marks made while a check had fewer than twenty findings pause it with the run that brings it there, however many
+// findings that run has, and never refuse the run, which a check at seventeen would then do every week.
+func TestProgramTemplateCheckObservationReachesTheWindowInOneRun(t *testing.T) {
+	run, _ := testTemplatePausedRun(t)
+	limit := run.settings.TemplateMaxByteCount
+	const rule = "Go/lint"
+	observations := func(count int) []templateObservation {
+		var changes []templateObservation
+		for range count {
+			changes = append(changes, templateObservation{Rule: rule, FindingId: NewId()})
+		}
+		return changes
+	}
+	for _, row := range []struct {
+		found    int
+		reported int
+		marked   int
+		paused   bool
+	}{
+		{found: 2, reported: 19, marked: 3},
+		{found: 3, reported: 20, marked: 3, paused: true},
+		{found: 4, reported: 21, marked: 3, paused: true},
+		{found: 12, reported: 29, marked: 3, paused: true},
+		// three of thirty is ten percent, which doesn't pass it
+		{found: 13, reported: 30, marked: 3},
+		{found: 33, reported: 50, marked: 3},
+		// the marks have left the window
+		{found: 200, reported: 50},
+	} {
+		var empty *templateHealthRecord
+		prior, err := empty.observed(run.template, observations(17), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, finding := range prior.Rules[0].Findings[:3] {
+			if err := prior.Rules[0].mark(finding.Id, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		next, err := prior.observed(run.template, observations(row.found), limit)
+		if err != nil {
+			t.Errorf("a run's %d findings: %v", row.found, err)
+			continue
+		}
+		if stats := next.Rules[0].report(false); stats.Reported != row.reported || stats.NotUseful != row.marked || stats.Paused != row.paused {
+			t.Errorf("a run's %d findings: got %+v, want %+v", row.found, stats, row)
+		}
+		// another device that reads the entry comes to the same
+		raw, err := next.encode(run.template, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := prior.checkObservedReplay(run.template, raw, limit); err != nil {
+			t.Errorf("a run's %d findings read again: %v", row.found, err)
+		}
+	}
+}

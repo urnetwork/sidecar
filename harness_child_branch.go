@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -129,7 +130,11 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 		}
 	}
 	defer repo.Close()
-	if err := harnessCopyGitGraph(ctx, view, repo, *head); err != nil {
+	held := map[EvsGitOid]bool{}
+	if err := harnessCopyGitReached(ctx, view, repo, *head, held, true); err != nil {
+		return err
+	}
+	if err := harnessCopyGitReplayStates(ctx, view, repo, held); err != nil {
 		return err
 	}
 	if _, err := repo.Switch(ctx, branch, true, head.String()); err != nil {
@@ -139,11 +144,58 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 	return nil
 }
 
+// Keep what the parent's fetches verified of each branch HEAD comes from. A
+// push finds its base there. Without one it carries the whole history again,
+// with other clients' commits and every blob a sparse clone left out.
+func harnessCopyGitReplayStates(ctx context.Context, view *GitRepository, repo *GitRepository, held map[EvsGitOid]bool) error {
+	states, err := view.readReplayStates()
+	if err != nil {
+		return err
+	}
+	replayed := &gitReplaySourceState{}
+	// chosen by HEAD's history alone, before any other tip adds to held
+	tips := map[Id][]EvsGitOid{}
+	for refId, state := range states {
+		if bytes.HasPrefix(state.Name, []byte(evsGitTagRefPrefix)) {
+			continue
+		}
+		applied, reached := []EvsGitOid{}, false
+		for _, moved := range state.Tips {
+			if moved.Tip != nil && !replayed.stopped(state, moved.Version) {
+				applied = append(applied, *moved.Tip)
+				reached = reached || held[*moved.Tip]
+			}
+		}
+		if reached {
+			tips[refId] = applied
+		}
+	}
+	for refId, applied := range tips {
+		// a state promises that its tips are held, past HEAD too where the parent fetched and did not merge
+		for _, tip := range applied {
+			if err := harnessCopyGitReached(ctx, view, repo, tip, held, false); err != nil {
+				return err
+			}
+		}
+		if err := repo.writeReplayState(states[refId]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Stream and rehash every reachable object of the parent's own once. What it
 // borrows from the device's store the child borrows too, under the same
 // roots, so only work no push carried yet is copied. An omitted sparse blob
 // keeps its authenticated locator, so launching a child never fetches it.
 func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepository, head EvsGitOid) error {
+	return harnessCopyGitReached(ctx, view, repo, head, map[EvsGitOid]bool{}, true)
+}
+
+// harnessCopyGitGraph for what seen does not name yet. judged says that the
+// parent worked on this head, so its history is no news to the child: what the
+// parent only fetched still taints the child's run where it is read.
+func harnessCopyGitReached(ctx context.Context, view *GitRepository, repo *GitRepository, head EvsGitOid, seen map[EvsGitOid]bool, judged bool) error {
 	store := view.objects
 	if view.borrow != nil {
 		borrows, release, err := repo.holdStore(ctx)
@@ -166,7 +218,6 @@ func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepo
 			return err
 		}
 	}
-	seen := map[EvsGitOid]bool{}
 	pending := newEvsGitObjectQueue(func(oid EvsGitOid) bool { return seen[oid] }, head)
 	for 0 < pending.count() {
 		if err := ctx.Err(); err != nil {
@@ -222,7 +273,7 @@ func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepo
 			}
 		}
 	}
-	if repo.objects.admission != nil {
+	if judged && repo.objects.admission != nil {
 		// the parent's judged history, whose mark the child already carries
 		repo.objects.admission.add(head)
 	}

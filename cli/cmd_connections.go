@@ -4,7 +4,8 @@
 //
 //	ur connections ls [--json]
 //	    label, service, account, features and scopes, state, route, when it was connected and its refresh token last
-//	    written: never a token, a subject or a client
+//	    written: never a token, a subject or a client; then how many a removed device could still sign in to
+//	    (connections.replace.ls, §25.7's A lost device)
 //	ur connections show <label> [--json]
 //	    the same for one connection
 //	ur connections replace [--json]
@@ -14,14 +15,21 @@
 //	    connect's; at a provider that ends no single sign-in, the page where the person removes the app first
 //	ur connections replace <label> --done
 //	    the person's word that it need not be replaced, or that they ended the old one themselves
+//	ur connections keep <label>
+//	    the same word for one that stays as it is, confirmed on /dev/tty: ur no longer lists it to replace on this device
+//	    (connections.replace.dismiss)
 //	ur disconnect <label>
 //	    what disconnecting does shown first (connections.disconnect.plan): the calendar links that name the connection,
 //	    which go with it, then how each of its tokens ends and the provider's pages where the person removes the app;
 //	    confirmed on /dev/tty, then the Confirm method connections.disconnect carries out what was shown. A token the
 //	    provider would not end is shown with its outcome, and the person is asked again whether to disconnect anyway
+//	ur disconnect --all
+//	    the person's own Leave (§25.7's Leave and removal row; cmd_connections_leave.go): every connected service and
+//	    every plan login of theirs, ended the same way
 //
-// The daemon refuses connections.disconnect, connections.connect and connections.replace.dismiss to a caller with a harness
-// process among its ancestors, so an agent's shell cannot disconnect or replace a service. Every string the daemon answers reaches the terminal through HarnessSanitizeLine.
+// The daemon refuses connections.disconnect, connections.leave, connections.connect and connections.replace.dismiss to a
+// caller with a harness process among its ancestors, so an agent's shell cannot disconnect or replace a service. Every
+// string the daemon answers reaches the terminal through HarnessSanitizeLine.
 
 package cli
 
@@ -42,12 +50,14 @@ import (
 const urConnectionsUsage = "  ur connections ls [--json] [--network=<net>]\n" +
 	"  ur connections show <label> [--json] [--network=<net>]\n" +
 	"  ur connections replace [--json] [--network=<net>]\n" +
-	"  ur connections replace <label> [--done] [--network=<net>]"
+	"  ur connections replace <label> [--done] [--network=<net>]\n" +
+	"  ur connections keep <label> [--network=<net>]"
 
 var (
 	// The person answered other than yes.
 	errUrDisconnectNotDone = errors.New("not disconnected: the connection stands")
 	errUrReplaceNotDone    = errors.New("not replaced: a removed device may still sign in to it")
+	errUrReplaceNotListed  = errors.New("nothing of that label to replace: ur connections replace lists what there is")
 )
 
 // Registers ur connections and ur disconnect.
@@ -59,9 +69,10 @@ func init() {
 		run:     runUrConnections,
 	})
 	registerUrCommand(&urCommand{
-		name:    "disconnect",
-		usage:   "  ur disconnect <label> [--network=<net>]",
-		summary: "disconnect a connected service: its tokens ended, its calendar links and its storage removed",
+		name: "disconnect",
+		usage: "  ur disconnect <label> [--network=<net>]\n" +
+			"  ur disconnect --all [--network=<net>]",
+		summary: "disconnect a connected service: its tokens ended, its calendar links and its storage removed; --all, before you leave the network, every one and every plan login of yours",
 		run:     runUrDisconnect,
 	})
 }
@@ -72,6 +83,9 @@ func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	jsonOut := urOptionBool(options, "--json")
 	if urOptionBool(options, "replace") {
 		return runUrConnectionsReplace(ctx, cli, network, urOptionString(options, "<label>"), urOptionBool(options, "--done"), jsonOut)
+	}
+	if urOptionBool(options, "keep") {
+		return runUrConnectionsKeep(ctx, cli, network, urOptionString(options, "<label>"))
 	}
 	if urOptionBool(options, "show") {
 		view := &sidecar.ConnectionView{}
@@ -107,11 +121,16 @@ func runUrConnections(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			sidecar.HarnessSanitizeLine(view.Account), urConnectionState(view), strings.Join(on, ","), view.Egress)
 	}
 	replaces, err := readUrConnectionReplaces(ctx, cli, network)
+	// two removed devices could read one, and one replacement answers both
+	repoIds := map[sidecar.Id]bool{}
+	for _, replace := range replaces {
+		repoIds[replace.RepoId] = true
+	}
 	switch {
 	case err != nil && !urDaemonLacksMethod(err):
-		cli.printf("what a removed device could still sign in to was not read: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
-	case 0 < len(replaces):
-		cli.printf("a removed device may still sign in to %d of your services and calendars: ur connections replace lists them\n", len(replaces))
+		fmt.Fprintf(cli.stderr, "what a removed device could still sign in to was not read: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+	case 0 < len(repoIds):
+		cli.printf("a removed device may still sign in to %d of your services and calendars: ur connections replace lists them\n", len(repoIds))
 	}
 	return nil
 }
@@ -150,7 +169,7 @@ func runUrConnectionsReplace(ctx context.Context, cli *urCli, network string, la
 	}
 	index := slices.IndexFunc(views, func(view *sidecar.ConnectionReplaceView) bool { return view.Label == label })
 	if index < 0 {
-		return errors.New("nothing of that label to replace: ur connections replace lists what there is")
+		return errUrReplaceNotListed
 	}
 	view := views[index]
 	name := sidecar.HarnessSanitizeLine(view.Label)
@@ -191,6 +210,32 @@ func runUrConnectionsReplace(ctx context.Context, cli *urCli, network string, la
 		return errUrReplaceNotDone
 	}
 	return urConnectSignIn(ctx, cli, &sidecar.DaemonConnectionConnectParams{Network: network, Purpose: sidecar.ConnectPurposeReplace, RepoId: &view.RepoId})
+}
+
+// ur connections keep: the person's yes that a connection or calendar stays as it is, then no longer listed on this device.
+func runUrConnectionsKeep(ctx context.Context, cli *urCli, network string, label string) error {
+	views, err := readUrConnectionReplaces(ctx, cli, network)
+	if err != nil {
+		return err
+	}
+	index := slices.IndexFunc(views, func(view *sidecar.ConnectionReplaceView) bool { return view.Label == label })
+	if index < 0 {
+		return errUrReplaceNotListed
+	}
+	name := sidecar.HarnessSanitizeLine(label)
+	yes, err := confirmOnTty(cli, fmt.Sprintf("Keep %s as it is? A device you removed may still use its sign-in until that lapses.", name))
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errUrConnectNotChanged
+	}
+	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsReplaceDismiss,
+		&sidecar.DaemonConnectionReplaceDismissParams{Network: network, RepoId: views[index].RepoId}, true, nil); err != nil {
+		return err
+	}
+	cli.printf("kept        %s\n", name)
+	return nil
 }
 
 // One thing a removed device could still sign in to, and what the person does about it.
@@ -268,23 +313,18 @@ func printUrConnectionView(cli *urCli, view *sidecar.ConnectionView) {
 // and asked about again.
 func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
+	if urOptionBool(options, "--all") {
+		return runUrDisconnectAll(ctx, cli, network)
+	}
 	plan := &sidecar.ConnectionDisconnectPlan{}
 	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsDisconnectPlan, &sidecar.DaemonConnectionLabelParams{Network: network,
 		Label: urOptionString(options, "<label>")}, false, plan); err != nil {
 		return err
 	}
-	cli.printf("disconnect  %s: %s as %s\n", sidecar.HarnessSanitizeLine(plan.Label), sidecar.HarnessSanitizeLine(plan.Service),
-		sidecar.HarnessSanitizeLine(plan.Account))
+	printUrDisconnectPlan(cli, plan)
 	linkRepoIds := []sidecar.Id{}
 	for _, link := range plan.Links {
 		linkRepoIds = append(linkRepoIds, link.RepoId)
-		cli.printf("removes the calendar link %s (%s)\n", sidecar.HarnessSanitizeLine(link.Label), sidecar.HarnessSanitizeLine(link.Calendar))
-	}
-	for _, token := range plan.Tokens {
-		cli.printf("token       %-8s %s\n", token.Platform, urDisconnectHow(token.How))
-	}
-	for _, page := range plan.Pages {
-		cli.printf("remove the app at %s\n", sidecar.HarnessSanitizeLine(page.Url))
 	}
 	yes, err := confirmOnTty(cli, fmt.Sprintf("Disconnect %s, so no agent's tool reaches it?", sidecar.HarnessSanitizeLine(plan.Label)))
 	if err != nil {
@@ -315,6 +355,27 @@ func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
+	printUrDisconnected(cli, disconnected)
+	return nil
+}
+
+// What disconnecting one connection does: the calendar links that go with it first, then how each token ends.
+func printUrDisconnectPlan(cli *urCli, plan *sidecar.ConnectionDisconnectPlan) {
+	cli.printf("disconnect  %s: %s as %s\n", sidecar.HarnessSanitizeLine(plan.Label), sidecar.HarnessSanitizeLine(plan.Service),
+		sidecar.HarnessSanitizeLine(plan.Account))
+	for _, link := range plan.Links {
+		cli.printf("removes the calendar link %s (%s)\n", sidecar.HarnessSanitizeLine(link.Label), sidecar.HarnessSanitizeLine(link.Calendar))
+	}
+	for _, token := range plan.Tokens {
+		cli.printf("token       %-8s %s\n", token.Platform, urDisconnectHow(token.How))
+	}
+	for _, page := range plan.Pages {
+		cli.printf("remove the app at %s\n", sidecar.HarnessSanitizeLine(page.Url))
+	}
+}
+
+// What disconnecting one connection came to.
+func printUrDisconnected(cli *urCli, disconnected *sidecar.ConnectionDisconnected) {
 	printUrDisconnectTokens(cli, disconnected)
 	for _, link := range disconnected.Links {
 		cli.printf("removed the calendar link %s\n", sidecar.HarnessSanitizeLine(link.Label))
@@ -325,7 +386,6 @@ func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if disconnected.Deleted {
 		cli.printf("disconnected %s\n", sidecar.HarnessSanitizeLine(disconnected.Label))
 	}
-	return nil
 }
 
 // How a planned token ends, in words.

@@ -30,8 +30,10 @@ type harnessPathRow struct {
 // the same thing. An untested pin must stay open.
 func checkHarnessPaths(data []byte, ledger *conformanceLedger) error {
 	var manifest struct {
-		V     int               `json:"v"`
-		Paths []*harnessPathRow `json:"paths"`
+		V int `json:"v"`
+		// which harnesses the release offers, whatever the ledger says of them
+		Launch []string          `json:"launch"`
+		Paths  []*harnessPathRow `json:"paths"`
 	}
 	if err := jsonv2.Unmarshal(data, &manifest, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return err

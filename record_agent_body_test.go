@@ -61,7 +61,9 @@ type testAgentSubkeys struct {
 // Binds a device's record to subkeys made here, which turns version 3 on for it.
 func newTestAgentSubkeys(t *testing.T, device *testRecordDevice) *testAgentSubkeys {
 	subkeys := &testAgentSubkeys{t: t, device: device, agentKeys: map[sidecar.Id]ed25519.PrivateKey{}}
-	device.signProvenance = subkeys.sign
+	device.signProvenance = func(agentId sidecar.Id, purpose string, message []byte, _ int64) (*sidecar.AgentProvenanceSignature, error) {
+		return subkeys.sign(agentId, purpose, message)
+	}
 	return subkeys
 }
 
@@ -640,10 +642,31 @@ func TestRecordAgentBodyUnsignedSealsVersionOne(t *testing.T) {
 	}
 }
 
-// The settings default leaves version 3 off until M6's rollout sets it.
-func TestRecordAgentBodyOffByDefault(t *testing.T) {
-	if sidecar.DefaultSidecarSettings().AgentSubkeys.SignRecordEntries {
-		t.Fatal("version 3 seals by default")
+// What an agent's signature adds to each of its entries: 209 bytes around the body, so about a tenth of what a short
+// entry and its statement take (docs: the storage of a run). It must not grow unseen.
+func TestRecordAgentSignatureByteCount(t *testing.T) {
+	cert, err := proto.Marshal(&protocol.AgentCert{
+		SidecarId:  sidecar.NewId().Bytes(),
+		AgentId:    sidecar.NewId().Bytes(),
+		PublicKey:  make([]byte, ed25519.PublicKeySize),
+		NotAfterMs: 1798761600000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 700)
+	signed, err := proto.Marshal(&protocol.AgentSignedBody{
+		Body:      body,
+		AgentId:   sidecar.NewId().Bytes(),
+		KeyId:     make([]byte, sha256.Size),
+		Signature: make([]byte, ed25519.SignatureSize),
+		AgentCert: cert,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added := len(signed) - len(body); added < 190 || 215 < added {
+		t.Fatalf("an agent's signature adds %d bytes to an entry", added)
 	}
 }
 

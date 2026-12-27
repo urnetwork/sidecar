@@ -315,7 +315,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 		}
 	}()
 	if scope := mcpImportScope(network); scope != nil {
-		private := family.spec.Name == "record" || family.spec.Name == "record_entry"
+		private := family.spec.Name == "record" || family.spec.Name == "record_entry" || strings.HasPrefix(family.spec.UriTemplate, mcpMailUriPrefix)
 		if family.spec.Name == "evs" {
 			id, _, err := mcpEvsUriVariables(variables)
 			if err != nil {
@@ -332,6 +332,14 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 			return "", err
 		}
 		ctx = next
+	} else if family.spec.Name == "evs" {
+		id, _, err := mcpEvsUriVariables(variables)
+		if err != nil {
+			return "", err
+		}
+		if err := mcpContainerMailbox(network, McpAccess{Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: id}}); err != nil {
+			return "", err
+		}
 	}
 	meter := &mcpMeter{}
 	result := newMcpResult(call)
@@ -351,7 +359,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	if err != nil {
 		return "", errMcpMatcher
 	}
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return "", errMcpResultSecret
 	}
 	encoded, err := json.Marshal(envelope)

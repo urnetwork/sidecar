@@ -39,10 +39,10 @@ func (self *HarnessCall) prefetchBuild(ctx context.Context, container HarnessCon
 	root, ok := container.(harnessJobRoot)
 	if !ok || runtime.GOOS != "linux" || self.profile != HarnessProfileEnclave || self.planFirst ||
 		self.agent == nil || self.agent.profile != HarnessProfileEnclave || self.run == nil || self.agent.run != self.run ||
-		self.toolName != harnessToolBash || !harnessGoBuild(argv) || self.agent.harness.hosts == nil {
+		self.toolName != harnessToolBash || !harnessGoBuild(argv) || self.agent.harness.hostPool() == nil {
 		return noop
 	}
-	settings := self.agent.harness.hosts.settings
+	settings := self.agent.harness.hostPool().settings
 	if settings.PrefetchEntries <= 0 || settings.PrefetchBytes <= 0 || !self.agent.canPrefetch(ctx) ||
 		!slices.Contains(self.run.TaintReasons(), harnessContainerTaint) {
 		return noop
@@ -50,25 +50,25 @@ func (self *HarnessCall) prefetchBuild(ctx context.Context, container HarnessCon
 	help, cancel := context.WithCancel(ctx)
 	var worker sync.WaitGroup
 	worker.Go(func() {
-		runtime.LockOSThread()
-		harnessInstallPriority(harnessBackground)
-		work := harnessHostWork{kind: "build cache", rank: harnessHostHelp, short: true, restartable: true,
-			threads: 1, bandwidth: settings.PrefetchBytes, readAhead: settings.PrefetchBytes,
-			on: HarnessWait{CallId: self.toolCallId}}
-		lease, err := self.agent.localLease(help, work)
-		if err != nil || lease == nil {
-			return
-		}
-		defer lease.completed(false)
-		if !lease.host.source.Enclave {
-			return
-		}
-		allowed := func() bool {
-			return self.agent.canPrefetch(lease.ctx) && lease.host.source.Allowed(lease.ctx)
-		}
-		if allowed() {
-			harnessWarmBuildCache(root, settings, byte(lease.request.ordinal), allowed)
-		}
+		harnessPriorityWorker(harnessBackground, func() {
+			work := harnessHostWork{kind: "build cache", rank: harnessHostHelp, short: true, restartable: true,
+				threads: 1, bandwidth: settings.PrefetchBytes, readAhead: settings.PrefetchBytes,
+				on: HarnessWait{CallId: self.toolCallId}}
+			lease, err := self.agent.localLease(help, work)
+			if err != nil || lease == nil {
+				return
+			}
+			defer lease.completed(false)
+			if !lease.host.source.Enclave {
+				return
+			}
+			allowed := func() bool {
+				return self.agent.canPrefetch(lease.ctx) && lease.host.source.Allowed(lease.ctx)
+			}
+			if allowed() {
+				harnessWarmBuildCache(root, settings, byte(lease.request.ordinal), allowed)
+			}
+		})
 	})
 	return func() {
 		cancel()

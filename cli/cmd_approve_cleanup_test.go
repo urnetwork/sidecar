@@ -24,12 +24,14 @@ type testUrCleanupTarget struct {
 	revoked    []sidecar.Id
 }
 
-func (self *testUrCleanupTarget) approvalCleanupList(ctx context.Context, approvalId sidecar.Id) (*sidecar.SidecarCleanupList, error) {
+func (self *testUrCleanupTarget) approvalCleanupList(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.SidecarCleanupList, error) {
+	self.networks = append(self.networks, urMethodApprovalsCleanupList+" "+network)
 	self.listed += 1
 	return self.list, nil
 }
 
-func (self *testUrCleanupTarget) approvalCleanupRevoke(ctx context.Context, approvalId sidecar.Id) (*sidecar.SidecarCleanupRevocation, error) {
+func (self *testUrCleanupTarget) approvalCleanupRevoke(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.SidecarCleanupRevocation, error) {
+	self.networks = append(self.networks, urMethodApprovalsCleanupRevoke+" "+network)
 	self.revoked = append(self.revoked, approvalId)
 	return self.revocation, nil
 }
@@ -73,7 +75,8 @@ func TestApproveCleanupPrintsTheListItSigns(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String(), "--revoke"}); code != urExitOk || len(target.revoked) != 1 || target.revoked[0] != approvalId {
 		t.Fatalf("a yes: exit %d, revoked %v", code, target.revoked)
 	}
-	if len(target.decisions) != 0 || !strings.Contains(stdout.String(), "revoked 1 page Workers") || !strings.Contains(stdout.String(), "ur approve "+proposalId) {
+	if len(target.decisions) != 0 || strings.Contains(stdout.String(), "page Workers\n") ||
+		!strings.Contains(stdout.String(), "1 page Workers wait for another Owner or Admin") || !strings.Contains(stdout.String(), "ur approve "+proposalId) {
 		t.Errorf("the revoke: decided %v, printed %q", target.decisions, stdout.String())
 	}
 

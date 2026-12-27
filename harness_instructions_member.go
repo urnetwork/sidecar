@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -125,13 +126,25 @@ func (self *Sidecar) SetHarnessDeadlineDefaults(ctx context.Context, args *Membe
 	return self.saveHarnessPreferences(ctx, vaultId, saving, change)
 }
 
-// Preserve identity, authority and vault across preferences writes.
+// Preserve identity, authority and vault across preferences writes. A config that moves on under the write starts it
+// over, whole (harnessConfigAct).
 func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, saving *harnessSaving, change MemberHarnessConfigChange) error {
-	owner, err := self.harnessInstructionsOwner()
-	if err != nil {
-		return err
-	}
-	scope := owner.scope
+	return self.harnessConfigAct(ctx, change, ErrHarnessInstructionsChanged, func(act *harnessConfigAct) (func() error, error) {
+		owner, err := self.harnessInstructionsOwner()
+		if err != nil {
+			return nil, err
+		}
+		stands := func() error { return self.withHarnessInstructionsBinding(ctx, owner, nil) }
+		if err := act.owns(owner.scope.identity); err != nil {
+			return stands, err
+		}
+		owner.scope.sent = &act.sent
+		return stands, self.saveHarnessPreferencesAs(ctx, owner, vaultId, saving, act.change)
+	})
+}
+
+// One attempt at a preferences write, all of it under owner's config.
+func (self *Sidecar) saveHarnessPreferencesAs(ctx context.Context, owner *harnessInstructionsOwner, vaultId Id, saving *harnessSaving, change MemberHarnessConfigChange) error {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return err
@@ -147,8 +160,8 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, sav
 	if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
 		return err
 	}
-	if !scope.owns(place) {
-		return ErrHarnessConfigUnavailable
+	if !owner.scope.owns(place) {
+		return fmt.Errorf("%w: the network's config moved on before the write", ErrHarnessConfigUnavailable)
 	}
 	if place.vaultId != vaultId {
 		return ErrHarnessInstructionsChanged
@@ -174,7 +187,7 @@ func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMem
 // Bind every retry and signature to the same owner and config pin.
 func (self *Sidecar) writeHarnessMemberFile(ctx context.Context, owner *harnessInstructionsOwner, store *MemberHarnessConfig, place *memberHarnessConfigPlace, path string, saving *harnessSaving, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 	if !owner.scope.owns(place) {
-		return nil, ErrHarnessConfigUnavailable
+		return nil, fmt.Errorf("%w: the network's config moved on before the write", ErrHarnessConfigUnavailable)
 	}
 	writeCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
 	defer cancel()
@@ -202,7 +215,7 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 		sign: func(plan *EvsPushPlan, sign func() (*bridge.Signed, error)) (*bridge.Signed, error) {
 			if plan.RepoId != vaultId || plan.SignerSidecarId != identity.SidecarId ||
 				plan.ClientId != identity.ClientId || !proto.Equal(plan.Auth, pin) {
-				return nil, ErrHarnessConfigUnavailable
+				return nil, fmt.Errorf("%w: the network's config moved on before the write was signed", ErrHarnessConfigUnavailable)
 			}
 			var signed *bridge.Signed
 			err := self.withHarnessInstructionsBinding(ctx, owner, func() error {
@@ -218,14 +231,16 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 				!bytes.Equal(push.GetClientId(), identity.ClientId.Bytes()) || !proto.Equal(push.GetAuth(), pin) ||
 				statement.Verify(identity.IdentityPublicKey) != nil {
 				cancel()
-				return ErrHarnessConfigUnavailable
+				return fmt.Errorf("%w: the push is not the one this device signed for the write", ErrHarnessConfigUnavailable)
 			}
 			if err := self.withHarnessInstructionsBinding(ctx, owner, nil); err != nil {
 				cancel()
 				return err
 			}
+			owner.scope.noteSent()
 			return nil
 		},
+		refused: owner.scope.noteRefused,
 	}
 }
 

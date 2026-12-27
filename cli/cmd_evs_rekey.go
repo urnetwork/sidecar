@@ -7,8 +7,10 @@
 //
 // The job runs in the daemon (sidecar.GkmRekey), in pushes of at most 1,024 entry writes and at most 50 files a
 // second, and keeps its place after each push that commits, so the command returns at once and a daemon restarted
-// midway goes on from the last committed push when the command is run again. --ref names a ref by its name (main when
-// none is given) and each path a file or a directory with everything below it.
+// midway goes on from the last committed push when the command is run again; where the repo's keys turned meanwhile, as
+// after a removal, it begins at the first file again, stopped or running, since what it had rewritten opens with a key
+// the removed reader holds. --ref names a ref by its name (main when none is given) and each path a file or a
+// directory with everything below it.
 //
 // It covers the refs and paths named and says so, never the whole repo: evs cannot list a repo's refs (question
 // evs1-m2-01-ref-creation-fields), so a ref not named is not walked, and with no path each named ref is walked from
@@ -42,8 +44,8 @@ const (
 	urMethodEvsRekeyStatus = "evs.rekey.status"
 )
 
-// A hosted Sidecar's rekey jobs: one sidecar.GkmRekey on the network's evs client, which the daemon's composition
-// answers (daemon_clients.go). Nil, as in a build with no evs client, refuses ur evs rekey, saying so.
+// A hosted Sidecar's rekey jobs, which the daemon's composition assigns (urNetworkRekey, daemon_clients.go): one
+// sidecar.GkmRekey on each network's evs client. Nil in a build that composes none, where ur evs rekey refuses.
 var urDaemonRekey func(running *sidecar.Sidecar) (*sidecar.GkmRekey, error)
 
 // What ur evs rekey answers where the daemon builds no evs client.
@@ -53,36 +55,36 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsRekeyMethods)
 }
 
-// What the rekey methods act on: a target hosting a Sidecar with an evs client.
+// What the rekey methods act on: a target hosting a Sidecar with an evs client, of the network a call names
+// (namedSidecar).
 type urEvsRekeyTarget interface {
 	// Starts request's job, or resumes the repo's unfinished one, and answers where it starts from.
-	startRekey(request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error)
+	startRekey(network string, request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error)
 	// The repo's job, false when it has none.
-	rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error)
+	rekeyProgress(network string, repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error)
 }
 
-// The only hosted network's rekey jobs.
-func (self *urDaemonNetwork) rekey() (*sidecar.GkmRekey, error) {
+func (self *urDaemonNetwork) rekey(network string) (*sidecar.GkmRekey, error) {
 	if urDaemonRekey == nil {
 		return nil, errUrNoRekey
 	}
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
 	return urDaemonRekey(running)
 }
 
-func (self *urDaemonNetwork) startRekey(request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
-	rekey, err := self.rekey()
+func (self *urDaemonNetwork) startRekey(network string, request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
+	rekey, err := self.rekey(network)
 	if err != nil {
 		return nil, err
 	}
 	return rekey.Start(request)
 }
 
-func (self *urDaemonNetwork) rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
-	rekey, err := self.rekey()
+func (self *urDaemonNetwork) rekeyProgress(network string, repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
+	rekey, err := self.rekey(network)
 	if err != nil {
 		return nil, false, err
 	}
@@ -91,9 +93,11 @@ func (self *urDaemonNetwork) rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekey
 
 // evs.rekey.start's and evs.rekey.status's params. Refs are ref names as text.
 type urEvsRekeyParams struct {
-	RepoId sidecar.Id `json:"repo_id"`
-	Refs   []string   `json:"refs,omitempty"`
-	Paths  []string   `json:"paths,omitempty"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string     `json:"network,omitempty"`
+	RepoId  sidecar.Id `json:"repo_id"`
+	Refs    []string   `json:"refs,omitempty"`
+	Paths   []string   `json:"paths,omitempty"`
 }
 
 // A ref a job skipped.
@@ -165,7 +169,7 @@ func urEvsRekeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 					request.RefNames = append(request.RefNames, []byte(ref))
 				}
-				progress, err := rekey.startRekey(request)
+				progress, err := rekey.startRekey(params.Network, request)
 				if err != nil {
 					return nil, err
 				}
@@ -179,7 +183,7 @@ func urEvsRekeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				progress, known, err := rekey.rekeyProgress(params.RepoId)
+				progress, known, err := rekey.rekeyProgress(params.Network, params.RepoId)
 				if err != nil {
 					return nil, err
 				}
@@ -199,9 +203,10 @@ func runUrEvsRekey(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return fmt.Errorf("%q is no repo id", repoIdText)
 	}
+	params := &urEvsRekeyParams{Network: urOptionString(options, "--network"), RepoId: repoId}
 	reply := &urEvsRekeyReply{}
 	if urOptionBool(options, "--status") {
-		if err := cli.callDaemon(ctx, urMethodEvsRekeyStatus, &urEvsRekeyParams{RepoId: repoId}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodEvsRekeyStatus, params, false, reply); err != nil {
 			return err
 		}
 		if !reply.Known {
@@ -211,7 +216,6 @@ func runUrEvsRekey(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		printUrEvsRekey(cli, repoId, reply)
 		return nil
 	}
-	params := &urEvsRekeyParams{RepoId: repoId}
 	if refs, ok := options["--ref"].([]string); ok {
 		params.Refs = refs
 	}
@@ -260,7 +264,7 @@ func printUrEvsRekey(cli *urCli, repoId sidecar.Id, reply *urEvsRekeyReply) {
 		if reply.StopReason != "" {
 			cli.printf("  stopped: %s\n", reply.StopReason)
 		}
-		cli.printf("  run ur evs rekey %s again to go on from the last push that committed\n", repoId)
+		cli.printf("  run ur evs rekey %s again to go on from the last push that committed, or from the first file if the repo's keys have changed since\n", repoId)
 	case string(sidecar.GkmRekeyStateDone):
 		if 0 < reply.Left {
 			cli.printf("  the repo is not at the generation until the files left are rekeyed\n")

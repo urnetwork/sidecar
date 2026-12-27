@@ -271,13 +271,16 @@ type testServiceDialer struct {
 
 	stateLock sync.Mutex
 	exits     []*testServiceExit
-	// exits whose window opens and whose lookups never answer, until their context ends
+	// exits whose window never opens, and exits whose lookups never answer, until their context ends
 	silentExits   map[sidecar.Id]bool
 	silentResolve map[sidecar.Id]bool
-	goneExits     map[sidecar.Id]bool
-	hostAddrs     map[string][]netip.Addr
-	sessionArgs   []*sidecar.ServiceEgressDialArgs
-	unavailable   bool
+	// exits whose lookups end by the egress's own bound of ten seconds on its clock, with this error
+	lookupErrs  map[sidecar.Id]error
+	clock       *sidecartest.FakeClock
+	goneExits   map[sidecar.Id]bool
+	hostAddrs   map[string][]netip.Addr
+	sessionArgs []*sidecar.ServiceEgressDialArgs
+	unavailable bool
 	// a silent exit's window or lookup sends here as it starts to wait, so a test moves the clock only once it waits
 	waiting chan string
 }
@@ -290,6 +293,7 @@ func newTestServiceDialer(name string, server *testServiceServer, events *testSe
 		exits:         exits,
 		silentExits:   map[sidecar.Id]bool{},
 		silentResolve: map[sidecar.Id]bool{},
+		lookupErrs:    map[sidecar.Id]error{},
 		goneExits:     map[sidecar.Id]bool{},
 		hostAddrs:     map[string][]netip.Addr{},
 		waiting:       make(chan string, 8),
@@ -408,13 +412,24 @@ func (self *testServiceDialSession) Exit() (sidecar.Id, string) {
 func (self *testServiceDialSession) Resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	self.dialer.events.add("%s resolve %s", self.dialer.name, self.dialer.exitName(self.exit.clientId))
 	var silent bool
+	var lookupErr error
 	var addrs []netip.Addr
 	func() {
 		self.dialer.stateLock.Lock()
 		defer self.dialer.stateLock.Unlock()
 		silent = self.dialer.silentResolve[self.exit.clientId]
+		lookupErr = self.dialer.lookupErrs[self.exit.clientId]
 		addrs, _ = self.dialer.hostAddrs[host]
 	}()
+	if lookupErr != nil {
+		ended := self.dialer.clock.After(10 * time.Second)
+		self.dialer.waiting <- "resolve " + self.dialer.exitName(self.exit.clientId)
+		select {
+		case <-ended:
+		case <-ctx.Done():
+		}
+		return nil, lookupErr
+	}
 	if silent {
 		self.dialer.waiting <- "resolve " + self.dialer.exitName(self.exit.clientId)
 		<-ctx.Done()
@@ -474,6 +489,8 @@ type testServiceOverlay struct {
 	server  *testServiceServer
 	events  *testServiceEvents
 	sidecar bool
+	// what a dial does on its context first; nil for nothing
+	dialing func(ctx context.Context) error
 }
 
 func (self *testServiceOverlay) PrivateName(host string) bool {
@@ -487,6 +504,11 @@ func (self *testServiceOverlay) Resolve(ctx context.Context, host string) (netip
 
 func (self *testServiceOverlay) Dial(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
 	self.events.add("overlay dial %s", address)
+	if self.dialing != nil {
+		if err := self.dialing(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if address.Port() == 443 {
 		return self.server.tlsPipe.dial(ctx)
 	}
@@ -622,6 +644,88 @@ func TestServiceEgressPinsExitByClientId(t *testing.T) {
 	}
 }
 
+// A call to a private name goes over the sidecar's own network, and its trace hears of its own connection alone.
+func TestServiceEgressPrivateCallsTraceHearsItsOwnConnectionAlone(t *testing.T) {
+	world := newTestServiceWorld(t)
+	overlay := &testServiceOverlay{server: world.server, events: world.events, sidecar: true, dialing: sidecar.DialsOwnRequestForTest}
+	for _, host := range []*sidecar.ServiceEgressHost{
+		{Name: testServicePrivateHost, Port: 8080, Private: true, PlainHttp: true},
+		{Name: testServicePrivateHost, Port: 443, Private: true, PinnedSpkiSha256: world.authority.pin(t, testServicePrivateHost)},
+	} {
+		session, err := world.egress(t, newTestServiceDialer("device", world.server, world.events), overlay, "", nil).Session(
+			&sidecar.ServiceEgressSessionArgs{Policy: testServiceAutoPolicy(), Hosts: []*sidecar.ServiceEgressHost{host}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		url := "https://" + testServicePrivateHost + "/dav/"
+		if host.PlainHttp {
+			url = "http://" + testServicePrivateHost + ":8080/dav/"
+		}
+		ctx, connections := sidecar.CountConnectionsForTest(t.Context())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := session.Do(request)
+		if err != nil {
+			t.Fatalf("%s: %v", url, err)
+		}
+		response.Body.Close()
+		if count := connections.Load(); count != 1 {
+			t.Errorf("%s: the call's trace heard %d connections, want its own", url, count)
+		}
+	}
+}
+
+// The write of a session's first exit is a request on the way to the call's own: the call's trace hears of its own
+// connection alone, so a call that got none reads as never sent.
+func TestServiceEgressCallsTraceHearsItsOwnConnectionAlone(t *testing.T) {
+	world := newTestServiceWorld(t)
+	for _, reached := range []bool{false, true} {
+		record := &testServiceRecord{events: world.events}
+		dialer := newTestServiceDialer("device", world.server, world.events, &testServiceExit{clientId: sidecar.NewId(), country: "de"})
+		if !reached {
+			dialer.hostAddrs[testServiceApiHost] = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+		}
+		session, err := world.egress(t, dialer, nil, "de", nil).Session(&sidecar.ServiceEgressSessionArgs{
+			Policy: testServiceAutoPolicy(),
+			Route:  &sidecar.ServiceRoute{},
+			Hosts:  testServiceApiHosts(),
+			KeepExit: func(ctx context.Context, previous *sidecar.ServiceExit, next *sidecar.ServiceExit) (*sidecar.ServiceExit, error) {
+				if err := sidecar.DialsOwnRequestForTest(ctx); err != nil {
+					return nil, err
+				}
+				return record.keep(ctx, previous, next)
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		ctx, connections := sidecar.CountConnectionsForTest(t.Context())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+testServiceApiHost+"/v1/items", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := int64(0)
+		response, err := session.Do(request)
+		if err == nil {
+			response.Body.Close()
+			want = 1
+		}
+		if (err == nil) != reached {
+			t.Fatalf("reached %t: %v", reached, err)
+		}
+		if _, writes := record.kept(); writes != 1 {
+			t.Fatalf("reached %t: the exit was written %d times", reached, writes)
+		}
+		if count := connections.Load(); count != want {
+			t.Fatalf("reached %t: the call's trace heard %d connections, want %d", reached, count, want)
+		}
+	}
+}
+
 // An exit that does not answer within 20 s of the fake clock is replaced by the next, its reason written into the record
 // before anything goes through the new exit; one that has left the network is replaced at once, as gone.
 func TestServiceEgressFailoverWritesReasonFirst(t *testing.T) {
@@ -745,6 +849,78 @@ func TestServiceEgressFailoverOnSilentLookup(t *testing.T) {
 	}
 	if kept, _ := record.kept(); kept.ClientId != exitB.clientId || world.events.index("device dial A") != -1 {
 		t.Errorf("the record keeps %+v; events %q", kept, world.events.list())
+	}
+}
+
+// The egress ends a lookup by its own bound, half the exit's time. One in which nothing answered is asked again until the
+// exit's 20 s are over and the exit is replaced; one the exit answered, of a name whose servers are slow, fails its call
+// and changes nothing.
+func TestServiceEgressTellsASilentExitFromASlowName(t *testing.T) {
+	for _, silent := range []bool{true, false} {
+		world := newTestServiceWorld(t)
+		exitA := &testServiceExit{clientId: sidecar.NewId()}
+		exitB := &testServiceExit{clientId: sidecar.NewId()}
+		dialer := newTestServiceDialer("device", world.server, world.events, exitA, exitB)
+		dialer.clock = world.clock
+		dialer.lookupErrs[exitA.clientId] = sidecar.ErrServiceEgressUnresolved
+		if silent {
+			dialer.lookupErrs[exitA.clientId] = sidecar.ErrServiceEgressExitSilent
+		}
+		start := world.clock.Now()
+		record := &testServiceRecord{events: world.events, exit: &sidecar.ServiceExit{ClientId: exitA.clientId, ChosenMs: start.UnixMilli()}}
+		session, err := world.egress(t, dialer, nil, "", nil).Session(&sidecar.ServiceEgressSessionArgs{
+			Policy:   testServiceAutoPolicy(),
+			Route:    &sidecar.ServiceRoute{Exit: record.exit},
+			Hosts:    testServiceApiHosts(),
+			KeepExit: record.keep,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		answers := make(chan error, 1)
+		go func() {
+			_, _, err := testServiceGet(session, "https://"+testServiceApiHost+"/v1/items")
+			answers <- err
+		}()
+		guard, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if what := dialer.awaitWaiting(t, guard); what != "resolve A" {
+			t.Fatalf("silent %t: %s waited, want the lookup through A", silent, what)
+		}
+		if err := testAwaitTimerAt(guard, world.clock, start.Add(20*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(10 * time.Second)
+		if silent {
+			// the second before it is asked again
+			if err := testAwaitTimerAt(guard, world.clock, start.Add(11*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			world.clock.Advance(time.Second)
+			if what := dialer.awaitWaiting(t, guard); what != "resolve A" {
+				t.Fatalf("%s waited, want a second lookup through A", what)
+			}
+			world.clock.Advance(9*time.Second - time.Millisecond)
+			if _, writes := record.kept(); writes != 0 || world.events.index("device session choose") != -1 {
+				t.Fatalf("the exit was replaced before 20 s: %q", world.events.list())
+			}
+			world.clock.Advance(time.Millisecond)
+		}
+		select {
+		case err = <-answers:
+		case <-guard.Done():
+			t.Fatalf("silent %t: the call did not finish", silent)
+		}
+		kept, writes := record.kept()
+		if silent {
+			if err != nil || kept.ClientId != exitB.clientId || len(kept.Changes) != 1 || kept.Changes[0].Reason != sidecar.ServiceExitReasonUnanswered ||
+				kept.Changes[0].AtMs != start.Add(20*time.Second).UnixMilli() {
+				t.Errorf("a silent exit: %v, the record keeps %+v", err, kept)
+			}
+		} else if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable || writes != 0 || len(dialer.sessions()) != 1 {
+			t.Errorf("a slow name: %v, %d writes, events %q", err, writes, world.events.list())
+		}
 	}
 }
 
@@ -1229,6 +1405,16 @@ func TestServiceEgressRefusesUnboundSessions(t *testing.T) {
 	unbound.ExitAnswerTimeout = 0
 	if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: unbound, Dialer: dialer}); err == nil {
 		t.Error("an egress with no answer bound was made")
+	}
+	for _, field := range []func(settings *sidecar.ServiceEgressSettings) *time.Duration{
+		func(settings *sidecar.ServiceEgressSettings) *time.Duration { return &settings.ExitAnswerAgainTimeout },
+		func(settings *sidecar.ServiceEgressSettings) *time.Duration { return &settings.ExitAskAgainInterval },
+	} {
+		settings := sidecar.DefaultServiceEgressSettings()
+		*field(settings) = 0
+		if _, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Settings: settings, Dialer: dialer}); err == nil {
+			t.Error("an egress with no time for a silent exit was made")
+		}
 	}
 	unpinned := sidecar.DefaultServiceEgressSettings()
 	unpinned.PrivateKeyPinTimeout = 0

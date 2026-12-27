@@ -324,9 +324,10 @@ func mcpMailNoteRead(call *McpCall, messageId string, whole bool) {
 	}
 }
 
-// Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow.
+// Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow, and always
+// for an assistant outside URnetwork.
 func mcpMailWithholds(ctx context.Context, call *McpCall) bool {
-	if call == nil {
+	if call == nil || mcpOutsideOf(call) != nil {
 		return true
 	}
 	network, ok := call.Network.(mcpSignInMailNetwork)
@@ -449,12 +450,13 @@ func mcpMailClientOf(call *McpCall) (McpMailClient, error) {
 	return client, nil
 }
 
-// Whether err says the network's mail cannot serve now: no binding, mailbox, mailcfg, zone, gate or state yet.
+// Whether err says the network's mail cannot serve now: no binding, mailbox, mailcfg, zone, gate or state yet, or an
+// address record that does not open here, which is read again.
 func mcpMailUnavailableError(err error) bool {
 	for _, unavailable := range []error{
 		sidecar.ErrMailUnbound, sidecar.ErrMailNoMailbox, sidecar.ErrMailNoConfig, sidecar.ErrMailSendUnavailable,
-		sidecar.ErrMailConfigNotSynced, sidecar.ErrMailConfigNoZone, sidecar.ErrMailConfigNoGate, sidecar.ErrMailConfigUnseated,
-		sidecar.ErrMailReposNoState, sidecar.ErrApprovalNoState,
+		sidecar.ErrMailConfigNotSynced, sidecar.ErrMailConfigUnopened, sidecar.ErrMailConfigNoZone, sidecar.ErrMailConfigNoGate,
+		sidecar.ErrMailConfigUnseated, sidecar.ErrMailReposNoState, sidecar.ErrApprovalNoState,
 	} {
 		if errors.Is(err, unavailable) {
 			return true

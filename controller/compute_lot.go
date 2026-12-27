@@ -269,6 +269,23 @@ func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.Com
 	return computeCreditLotWithPeriod(env, ctx, settings, request, nil)
 }
 
+// As ComputeCreditLot for a store's month: the period it paid for is the network's tier from the same commit, so the
+// device that reported the purchase shows the plan it bought before the store's own notice of it arrives, and no other
+// device is sold a second one meanwhile. The notice, which alone knows whether the plan renews, still sets that.
+func ComputeCreditTierPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
+	ledger := settings
+	if ledger == nil {
+		ledger = model.DefaultComputeLedgerSettings()
+	}
+	if period == nil || period.PeriodEnd.IsZero() || request == nil || period.NetworkId != request.NetworkId || period.Market != request.Market {
+		return nil, fmt.Errorf("%w: a month's credit names the period it paid for, of its own network and market", ErrComputeLedgerArgs)
+	}
+	if err := period.check(ledger); err != nil {
+		return nil, err
+	}
+	return computeCreditLotWithPeriod(env, ctx, settings, request, period)
+}
+
 // Keeps a paid period with its grant under the same network fence. A replay must not clear a later billing retry.
 func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
 	if err := computeCreditCheck(request); err != nil {
@@ -284,7 +301,9 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 	}
 	now := clock.Now()
 	var answer *ComputeCreditAnswer
+	reserved := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		reserved = false
 		if request.VerifyInTx != nil {
 			if err := request.VerifyInTx(tx); err != nil {
 				return err
@@ -298,7 +317,24 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		if err != nil || !answer.Credited || period == nil {
 			return err
 		}
-		return computePlanPeriodInTx(env, ctx, tx, settings, period, now)
+		if period.Market.Store() {
+			// beside another plan, a store's month takes no place here: its report (ComputeMonthlyStoreReport), which
+			// alone knows whether it renews, says which is the network's plan, and what the other one's days are owed
+			rows, err := computePlanRowsInTx(env, ctx, tx, period.NetworkId, true)
+			if err != nil {
+				return err
+			}
+			live := computePlanLive(rows.monthly, rows.tier, now)
+			held := live != (computePlanRef{}) && live != computePlanRef{market: period.Market, marketRef: period.MarketRef}
+			if held || !computeMonthlyLeavesTier(rows.monthly, period) {
+				return nil
+			}
+		}
+		// the mail enclave's month is reserved from the grant before anything else is admitted on it (§48.13)
+		reserved, err = computeTierReservingInTx(env, ctx, tx, settings, period.NetworkId, now, func() error {
+			return computePlanPeriodInTx(env, ctx, tx, settings, period, now)
+		})
+		return err
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
@@ -307,7 +343,7 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		computeAlarm(env)(ComputeAlarmPurchaseFlagged)
 	}
 	if answer.Credited {
-		answer.Projected = computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, false)
+		answer.Projected = computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, reserved)
 		// a balance lifted above zero returns the account to active or low at once (§9.9; BAL-M12-12)
 		computeStateReview(env, ctx, settings, request.NetworkId)
 	}

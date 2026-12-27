@@ -740,7 +740,7 @@ func (self *DirectoryPhoneNotices) receiveRow(ctx context.Context, heads Directo
 		// the state cannot judge its version yet
 		return false, nil
 	}
-	accepted := self.requests.acceptNotice(auth, view, file)
+	accepted, _ := self.requests.acceptNotice(auth, view, file)
 	current := accepted != nil && accepted.version == file.Version
 	if !current && row.Outcome == "" {
 		// a version no rule takes, alarmed: the repair writes this request's pending notice over it
@@ -924,7 +924,7 @@ func (self *DirectoryPhoneNotices) readPrefix(ctx context.Context, heads Directo
 			NoticePath:         file.Path,
 			State:              DirectoryRequestPending,
 		}
-		accepted := self.requests.acceptNotice(auth, view, file)
+		accepted, _ := self.requests.acceptNotice(auth, view, file)
 		if accepted == nil {
 			continue
 		}

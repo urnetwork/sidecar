@@ -456,7 +456,11 @@ func (self *ConfigState) RecoveryWindow(proposalId []byte) (*ConfigRecoveryWindo
 	if len(proposalId) != sha256.Size {
 		return nil, false
 	}
-	proposal := self.proposals[[sha256.Size]byte(proposalId)]
+	return self.recoveryWindowOf(self.proposals[[sha256.Size]byte(proposalId)])
+}
+
+// See RecoveryWindow, of a proposal this state or one before it holds.
+func (self *ConfigState) recoveryWindowOf(proposal *configProposal) (*ConfigRecoveryWindow, bool) {
 	if proposal == nil || !proposal.windowed() {
 		return nil, false
 	}

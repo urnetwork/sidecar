@@ -202,8 +202,15 @@ func TestRegionAddressReachesNoLogMetricOrKey(t *testing.T) {
 	if !slices.Contains(fixture.regions.asked, testRegionRefusedCountryAddr) || !slices.Contains(fixture.regions.asked, testRegionAdmittedAddr) {
 		t.Fatal("the lookup was not asked the addresses, so the capture proves nothing")
 	}
-	if capture.ItemCount(sidecartest.PrivacyClassLog) < 3*len(testAbuseAdmissions())-3 {
-		t.Fatalf("%d log lines captured", capture.ItemCount(sidecartest.PrivacyClassLog))
+	// every admission leaves its line but a search's two, whose routes keep none (§21.5)
+	lined := 0
+	for _, admission := range testAbuseAdmissions() {
+		if admission.route != ComputeRouteSearchAdmission && admission.route != ComputeRouteSearchAuthorize {
+			lined += 1
+		}
+	}
+	if len(recording.lines()) != len(addrPorts)*lined || capture.ItemCount(sidecartest.PrivacyClassLog) < len(addrPorts)*lined {
+		t.Fatalf("%d service lines and %d log lines captured for %d admissions", len(recording.lines()), capture.ItemCount(sidecartest.PrivacyClassLog), len(addrPorts)*lined)
 	}
 	if capture.ItemCount(sidecartest.PrivacyClassRedis) == 0 || capture.ItemCount(sidecartest.PrivacyClassMetric) == 0 {
 		t.Fatal("no Redis entry or metric captured, so the scan reads nothing there")

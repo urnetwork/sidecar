@@ -28,6 +28,9 @@ func writeConfigClientDocument(writer io.Writer, document *configClientDocument)
 		if len(document.Rows) != 0 {
 			fields.byteList("rows", document.Rows)
 		}
+		if len(document.SigningKeys) != 0 {
+			fields.byteList("signing_keys", document.SigningKeys)
+		}
 		if len(document.VerifiedHeads) != 0 {
 			fields.field("verified_heads")
 			stream.array(len(document.VerifiedHeads), func(i int) {

@@ -98,6 +98,8 @@ type M8Api struct {
 	stateLock sync.Mutex
 	limits    map[string]int64
 	calls     map[string]int
+	// mail turned off since the world opened, which stands on
+	off bool
 }
 
 func newM8Api(clock sidecar.Clock) *M8Api {
@@ -119,12 +121,27 @@ func (self *M8Api) count(route string) {
 
 func (self *M8Api) MailEnable(ctx context.Context) (*sidecar.MailEnabled, error) {
 	self.count("POST /mail/enable")
+	self.setOff(false)
 	return &sidecar.MailEnabled{EnabledTime: self.clock.Now()}, nil
+}
+
+func (self *M8Api) MailDisable(ctx context.Context) error {
+	self.count("POST /mail/disable")
+	self.setOff(true)
+	return nil
+}
+
+func (self *M8Api) setOff(off bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.off = off
 }
 
 func (self *M8Api) MailStatus(ctx context.Context) (*sidecar.MailNetworkStatus, error) {
 	self.count("GET /mail/status")
-	return &sidecar.MailNetworkStatus{Enabled: true}, nil
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &sidecar.MailNetworkStatus{Enabled: !self.off}, nil
 }
 
 func (self *M8Api) Limits(ctx context.Context) (*sidecar.QuotaLimits, error) {

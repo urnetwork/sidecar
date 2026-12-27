@@ -32,6 +32,16 @@ func fs145InstallApproval(net *Net, world *fs145World) error {
 	return errFs145EnclavesUnimplemented
 }
 
+// An untagged world cannot authorize a restart.
+func fs145ApproveRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus) error {
+	return errFs145EnclavesUnimplemented
+}
+
+// An untagged world cannot decide one either.
+func fs145DecideRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus, approve bool) error {
+	return errFs145EnclavesUnimplemented
+}
+
 // An untagged world cannot authorize a create.
 func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.DaemonCloudCreateParams, name string) (sidecar.Id, error) {
 	return sidecar.Id{}, errFs145EnclavesUnimplemented

@@ -88,7 +88,7 @@ func TestEvsComponentTakesANoticeBeforeItsQueueDoes(t *testing.T) {
 			return test.component.Attach(test.env) == nil
 		}},
 		{name: "a holder's hints stream opened", receive: func(test *evsTestNoticeWorld, version uint64) bool {
-			test.component.holderHintsOpened()
+			test.component.client.holderHintsOpened()
 			return true
 		}},
 	} {

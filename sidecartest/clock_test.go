@@ -170,6 +170,25 @@ func TestFakeClockMovedTwiceAtOnceStaysAtTheLater(t *testing.T) {
 	}
 }
 
+// A test's ticker and its own jump move the clock at once. The shorter move ends last here, and the clock stays where
+// the longer one took it, or a timer that reads the clock as it fires would find its time not yet come.
+func TestFakeClockStaysWhereTheLongestOfTwoMovesTookIt(t *testing.T) {
+	start := DefaultClockStart()
+	clock := NewFakeClock(start)
+	clock.AfterFunc(time.Second, func() {
+		jumped := make(chan struct{})
+		go func() {
+			defer close(jumped)
+			clock.Advance(10 * time.Second)
+		}()
+		<-jumped
+	})
+	clock.Advance(2 * time.Second)
+	if got := clock.Now().Sub(start); got != 11*time.Second {
+		t.Errorf("the clock stands %s after its start, want 11s", got)
+	}
+}
+
 func TestFakeClockAwaitTimersSeesAWaiterArrive(t *testing.T) {
 	clock := NewFakeClock(DefaultClockStart())
 	woke := make(chan struct{})
@@ -363,5 +382,38 @@ func TestFakeClockWaitForATimeStandsInTheClocksLocation(t *testing.T) {
 	clock.Advance(time.Second)
 	if calls != 1 {
 		t.Fatalf("%d calls at the time", calls)
+	}
+}
+
+// A clock that follows real time runs what is due on it as real time passes, with no Advance, and stands still once its
+// context ends.
+func TestAFakeClockFollowsRealTime(t *testing.T) {
+	clock := NewFakeClock(DefaultClockStart())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		clock.FollowRealTime(ctx, time.Millisecond)
+	}()
+	guard := time.After(Scaled(30 * time.Second))
+	select {
+	case at := <-clock.After(20 * time.Millisecond):
+		if got := at.Sub(DefaultClockStart()); got < 20*time.Millisecond {
+			t.Errorf("the timer fired %s after the clock's start", got)
+		}
+	case <-guard:
+		t.Fatal("no timer fired")
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-guard:
+		t.Fatal("the clock follows real time past its context's end")
+	}
+	stood := clock.Now()
+	clock.Advance(time.Second)
+	if got := clock.Now().Sub(stood); got != time.Second {
+		t.Errorf("an Advance of a second moved the clock %s", got)
 	}
 }

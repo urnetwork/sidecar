@@ -179,8 +179,8 @@ func (self *testHarnessReconnect) drop(away func()) {
 }
 
 // The views of one device share its connection. After a drop, one whose next event the device no longer has ends, and is
-// told why, and so is one whose agent closed meanwhile, whose last events nothing can say. The others go on from the event
-// each had, and miss none.
+// told why, where it has no way to be told and go on (TestHarnessRemoteWatchTakenUpAgain). The others go on from the event
+// each had, and miss none, also one whose agent closed meanwhile, which is shown the last it said.
 func TestHarnessRemoteReconnectEndsTheViewWithTheGap(t *testing.T) {
 	self := newTestHarnessReconnect(t, 4)
 	for range cap(self.goOn) {
@@ -212,14 +212,15 @@ func TestHarnessRemoteReconnectEndsTheViewWithTheGap(t *testing.T) {
 	})
 	self.expect("calm after the drop", going, 2, 3)
 	self.expect("calm's status after the drop", status, 2, 3)
+	self.expect("closing after the drop", ended, 2)
 	self.emit(calm, 1)
 	self.expect("calm's next", going, 4)
-	for name, view := range map[string]*testHarnessReconnectView{"gapped": gapped, "whole": whole, "ended": ended} {
+	for name, view := range map[string]*testHarnessReconnectView{"gapped": gapped, "whole": whole} {
 		if err := self.missed(view); !errors.Is(err, ErrHarnessRemoteMissed) || 0 < len(view.seqs) {
 			t.Errorf("%s: %v, %d more events", name, err, len(view.seqs))
 		}
 	}
-	for name, view := range map[string]*testHarnessReconnectView{"going": going, "status": status} {
+	for name, view := range map[string]*testHarnessReconnectView{"going": going, "status": status, "ended": ended} {
 		if err := self.missed(view); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -270,7 +271,7 @@ func TestHarnessRemoteReconnectOfEveryAgent(t *testing.T) {
 	self.emit(second, 1)
 	self.expect("every agent beside a refused one", every, 2)
 
-	// it has all of one that closes, so it goes on without it, also beside a view of that one alone, which ends
+	// it has all of one that closes, so it goes on without it, also beside a view of that one alone, which has all too
 	named := self.watch(&HarnessWatchOptions{Agents: []string{second.id.String()}})
 	self.close(second)
 	self.drop(func() {})
@@ -279,17 +280,23 @@ func TestHarnessRemoteReconnectOfEveryAgent(t *testing.T) {
 	if err := self.missed(every); err != nil {
 		t.Fatal(err)
 	}
-	if err := self.missed(named); !errors.Is(err, ErrHarnessRemoteMissed) {
+	if err := self.missed(named); err != nil {
 		t.Fatalf("a view of the one that closed: %v", err)
 	}
-	// one that was started while the link was down has told it nothing of its first events
+	// one that was started while the link was down is shown from its first event
 	self.drop(func() { self.emit(self.agent("third"), 1) })
-	// with that the last view of the device ended, and one that is opened after it begins at the oldest event kept
-	again := self.watch(&HarnessWatchOptions{Agents: []string{name}, From: map[string]uint64{name: 0}})
-	if err := self.missed(every); !errors.Is(err, ErrHarnessRemoteMissed) {
+	self.expect("an agent started meanwhile", every, 1)
+	if err := self.missed(every); err != nil {
 		t.Fatalf("an agent started meanwhile: %v", err)
 	}
-	self.expect("opened after the last one ended", again, 10, 11, 12, 13)
+	// and one of whose first events some are gone ends it, for it was told of none
+	self.drop(func() { self.emit(self.agent("fourth"), 10) })
+	// one that is opened after it begins at the oldest event kept
+	again := self.watch(&HarnessWatchOptions{Agents: []string{name}, From: map[string]uint64{name: 0}})
+	if err := self.missed(every); !errors.Is(err, ErrHarnessRemoteMissed) {
+		t.Fatalf("an agent started meanwhile that said more than is kept: %v", err)
+	}
+	self.expect("opened after one ended", again, 10, 11, 12, 13)
 	self.emit(first, 1)
 	self.expect("the next of the one opened again", again, 14)
 }
@@ -372,7 +379,8 @@ func TestHarnessRemoteReconnectOpensTwoAfterTheLastEnded(t *testing.T) {
 }
 
 // Which agents are still open can be unknown for a while after the link is back. No view ends of that, not even one whose
-// agent did close. All of them ask again until the list is there, and only then does the one that names a closed agent end.
+// agent did close. All of them ask again until the list is there, and then go on, the one that names a closed agent with
+// nothing more to be shown.
 func TestHarnessRemoteReconnectWithoutTheList(t *testing.T) {
 	for name, isBesideAll := range map[string]bool{"beside a view of every agent": true, "each named": false} {
 		self := newTestHarnessReconnect(t, 4)
@@ -414,8 +422,8 @@ func TestHarnessRemoteReconnectWithoutTheList(t *testing.T) {
 			if of != "closing" {
 				self.expect(name+", "+of+" with the list there", view, 2)
 			}
-			if err := self.missed(view); errors.Is(err, ErrHarnessRemoteMissed) != (of == "closing") {
-				t.Errorf("%s: the view of %s with the list there: %v", name, of, err)
+			if err := self.missed(view); err != nil || of == "closing" && len(view.seqs) != 0 {
+				t.Errorf("%s: the view of %s with the list there: %v, %d more events", name, of, err, len(view.seqs))
 			}
 		}
 	}

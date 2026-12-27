@@ -38,11 +38,13 @@ type ConfigSequencerControl interface {
 // handover's two ends (storage_log_handoff.go): the tip of a log written here
 // whose former holder has not stopped, and where this holder's log went.
 type ConfigSequencerCheckpoint struct {
-	Committed *bridge.AuthPin         `json:"committed,omitempty"`
-	Floor     *bridge.AuthPin         `json:"floor,omitempty"`
-	Writing   *bridge.AuthPin         `json:"writing,omitempty"`
-	Arriving  *bridge.AuthPin         `json:"arriving,omitempty"`
-	Moved     *ConfigSequencerHandoff `json:"moved,omitempty"`
+	Committed *bridge.AuthPin `json:"committed,omitempty"`
+	Floor     *bridge.AuthPin `json:"floor,omitempty"`
+	Writing   *bridge.AuthPin `json:"writing,omitempty"`
+	Arriving  *bridge.AuthPin `json:"arriving,omitempty"`
+	// Set while the log is stopped for its handoff (storage_log_handoff.go, storage_log_moved.go): another holder appends
+	// to it.
+	Moved *ConfigSequencerHandoff `json:"moved,omitempty"`
 }
 
 // Whether a restore is due or an adoption is half written. Appends answer
@@ -59,11 +61,6 @@ func (self ConfigSequencerCheckpoint) atHosted() bool {
 // The control file that holds a network's checkpoint.
 func configSequencerControlName(id Id) string {
 	return "migrate/config-log-" + id.String()
-}
-
-// Whether a pin is set and carries a whole chain digest.
-func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
-	return pin != nil && len(pin.GetChain()) == sha256.Size
 }
 
 // Loads the network's checkpoint from the control files: empty when there is
@@ -173,6 +170,32 @@ func (self *ConfigSequencer) requireRestore(ctx context.Context, network *config
 	return self.checkpointWrite(ctx, network, checkpoint)
 }
 
+// Ends the restore that waits at copy, the tip of the export this store was restored from, by the store's own log,
+// which the export brought whole. A floor a device raised past the copy, a run half written and a log that does not
+// hold the copy all keep waiting.
+func (self *ConfigSequencer) restoreFromCopy(ctx context.Context, id Id, copy *bridge.AuthPin) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.Writing != nil || !equalConfigAdoptionPin(checkpoint.Floor, copy) {
+		return nil
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return err
+	}
+	if network.log == nil || !network.log.State().OnChain(copy) {
+		return nil
+	}
+	checkpoint.Floor = nil
+	return self.checkpointWrite(ctx, network, checkpoint)
+}
+
 // Handles a statement the verifier refused as a replay or for its signer
 // while its header pins a position past the cached tip. Where the store holds
 // the next entry, that entry is applied and the append judges again (true).
@@ -261,9 +284,9 @@ type ConfigAdoptedRun struct {
 	policy     configAdoptPolicy
 }
 
-// The rules that can change a verdict. The verifier that judged a run holds a
-// copy of the settings of the one that writes it (ConfigSequencer's
-// verifierSettings), so the rules compare by value and never by where they are.
+// The rules that can change a verdict. A sequencer verifies each network under
+// its own copy of its settings (ConfigSequencer.verifierSettings), so the rules
+// compare by value and never by where they are.
 type configAdoptPolicy struct {
 	pinRetentionMs int64
 	recovery       ConfigRecoverySettings
@@ -274,7 +297,7 @@ type configAdoptPolicy struct {
 
 // A spend check as its rules compare: ours by its settings, nil for none, and
 // any other by itself. One that does not compare is the same only within the
-// settings that hold it.
+// settings that hold it and a sequencer's copies of them.
 func configAdoptSpendRules(settings *ConfigLogSettings) any {
 	switch check := settings.AclSpendCheck.(type) {
 	case nil:
@@ -284,6 +307,9 @@ func configAdoptSpendRules(settings *ConfigLogSettings) any {
 	default:
 		if reflect.ValueOf(check).Comparable() {
 			return check
+		}
+		if settings.copiedFrom != nil {
+			return settings.copiedFrom
 		}
 		return settings
 	}
@@ -915,14 +941,44 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 // counting as done, so a retry after a lost answer is safe. Refused while a
 // restore is due.
 func (self *ConfigSequencer) WriteRun(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, configAdoptWrite)
+	return self.writeRun(ctx, id, run, configAdoptWrite, nil)
+}
+
+// Writes a verified run as WriteRun does into a store that holds none of the log, or that handed the log to from, the
+// zero id for api, and takes it back: the run then continues what this store stopped at, and the stop ends in the write
+// that commits the run. A log stopped for another holder than from is taken back only with a run that goes on past that
+// stop: the holder it went to has given it on since, and from has stopped at the run's end for this store. One that
+// ends at the stop or before it stays the other holder's.
+func (self *ConfigSequencer) TakeRunBack(ctx context.Context, id Id, run *ConfigAdoptedRun, from Id) error {
+	return self.writeRun(ctx, id, run, configAdoptWrite, &from)
+}
+
+// Judges run as TakeRunBack would and writes nothing. A mover asks this before the run's source stops for it: a log
+// stopped for a store that then refuses it would be left with no sequencer.
+func (self *ConfigSequencer) CheckRunBack(ctx context.Context, id Id, run *ConfigAdoptedRun, from Id) error {
+	if err := self.checkRunForm(id, run, configAdoptWrite); err != nil {
+		return err
+	}
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	_, err = self.judgeRun(ctx, network, run, configAdoptWrite, &from)
+	return err
+}
+
+// Whether err is this store's own word that it does not take a run, rather than a store it could not read.
+func configRunNotTaken(err error) bool {
+	return errors.Is(err, ErrConfigAdoptDisagrees) || errors.Is(err, ErrConfigAdoptNoRun) ||
+		errors.Is(err, ErrConfigRestoreRequired) || configLogMoved(err)
 }
 
 // Writes a witnessed run to end a restore (D-TEAM-39). A holder's alone,
 // since it needs the control files, and the run must hold the checkpoint's
 // floor.
 func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, configAdoptRestore)
+	return self.writeRun(ctx, id, run, configAdoptRestore, nil)
 }
 
 // What writeRun writes: a log delivered whole or a continuation, a restore's
@@ -946,8 +1002,27 @@ const (
 // the same one arriving, whose tip may have moved on since a kill, or the same
 // one that went to another holder, and leaves the arriving mark standing, as
 // any write to an arriving log does. Such a copy is dropped first where it ends
-// before what its holder still keeps (dropCopiedLog).
-func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode) (writeErr error) {
+// before what its holder still keeps (dropCopiedLog). back is the holder that
+// stopped at the run's end for this store (TakeRunBack), nil for none: neither
+// mark is left then.
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode, back *Id) error {
+	if err := self.checkRunForm(id, run, mode); err != nil {
+		return err
+	}
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	held, err := self.judgeRun(ctx, network, run, mode, back)
+	if err != nil || held.whole {
+		return err
+	}
+	return self.commitRun(ctx, network, run, held, mode, back)
+}
+
+// Refuses a run of another network or of other rules, and one with no proof of what it is written for.
+func (self *ConfigSequencer) checkRunForm(id Id, run *ConfigAdoptedRun, mode configAdoptMode) error {
 	restore := mode == configAdoptRestore
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
@@ -961,25 +1036,41 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	if !restore && !run.descended {
 		return ErrConfigAdoptNoRun
 	}
-	network, err := self.acquire(ctx, id)
-	if err != nil {
-		return err
-	}
-	defer self.release(network, true)
+	return nil
+}
+
+// What a store holds of a run that it takes.
+type configHeldRun struct {
+	// The tip of the store's own entries that the run goes on from, nil with none.
+	have *bridge.AuthPin
+	// It holds the run whole already, so there is nothing to write.
+	whole bool
+}
+
+// Whether the store takes run, under the network's gate, and what it holds of it. It writes nothing but for an arriving
+// log, whose old copy it drops (dropCopiedLog).
+func (self *ConfigSequencer) judgeRun(ctx context.Context, network *configSequencerNetwork, run *ConfigAdoptedRun, mode configAdoptMode, back *Id) (*configHeldRun, error) {
+	id, restore := network.id, mode == configAdoptRestore
 	if err := self.checkMoved(id); err != nil {
-		return err
+		return nil, err
 	}
 	if err := self.checkpointRead(ctx, network); err != nil {
-		return err
+		return nil, err
 	}
 	checkpoint := network.checkpoint
 	if checkpoint.Moved != nil && mode != configAdoptArriving {
-		return checkpoint.refusal()
+		if back == nil {
+			return nil, checkpoint.refusal()
+		}
+		if checkpoint.Moved.HolderId != *back &&
+			(run.Tip().GetVersion() <= checkpoint.Moved.Tip.GetVersion() || !run.onChain(checkpoint.Moved.Tip)) {
+			return nil, checkpoint.refusal()
+		}
 	}
 	// a log that this store holds as a copy of its holder's
 	copied := mode == configAdoptArriving && (checkpoint.Arriving != nil || checkpoint.Moved != nil)
 	if checkpoint.Floor != nil && !restore {
-		return configSequencerRestoreRequired()
+		return nil, configSequencerRestoreRequired()
 	}
 	tip, first := run.Tip(), uint64(0)
 	if 0 < len(run.entries) {
@@ -987,30 +1078,30 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	}
 	if writing := checkpoint.Writing; writing != nil && !equalConfigAdoptionPin(writing, tip) &&
 		(!copied || (first <= writing.GetVersion() && !run.onChain(writing))) {
-		return ErrConfigAdoptDisagrees
+		return nil, ErrConfigAdoptDisagrees
 	}
 	if !run.onChain(checkpoint.Floor) {
-		return ErrConfigAdoptDisagrees
+		return nil, ErrConfigAdoptDisagrees
 	}
 
 	// Compare existing objects before any new writes. The immutable creates
 	// then make a retry safe even if an answer to the original write was lost.
 	genesisKey := ConfigEntryKey(id, 0)
-	err = self.immutableMatch(ctx, genesisKey, run.genesis)
+	err := self.immutableMatch(ctx, genesisKey, run.genesis)
 	fresh := errors.Is(err, ErrBlobNotFound)
 	if !fresh && err != nil {
-		return err
+		return nil, err
 	}
 	if (fresh && run.from != nil) || (!fresh && mode == configAdoptArriving && !copied) {
-		return ErrConfigAdoptDisagrees
+		return nil, ErrConfigAdoptDisagrees
 	}
 	var have *bridge.AuthPin
 	if !fresh {
 		if err := self.catchUp(ctx, network); err != nil {
-			return err
+			return nil, err
 		}
 		if network.log == nil {
-			return ErrConfigAdoptDisagrees
+			return nil, ErrConfigAdoptDisagrees
 		}
 		have = network.log.Pin()
 		if copied && run.from == nil && have.GetVersion() < first {
@@ -1019,22 +1110,25 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	}
 	if copied && fresh {
 		if err := self.dropCopiedLog(ctx, network, first, tip); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if !fresh {
 		if tip.GetVersion() < have.GetVersion() || !run.onChain(have) {
-			return ErrConfigAdoptDisagrees
+			return nil, ErrConfigAdoptDisagrees
 		}
 		if run.from != nil && !network.log.State().OnChain(run.from) {
-			return ErrConfigAdoptDisagrees
+			return nil, ErrConfigAdoptDisagrees
 		}
 	}
 	// written already, and marked where its holder has yet to stop: a log that comes back at the tip it left with is
-	// not
-	if !checkpoint.restoring() && equalConfigAdoptionPin(checkpoint.Committed, tip) && equalConfigAdoptionPin(have, tip) &&
-		(mode != configAdoptArriving || checkpoint.Arriving != nil) {
-		return nil
+	// not, and neither is one taken back that still has a mark
+	settled := mode != configAdoptArriving || checkpoint.Arriving != nil
+	if back != nil {
+		settled = checkpoint.Arriving == nil && checkpoint.Moved == nil
+	}
+	if settled && !checkpoint.restoring() && equalConfigAdoptionPin(checkpoint.Committed, tip) && equalConfigAdoptionPin(have, tip) {
+		return &configHeldRun{have: have, whole: true}, nil
 	}
 	if restore && !run.descended {
 		var previous *bridge.ProjectionHeader
@@ -1044,7 +1138,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		base := run.state.Base()
 		if previous == nil || previous.GetConfigVersion() != base.GetConfigVersion() ||
 			!bytes.Equal(previous.GetConfigHeadSha256(), base.GetConfigHeadSha256()) {
-			return errors.New("restore needs the adopted config head's descent proof")
+			return nil, errors.New("restore needs the adopted config head's descent proof")
 		}
 	}
 	// A genesis can be absent after a base-one write or a partial adoption.
@@ -1065,31 +1159,37 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		}
 		return false, nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	started := fresh
 	for _, entry := range run.entries {
 		if sha256.Sum256(entry.bytes) != entry.digest {
-			return ErrConfigAdoptDisagrees
+			return nil, ErrConfigAdoptDisagrees
 		}
 		if !started && have.GetVersion() < entry.position {
 			if entry.position-1 != have.GetVersion() {
-				return ErrConfigAdoptDisagrees
+				return nil, ErrConfigAdoptDisagrees
 			}
 			started = true
 		}
 		if err := self.immutableMatch(ctx, ConfigEntryKey(id, entry.position), entry.bytes); err != nil && !errors.Is(err, ErrBlobNotFound) {
-			return err
+			return nil, err
 		}
 	}
 	for digest, rows := range run.rows {
 		if sha256.Sum256(rows) != digest {
-			return ErrConfigAdoptDisagrees
+			return nil, ErrConfigAdoptDisagrees
 		}
 		if err := self.immutableMatch(ctx, ConfigRowsKey(id, digest[:]), rows); err != nil && !errors.Is(err, ErrBlobNotFound) {
-			return err
+			return nil, err
 		}
 	}
+	return &configHeldRun{have: have}, nil
+}
+
+// Writes a run judgeRun took into the store, whose own entries end at have.
+func (self *ConfigSequencer) commitRun(ctx context.Context, network *configSequencerNetwork, run *ConfigAdoptedRun, held *configHeldRun, mode configAdoptMode, back *Id) (writeErr error) {
+	id, tip, checkpoint := network.id, run.Tip(), network.checkpoint
 	testHookBarrier("config_sequencer.adopt.verified", id.String())
 	if err := self.barrier(ctx, "adopt.verified", id, tip.GetVersion()); err != nil {
 		return err
@@ -1105,7 +1205,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	}
 	// What follows the end of a log that stopped here and is open is written entry by entry, each after its rows. A cut
 	// leaves that log, only shorter, which the next run goes on from: it stays open to reads.
-	if fresh || checkpoint.Writing != nil || !checkpoint.atHosted() {
+	if held.have == nil || checkpoint.Writing != nil || !checkpoint.atHosted() {
 		checkpoint.Writing = tip
 	}
 	if mode == configAdoptArriving || checkpoint.Arriving != nil {
@@ -1114,7 +1214,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	if err := self.checkpointWrite(ctx, network, checkpoint); err != nil {
 		return err
 	}
-	if err := self.writeRunObjects(ctx, network, run, have); err != nil {
+	if err := self.writeRunObjects(ctx, network, run, held.have); err != nil {
 		return err
 	}
 	testHookBarrier("config_sequencer.adopt.written", id.String())
@@ -1139,7 +1239,18 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return err
 		}
 	}
-	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip, Arriving: checkpoint.Arriving, Moved: checkpoint.Moved})
+	committed := ConfigSequencerCheckpoint{Committed: tip}
+	if back == nil {
+		committed.Arriving, committed.Moved = checkpoint.Arriving, checkpoint.Moved
+	}
+	if err := self.checkpointWrite(ctx, network, committed); err != nil {
+		return err
+	}
+	// a log whose holder has not stopped does not go on here yet
+	if self.hooks.Took != nil && committed.Arriving == nil && 0 < len(run.entries) {
+		self.hooks.Took(ctx, id, tip, network.log.State(), run.entries[len(run.entries)-1].bytes)
+	}
+	return nil
 }
 
 // Removes a copied log that ends before first, the first position its holder

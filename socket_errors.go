@@ -13,6 +13,7 @@
 package sidecar
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"syscall"
@@ -25,6 +26,8 @@ import (
 type socketErrorValue struct {
 	text  string
 	errno syscall.Errno
+	// the value this one is a case of, nil for none
+	value error
 }
 
 // The text alone.
@@ -32,8 +35,11 @@ func (self *socketErrorValue) Error() string {
 	return self.text
 }
 
-// The errno, so errors.Is(err, syscall.ECONNREFUSED) holds for no listener and busy.
+// The value it is a case of, or the errno, so errors.Is(err, syscall.ECONNREFUSED) holds for no listener and busy.
 func (self *socketErrorValue) Unwrap() error {
+	if self.value != nil {
+		return self.value
+	}
 	if self.errno == 0 {
 		return nil
 	}
@@ -45,6 +51,13 @@ var (
 	// Find's pick found nothing live and matching, or every ticket's listener refused or timed out
 	// without a better answer.
 	ErrSocketNoListener error = &socketErrorValue{text: "socket has no listener", errno: syscall.ECONNREFUSED}
+	// No listener answered because this device has no connection to the platform, which carries every stream: Find
+	// answered over HTTPS, all that gets through on §18.9's rung 3. A case of ErrSocketNoListener.
+	ErrSocketOffline error = &socketErrorValue{
+		text: "this device has no connection to the platform, which carries sockets, mail and a store on another device, " +
+			"and only HTTPS gets through",
+		value: ErrSocketNoListener,
+	}
 	// Every matching listener is at max_streams.
 	ErrSocketBusy error = &socketErrorValue{text: "socket listeners are busy", errno: syscall.ECONNREFUSED}
 	// The projection, or the listener's own evaluation of its config, does not allow the dial.
@@ -65,6 +78,21 @@ type SocketCodeError struct {
 	RetryAfter time.Duration
 	// With ErrSocketReset, the StreamReset's code (§6.7). RST_UNSPECIFIED otherwise.
 	ResetCode protocol.StreamResetCode
+	// With ErrSocketNoListener, what the first ticket that reached none ended with, nil where the dial had none to try. For this
+	// device's log alone (SocketDialCause): the text leaves it out.
+	Cause error
+}
+
+// Why a dial that found no listener found none, for this device's log: "" where err says so itself.
+func SocketDialCause(err error) string {
+	var codeErr *SocketCodeError
+	if !errors.As(err, &codeErr) || !errors.Is(codeErr.Err, ErrSocketNoListener) {
+		return ""
+	}
+	if codeErr.Cause == nil {
+		return "no ticket was found"
+	}
+	return codeErr.Cause.Error()
 }
 
 // The value's text, with the wait or the reset code when there is one.

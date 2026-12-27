@@ -186,7 +186,7 @@ func TestAclEvsAccessConfigAdminIsEveryConfigWriters(t *testing.T) {
 }
 
 // The directory: every admitted sidecar reads it and every one not read_only writes its own paths, a read_only one
-// holding r alone; admin only for its consented, not read_only admins, its creator and config writers (D-ACL-24,
+// holding r alone; admin only for its consented, not read_only config writers, its creator while it is one (D-ACL-24,
 // §8.8).
 func TestAclEvsAccessDirectory(t *testing.T) {
 	fixture := newAclTestFixture()
@@ -194,6 +194,7 @@ func TestAclEvsAccessDirectory(t *testing.T) {
 	member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	tagId := fixture.tag(owner)
 	creator := fixture.invitedDevice(owner)
+	fixture.view.configWriters[creator] = true
 	writer := fixture.device(owner, creator.Bytes())
 	fixture.view.configWriters[writer] = true
 	unconsentedWriter := fixture.device(member, NewId().Bytes())
@@ -226,6 +227,11 @@ func TestAclEvsAccessDirectory(t *testing.T) {
 		if rights := aclTestRights(state, c.sidecarId, directoryId, AclTokenAudienceEvs); rights != c.rights {
 			t.Errorf("case %d: %b, want %b", i, rights, c.rights)
 		}
+	}
+	// its creator administers it no more once that device writes no config, whatever the repo's admin row says
+	fixture.view.configWriters[creator] = false
+	if rights := aclTestRights(fixture.state(t), creator, directoryId, AclTokenAudienceEvs); rights != AclEvsRead|AclEvsWrite {
+		t.Errorf("a creator that writes no config: %b", rights)
 	}
 }
 
@@ -317,7 +323,8 @@ func TestAclEvsShareMustBeTheOwnersAndInForce(t *testing.T) {
 }
 
 // * and evs:* reach general and record repos only, never a kind §8.5 fixes, and a rule naming one of
-// those outright adds readers only to team_record and the network's mailcfg, nothing to a Team scope's own (QD-1107).
+// those outright adds readers only to team_record and the network's mailcfg, nothing to a Team scope's own (QD-1107). Of
+// the general repos they pass over the network's admin inbox alone, which a rule naming it outright still reaches (§15.8).
 func TestAclWildcardNeverReachesKindDefaults(t *testing.T) {
 	fixture := newAclTestFixture()
 	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
@@ -327,8 +334,24 @@ func TestAclWildcardNeverReachesKindDefaults(t *testing.T) {
 	for kind := protocol.RepoKind_REPO_KIND_GENERAL; kind <= protocol.RepoKind_REPO_KIND_SECRET; kind += 1 {
 		repoIds[kind] = aclTestKindRepo(fixture, kind, owner)
 	}
+	inboxIds := map[protocol.RepoInbox]Id{}
+	for _, inbox := range []protocol.RepoInbox{protocol.RepoInbox_REPO_INBOX_GROUP, protocol.RepoInbox_REPO_INBOX_ADMIN} {
+		inboxId, row := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+		row.Inbox, inboxIds[inbox] = inbox, inboxId
+	}
 	fixture.rule([]Id{tagId}, []*protocol.AclTarget{aclWildcardRepoTarget()}, protocol.AclAction_ACL_ACTION_READ)
+	outright := fixture.tag(owner)
+	named := fixture.agent(owner, outright)
+	fixture.rule([]Id{outright}, []*protocol.AclTarget{aclRepoTarget(inboxIds[protocol.RepoInbox_REPO_INBOX_ADMIN])}, protocol.AclAction_ACL_ACTION_READ)
 	state := fixture.state(t)
+	for inbox, inboxId := range inboxIds {
+		if rights := aclTestRights(state, agent, inboxId, AclTokenAudienceEvs); rights.Has(AclEvsRead) != (inbox == protocol.RepoInbox_REPO_INBOX_GROUP) {
+			t.Errorf("%s: rights %b by the rule over every repo", inbox, rights)
+		}
+	}
+	if rights := aclTestRights(state, named, inboxIds[protocol.RepoInbox_REPO_INBOX_ADMIN], AclTokenAudienceEvs); !rights.Has(AclEvsRead) {
+		t.Errorf("a rule naming the admin inbox outright gives %b", rights)
+	}
 	for kind, repoId := range repoIds {
 		want := aclRepoKindGeneral(kind) || kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_DIRECTORY
 		if rights := aclTestRights(state, agent, repoId, AclTokenAudienceEvs); rights.Has(AclEvsRead) != want {
@@ -640,8 +663,8 @@ type aclDeletedRepoWorld struct {
 	// vault
 	vaultId, vaultAdmin, vaultOwnerDevice, vaultStrangerAdmin, vaultFriend Id
 	// team record and mailcfg
-	teamRecordId, teamRecordAdmin, teamRecordReader Id
-	mailcfgId, mailcfgAdmin, mailcfgWriter          Id
+	teamRecordId, teamRecordAdmin, teamRecordReader, teamRecordFormerAdmin Id
+	mailcfgId, mailcfgAdmin, mailcfgWriter                                 Id
 }
 
 func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
@@ -683,6 +706,7 @@ func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
 
 	directoryOwner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
 	world.directoryCreator = fixture.invitedDevice(directoryOwner)
+	fixture.view.configWriters[world.directoryCreator] = true
 	world.directoryWriter = fixture.device(directoryOwner, world.directoryCreator.Bytes())
 	fixture.view.configWriters[world.directoryWriter] = true
 	world.directoryUnconsentedWriter = fixture.device(member, NewId().Bytes())
@@ -709,7 +733,12 @@ func newAclDeletedRepoWorld() *aclDeletedRepoWorld {
 	world.teamRecordReader = fixture.device(owner)
 	teamRecordId, teamRecord := fixture.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
 	world.teamRecordId = teamRecordId
-	teamRecord.Admins = []*protocol.AclRepoAdminRow{adminRow(world.teamRecordAdmin)}
+	world.teamRecordFormerAdmin = fixture.device(member)
+	// an Owner's device named a member's device its admin, whose row stands as any other's; one that a device filed for
+	// itself while its member was an Owner or Admin ended with that role
+	named := adminRow(world.teamRecordAdmin)
+	named.Signer = world.teamRecordReader.Bytes()
+	teamRecord.Admins = []*protocol.AclRepoAdminRow{named, adminRow(world.teamRecordFormerAdmin)}
 
 	world.mailcfgAdmin = fixture.device(member)
 	world.mailcfgWriter = fixture.device(member)
@@ -768,6 +797,7 @@ func TestAclEvsAccessDeletedRepoGivesItsStandingAdminsAdminAlone(t *testing.T) {
 		{name: "vault admin row of another member's device", repoId: world.vaultId, sidecarId: world.vaultStrangerAdmin},
 		{name: "vault share", repoId: world.vaultId, sidecarId: world.vaultFriend, live: AclEvsRead | AclEvsDeposit},
 		{name: "team record admin", repoId: world.teamRecordId, sidecarId: world.teamRecordAdmin, live: all | AclEvsDeposit, admin: true},
+		{name: "team record former admin", repoId: world.teamRecordId, sidecarId: world.teamRecordFormerAdmin, live: AclEvsDeposit},
 		{name: "team record reader", repoId: world.teamRecordId, sidecarId: world.teamRecordReader, live: AclEvsRead | AclEvsDeposit},
 		{name: "mailcfg admin", repoId: world.mailcfgId, sidecarId: world.mailcfgAdmin, live: all, admin: true},
 		{name: "mailcfg writer", repoId: world.mailcfgId, sidecarId: world.mailcfgWriter, live: AclEvsRead | AclEvsWrite},
@@ -887,9 +917,16 @@ func TestAclReposGrantedToAtoms(t *testing.T) {
 	record, _ := wildcard.repo(protocol.RepoKind_REPO_KIND_RECORD, Id{})
 	wildcard.configRepo(Id{}, Id{})
 	wildcard.repo(protocol.RepoKind_REPO_KIND_TEAM_RECORD, Id{})
+	// the admin inbox, which its Owners and Admins read alone, is reached only by a rule that names it
+	adminInbox, adminInboxRow := wildcard.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	adminInboxRow.Inbox = protocol.RepoInbox_REPO_INBOX_ADMIN
 	wildcard.rule([]Id{ciTag}, []*protocol.AclTarget{aclWildcardRepoTarget()}, protocol.AclAction_ACL_ACTION_READ)
 	if repos := wildcard.state(t).ReposGrantedToAtoms([]Id{ciTag, NewId()}, aclTestNow); !slices.Equal(repos, aclSortedIds(general, record)) {
 		t.Errorf("wildcard repos %v", repos)
+	}
+	wildcard.rule([]Id{ciTag}, []*protocol.AclTarget{aclRepoTarget(adminInbox)}, protocol.AclAction_ACL_ACTION_READ)
+	if repos := wildcard.state(t).ReposGrantedToAtoms([]Id{ciTag}, aclTestNow); !slices.Equal(repos, aclSortedIds(general, record, adminInbox)) {
+		t.Errorf("the repos with the admin inbox named %v", repos)
 	}
 }
 

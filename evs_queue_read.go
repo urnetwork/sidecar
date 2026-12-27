@@ -78,7 +78,7 @@ func (self *EvsRepo) queuedRecordWithLock(queue *evsQueue, refName []byte, path 
 	if err != nil || record.QueueId != *note.QueueId {
 		return nil, 0, err
 	}
-	if queue.foreground[record.QueueId] || record.Source == nil || *record.Source != source {
+	if queue.foreground[record.QueueId] || record.Source == nil || !record.Source.sameStore(source) {
 		return nil, 0, nil
 	}
 	if needs, err := self.client.needsReceipt(self.repoId); err != nil {
@@ -128,6 +128,9 @@ func (self *EvsRepo) queuedContent(ctx context.Context, args *EvsReadArgs) (*Evs
 		return nil, nil, nil
 	}
 	if err := self.checkMailVaultPath(ctx, args.Path); err != nil {
+		return nil, nil, err
+	}
+	if err := self.client.checkNotOut(); err != nil {
 		return nil, nil, err
 	}
 	queue.lock.Lock()

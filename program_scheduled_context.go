@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -109,26 +110,40 @@ func (self *harnessAgent) openProgramThreads(ctx context.Context, resolution *In
 	if _, err := view.openScheduledRuns(ctx, runs); err != nil {
 		return ctx.Err()
 	}
-	view, err = self.programThreadView(ctx, owner)
-	if err != nil {
-		return ctx.Err()
-	}
 	ids := make(map[Id]Id)
-	for _, v := range initial {
-		if v == nil || v.Thread == nil || !v.Thread.State.Counted() || v.Forked || v.Pending ||
-			v.WriterSidecarId != owner.Holder {
-			continue
+	// An entry of another run between the view and a root proves nothing against earlier work, which would be left out
+	// of this run and never finished. Take the view again.
+	if err := programScheduleSettle(ctx, func() error {
+		view, err := self.programThreadView(ctx, owner)
+		if err != nil {
+			return err
 		}
-		source := v.Thread.Source
-		if source.Kind != ThreadSourceRun || source.RunId == nil || source.AgentId == nil ||
-			*source.RunId == origin.root || *source.RunId == (Id{}) || *source.AgentId == (Id{}) {
-			continue
+		clear(ids)
+		for _, v := range initial {
+			if v == nil || v.Thread == nil || !v.Thread.State.Counted() || v.Forked || v.Pending ||
+				v.WriterSidecarId != owner.Holder {
+				continue
+			}
+			source := v.Thread.Source
+			if source.Kind != ThreadSourceRun || source.RunId == nil || source.AgentId == nil ||
+				*source.RunId == origin.root || *source.RunId == (Id{}) || *source.AgentId == (Id{}) {
+				continue
+			}
+			if runs[*source.RunId] != *source.AgentId ||
+				!view.history.finishedBranchRun(view.history.heads[origin.schedule], owner.Holder, *source.RunId) {
+				continue
+			}
+			err := view.scheduledRoot(ctx, *source.RunId, *source.AgentId, origin.program, origin.schedule)
+			if errors.Is(err, errProgramScheduleMoved) {
+				return err
+			}
+			if err == nil {
+				ids[v.Thread.Id] = v.EntryId
+			}
 		}
-		if runs[*source.RunId] == *source.AgentId &&
-			view.history.finishedBranchRun(view.history.heads[origin.schedule], owner.Holder, *source.RunId) &&
-			view.scheduledRoot(ctx, *source.RunId, *source.AgentId, origin.program, origin.schedule) == nil {
-			ids[v.Thread.Id] = v.EntryId
-		}
+		return nil
+	}); err != nil {
+		return ctx.Err()
 	}
 	if len(ids) == 0 {
 		return ctx.Err()
@@ -190,7 +205,21 @@ func (self *harnessAgent) openProgramThreads(ctx context.Context, resolution *In
 
 // Verify that the current run is the signed local claim and has a readable root in
 // this owner’s same member vault. This read supplies no outward action authority.
+// It is read again while other runs' entries land between its parts.
 func (self *harnessAgent) programThreadView(ctx context.Context, owner threadArchivePlace) (*programScheduleView, error) {
+	var view *programScheduleView
+	err := programScheduleSettle(ctx, func() (err error) {
+		view, err = self.programThreadViewOnce(ctx, owner)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+// One such read, errProgramScheduleMoved where the vault changed under it.
+func (self *harnessAgent) programThreadViewOnce(ctx context.Context, owner threadArchivePlace) (*programScheduleView, error) {
 	origin := self.run.schedule
 	if !self.holdsProgramSession(ctx, owner) || origin.runner == nil ||
 		!origin.activeScheduledCall(self.run) || ctx.Value(approvalScheduleContextKey{}) != origin ||
@@ -228,9 +257,11 @@ func (self *harnessAgent) programThreadView(ctx context.Context, owner threadArc
 		return nil, err
 	}
 	head := view.history.heads[origin.schedule]
-	if view.vaultId != owner.Vault || !view.history.running(head, owner.Holder, origin.root) ||
-		view.scheduledRoot(ctx, origin.root, self.run.AgentId(), origin.program, origin.schedule) != nil {
+	if view.vaultId != owner.Vault || !view.history.running(head, owner.Holder, origin.root) {
 		return nil, ErrProgramScheduleRefused
+	}
+	if err := view.scheduledRoot(ctx, origin.root, self.run.AgentId(), origin.program, origin.schedule); err != nil {
+		return nil, err
 	}
 	checked, err := standing.Check(ctx, origin.approval, grant.action, head.body)
 	if err != nil {

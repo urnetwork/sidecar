@@ -160,7 +160,7 @@ func (self *storageUpgradeRun) nextStep(ctx context.Context, one *storageMigrati
 	case SidecarMigrationStepCut:
 		return SidecarMigrationStepFinal, self.copyClosed(ctx, one, repo)
 	case SidecarMigrationStepFinal:
-		key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, false)
+		key, err := one.compare(ctx, repo.RepoId)
 		if err == nil && key != "" {
 			repo.MismatchKey = key
 			err = ErrStorageMigrateMismatch
@@ -260,7 +260,7 @@ func (self *storageUpgradeRun) place(ctx context.Context, repo *SidecarMigration
 // once all of it is there too. Where something of it isn't, as where the store here is from a backup, this device has two
 // that went on apart: neither is touched, and the person learns which repo it is.
 func (self *storageUpgradeRun) meetOpened(ctx context.Context, one *storageMigrationRun, repo *SidecarMigrationRepo) error {
-	key, err := storageMigrateCompare(ctx, self.source, self.destination, repo.RepoId, false)
+	key, err := one.compare(ctx, repo.RepoId)
 	if err != nil {
 		return err
 	}

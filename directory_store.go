@@ -63,6 +63,15 @@ type DirectoryStoreState struct {
 	StreamVersions map[Id]uint64
 	// The highest format a listing gave the repo (§11.6), 0 before any.
 	Format uint32
+	// The losses of the directory's refs this copy went on from, each once (directory_loss.go).
+	Losses []*DirectoryStoreLoss
+}
+
+// One loss of one ref of the directory, as this copy went on from it.
+type DirectoryStoreLoss struct {
+	RefId      Id     `json:"ref_id"`
+	IncidentId []byte `json:"incident_id"`
+	Version    uint64 `json:"version,omitempty"`
 }
 
 // A copy.
@@ -71,6 +80,11 @@ func (self *DirectoryStoreState) clone() *DirectoryStoreState {
 	cloned.StreamVersions = maps.Clone(self.StreamVersions)
 	if cloned.StreamVersions == nil {
 		cloned.StreamVersions = map[Id]uint64{}
+	}
+	cloned.Losses = nil
+	for _, loss := range self.Losses {
+		one := *loss
+		cloned.Losses = append(cloned.Losses, &one)
 	}
 	return &cloned
 }
@@ -86,6 +100,8 @@ type directoryStateDocument struct {
 	ErasureVersion uint64            `json:"erasure_version"`
 	StreamVersions map[string]uint64 `json:"stream_versions"`
 	Format         uint32            `json:"format,omitempty"`
+
+	Losses []*DirectoryStoreLoss `json:"losses,omitempty"`
 }
 
 // A kept push's document.
@@ -213,6 +229,7 @@ func (self *DirectoryStore) Load(directoryId Id) error {
 		}
 		state.Sequence, state.SequenceKnown, state.FullListingDay = document.Sequence, document.SequenceKnown, document.FullListingDay
 		state.CardsVersion, state.ErasureVersion, state.Format = document.CardsVersion, document.ErasureVersion, document.Format
+		state.Losses = document.Losses
 		for writerText, version := range document.StreamVersions {
 			writerId, err := directoryParseIdText(writerText)
 			if err != nil {
@@ -270,7 +287,7 @@ func (self *DirectoryStore) writeState(state *DirectoryStoreState) error {
 	document := &directoryStateDocument{
 		Version: directoryStoreVersion, DirectoryId: state.DirectoryId, Sequence: state.Sequence, SequenceKnown: state.SequenceKnown,
 		FullListingDay: state.FullListingDay, CardsVersion: state.CardsVersion, ErasureVersion: state.ErasureVersion, Format: state.Format,
-		StreamVersions: map[string]uint64{},
+		StreamVersions: map[string]uint64{}, Losses: state.Losses,
 	}
 	for writerId, version := range state.StreamVersions {
 		document.StreamVersions[recordChainIdText(writerId)] = version
@@ -520,8 +537,15 @@ func (self *DirectoryStore) FinishSync(sequence uint64, full bool, day int64) er
 	return self.writeState(state)
 }
 
-// Deletes every file of the copy, the reader's pins included, and forgets what it held: a lost read, or a copy of
-// another directory (§5.9).
+// Keeps losses as those the copy went on from.
+func (self *DirectoryStore) NoteLosses(losses []*DirectoryStoreLoss) error {
+	state := self.State()
+	state.Losses = losses
+	return self.writeState(state)
+}
+
+// Deletes every file of the copy, the reader's pins included, and forgets what it held: a lost read, a copy of another
+// directory (§5.9), or a directory that came back shorter (directory_loss.go).
 func (self *DirectoryStore) Reset() error {
 	entries, err := self.store.List("")
 	if err != nil {

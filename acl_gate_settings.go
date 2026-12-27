@@ -26,8 +26,8 @@ type AclGateSettings struct {
 	LoadTimeout time.Duration
 	// How long a network's loader waits after a load that failed or was refused before it takes the next trigger, so
 	// a gate that asks on every request while the source fails, or serves a refused copy, costs one read a wait
-	// (connect/CODESTYLE.md's retry budget): 5 s, within §8.9's 5 s target once the source recovers. Non-positive
-	// waits none.
+	// (connect/CODESTYLE.md's retry budget): 5 s, within §8.9's 5 s target once the source recovers. A load that
+	// found a local store waits as long: its answer changes at an adoption alone. Non-positive waits none.
 	FailureBackoff time.Duration
 	// The bytes of logs and rows the cache keeps, each network's retained entries and base rows counted: 256 MiB,
 	// room for a few dozen networks at §8.8's 4 MiB rows and thousands at common sizes. Past it the networks read
@@ -62,4 +62,19 @@ func DefaultAclGateSettings() *AclGateSettings {
 		UnloadedCount:   100000,
 		ListPageCount:   1000,
 	}
+}
+
+// A copy of settings, nil for the defaults, for the gate of a network's own store, whose log runs §16.6's spend check
+// as every host's gate does, so a grant a person approved is in force at the store too. The given settings stay as they
+// are.
+func StorageAclGateSettings(settings *AclGateSettings) *AclGateSettings {
+	if settings == nil {
+		settings = DefaultAclGateSettings()
+	}
+	gateSettings := *settings
+	gateSettings.ConfigLog = ConfigLogSettingsWithSpendCheck(settings.ConfigLog)
+	if gateSettings.ConfigLog.Log == nil {
+		gateSettings.ConfigLog.Log = settings.Log
+	}
+	return &gateSettings
 }

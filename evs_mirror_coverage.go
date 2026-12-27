@@ -19,13 +19,17 @@
 // Who mirrors (§11.13's durability row, §3.6): indexers designated for `mirror` first, an IndexerSet whose sealed
 // services name INDEXER_SERVICE_MIRROR. A member-scope indexer mirrors its member's owner-bound record-class repos
 // (vault, mailbox, secret) that it reads; a network-scope one, designated by an Owner's or Admin's device, mirrors the
-// config and every other record-class repo it reads (team records, ledgers, the directory, mailcfg). A device with no
-// such designation mirrors nothing unasked. A phone-only user has no indexer (owner decisions 12, 197): its app's
+// config and every other record-class repo it reads (team records, ledgers, the directory, mailcfg), and on a personal
+// network, whose one member is the owner, that member's owner-bound repos too (§7.9: a personal network's designations
+// are network scope and also cover its owner's repos; owner decision 391). A device with no such designation mirrors
+// nothing unasked, and neither does the device that holds the network's store on Community, which reads its own
+// (§11.11's cache row; D-CORE-24). A phone-only user has no indexer (owner decisions 12, 197): its app's
 // `mailcfg`, `vault/` and `i/` mirroring are §15.7's and §18's, not this file's.
 //
 // `ur status` names each repo this device mirrors with its coverage, each record-class repo and config no
 // designated mirror indexer covers as unmirrored, a network no indexer mirrors, and each indexer with its services
-// and the newest sign of it this device holds. Lines carry ids and counts, never a name or a path (I-13).
+// and the newest sign of it this device holds. A deleted repo is no one's to mirror, so it is not named. Lines carry
+// ids and counts, never a name or a path (I-13).
 //
 // A cache-only object counts for no coverage (§11.11's cache row; D-EVS-76): the cache a device whose store another
 // holds keeps (evs_mirror_cache.go) sits under the mirror's cache/, which no family's key names, and coverage reads
@@ -59,7 +63,7 @@ type EvsMirrorRefCoverage struct {
 	Mirrored bool
 	// Segments held versions of the ref name that the mirror lacks, at least.
 	MissingContentCount int
-	// The lowest version whose dropped content the mirror never held, 0 for none: a re-seed stops there.
+	// The lowest version whose dropped content the mirror never held, 0 for none.
 	DroppedLackingVersion uint64
 	// evs answered a head below the mirror, or forking from it.
 	Lower bool
@@ -103,9 +107,8 @@ type EvsMirrorCoverage struct {
 // The mirror's coverage now: evs's heads read fresh against what the mirror holds and its last sync and check found.
 // A ref evs lists that the mirror holds nothing of is behind from its first version.
 func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error) {
-	self.runLock.Lock()
+	// not under runLock, which a first sync may hold for hours: a sync replaces the state whole as it ends
 	state, err := self.loadState()
-	self.runLock.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +176,12 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		switch {
 		case refCoverage.Lower || head.GetVersion() < refCoverage.MirroredVersion || (ok && head.GetVersion() == held.Version && headChain != held.Chain):
 			refCoverage.Lower = true
-			reasons = append(reasons, fmt.Sprintf("ref %s: evs answers a head below the mirror's version %d", refId, refCoverage.MirroredVersion))
+			reason := "ref %s: evs answers a head below the mirror's version %d"
+			if refCoverage.MirroredVersion < head.GetVersion() {
+				// an import took the versions held, and the store in use went on (evs_mirror.go)
+				reason = "ref %s: evs answers another history than the mirror's version %d"
+			}
+			reasons = append(reasons, fmt.Sprintf(reason, refId, refCoverage.MirroredVersion))
 		case head.GetVersion() == refCoverage.MirroredVersion:
 			refCoverage.Mirrored = true
 		default:
@@ -200,7 +208,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		}
 		if 0 < refCoverage.DroppedLackingVersion {
 			refCoverage.Mirrored = false
-			droppedReasons = append(droppedReasons, fmt.Sprintf("ref %s: deleted content from version %d is not held, so a re-seed stops there", refId, refCoverage.DroppedLackingVersion))
+			droppedReasons = append(droppedReasons, fmt.Sprintf("ref %s: deleted content from version %d is not held", refId, refCoverage.DroppedLackingVersion))
 		}
 		coverage.Refs = append(coverage.Refs, refCoverage)
 	}
@@ -306,15 +314,19 @@ func evsMirrorDesignated(indexer ConfigIndexer, services EvsMirrorServicesFuncti
 	return ok && slices.Contains(named, protocol.IndexerService_INDEXER_SERVICE_MIRROR)
 }
 
-// The repos the projection holds at state, by id.
+// The repos the projection holds at state, by id: the acl part's, which has the config repo no row names (QD-719).
 func evsMirrorProjectedRepos(state *ConfigState) []*protocol.AclRepo {
-	if state == nil || state.aclRows == nil {
+	if state == nil {
 		return nil
 	}
-	repos := slices.Clone(state.aclRows.GetRepos())
-	slices.SortFunc(repos, func(a *protocol.AclRepo, b *protocol.AclRepo) int {
-		return strings.Compare(string(a.GetRepoId()), string(b.GetRepoId()))
-	})
+	acl, err := state.Acl()
+	if err != nil {
+		return nil
+	}
+	repos := []*protocol.AclRepo{}
+	for _, repoId := range acl.RepoIds() {
+		repos = append(repos, acl.Repo(repoId))
+	}
 	return repos
 }
 
@@ -324,12 +336,15 @@ func EvsMirrorKeptKind(kind protocol.RepoKind) bool {
 }
 
 // The repos the indexer, designated for mirror at state, keeps full mirrors of: at member scope its member's
-// owner-bound record-class repos it reads, at network scope the config and every other record-class repo it reads.
+// owner-bound record-class repos it reads, at network scope the config and every other record-class repo it reads, and
+// where the network has one member, that member's owner-bound ones that its own consented device reads.
 func evsMirrorIndexerRepos(state *ConfigState, indexer ConfigIndexer) []Id {
 	row := state.SidecarRow(indexer.SidecarId)
-	if row == nil {
+	acl, err := state.Acl()
+	if row == nil || err != nil {
 		return nil
 	}
+	oneMember := len(state.members) == 1
 	memberId, memberErr := IdFromBytes(row.GetMemberId())
 	repoIds := []Id{}
 	for _, repo := range evsMirrorProjectedRepos(state) {
@@ -349,7 +364,10 @@ func evsMirrorIndexerRepos(state *ConfigState, indexer ConfigIndexer) []Id {
 			}
 		case protocol.IndexerScope_INDEXER_SCOPE_NETWORK:
 			if ownerBound {
-				continue
+				ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
+				if err != nil || !oneMember || !acl.ConsentedFor(indexer.SidecarId, ownerId) {
+					continue
+				}
 			}
 		default:
 			continue
@@ -388,15 +406,20 @@ type EvsMirrorStatusArgs struct {
 	State *ConfigState
 	// This device.
 	SidecarId Id
+	// The device whose disk holds the network's store, nil on the hosted service: it keeps no mirror of its own store,
+	// so its designations cover nothing.
+	StoreHolderId *Id
 	// Opens an indexer's sealed services.
 	Services EvsMirrorServicesFunction
 	// The newest statement or witness of the sidecar this device holds; false for none.
 	NewestSign func(sidecarId Id) (time.Time, bool)
 	// The mirror this device keeps of a repo, nil for one it keeps none of.
 	Mirror func(repoId Id) *EvsMirror
-	// No program of this network keeps a mirror, whatever is designated (§11.13's "Not built yet"): the lines then say so
-	// once, with how many repos wait for it, and call no repo covered.
-	NoMirrors bool
+}
+
+// Whether the network's store is on sidecarId's disk.
+func (self *EvsMirrorStatusArgs) holdsStore(sidecarId Id) bool {
+	return self.StoreHolderId != nil && *self.StoreHolderId == sidecarId
 }
 
 // `ur status`'s coverage lines for one network, in a fixed order: each repo this device mirrors with its coverage,
@@ -407,19 +430,12 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 		return nil, errors.New("evs: no verified config state for coverage")
 	}
 	state := args.State
-	if args.NoMirrors {
-		keptCount := 0
-		for _, repo := range evsMirrorProjectedRepos(state) {
-			if EvsMirrorKeptKind(repo.GetKind()) {
-				keptCount += 1
-			}
-		}
-		lines := []string{fmt.Sprintf("unmirrored: network %s: ur keeps no full copy of a repo on another device yet, so the loss of its storage loses what no device holds (%d repos of records and settings)",
-			state.NetworkId(), keptCount)}
-		return append(lines, evsMirrorIndexerLines(args)...), nil
-	}
 	lines := []string{}
-	for _, repoId := range EvsMirrorPlan(state, args.SidecarId, args.Services) {
+	planned := []Id{}
+	if !args.holdsStore(args.SidecarId) {
+		planned = EvsMirrorPlan(state, args.SidecarId, args.Services)
+	}
+	for _, repoId := range planned {
 		var mirror *EvsMirror
 		if args.Mirror != nil {
 			mirror = args.Mirror(repoId)
@@ -439,7 +455,7 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 	mirrorIndexers := []ConfigIndexer{}
 	covered := map[Id]bool{}
 	for _, indexer := range state.Indexers() {
-		if !evsMirrorDesignated(indexer, args.Services) {
+		if !evsMirrorDesignated(indexer, args.Services) || args.holdsStore(indexer.SidecarId) {
 			continue
 		}
 		mirrorIndexers = append(mirrorIndexers, indexer)
@@ -449,7 +465,7 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 	}
 	for _, repo := range evsMirrorProjectedRepos(state) {
 		repoId, err := IdFromBytes(repo.GetRepoId())
-		if err != nil || !EvsMirrorKeptKind(repo.GetKind()) || covered[repoId] {
+		if err != nil || !EvsMirrorKeptKind(repo.GetKind()) || covered[repoId] || !aclRepoRowStands(repo) {
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("unmirrored: repo %s (%s): no indexer designated for mirror keeps it", repoId, evsMirrorKindName(repo.GetKind())))
@@ -476,6 +492,9 @@ func evsMirrorIndexerLines(args *EvsMirrorStatusArgs) []string {
 					services = "no services"
 				}
 			}
+		}
+		if args.holdsStore(indexer.SidecarId) {
+			services += ", but it holds the network's store and keeps no mirror of it"
 		}
 		line := fmt.Sprintf("indexer:    %s (%s scope): %s", indexer.SidecarId, evsMirrorScopeName(indexer.Scope), services)
 		if args.NewestSign != nil {

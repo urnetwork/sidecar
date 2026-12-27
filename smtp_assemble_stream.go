@@ -8,7 +8,8 @@
 //	7-bit     smtpBodySafe's test made as the body passes; a body that passes goes as it is, and one that does not is
 //	          made 7-bit entity by entity as smtpWireEntity always made it: a multipart's parts found by their
 //	          delimiter lines, each part's header taken whole, at most mailHeaderMaxByteCount, and its body a view
-//	          made 7-bit in its turn; a leaf decoded from its transfer encoding and encoded again as it passes
+//	          made 7-bit in its turn; an enclosed message/rfc822 the same, which no encoding may cover whole; a leaf
+//	          decoded from its transfer encoding and encoded again as it passes
 //	hash      the relaxed body's SHA-256 (RFC 6376 §3.4.4) and the lines a DATA transaction stuffs, both counted in one
 //	          pass once the body is final, so no rendering reads the body again
 //
@@ -262,10 +263,17 @@ func (self *smtpWireBlobs) entity(fields []*smtpWireField, body BlobSource, topL
 		reencoded, err := self.multipart(body, params["boundary"], depth)
 		return fields, reencoded, err
 	}
+	encoding := strings.ToLower(strings.Trim(smtpFieldValue(fields, "Content-Transfer-Encoding"), " \t"))
+	if mediaType == "message/rfc822" && (encoding == "" || encoding == "7bit" || encoding == "8bit" || encoding == "binary") {
+		reencoded, err := self.enclosed(body, depth)
+		if err != nil {
+			return nil, nil, err
+		}
+		return smtpSetField(fields, "Content-Transfer-Encoding", "7bit"), reencoded, nil
+	}
 	if strings.HasPrefix(mediaType, "message/") {
 		return nil, nil, fmt.Errorf("%w: an enclosed message is not 7-bit", ErrSmtpAssemble)
 	}
-	encoding := strings.ToLower(strings.Trim(smtpFieldValue(fields, "Content-Transfer-Encoding"), " \t"))
 	switch encoding {
 	case "", "7bit", "8bit", "binary", "quoted-printable", "base64":
 	default:
@@ -546,6 +554,46 @@ func smtpSplitSource(part BlobSource) ([]byte, BlobSource, error) {
 		return nil, nil, fmt.Errorf("%w: a part's header past %d octets", ErrSmtpAssemble, mailHeaderMaxByteCount)
 	}
 	return prefix, bytes.NewReader(nil), nil
+}
+
+// An enclosed message made 7-bit, in a blob, since a message/rfc822 body itself may take no encoding (RFC 2046 §5.2.1):
+// its header's text encoded as the message's own is, and its body made 7-bit in its turn (RFC 6152 §3). One already
+// 7-bit never comes here and goes byte for byte, its signatures whole.
+func (self *smtpWireBlobs) enclosed(message BlobSource, depth int) (BlobSource, error) {
+	header, body, err := smtpSplitSource(message)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := smtpParseFields(header)
+	if err != nil {
+		return nil, err
+	}
+	for index, field := range fields {
+		value, err := smtpEncodeFieldValue(field)
+		if err != nil {
+			return nil, err
+		}
+		fields[index] = &smtpWireField{name: field.name, value: value}
+	}
+	fields, body, err = self.entity(fields, body, true, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	return self.write(func(out io.Writer) error {
+		for _, field := range fields {
+			folded, err := smtpFoldLine(field.line())
+			if err != nil {
+				return err
+			}
+			if _, err := out.Write(folded); err != nil {
+				return err
+			}
+		}
+		if _, err := out.Write([]byte("\r\n")); err != nil {
+			return err
+		}
+		return smtpCopySource(out, body)
+	})
 }
 
 // A multipart body with each part made 7-bit, in a blob: the boundary, the delimiters and a 7-bit preamble and

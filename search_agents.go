@@ -47,10 +47,10 @@ type SearchAgentsRequest struct {
 	Secret func(text []byte) bool
 	// Whether a hit may be named at all, by its repo and whole path (MCP's guard); nil admits every hit.
 	Admit func(repoId Id, path string) bool
-	// SearchToolEnv.Visible.
-	Visible func(ctx context.Context, hit *SearchHitRef) bool
 	// Also exclude mail by document kind when a served row lacks a recognizable mail path.
 	ExcludeMail bool
+	// Whether a hit's exact version may reach the caller (SearchToolEnv.Visible); nil admits every hit.
+	Visible func(ctx context.Context, hit *SearchHitRef) bool
 	// The team directory's folded view (§16.11's tools row; DirectoryClient.SearchAgentsFold): reads each run
 	// announcement hit at its item's current state and expiry, which a renewal moves and no index entry follows, and
 	// answers the hits that stand. Nil leaves every hit as its row reads.
@@ -69,7 +69,7 @@ type SearchAgentsResult struct {
 	UntrustedWithheld int
 	SecretWithheld    int
 	// Every hit was read: no page left, and no more than SearchGroupSettings.AgentsHitCount. On a measured host also of
-	// every ref (searchVisible).
+	// every ref (searchVisible). What the search could not look in is progress's to say.
 	Complete bool
 	// Untrusted text is in the groups: Taint ran first.
 	Untrusted bool
@@ -78,7 +78,8 @@ type SearchAgentsResult struct {
 	// The hits grouped, whole, and the cursor token that gave them, whose session their hit ids open in.
 	hits   []SearchHit
 	cursor string
-	// The search's ended stream and its last progress: what proves its hits' document ids (search_mcp_delivery.go).
+	// The search's ended stream and its last progress, whose coverage names its gaps: what proves its hits' document ids
+	// too (search_mcp_delivery.go).
 	stream   *searchEngineStream
 	progress SearchProgress
 }
@@ -105,6 +106,7 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if err != nil {
 		return nil, err
 	}
+	stream.setAdmission(newSearchView(request.ExcludeMail, request.Admit, request.Visible))
 	// its pages end with the call; the cursor stays, so its hits' ids open until it idles out
 	defer self.cursors.finish(session, cursor)
 	// the open's own wait for a sync comes out of the call's
@@ -245,6 +247,5 @@ func (self *SearchProgress) readWhole() bool {
 
 // A hit is mail by its kind or its exact message path. Neither a missing kind nor a misleading path can opt it in.
 func searchHitIsMail(hit SearchHit) bool {
-	_, _, message := ParseMailMessagePath(hit.Path)
-	return hit.DocKind == int(IndexDocMail) || message
+	return searchDocumentIsMail(hit.DocKind, hit.Path)
 }

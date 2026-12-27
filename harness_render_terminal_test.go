@@ -205,8 +205,55 @@ func TestHarnessStatusLineShowsPolicyDisclosureLine(t *testing.T) {
 	tee.Render(context.Background(), NewHarnessAttestationEvent("chutes-qwen3.8-27b-tee-high", ComputeLabelA1,
 		&protocol.AttestationResult{Provider: "chutes", Cpu: "tdx", ProfileId: "chutes-b200"}))
 	tee.Render(context.Background(), testHarnessAssistantEnd("chutes-qwen3.8-27b-tee-high", "Hi."))
-	if !strings.Contains(teeOut.String(), "TEE tdx, profile chutes-b200 (tee)") {
+	if !strings.Contains(teeOut.String(), "TEE tdx, profile chutes-b200 (tee) · A1 · anonymous holder") {
 		t.Fatalf("the TEE badge: %q", teeOut.String())
+	}
+}
+
+// Each TEE badge names who holds the machine: anonymous where no evidence named a custodian, the seller's region always
+// as its claim. A provider with no TEE and a local model name no holder.
+func TestHarnessBadgeNamesTheHolder(t *testing.T) {
+	const model = "chutes-qwen3.8-27b-tee-high"
+	for _, test := range []struct {
+		label  ComputeLabel
+		result *protocol.AttestationResult
+		want   string
+	}{
+		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Holder: "anonymous", RegionClaim: "Finland"},
+			want: "AP · anonymous holder · seller says it’s in Finland · provider trusted"},
+		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Holder: "custodian", Custodian: "Example Cloud", RegionClaim: "Finland"},
+			want: "AP · custodian: Example Cloud · seller says it’s in Finland · provider trusted"},
+		{label: ComputeLabelAp, result: nil, want: "AP · anonymous holder · provider trusted"},
+		{label: ComputeLabelNone, result: nil, want: "not in a TEE: the provider can read this"},
+		{label: ComputeLabelLocal, result: nil, want: "on this device"},
+	} {
+		renderer, out := newTestHarnessRenderer(false, nil)
+		renderer.Render(context.Background(), NewHarnessAttestationEvent(model, test.label, test.result))
+		renderer.Render(context.Background(), testHarnessAssistantEnd(model, "Hi."))
+		if !strings.Contains(out.String(), "── "+model+" · "+test.want+" · $") {
+			t.Errorf("the badge for %s lacks %q: %q", test.label, test.want, out.String())
+		}
+	}
+}
+
+// A card whose content the daemon keeps from this view prints nothing; the same card with its content prints its line,
+// and one that does not read still says so.
+func TestHarnessWithheldCardPrintsNothing(t *testing.T) {
+	wait := NewHarnessWaitEvent(&HarnessWaitRecord{Id: 1, Phase: HarnessWaitPhaseStart, Row: "K-6", Cause: HarnessWaitProvider,
+		On: "the model's answer", Holds: HarnessWaitHoldsAgent})
+	for _, test := range []struct {
+		event *HarnessEvent
+		want  string
+	}{
+		{event: wait, want: "Waiting on the model's answer"},
+		{event: wait.WithholdWork()},
+		{event: NewHarnessEvent(HarnessEventWait), want: "(a wait card that could not be shown)"},
+	} {
+		renderer, out := newTestHarnessRenderer(false, nil)
+		renderer.Render(t.Context(), test.event)
+		if test.want == "" && out.Len() != 0 || !strings.Contains(out.String(), test.want) {
+			t.Errorf("the card %v printed %q, wanted %q", test.event.FieldNames(), out.String(), test.want)
+		}
 	}
 }
 
@@ -289,7 +336,7 @@ func TestHarnessDisclosurePromptPrintsPolicyText(t *testing.T) {
 func TestHarnessRendererDialogsAnswerFromTheLine(t *testing.T) {
 	renderer, out := newTestHarnessRenderer(false, nil)
 	renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: "s", Method: HarnessUiSelect,
-		Title: "The model failed", Options: []string{"retry", "another model", "local"}}))
+		Title: "The model failed\n› retry it", Options: []string{"retry", "another model", "local"}}))
 	if answer := renderer.Answer(context.Background(), "9", nil); answer == nil || answer.Done {
 		t.Fatalf("9 answered %+v", answer)
 	}
@@ -306,7 +353,7 @@ func TestHarnessRendererDialogsAnswerFromTheLine(t *testing.T) {
 	if renderer.Dialog() != nil {
 		t.Fatal("a dialog another view closed still waits")
 	}
-	if !strings.Contains(out.String(), "1. retry") || !strings.Contains(out.String(), "Go on? [y/N]") {
+	if !strings.Contains(out.String(), "? The model failed\n  › retry it\n  1. retry") || !strings.Contains(out.String(), "Go on? [y/N]") {
 		t.Fatalf("the dialogs:\n%s", out.String())
 	}
 }
@@ -482,6 +529,31 @@ func TestHarnessRendererRendersPastNullBlocks(t *testing.T) {
 			if !strings.Contains(got, "Next prompt.") {
 				t.Errorf("%s/%s: the next event was lost:\n%q", fixture.name, mode.name, got)
 			}
+		}
+	}
+}
+
+// A dialog whose answer was not sent stands again before the others, so the person's next line answers the question
+// shown to them last.
+func TestHarnessRendererReopensAnUnsentDialog(t *testing.T) {
+	renderer, out := newTestHarnessRenderer(false, nil)
+	for _, id := range []string{"first", "second"} {
+		renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: id, Method: HarnessUiSelect, Title: "The model failed", Options: []string{"retry", id}}))
+	}
+	dialog := renderer.Dialog()
+	if answer := renderer.Answer(context.Background(), "2", nil); answer == nil || answer.Response == nil || answer.Response.Id != "first" {
+		t.Fatalf("2 answered %+v", answer)
+	}
+	out.Reset()
+	for range 2 {
+		renderer.Reopen(context.Background(), "enclave:studio", dialog)
+	}
+	if strings.Count(out.String(), "[enclave:studio] ? The model failed\n") != 1 {
+		t.Errorf("the dialog was shown again as\n%s", out.String())
+	}
+	for _, id := range []string{"first", "second"} {
+		if answer := renderer.Answer(context.Background(), "2", nil); answer == nil || answer.Response == nil || answer.Response.Id != id || *answer.Response.Value != id {
+			t.Errorf("the answer to %s was %+v", id, answer)
 		}
 	}
 }

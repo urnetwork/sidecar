@@ -135,6 +135,56 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	}
 }
 
+// A new base folds the pin a merge's EvsMoved was signed at, and the device starts again, holding no boundary: it reads
+// the merged history while the signer is still a repo admin, and takes no boundary of one that is none any more.
+func TestEvsMovedReadsPastTheBaseThatFoldedItsPin(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	args := evsMovedTestArgs(world, 2, world.commits[1].chain)
+	args.Auth = world.config.Pin()
+	signed, err := SignEvsMoved(admin.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evsMovedTestUnadmit(world)
+	world.config.stateLock.Lock()
+	world.config.atErr = ErrConfigPinNotRetained
+	world.config.stateLock.Unlock()
+
+	tampered := &bridge.Signed{}
+	if err := proto.Unmarshal(signed, tampered); err != nil {
+		t.Fatal(err)
+	}
+	tampered.Body = append(bytes.Clone(tampered.Body), 0x50, 0x01)
+	tamperedBytes, err := proto.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := world.reader(t, evsTestId("reader"))
+	if _, err := reader.client.verifier.AcceptMoved(tamperedBytes, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a tampered EvsMoved at a folded pin: %v", err)
+	}
+	if _, err := reader.client.verifier.AcceptMoved(signed, world.repoId, evsTestId("another ref")); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved of another ref at a folded pin: %v", err)
+	}
+	if boundary, err := reader.client.verifier.AcceptMoved(signed, world.repoId, world.refId); err != nil || boundary.Version != 2 {
+		t.Fatalf("a repo admin's EvsMoved at a folded pin: %+v, %v", boundary, err)
+	}
+	if content, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil || string(content) != "2" {
+		t.Errorf("the merged history reads %q, %v", content, err)
+	}
+
+	world.config.stateLock.Lock()
+	world.config.repo.Admins = nil
+	world.config.stateLock.Unlock()
+	later := world.reader(t, evsTestId("later reader"))
+	if _, err := later.client.verifier.AcceptMoved(signed, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("an EvsMoved at a folded pin by one that is no repo admin now: %v", err)
+	}
+}
+
 func TestEvsMovedUsesEffectiveRepoAdminAtTheSignedPin(t *testing.T) {
 	signer := newEvsTestSigner("implicit directory admin")
 	memberId, directoryId, vaultId := NewId(), NewId(), NewId()
@@ -421,6 +471,107 @@ func TestEvsMovedSeamComparesNoAuthPins(t *testing.T) {
 	}
 }
 
+// A merged history's pins lie in the source store's log, off this store's chain: a file written there reads, though
+// format 2's rules ask for the repo's lock at the pin, its names list, and its committer's and import's keys are this
+// log's where it gives them and vouched for where it gives none. A push above the boundary is judged at its pin.
+func TestEvsMovedHistoryPinnedInTheSourceLogReads(t *testing.T) {
+	for _, admitted := range []bool{false, true} {
+		world := newEvsTestWorld(t)
+		world.format2Reader = true
+		world.authVersion = 9
+		world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+		world.push(&evsTestChange{path: "b.txt", content: []byte("2")})
+		admin, source := evsMovedTestAdmin(world), world.signer
+		if !admitted {
+			evsMovedTestUnadmit(world)
+		}
+		world.config.stateLock.Lock()
+		world.config.offChainFrom = 9
+		world.config.stateLock.Unlock()
+		unvouched := world.reader(t, evsTestId("reader with no EvsMoved"))
+		if _, _, err := evsTestRead(t, unvouched, world, "a.txt"); !errors.Is(err, ErrConfigPinOffChain) {
+			t.Fatalf("a history pinned in another log with no EvsMoved: %v", err)
+		}
+		reader := world.reader(t, evsTestId("reader"))
+		evsMovedTestAccept(t, world, admin, reader, 2)
+		for path, want := range map[string]string{"a.txt": "1", "b.txt": "2"} {
+			if content, _, err := evsTestRead(t, reader, world, path); err != nil || string(content) != want {
+				t.Fatalf("%s of the source's log, its signer admitted here %t: %q %v", path, admitted, content, err)
+			}
+		}
+		evsTestRequireNoAlarm(t, "a history pinned in the source's log", reader)
+
+		// what a git replay asks of a statement's signer
+		verifier := reader.client.verifier
+		statement, err := verifier.verifyWalked(t.Context(), world.commits[0].parsed.Bytes, world.repoId, world.refId, 1, reader.client.MovedBoundary(world.repoId, world.refId))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, judged, err := verifier.signerIdentityKey(statement)
+		if err != nil || judged != admitted || (admitted && !bytes.Equal(key, source.publicKey())) {
+			t.Errorf("the committer's key of the source's log, admitted here %t: %x %t %v", admitted, key, judged, err)
+		}
+		if err := evsDropSignedBy(verifier, statement, world.repoId, false); err != nil {
+			t.Errorf("a DROP of the source's log: %v", err)
+		}
+		importBody, err := proto.Marshal(&protocol.EvsImport{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedImport, err := source.sign(evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, importBody, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedImportBytes, err := proto.Marshal(signedImport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if evsImport, err := verifier.verifyImport(signedImportBytes, world.repoId, statement); err != nil || !bytes.Equal(evsImport.GetRepoId(), world.repoId.Bytes()) {
+			t.Errorf("a push's import of the source's log, its signer admitted here %t: %v, %v", admitted, evsImport, err)
+		}
+
+		// above the boundary a pin off this chain is a fork
+		evsMovedTestDestinationWriter(world)
+		world.push(&evsTestChange{path: "c.txt", content: []byte("3")})
+		if _, _, err := evsTestRead(t, reader, world, "c.txt"); !errors.Is(err, ErrConfigPinOffChain) {
+			t.Errorf("a push above the boundary pinned in another log: %v", err)
+		}
+	}
+}
+
+// A run of a merged ref's log is proven in one fold, and a statement put at another version of it refuses the run.
+func TestEvsMovedRunIsVouchedInOneFold(t *testing.T) {
+	world := newEvsTestWorld(t)
+	evsTestPushOthers(world, "f", 70)
+	head, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	reader.client.settings.MovedFoldPageCount = 16
+	boundary := evsMovedTestAccept(t, world, admin, reader, head)
+	verifier := reader.client.verifier
+	if err := verifier.vouchMovedStatement(t.Context(), boundary, 1, world.commits[0].parsed.Sha256); err != nil {
+		t.Fatal(err)
+	}
+	run := map[uint64][sha256.Size]byte{}
+	for version := uint64(20); version <= 40; version++ {
+		run[version] = world.commits[version-1].parsed.Sha256
+	}
+	pages := world.logPageCount
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, run); err != nil {
+		t.Fatalf("a run of the history: %v", err)
+	}
+	if read := world.logPageCount - pages; read != 2 {
+		t.Errorf("a run over two strides read %d pages", read)
+	}
+	run[30] = world.commits[30].parsed.Sha256
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, run); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a run with another version's statement: %v", err)
+	}
+	if err := verifier.vouchMovedStatements(t.Context(), boundary, nil); err != nil {
+		t.Errorf("no statement at all: %v", err)
+	}
+}
+
 // A version below the walk, written in the source by a signer this store does not admit: its statement comes alone,
 // with no chain around it, and is taken only once the ref's log, folded to the EvsMoved's C_v, holds its bytes there.
 func TestEvsMovedStatementBelowTheWalkIsVouchedByTheLog(t *testing.T) {
@@ -632,10 +783,10 @@ func TestEvsMovedSignersAreHeldToThisLogsKeys(t *testing.T) {
 	world.config.stateLock.Lock()
 	world.config.atErr = ErrGkmAuthOffChain
 	world.config.stateLock.Unlock()
-	if key, err := verifier.signerIdentityKey(moved); err != nil || !bytes.Equal(key, world.signer.publicKey()) {
+	if key, judged, err := verifier.signerIdentityKey(moved); err != nil || !judged || !bytes.Equal(key, world.signer.publicKey()) {
 		t.Fatalf("a merged push's key: %x %v", key, err)
 	}
-	if _, err := verifier.signerIdentityKey(plain); !errors.Is(err, ErrEvsStatementRefused) {
+	if _, _, err := verifier.signerIdentityKey(plain); !errors.Is(err, ErrEvsStatementRefused) {
 		t.Fatalf("a push that no merge brought: %v", err)
 	}
 	if err := evsDropSignedBy(verifier, moved, world.repoId, false); err != nil {
@@ -648,8 +799,8 @@ func TestEvsMovedSignersAreHeldToThisLogsKeys(t *testing.T) {
 		t.Fatalf("a drop that no merge brought: %v", err)
 	}
 	evsMovedTestUnadmit(world)
-	if _, err := verifier.signerIdentityKey(moved); !errors.Is(err, ErrConfigSignerNotAdmitted) {
-		t.Fatalf("a pusher that this log never admitted: %v", err)
+	if key, judged, err := verifier.signerIdentityKey(moved); err != nil || judged || len(key) != 0 {
+		t.Fatalf("a pusher that this log never admitted, whom the merge vouches for: %x %t %v", key, judged, err)
 	}
 }
 
@@ -1186,4 +1337,116 @@ func (self *evsMovedEntryConfig) HostedStoreMergeOf(sourceGenesisSha256 [sha256.
 		return ConfigHostedMerge{}, false
 	}
 	return *self.entry, true
+}
+
+// The device that gave its store over is gone, and another repo admin signed its boundary again. Once no reader retains that
+// pin either, it counts while that admin stands and over what the log's merge entry names, nothing else.
+func TestEvsMovedSignedAgainIsHeldToTheEntry(t *testing.T) {
+	world := newEvsTestWorld(t)
+	admin, giver := evsMovedTestAdmin(world), newEvsTestSigner("the removed device")
+	args := evsMovedTestArgs(world, 2, [sha256.Size]byte{1})
+	args.Auth = &bridge.AuthPin{Version: 7, Chain: evsTestBytes("auth chain", 32)}
+	refs := NewEvsMovedRefs(world.repoId)
+	refs.Add(world.refId, args.Version, args.Chain)
+	args.RefsProof, _ = refs.Proof(world.refId)
+	world.config.rows[giver.sidecarId] = &bridge.SidecarRow{SidecarId: giver.sidecarId.Bytes(), RevokedAt: 9}
+	state := &evsMovedEntryConfig{
+		evsTestConfig: world.config,
+		at:            func(*bridge.AuthPin) (GkmAuthView, error) { return nil, ErrGkmAuthNotRetained },
+		entry: &ConfigHostedMerge{
+			SourceGenesisSha256: [sha256.Size]byte(args.SourceGenesisSha256), SidecarId: giver.sidecarId, MigrationId: args.MigrationId, At: 3,
+			Repos: []ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: refs.Digest()}},
+		},
+	}
+	verify := func(args EvsMovedArgs) error {
+		t.Helper()
+		signed, err := SignEvsMoved(admin.sign, &args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = VerifyEvsMoved(state, signed, world.repoId, world.refId)
+		return err
+	}
+	if err := verify(*args); err != nil {
+		t.Fatalf("a standing admin's over what the entry names: %v", err)
+	}
+	unproven, longer := *args, *args
+	unproven.RefsProof = nil
+	longer.Version = 3
+	for name, other := range map[string]EvsMovedArgs{"with no proof": unproven, "of a longer history": longer} {
+		if err := verify(other); !errors.Is(err, ErrEvsStatementRefused) {
+			t.Errorf("a standing admin's %s: %v", name, err)
+		}
+	}
+	world.config.rows[admin.sidecarId].RevokedAt = 9
+	if err := verify(*args); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Errorf("a removed admin's, which gave no store over: %v", err)
+	}
+}
+
+// Four readers take a statement of the ref's log beside its walk: a DROP on its approval card, the time of the oldest
+// version a mirror lacks, the devices that had read a version, and the pushes that changed a name. Each places it at or
+// below the ref's EvsMoved, where this store admits none of the source's signers.
+func TestEvsMovedStatementsReadBesideTheWalkStand(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestDroppedWorld(t)
+	source := world.signer.sidecarId
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	version, _ := world.drop("a.txt", "what stays")
+	world.push(&evsTestChange{path: "b.txt", content: []byte("2")})
+	headVersion, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+	reader := world.reader(t, evsTestId("reader"))
+	evsMovedTestAccept(t, world, admin, reader, headVersion)
+	repo := reader.client.Repo(world.repoId)
+	// the history is walked and pinned once, so a later read's head walks none of it
+	evsTestVerifiedHistory(t, reader, world)
+	head, err := repo.readHeadAlone(ctx, world.refId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, walked := head.StatementAt(version); walked || head.Version != headVersion {
+		t.Fatalf("a head at %d walks the DROP at %d again: %t", head.Version, version, walked)
+	}
+
+	pushId := world.commits[version-1].parsed.Push.GetPushId()
+	if statement, err := repo.dropStatement(ctx, head, &protocol.EvsDropStatus{Version: version, PushId: pushId}); err != nil || statement.Version != version {
+		t.Errorf("the DROP of the source's log: %+v, %v", statement, err)
+	}
+	mirror, err := NewEvsMirror(reader.client, world.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := evsTime(world.commits[0].parsed.Push.GetTimeMs())
+	if at, known, err := mirror.firstMissingTime(ctx, world.refId, 1, nil); err != nil || !known || !at.Equal(written) {
+		t.Errorf("the oldest version a mirror lacks is of %s, known %t, %v; want %s", at, known, err, written)
+	}
+	if syncs, err := repo.signedSyncs(ctx, world.refId); err != nil || uint64(len(syncs[source])) != headVersion {
+		t.Errorf("the source's writer showed %d reads by its %d pushes, %v", len(syncs[source]), headVersion, err)
+	}
+	seen := []uint64{}
+	if err := repo.eachLogged(ctx, world.refId, 1, headVersion, func(signer Id, statement *EvsVerifiedStatement) (bool, error) {
+		seen = append(seen, statement.Version)
+		return true, nil
+	}); err != nil || uint64(len(seen)) != headVersion {
+		t.Errorf("the log's pushes read for names are %v, %v", seen, err)
+	}
+	evsTestRequireNoAlarm(t, "the statements of the source's log", reader)
+}
+
+// A dropped version's DROP, which evs serves with the version past the reader's walk, stands at or below the ref's
+// EvsMoved as every statement there does, its signer no sidecar of this store.
+func TestEvsMovedDropServedWithItsVersionStands(t *testing.T) {
+	world := newEvsTestDropReadWorld(t, true)
+	source := world.writer.world
+	headVersion, _ := source.head()
+	admin := evsMovedTestAdmin(source)
+	evsMovedTestUnadmit(source)
+	evsMovedTestAccept(t, source, admin, world.reader, headVersion)
+	evsTestVerifiedHistory(t, world.reader, source)
+	if _, err := world.readVersion(3); !errors.Is(err, ErrEvsDropped) {
+		t.Fatalf("a version the source dropped: %v", err)
+	}
+	evsTestRequireNoAlarm(t, "a DROP of the source's log", world.reader)
 }

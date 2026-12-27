@@ -94,6 +94,9 @@ func TestCallersRunsOfEveryHostedNetwork(t *testing.T) {
 	if !asked.HarnessAncestor(ctx, 70) {
 		t.Error("an agent of the other network's run is the person here")
 	}
+	if own, err := asked.HarnessAncestorKnown(ctx, 70); err != nil || own {
+		t.Errorf("the other network's run reads as this one's: %t, %v", own, err)
+	}
 	if err := errors.Join(asked.TaintAncestorRuns(ctx, 70), asked.MarkAncestorRuns(ctx, 70, daemonContentPrivateMark), asked.MarkAncestorRuns(ctx, 70, RunMarkLimitedUse)); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +159,56 @@ func TestCallersRunsWhileAnotherNetworksKeysAreLost(t *testing.T) {
 	var named *NetworkKeysLostError
 	if beside, err := asked.RunsBeside(ctx, []ProcessIdentity{{Pid: 60, StartMillis: 600}}); !errors.Is(err, ErrSidecarKeystoreLost) || !errors.As(err, &named) || named.NetworkId != *lost.sidecar.knownNetworkId() {
 		t.Errorf("a session's runs beside: %+v, %v", beside, err)
+	}
+}
+
+// While another hosted network's keychain is locked, a person works on in every network that stands, and an agent of a run
+// that can be told is one still, whose runs in each open network are tainted. One that the names alone tell is refused
+// what would have to taint the locked network's runs. The locked network itself lets nobody through.
+func TestCallersRunsWhileAnotherNetworkIsLocked(t *testing.T) {
+	networks := newTestCallerNetworks(t)
+	networks.table.add(20, 10, 200, "claude")
+	networks.table.add(40, 20, 400, "ur")
+	networks.table.marks[20], networks.table.marks[40] = "", ""
+	own, err := networks.asked.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownId := NewId()
+	if err := own.Create(t.Context(), &RunFile{RunId: ownId, Harness: "renamed", ProcessId: 60, ProcessStartMillis: 600}); err != nil {
+		t.Fatal(err)
+	}
+	locked := networks.host()
+	locked.instance.Lock()
+	asked, ctx := networks.asked, t.Context()
+	if asked.HarnessAncestor(ctx, 50) {
+		t.Error("a locked network holds the person from every other one")
+	}
+	if !locked.HarnessAncestor(ctx, 50) {
+		t.Error("a caller is let through to a network whose own runs cannot be read")
+	}
+	if err := errors.Join(asked.TaintAncestorRuns(ctx, 50), asked.MarkAncestorRuns(ctx, 50, RunMarkLimitedUse)); err != nil {
+		t.Errorf("a person's reading: %v", err)
+	}
+	if err := errors.Join(asked.TaintAncestorRuns(ctx, 70), asked.MarkAncestorRuns(ctx, 70, RunMarkLimitedUse)); err != nil {
+		t.Errorf("an agent's reading: %v", err)
+	}
+	if run := networks.run(); !run.Tainted || !slices.Contains(run.Marks, RunMarkLimitedUse) {
+		t.Errorf("the other network's run: %+v", run)
+	}
+	if run, err := own.Get(ownId); err != nil || !run.Tainted || !slices.Contains(run.Marks, RunMarkLimitedUse) {
+		t.Errorf("the network's own run: %+v, %v", run, err)
+	}
+	if !asked.HarnessAncestor(ctx, 40) {
+		t.Error("an agent is the person")
+	}
+	if err := asked.TaintAncestorRuns(ctx, 40); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("the reading of an agent whose runs can't be told: %v", err)
+	}
+	// the named network's own runs still fail the read they cannot be tainted for
+	asked.instance.Lock()
+	if err := asked.TaintAncestorRuns(ctx, 70); !errors.Is(err, ErrSidecarStoreLocked) || !asked.HarnessAncestor(ctx, 70) {
+		t.Errorf("a read of a locked network taints: %v", err)
 	}
 }
 

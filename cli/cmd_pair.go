@@ -91,13 +91,18 @@ func urIslandPairings(ctx context.Context, cli *urCli, network string) (*sidecar
 	return reply, nil
 }
 
-// A device as a line names it: its name with its id, or its id alone.
+// A device as a line names it: its name with its id, or its id alone. The name is the other device's text, so nothing in it
+// moves the cursor or turns the words of a question the person answers with yes.
 func urIslandPairDeviceText(name string, sidecarId sidecar.Id) string {
+	name = urSearchSafe(name)
 	if name == "" {
 		return sidecarId.String()
 	}
 	return fmt.Sprintf("%s (%s)", name, sidecarId)
 }
+
+// Both persons confirmed, and this device's admission of the other has not landed.
+const urIslandPairWaitingText = "not paired with %s yet: both devices confirmed, and this device has not recorded it. It goes on trying (`ur pair ls` shows it)\n"
 
 // What each state says to the person.
 func urIslandPairStateText(pairing *sidecar.IslandPairing) string {
@@ -108,6 +113,8 @@ func urIslandPairStateText(pairing *sidecar.IslandPairing) string {
 		return "offered by the other device: `ur pair add` it here to accept"
 	case sidecar.IslandPairingConfirming:
 		switch {
+		case pairing.FilingPending:
+			return "not paired yet: confirmed on both devices, and waiting for this device to record it"
 		case pairing.Confirmed:
 			return "confirmed here: waiting for the other device to confirm the number"
 		case pairing.PeerConfirmed:
@@ -121,6 +128,10 @@ func urIslandPairStateText(pairing *sidecar.IslandPairing) string {
 		return "paired"
 	case sidecar.IslandPairingEnded:
 		switch {
+		case pairing.NotFiledByPeer:
+			return "not paired: the other device could not record the pairing, and is refused here. `ur pair add` it to try again, or `ur pair rm` it"
+		case pairing.NotFiled:
+			return "not paired: this device could not record the pairing. `ur pair add` it to try again, or `ur pair rm` it"
 		case pairing.UnpairNeedsConfirmation:
 			return "the local unpairing expired before filing. Confirm it again with `ur pair rm`"
 		case pairing.UnpairedByPeer:
@@ -260,6 +271,10 @@ func runUrIslandPairAdd(ctx context.Context, cli *urCli, network string, device 
 			cli.printf("already paired with %s\n", peerText)
 			return nil
 		}
+		if pairing != nil && pairing.FilingPending {
+			cli.printf(urIslandPairWaitingText, peerText)
+			return nil
+		}
 		return errors.New("the daemon answered no pairing number: nothing was confirmed")
 	}
 	cli.printf("pairing number with %s:\n", peerText)
@@ -285,6 +300,8 @@ func runUrIslandPairAdd(ctx context.Context, cli *urCli, network string, device 
 		cli.printf("cancelled on both devices\n")
 	case reply.Pairing != nil && reply.Pairing.State == sidecar.IslandPairingPaired:
 		cli.printf("paired with %s\n", peerText)
+	case reply.Pairing != nil && reply.Pairing.FilingPending:
+		cli.printf(urIslandPairWaitingText, peerText)
 	default:
 		cli.printf("confirmed here; the pairing completes once the other device confirms the same number (`ur pair ls` shows it)\n")
 	}

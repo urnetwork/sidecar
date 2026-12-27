@@ -12,7 +12,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -61,23 +60,23 @@ func printUrStatusHarnesses(ctx context.Context, cli *urCli) {
 		if harness == "" {
 			harness = "shared skills"
 		}
-		fmt.Fprintf(cli.stdout, "skills:     %s in %s, %d installed", harness, where, len(status.Installed))
+		cli.printf("skills:     %s in %s, %d installed", harness, where, len(status.Installed))
 		if len(status.Installed) != 0 {
-			fmt.Fprintf(cli.stdout, " (%s)", strings.Join(status.Installed, ", "))
+			cli.printf(" (%s)", strings.Join(status.Installed, ", "))
 		}
 		if len(status.Changed) != 0 {
-			fmt.Fprintf(cli.stdout, ", changed (%s)", strings.Join(status.Changed, ", "))
+			cli.printf(", changed (%s)", strings.Join(status.Changed, ", "))
 		}
 		if len(status.Different) != 0 {
-			fmt.Fprintf(cli.stdout, ", differs from this release (%s)", strings.Join(status.Different, ", "))
+			cli.printf(", differs from this release (%s)", strings.Join(status.Different, ", "))
 		}
 		if len(status.Missing) != 0 {
-			fmt.Fprintf(cli.stdout, ", missing (%s)", strings.Join(status.Missing, ", "))
+			cli.printf(", missing (%s)", strings.Join(status.Missing, ", "))
 		}
 		if lacks := urStatusSkillsLacked(status, release); status.Harness != "" && len(lacks) != 0 {
-			fmt.Fprintf(cli.stdout, ", lacks this release's (%s)", strings.Join(lacks, ", "))
+			cli.printf(", lacks this release's (%s)", strings.Join(lacks, ", "))
 		}
-		fmt.Fprintln(cli.stdout)
+		cli.printf("\n")
 	}
 }
 
@@ -99,7 +98,7 @@ func urStatusSkillsLacked(status mcp.HarnessSkillStatus, release []*sidecar.Side
 func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 	seals, unreadable, err := mcp.ReadHarnessSeals(stateDirectory, cli.ingest.HarnessConfigByteCount)
 	if err != nil {
-		fmt.Fprintf(cli.stdout, "harnesses:  not read: %s\n", err)
+		cli.printf("harnesses:  not read: %s\n", err)
 		return
 	}
 	for _, seal := range seals {
@@ -111,9 +110,9 @@ func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 		if seal.ProjectDirectory != "" {
 			where = seal.ProjectDirectory
 		}
-		fmt.Fprintf(cli.stdout, "harness:    %s in %s: %s\n", seal.Harness, where, note)
+		cli.printf("harness:    %s in %s: %s\n", seal.Harness, where, note)
 	}
 	if 0 < unreadable {
-		fmt.Fprintf(cli.stdout, "harnesses:  %d seals do not read: run ur install again\n", unreadable)
+		cli.printf("harnesses:  %d seals do not read: run ur install again\n", unreadable)
 	}
 }

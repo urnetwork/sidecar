@@ -12,7 +12,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -303,37 +305,62 @@ func TestEvsLfsParsePointer(t *testing.T) {
 	v1, prerelease := "version "+evsLfsPointerVersions[0], "version "+evsLfsPointerVersions[1]
 	v2 := strings.TrimSuffix(v1, "1") + "2"
 	canonical := v1 + "\noid sha256:" + hex + "\nsize 12345\n"
+	oid := "\noid sha256:" + hex
 	cases := []struct {
 		data string
 		ok   bool
 	}{
 		{data: canonical, ok: true},
-		{data: prerelease + "\noid sha256:" + hex + "\nsize 0\n", ok: true},
-		{data: v1 + "\next-0-foo sha256:" + hex + "\next-1-bar sha256:" + hex + "\noid sha256:" + hex + "\nsize 1\n", ok: true},
-		{data: v1 + "\next-1-bar sha256:" + hex + "\next-0-foo sha256:" + hex + "\noid sha256:" + hex + "\nsize 1\n", ok: false},
-		{data: strings.TrimSuffix(canonical, "\n"), ok: false},
-		{data: strings.ReplaceAll(canonical, "\n", "\r\n"), ok: false},
-		{data: strings.ToUpper(canonical[:0]) + strings.Replace(canonical, hex, strings.ToUpper(hex), 1), ok: false},
-		{data: v2 + "\noid sha256:" + hex + "\nsize 1\n", ok: false},
+		{data: prerelease + oid + "\nsize 0\n", ok: true},
+		{data: "version " + evsLfsPointerVersions[2] + oid + "\nsize 1\n", ok: true},
+		{data: v1 + "\next-0-foo sha256:" + hex + "\next-1-bar sha256:" + hex + oid + "\nsize 1\n", ok: true},
+		// as an editor, a script or another system's line ends leave one
+		{data: v1 + "\next-1-bar sha256:" + hex + "\next-0-foo sha256:" + hex + oid + "\nsize 1\n", ok: true},
+		{data: v1 + oid + "\next-0-Foo_1.x sha256:" + hex + "\nsize 1\n", ok: true},
+		{data: strings.TrimSuffix(canonical, "\n"), ok: true},
+		{data: strings.ReplaceAll(canonical, "\n", "\r\n"), ok: true},
+		{data: " \t" + strings.ReplaceAll(canonical, "\n", "\n\n") + " \t\n", ok: true},
+		{data: v1 + oid + "\nsize +5\n", ok: true},
+		{data: v1 + oid + "\nsize 05\n", ok: true},
+		{data: strings.Replace(canonical, hex, strings.ToUpper(hex), 1), ok: false},
+		{data: v2 + oid + "\nsize 1\n", ok: false},
+		{data: v1 + " " + oid + "\nsize 1\n", ok: false},
 		{data: v1 + "\noid sha1:" + hex[:40] + "\nsize 1\n", ok: false},
 		{data: v1 + "\noid sha256:" + hex[:62] + "\nsize 1\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize -1\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize 1x\n", ok: false},
-		{data: v1 + "\noid sha256:" + hex + "\nsize 1\nextra 1\n", ok: false},
-		{data: v1 + "\nsize 1\noid sha256:" + hex + "\n", ok: false},
+		{data: v1 + oid + "ab\nsize 1\n", ok: false},
+		{data: v1 + oid + "\n", ok: false},
+		{data: v1 + oid + "\nsize -1\n", ok: false},
+		{data: v1 + oid + "\nsize 1x\n", ok: false},
+		{data: v1 + oid + "\nsize 1\nextra 1\n", ok: false},
+		{data: v1 + oid + "\nsize 1\next-0-foo sha256:" + hex + "\n", ok: false},
+		{data: v1 + oid + "\n \nsize 1\n", ok: false},
+		{data: v1 + "\nsize 1" + oid + "\n", ok: false},
 		{data: "oid sha256:" + hex + "\n" + v1 + "\nsize 1\n", ok: false},
-		{data: v1 + "\n\noid sha256:" + hex + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-0-foo sha256:" + hex + "\next-0-bar sha256:" + hex + oid + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-0-foo sha1:" + hex[:40] + oid + "\nsize 1\n", ok: false},
+		{data: v1 + "\next-10-foo sha256:" + hex + oid + "\nsize 1\n", ok: false},
 		{data: canonical + strings.Repeat(" ", 1024), ok: false},
 		{data: "", ok: false},
 	}
+	stock, stockErr := exec.LookPath("git-lfs")
 	for i, c := range cases {
 		pointer, ok := EvsLfsParsePointer([]byte(c.data), 1024)
 		if ok != c.ok {
 			t.Errorf("case %d: parsed %v, want %v", i, ok, c.ok)
 		}
-		if ok && i == 0 && (pointer.Size != 12345 || pointer.Oid.String() != hex) {
-			t.Errorf("the canonical pointer read as %+v", pointer)
+		if ok && pointer.Oid.String() != hex || ok && i == 0 && pointer.Size != 12345 {
+			t.Errorf("case %d read as %+v", i, pointer)
+		}
+		// this host's own git-lfs says the same of each it is given whole
+		if stockErr != nil || c.data == "" || 1024 <= len(c.data) {
+			continue
+		}
+		file := filepath.Join(t.TempDir(), "pointer")
+		if err := os.WriteFile(file, []byte(c.data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := exec.Command(stock, "pointer", "--check", "--file="+file).Run(); (err == nil) != c.ok {
+			t.Errorf("case %d: git-lfs answers %v, want %v", i, err, c.ok)
 		}
 	}
 	// the bound: a pointer padded to 1,024 bytes is no pointer, one byte less still parses if its form holds
@@ -364,5 +391,124 @@ func TestEvsLfsRequiredMatchesGitFloor(t *testing.T) {
 		evsTestLfsExpect(t, required, err, "1@a.bin", "2@sub/b.bin", "3@c.bin")
 		required, err = EvsLfsRequiredDiff(context.Background(), lfs, &before, after)
 		evsTestLfsExpect(t, required, err, "2@sub/b.bin", "3@c.bin")
+	}
+}
+
+// A stash's tip requires the objects of the index and of the untracked files it keeps, beside its own tree's: an object
+// staged and then dropped from the working tree, and an untracked file that is a pointer by the stash's own attributes.
+// So does the diff to it, as the tip check reads a push of one; a plain merge requires its own tree's alone.
+func TestEvsLfsRequiredOfAStash(t *testing.T) {
+	test := newEvsTestLfsRepo(t)
+	ctx := context.Background()
+	const attributes = "*.bin filter=lfs\n"
+	base := test.commit(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(1)})
+	tree := func(files map[string]string) string {
+		return test.commit(files).String() + "^{tree}"
+	}
+	commitTree := func(tree string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		args := []string{"-c", "user.name=T", "-c", "user.email=t@x.example", "commit-tree", tree, "-m", "c"}
+		for _, parent := range parents {
+			args = append(args, "-p", parent.String())
+		}
+		out, err := test.git.Run(ctx, test.dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oid, err := evsGitOidDecodeHex(bytes.TrimSpace(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	worktree := tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(2)})
+	index := commitTree(tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(3)}), base)
+	untracked := commitTree(tree(map[string]string{"new.bin": evsTestLfsPointer(4), "plain.txt": evsTestLfsPointer(5)}))
+	otherLine := commitTree(tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(6)}), index)
+	for _, c := range []struct {
+		what string
+		tip  EvsGitOid
+		want []int
+	}{
+		{what: "a stash", tip: commitTree(worktree, base, index), want: []int{2, 3}},
+		{what: "a stash with untracked files", tip: commitTree(worktree, base, index, untracked), want: []int{2, 3, 4}},
+		{what: "a merge of a longer line", tip: commitTree(worktree, base, otherLine), want: []int{2}},
+		{what: "a merge of three lines", tip: commitTree(worktree, base, index, otherLine), want: []int{2}},
+	} {
+		want := []EvsLfsOid{}
+		for _, n := range c.want {
+			want = append(want, evsTestLfsOid(n))
+		}
+		oidsOf := func(requirements []*EvsLfsRequirement) []EvsLfsOid {
+			oids := []EvsLfsOid{}
+			for _, requirement := range requirements {
+				oids = append(oids, requirement.Oid)
+			}
+			return oids
+		}
+		whole, err := EvsLfsRequired(ctx, test.lfs(), c.tip)
+		if err != nil || !slices.Equal(oidsOf(whole), want) {
+			t.Errorf("%s requires %v, %v, want %v", c.what, oidsOf(whole), err, want)
+		}
+		diff, err := EvsLfsRequiredDiff(ctx, test.lfs(), &base, c.tip)
+		if err != nil || !slices.Equal(oidsOf(diff), want) {
+			t.Errorf("%s requires past its first parent %v, %v, want %v", c.what, oidsOf(diff), err, want)
+		}
+		among, err := evsLfsRequiredBy(ctx, test.lfs(), nil, []EvsGitOid{c.tip})
+		if got := slices.SortedFunc(maps.Keys(among), func(a EvsLfsOid, b EvsLfsOid) int { return bytes.Compare(a[:], b[:]) }); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s requires among a window's commits %v, %v, want %v", c.what, got, err, want)
+		}
+	}
+}
+
+// Many commits' requirements read together are the union of each one's own, whether a commit is judged by its diff to a
+// parent among them or whole, tips too; a commit the repository does not hold fails the read.
+func TestEvsLfsRequiredByManyCommits(t *testing.T) {
+	test := newEvsTestLfsRepo(t)
+	ctx := context.Background()
+	stream := &bytes.Buffer{}
+	step := func(files map[string]string) {
+		fmt.Fprintf(stream, "commit refs/heads/line\ncommitter T <t@x.example> 1700000000 +0000\ndata 1\nc\ndeleteall\n")
+		for _, path := range slices.Sorted(maps.Keys(files)) {
+			fmt.Fprintf(stream, "M 100644 inline %s\ndata %d\n%s\n", path, len(files[path]), files[path])
+		}
+	}
+	const attributes = "*.bin filter=lfs\n"
+	step(map[string]string{".gitattributes": attributes, "a.bin": evsTestLfsPointer(1)})
+	step(map[string]string{".gitattributes": attributes, "a.bin": evsTestLfsPointer(2), "c.dat": evsTestLfsPointer(3)})
+	// the attributes change, so an unchanged file is a pointer now
+	step(map[string]string{".gitattributes": attributes + "*.dat filter=lfs\n", "a.bin": evsTestLfsPointer(2), "c.dat": evsTestLfsPointer(3)})
+	step(map[string]string{".gitattributes": attributes, "d.bin": evsTestLfsPointer(4)})
+	test.fastImport(stream)
+	line := []EvsGitOid{}
+	for _, name := range []string{"line~3", "line~2", "line~1", "line"} {
+		line = append(line, test.revParse(name))
+	}
+	for _, c := range []struct {
+		tips    []EvsGitOid
+		commits []EvsGitOid
+	}{
+		{commits: line},
+		{commits: line[1:3]},
+		{commits: []EvsGitOid{line[0], line[2]}},
+		{tips: line[3:], commits: line[:2]},
+		{tips: line[3:], commits: line},
+	} {
+		want := map[EvsLfsOid]bool{}
+		for _, commit := range append(slices.Clone(c.tips), c.commits...) {
+			required, err := EvsLfsRequired(ctx, test.lfs(), commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, requirement := range required {
+				want[requirement.Oid] = true
+			}
+		}
+		if got, err := evsLfsRequiredBy(ctx, test.lfs(), c.tips, c.commits); err != nil || !maps.Equal(got, want) {
+			t.Errorf("tips %v and commits %v require %v, %v, want %v", c.tips, c.commits, got, err, want)
+		}
+	}
+	if _, err := evsLfsRequiredBy(ctx, test.lfs(), nil, []EvsGitOid{{1}}); err == nil {
+		t.Error("a commit the repository does not hold was read")
 	}
 }

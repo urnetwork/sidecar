@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -21,9 +22,12 @@ func cathedralPolicyAllows(rows *protocol.AclComputeRows, shape string) bool {
 		(rows.GetEnclaveShapes() == nil || slices.Contains(rows.GetEnclaveShapes(), shape))
 }
 
-// Return the signed create rule to check against its device-only shape
-// restrictions. Starting an existing room uses separate sponsor, keeper
-// or indexer authority and does not confer a new create permission.
+// Return the signed create rule that takes this device and shape, which
+// the launching device then finds in its own policy with the same shapes.
+// Of several rules that let the device create, one that names other shapes
+// hides none that names this one. Starting an existing room uses separate
+// sponsor, keeper or indexer authority and does not confer a new create
+// permission.
 func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool, now time.Time) (Id, error) {
 	if self == nil || !self.AuthFeatureOn(AuthFeatureEnclaves|AuthFeatureComputePolicy) || device == (Id{}) || now.IsZero() {
 		return Id{}, ErrSidecarGateDenied
@@ -43,9 +47,10 @@ func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool
 	if start {
 		return Id{}, nil
 	}
-	decision := acl.ComputeAllows(AclSidecarSubject(device), AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE}, protocol.AclAction_ACL_ACTION_CREATE, now)
+	decision := acl.ComputeAllows(AclSidecarSubject(device), AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE, Shape: shape}, protocol.AclAction_ACL_ACTION_CREATE, now)
 	if !decision.Allowed || decision.Rule == nil {
-		return Id{}, ErrSidecarGateDenied
+		// a policy its admins saved lets nobody create one until it has the rule (§16.5, QD-1441)
+		return Id{}, fmt.Errorf("%w: no rule of it lets this device create an enclave (compute:enclave) of the shape %s", ErrSidecarActionPolicy, shape)
 	}
 	id, err := IdFromBytes(decision.Rule.GetRuleId())
 	if err != nil || id == (Id{}) {

@@ -103,3 +103,21 @@ func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provid
 	}
 	return self.RemovePresenceKey(ctx, keyId, provider, origin, check)
 }
+
+// Starts a wait on the person within the call: its bound stands still, and the context ends with the caller's session,
+// so nothing asks a person who left. Both until the returned function is called, once.
+func (self *DaemonCall) PersonWait(ctx context.Context) (context.Context, func()) {
+	waitCtx, cancel := context.WithCancel(ctx)
+	resume := daemonPersonWait(ctx)
+	go func() {
+		select {
+		case <-self.SessionDone:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+	return waitCtx, func() {
+		cancel()
+		resume()
+	}
+}

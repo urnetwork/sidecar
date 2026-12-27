@@ -181,6 +181,8 @@ type testGatewayTurn struct {
 // checkRefusal; the catalog holds the scripted models.
 type testGatewayRouter struct {
 	catalog *InferCatalog
+	// runs in each Check, before its answer; nil for nothing
+	checking func()
 
 	stateLock    sync.Mutex
 	checkRefusal *InferError
@@ -220,6 +222,9 @@ func (self *testGatewayRouter) Catalog(ctx context.Context) (*InferCatalog, erro
 }
 
 func (self *testGatewayRouter) Check(ctx context.Context, request *InferRequest) error {
+	if self.checking != nil {
+		self.checking()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.checked = append(self.checked, request)
@@ -1204,6 +1209,36 @@ func TestPlannedRestartRefusesNewCalls(t *testing.T) {
 	}
 }
 
+// A call the restart finds between its front and its model, as while its machine's evidence is read, was taken, so it
+// counts as in flight and ends whole.
+func TestPlannedRestartCountsACallBeingChecked(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"checked"}})
+	checking, checked := make(chan struct{}), make(chan struct{})
+	world.router.checking = func() {
+		close(checking)
+		<-checked
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- world.serve(gatewayResponsesFront{}, testGatewayCodexBody(true), nil)
+	}()
+	select {
+	case <-checking:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the call was never checked")
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if left := world.fronts.Drain(ended); left != 1 {
+		t.Errorf("the restart found %d calls in flight, want the one being checked", left)
+	}
+	close(checked)
+	if answer := <-done; answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), "event: response.completed") {
+		t.Errorf("the call being checked: %d %s", answer.Code, answer.Body.String())
+	}
+}
+
 // The answer's members never carry a byte of the token, and the error shapes hold no HTML escapes.
 func TestGatewayErrorShapes(t *testing.T) {
 	refusal := gatewayInvalidRequest(GatewayErrorCodeInvalidValue, "model", "a <synthetic> & value")
@@ -1224,5 +1259,33 @@ func TestGatewayErrorShapes(t *testing.T) {
 	}
 	if fmt.Sprint(gatewayUnescapeHtml([]byte(`"\\u003c\u003c"`))) != fmt.Sprint([]byte(`"\\u003c<"`)) {
 		t.Error("a literal backslash-u was undone")
+	}
+}
+
+// An answer its provider cut at the output limit reads so in each API's words, so a harness never takes half an answer for a
+// whole one. A Responses stream says it inside response.completed: Codex runs a turn again, at another charge, on
+// response.incomplete.
+func TestGatewayNamesACutAnswer(t *testing.T) {
+	turn := func() *testGatewayTurn {
+		return &testGatewayTurn{text: []string{"Half of"}, usage: &InferUsage{InputTokens: 10, OutputTokens: 5, outputCut: true}}
+	}
+	for _, stream := range []bool{true, false} {
+		world := newTestGatewayFrontWorld(t, nil)
+		world.router.script(turn())
+		answer := world.serve(gatewayResponsesFront{}, testGatewayCodexBody(stream), nil).Body.String()
+		if !strings.Contains(answer, `"status":"incomplete"`) || !strings.Contains(answer, `"incomplete_details":{"reason":"max_output_tokens"}`) ||
+			strings.Contains(answer, "response.incomplete") || strings.Contains(answer, "event: response.completed") != stream {
+			t.Errorf("Responses, streaming %t: %s", stream, answer)
+		}
+		world = newTestGatewayFrontWorld(t, nil)
+		world.router.script(turn())
+		if answer := world.serve(gatewayChatFront{}, testGatewayChatBody(stream), nil).Body.String(); !strings.Contains(answer, `"finish_reason":"length"`) {
+			t.Errorf("Chat Completions, streaming %t: %s", stream, answer)
+		}
+		world = newTestGatewayClaudeWorld(t, nil)
+		world.router.script(turn())
+		if answer := world.serveMessages(world.caller, testGatewayClaudeBody(stream), nil).Body.String(); !strings.Contains(answer, `"stop_reason":"max_tokens"`) {
+			t.Errorf("Messages, streaming %t: %s", stream, answer)
+		}
 	}
 }

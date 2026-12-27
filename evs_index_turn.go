@@ -30,6 +30,11 @@ func indexTurnName(runId, nodeId Id) []byte {
 	return []byte("turn/" + hex.EncodeToString(runId[:]) + "/" + hex.EncodeToString(nodeId[:]))
 }
 
+// What the names of a run's turns begin with.
+func indexTurnPrefix(runId Id) []byte {
+	return []byte("turn/" + hex.EncodeToString(runId[:]) + "/")
+}
+
 // A transcript link is bound by its written spelling and its span within
 // the line. Calls have no span and must name a corresponding path operand.
 func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.FileLink, []*protocol.FileLink) {
@@ -78,7 +83,9 @@ func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.F
 // A redacted turn, including enough to resolve an authorized result even
 // when the linked path field of the index row was cut.
 type fileTurn struct {
-	nodeId  Id
+	nodeId Id
+	// The name the person knows the session by, empty where its context is not held.
+	session string
 	user    string
 	agent   string
 	links   []*protocol.FileLink
@@ -206,9 +213,21 @@ func indexTurnDocuments(args *indexRunCardArgs, card *IndexDocument) ([]*IndexDo
 // stream. An erased prompt can otherwise leave the words of older agents
 // attached to a different first node. No other stream contributes here.
 func indexRecordTurnNames(entries []*RecordReadEntry, writer, run Id) [][]byte {
+	names := indexRecordTurnNamesOf(entries, writer, run, func(state RecordEntryState) bool { return state == RecordEntryLive })
+	// a prompt a redaction rewrote still tells the turn it began, whose document holds its first words
+	for _, name := range indexRecordTurnNamesOf(entries, writer, run, RecordEntryState.worded) {
+		if !slices.ContainsFunc(names, func(held []byte) bool { return bytes.Equal(held, name) }) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// indexRecordTurnNames, over the entries whose state takes admits.
+func indexRecordTurnNamesOf(entries []*RecordReadEntry, writer, run Id, takes func(state RecordEntryState) bool) [][]byte {
 	args := &indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: run, settings: DefaultIndexRecordSettings(), erasedAtEpoch: func(*indexRecordEntry) bool { return false }}
 	for _, entry := range entries {
-		if entry == nil || entry.Header == nil || entry.BodyInvalid || entry.BodyGeneric || entry.State != RecordEntryLive ||
+		if entry == nil || entry.Header == nil || entry.BodyInvalid || entry.BodyGeneric || !takes(entry.State) ||
 			!bytes.Equal(entry.Header.Header.GetRunId(), run[:]) {
 			continue
 		}

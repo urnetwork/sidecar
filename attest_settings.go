@@ -9,6 +9,11 @@
 // The policy's parse limits are format limits: the pipeline that builds a policy (ATTEST-M12-02) reads the same
 // fields, so a policy it signs is one every device parses. Changing one is a format change, never made on one side.
 //
+// NewSidecar refuses a number here that is not positive, FetchInterval's zero alone excepted (settings_validate.go), so
+// no Sidecar runs with one. The types that read these settings can also be given them with no Sidecar between, as the
+// pipeline that builds a policy, the compute services and the tests do: what a field below says a type does with a
+// non-positive value holds only there.
+//
 // Only the legs that run compute build this file. The forwarding leg, which runs only IP and port forwarding (owner
 // decision 197), and the page Worker's sidecar_http leg, which gets no compute surface (DESIGN-COMPUTE §15.4), declare
 // an empty stand-in instead (sidecar_compute_leg.go).
@@ -23,11 +28,12 @@ import (
 type AttestSettings struct {
 	// §5.4's compute-policy.json. The largest document a parse reads, in bytes: 1 MiB, a reading, since §5.4 sets
 	// none: some thirty times what the launch's providers, profiles and §2.8's disclosure texts in a few locales take.
-	// A larger one is refused before it is decoded. Non-positive refuses every policy.
+	// A larger one is refused before it is decoded. NewSidecar refuses a non-positive one, with which a
+	// ComputePolicyVerifier refuses every policy.
 	PolicyMaxByteCount int
 	// The largest detached signature, <version>.json.sig, a parse reads, in bytes: 16 KiB, a reading: an
 	// ML-DSA-87 signature in base64 is 6 KiB, and a sitting's statement lists some fifteen documents in 1 KiB more.
-	// Non-positive refuses every signature.
+	// NewSidecar refuses a non-positive one, with which a ComputePolicyVerifier refuses every signature.
 	SignatureMaxByteCount int
 	// The deepest the policy's JSON nests, objects and arrays counted alike: 32, a reading, three times the deepest
 	// line §5.4 gives, so the search and services lines, which their owners decode, have room. Deeper is refused.
@@ -47,7 +53,8 @@ type AttestSettings struct {
 	// lets it.
 	DisclosureGraceMaxDays int
 	// How long a signature is good from its signing: a year, 366 days so a leap year's fits, which D-ATTEST-9 sets so
-	// that none is good forever. An older one is refused, whatever it signs. Non-positive refuses every one.
+	// that none is good forever. An older one is refused, whatever it signs. NewSidecar refuses a non-positive one,
+	// with which a ComputePolicyVerifier refuses every certificate.
 	SignatureMaxAge time.Duration
 	// How far a signature's time may be ahead of the device's clock: a day, a reading, for a device whose clock is
 	// behind. Past it the clock is wrong, and a policy's dates mean nothing under it.
@@ -61,14 +68,16 @@ type AttestSettings struct {
 
 	// §5.4's freshness tickets (ATTEST-M12-01). The largest ticket file, <day>.bin, a parse reads, in bytes: 16 KiB,
 	// a reading: a ticket is under 100 bytes beside its signature, some 7 KiB, which SignatureMaxByteCount bounds.
-	// Non-positive refuses every ticket.
+	// NewSidecar refuses a non-positive one, with which a ComputePolicyVerifier refuses every ticket.
 	TicketMaxByteCount int
 	// The longest window a ticket may carry, not_before to not_after: 72 hours, §5.4's, which a device enforces
-	// whatever a signed ticket claims. Shorter refuses more; non-positive refuses every ticket.
+	// whatever a signed ticket claims. Shorter refuses more. NewSidecar refuses a non-positive one, with which a
+	// ComputePolicyVerifier refuses every ticket.
 	TicketMaxWindow time.Duration
 	// The longest a batch the owner signed may run from its sitting to its expiry: 35 days, so they sign about once a
 	// month (owner decision 1216), which bounds how long a withheld revocation lasts if whoever withholds it also holds
-	// the release Mac's unreleased tickets (IC-9). Non-positive refuses every ticket of theirs.
+	// the release Mac's unreleased tickets (IC-9). NewSidecar refuses a non-positive one, with which a
+	// ComputePolicyVerifier refuses every ticket of theirs.
 	TicketBatchMaxLifetime time.Duration
 	// The same for a batch the build machine signed: 72 hours, one ticket's window, so none it signed is held in
 	// advance (owner decision 1217). Non-positive refuses every ticket of its.
@@ -87,22 +96,24 @@ type AttestSettings struct {
 	// The serving paths policies and tickets are fetched from, each <base>/<version>.json, its .sig and
 	// <base>/tickets/<day>.bin (QD-1379): https://apt.ur.io/compute/policy/v1 (§5.4's Distribution), the bucket that
 	// factury/release's compute-policy publishes to beside the package repository, or staging's path there in a staging
-	// build, and any mirror after it. The signature is what is trusted, so a mirror widens nothing. Empty fetches
-	// nothing.
+	// build, and any mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The
+	// signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
-	// Non-positive leaves a fetch to its caller's context alone.
+	// NewSidecar refuses a non-positive one, with which a source leaves a fetch to its caller's context alone.
 	FetchTimeout time.Duration
 	// The least time between two fetches a lapse asks for: a minute, a reading, so a burst of refused calls costs one
-	// fetch (connect/CODESTYLE.md's retry budget). Non-positive lets each lapse ask one.
+	// fetch (connect/CODESTYLE.md's retry budget). NewSidecar refuses a non-positive one, with which a
+	// ComputePolicyGate lets each lapse ask one.
 	FetchMinInterval time.Duration
 	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
 	// ticket's day, so a released ticket or a revocation's reaches a running device within hours, well inside the 72
-	// hours §5.4 bounds. Non-positive runs no schedule, leaving fetches to the gate's refreshes.
-	FetchInterval time.Duration
+	// hours §5.4 bounds. Zero runs no schedule, leaving fetches to the gate's refreshes. NewSidecar refuses a negative
+	// interval, which reads as zero wherever no Sidecar's settings hold it.
+	FetchInterval time.Duration `settings:"zero"`
 	// The most policy versions one fetch takes, one after another: 16, a reading, about four months of weekly
 	// versions, so a device back from a long absence catches up in one pass and a hostile source cannot hold it in
-	// one forever. Non-positive fetches no policy.
+	// one forever. NewSidecar refuses a non-positive one, with which a ComputePolicyFetcher fetches no policy.
 	FetchMaxPolicySteps int
 
 	// The longest host name a provider's signed TEE transport may name for an endpoint, in bytes: 253, DNS's
@@ -115,10 +126,12 @@ type AttestSettings struct {
 	// §5.7's evidence tunnel (ATTEST-M14-03, attest_tunnel.go). The largest WebSocket message either end of a tunnel
 	// sends, in bytes: 64 KiB, a reading, a TLS record of 16 KiB with room four times over. It is a limit of the
 	// tunnel's wire, which the broker reads at this same default (computeservice's ComputeTunnelSettings carries these
-	// settings), so the broker refuses a longer message and the device writes none. Non-positive refuses every tunnel.
+	// settings), so the broker refuses a longer message and the device writes none. NewSidecar refuses a non-positive
+	// one, with which an AttestTunnel opens no tunnel.
 	TunnelMessageMaxByteCount int
 	// How long opening a tunnel may take, the broker's WebSocket upgrade and, for DialTls, the device's own TLS
-	// handshake inside it: 30 s, a reading. Non-positive leaves only the caller's context.
+	// handshake inside it: 30 s, a reading. NewSidecar refuses a non-positive one, with which an AttestTunnel leaves
+	// only the caller's context.
 	TunnelOpenTimeout time.Duration
 
 	// §5.7's collateral (ATTEST-M14-04, attest_collateral.go). The vendors' services, each a base url with no path
@@ -145,16 +158,18 @@ type AttestSettings struct {
 	// The age past which the cache's copy of an item its vendor re-signs, TCB info, a QE identity, a CRL or an OCSP
 	// answer, sends the device to fetch the item itself through its egress, the vendor seeing an exit's address, and
 	// keep the newer: a day, §5.7's. The age is the item's own signed issue time against this device's clock, never
-	// the cache's word. Non-positive fetches every such item itself.
+	// the cache's word. NewSidecar refuses a non-positive one, with which an AttestCollateralClient fetches every such
+	// item itself.
 	CollateralOwnFetchAge time.Duration
 	// How far past this device's clock an item's signed issue time may be and still count as issued: 5 minutes, a
 	// reading, for a clock a little slow against a vendor's; it widens neither an item's next update nor its age.
 	CollateralClockSkew time.Duration
-	// How long one fetch of one item may take, from the cache or through the egress: 30 s, a reading. Non-positive
-	// leaves only the caller's context.
+	// How long one fetch of one item may take, from the cache or through the egress: 30 s, a reading. NewSidecar refuses
+	// a non-positive one, in whose place an AttestCollateralClient takes DefaultAttestSettings'.
 	CollateralFetchTimeout time.Duration
 	// The most verified items the device keeps in memory, the newest copy of each: 64, a reading, a few MiB at most;
-	// past it the one verified longest ago goes. Non-positive keeps none, so every item is asked for again.
+	// past it the one verified longest ago goes. NewSidecar refuses a non-positive one, with which an
+	// AttestCollateralClient keeps none, so every item is asked for again.
 	CollateralKeptMaxCount int
 
 	// §5.3's TDX quotes (ATTEST-M14-01, attest_tdx.go). The largest quote the verifier parses, in bytes: 64 KiB, a
@@ -168,24 +183,28 @@ type AttestSettings struct {
 
 	// §5.6's nonces and pass cache (ATTEST-M14-05, attest_verifier.go, attest_pass_cache.go). The random bytes a device
 	// draws for each evidence request, and the size every nonce a scheme binds must have: 32, §5.6's default, as
-	// Chutes' 64 hex characters carry it. A format limit of the schemes' report data. Non-positive draws none and
-	// refuses every nonce.
+	// Chutes' 64 hex characters carry it. A format limit of the schemes' report data. NewSidecar refuses a non-positive
+	// one, with which an AttestVerifier draws none and refuses every nonce.
 	NonceByteCount int
 	// How long an inference pass is kept per provider, instance and key: 10 minutes, §5.6's (Q-ATTEST-3), or until the
-	// instance's key changes, whichever is first. Non-positive keeps none.
+	// instance's key changes, whichever is first. NewSidecar refuses a non-positive one, with which an AttestPassCache
+	// keeps none of an AttestVerifier's inference passes and no TEE inference is admitted.
 	PassLifetime time.Duration
 	// The longest an enclave's pass waits for its one use, the provisioning it was verified for: 30 minutes, a reading,
-	// the attesting, provisioned and joining states' 10 minutes each (§11.6). Non-positive keeps none.
+	// the attesting, provisioned and joining states' 10 minutes each (§11.6). NewSidecar refuses a non-positive one,
+	// with which an AttestPassCache keeps none of an AttestVerifier's enclave passes.
 	EnclavePassLifetime time.Duration
 	// The most passes kept: 4096, a reading, every instance of a large catalog's models with room. Past it the pass
-	// verified longest ago goes. Non-positive keeps none.
+	// verified longest ago goes. NewSidecar refuses a non-positive one, with which an AttestPassCache keeps none.
 	PassMaxCount int
 
 	// §5.3's Chutes wrapper (ATTEST-M15-01, attest_chutes.go). The evidence host's base url, which the device reads
 	// /chutes/<chute_id>/evidence?nonce= from over its own TLS inside the tunnel: https://api.chutes.ai, the host §5.3
 	// and the tunnel's allowlist name (computeservice's ComputeTunnelSettings.EvidenceHosts). Hosts are settings.
 	ChutesEvidenceUrl string
-	// How long one read of a chute's evidence may take: 30 s, a reading. Non-positive leaves the caller's context.
+	// How long one read of a chute's evidence may take: 30 s, a reading. NewSidecar refuses a non-positive one, and so
+	// does the broker's Chutes service; with it ReadChutesEvidence leaves the caller's context, and a TEE inference's
+	// admission has no time for the read.
 	ChutesEvidenceTimeout time.Duration
 	// The largest answer read, in bytes: 16 MiB, a reading, a quote and eight GPUs' SPDM evidence and certificates for
 	// each of a hundred instances. Larger is refused whole.
@@ -213,7 +232,8 @@ type AttestSettings struct {
 	NrasUrl string
 	// The issuer every NRAS token must name: https://nras.attestation.nvidia.com.
 	NrasIssuer string
-	// How long one NRAS request may take: 30 s, a reading. Non-positive leaves the caller's context.
+	// How long one NRAS request may take: 30 s, a reading. NewSidecar refuses a non-positive one, with which an
+	// AttestNrasClient leaves the caller's context.
 	NrasTimeout time.Duration
 	// The largest NRAS answer read, in bytes: 1 MiB, a reading, a platform token and sixteen GPU tokens with room.
 	NrasAnswerMaxByteCount int
@@ -254,6 +274,10 @@ type AttestSettings struct {
 	CloudReleaseUrl              string
 	CloudReleaseFetchTimeout     time.Duration
 	CloudReleaseRedirectMaxCount int
+	// The largest enclave-measurements.json read, 1 MiB as the other manifest's, and the most machine types it lists for
+	// a cloud: 64, a reading, past every shape the wizard offers.
+	CloudReleaseMeasurementsMaxByteCount int
+	CloudReleaseMachineMaxCount          int
 
 	// §5.6's beacon nonces (ATTEST-M15-03, attest_beacon.go): drand's quicknet, pinned from its published chain info.
 	// Its BLS12-381 public key on G2, compressed, in hex; its genesis, in unix seconds, round 1's time; its period; and
@@ -366,6 +390,9 @@ func DefaultAttestSettings() *AttestSettings {
 		CloudReleaseUrl:                   "https://github.com/urnetwork/sidecar/releases/download",
 		CloudReleaseFetchTimeout:          time.Minute,
 		CloudReleaseRedirectMaxCount:      3,
+
+		CloudReleaseMeasurementsMaxByteCount: 1024 * 1024,
+		CloudReleaseMachineMaxCount:          64,
 
 		BeaconPublicKey:          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
 		BeaconGenesisUnixSeconds: 1692803367,

@@ -32,12 +32,20 @@ type testMailCompletionHost struct {
 func newTestMailCompletionHost(t *testing.T) *testMailCompletionHost {
 	t.Helper()
 	mail, parts, mailbox := newMailSendTestWorld(t)
+	host := newTestMailCompletionHostOf(t, mail, mailbox)
+	host.parts = parts
+	return host
+}
+
+// The approval world's gate and lookups around a mail world a test already has.
+func newTestMailCompletionHostOf(t *testing.T, mail *mailClientTestWorld, mailbox Id) *testMailCompletionHost {
+	t.Helper()
 	world := newTestApprovalWorld(t)
 	world.spend.keys[mail.device] = world.spend.keys[world.spend.laptop]
 	world.spend.laptop, world.spend.member = mail.device, mail.member
 	world.states = &testApprovalStates{testSpendFixtureState: world.spend.state(), approvers: []Id{mail.member}}
 	world.open()
-	host := &testMailCompletionHost{world: world, mail: mail, parts: parts, mailboxId: mailbox}
+	host := &testMailCompletionHost{world: world, mail: mail, mailboxId: mailbox}
 	config, err := mail.client.mailConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +123,48 @@ func (self *testMailCompletionHost) approve(request *StoredApprovalRequest) []by
 	}
 	wg.Wait()
 	return signed
+}
+
+// While the network may send no internet mail nobody is asked to approve any, on either path to the gate. The same
+// draft goes once the account is verified, on a decision made then, and a retry of it still answers its send.
+func TestMailSendAsksNobodyWhileTheNetworkMayNotSend(t *testing.T) {
+	host := newTestMailCompletionHost(t)
+	client, world := host.mail.client, host.world
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{"reader@outside.example"}, Subject: "Plans", Text: "Dinner at eight."}
+	stand := func(verified bool) {
+		testMailSendBindOutbox(host.mail, newTestMailOutboxSigner(host.mail.device), testMailOutboxStanding(AbuseStandingStandard, verified))
+	}
+	refused := func(result *MailSendResult, err error) {
+		t.Helper()
+		if err != nil || result.SendId != (Id{}) || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetRefused ||
+			result.Recipients[0].Address != "reader@outside.example" {
+			t.Fatalf("a send the network may not make: %+v, %v", result, err)
+		}
+	}
+	stand(false)
+	refused(client.SubmitSend(t.Context(), draft))
+	refused(client.SendOnApproval(t.Context(), draft, func(id Id) { t.Errorf("a person was asked to approve %s", id) }))
+	if len(host.events) != 0 || len(testMailSendOutbox(t, host.mail)) != 0 {
+		t.Fatalf("a refused send raised %+v or queued", host.events)
+	}
+
+	stand(true)
+	_, err := client.SubmitSend(t.Context(), draft)
+	var pending *ApprovalPendingError
+	if !errors.As(err, &pending) {
+		t.Fatalf("the same draft on a verified account: %v", err)
+	}
+	host.approve(world.pendingRequest(pending))
+	sent, err := client.SubmitSend(t.Context(), draft)
+	if err != nil || sent.SendId == (Id{}) || len(sent.Recipients) != 1 || sent.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("the approved send: %+v, %v", sent, err)
+	}
+
+	// what went is not taken back by a standing lost after it
+	stand(false)
+	if again, err := client.SubmitSend(t.Context(), draft); err != nil || again.SendId != sent.SendId {
+		t.Fatalf("a retry of the send that went: %+v, %v, want %s", again, err, sent.SendId)
+	}
 }
 
 // A send wakes on verified intake, spends once and preserves the exact copy and original key.
@@ -305,6 +355,11 @@ func testMailCompletionRefusal(t *testing.T, step string) {
 		signed = host.approve(request)
 		if step == "revoke" {
 			delete(world.states.approvalCapable, [2]Id{world.spend.phone, world.spend.member})
+			// the approval counts for nothing: the request waits for another, here until it is withdrawn
+			if status, err := world.inbox.Status(id); err != nil || status.State != ApprovalStatusPending {
+				t.Fatal("a revoked device's approval still counts", status, err)
+			}
+			client.WithdrawApproval(id)
 		}
 	})
 	if id == (Id{}) || err == nil || result != nil || len(world.state(id).Reserves) != 0 || len(host.parts.snapshot()) != 0 ||
@@ -371,12 +426,23 @@ func TestMailCompletionVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []string{"mail", "address", "group", "template", "dns", "run", "agent", "taint", "summary", "zero", "two"} {
+	target, err := (&FetchClient{settings: DefaultFetchSettings()}).checkUrl("https://example.com/u/opaque-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsubscribe, err := mailUnsubscribeAction(NewId(), MailMessageRef{Month: MailYearMonthOf(testMailIngestReceiveMillis), Id: NewId()},
+		&mailUnsubscribePrepared{target: target, storedSha256: make([]byte, 32), host: "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"mail", "address", "unsubscribe", "group", "template", "dns", "run", "agent", "taint", "summary", "zero", "two"} {
 		t.Logf("Case %s", step)
 		canonical := mail.Bytes
 		switch step {
 		case "address":
 			canonical = alias.Bytes
+		case "unsubscribe":
+			canonical = unsubscribe.Bytes
 		case "group":
 			canonical = group.Bytes
 		case "template":
@@ -402,7 +468,7 @@ func TestMailCompletionVersions(t *testing.T) {
 			request.Uses = 2
 		}
 		_, err := ParseStoredApprovalRequest(testRecordStored(t, request))
-		if step == "mail" || step == "address" {
+		if step == "mail" || step == "address" || step == "unsubscribe" {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -497,6 +563,19 @@ func TestMailCompletionNativeScope(t *testing.T) {
 	if !errors.Is(owner.Authorize(contextFor(scoped()), action, nil), ErrSidecarGateDenied) ||
 		len(installed.actions) != 1 || len(private.actions) != 1 {
 		t.Fatal("replaced an installed host")
+	}
+}
+
+// The private route takes a send, a personal address and an unsubscribe, and no other outward action.
+func TestMailCompletionNativeKinds(t *testing.T) {
+	owner := &Sidecar{}
+	for _, kind := range sidecarGateKinds {
+		action, private := testSidecarAction(t, kind), &testRecordingGate{}
+		ctx := context.WithValue(t.Context(), sidecarMailGateKey{}, &sidecarMailGate{owner: owner, action: action, gate: private})
+		completes := kind == SidecarActionMail || kind == SidecarActionAliasCreate || kind == SidecarActionMailUnsubscribe
+		if err := owner.Authorize(ctx, action, nil); (err == nil) != completes || (len(private.actions) == 1) != completes {
+			t.Errorf("kind %d reached the private gate %d times: %v", kind, len(private.actions), err)
+		}
 	}
 }
 
@@ -630,6 +709,27 @@ func TestMailCompletionNativeState(t *testing.T) {
 	if again, err := client.localCompletionGate(t.Context(), owner, engine); err != nil || again != active {
 		t.Fatal("did not reuse the same inbox", err)
 	}
+	// an approved recipient is checked under the same state, as the device binds it, unless a host's own gate stands
+	bound, err := NewMailClient(&MailClientArgs{NetworkId: net.networkId, SidecarId: device, Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bound.Close)
+	bound.sidecar = owner
+	bound.bindFromSidecar(t.Context(), nil)
+	spendState := func() (SpendState, error) {
+		bound.stateLock.Lock()
+		defer bound.stateLock.Unlock()
+		return bound.binding.SpendState()
+	}
+	if state, err := spendState(); err != nil || state == nil {
+		t.Fatal("an app with no installed gate reads no state for its approved recipients", err)
+	}
+	remove := owner.InstallGate(&testRecordingGate{})
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("an installed gate that is no approval gate did not keep the check", err)
+	}
+	remove()
 	reject := func(what string) {
 		t.Helper()
 		if _, err := active.gate.args.states(); !errors.Is(err, ErrApprovalNoState) || active.current(engine) || !owner.mailGateAbsent() {
@@ -638,6 +738,9 @@ func TestMailCompletionNativeState(t *testing.T) {
 	}
 	config.startFork.Store(&ConfigForkError{N: net.n})
 	reject("forked client")
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("a forked client gave a state for approved recipients", err)
+	}
 	config.startFork.Store(nil)
 	owner.identity.Generation++
 	reject("replaced client")
@@ -659,5 +762,8 @@ func TestMailCompletionNativeState(t *testing.T) {
 	follower.moveTo(SidecarConfigFollowerClosed, "")
 	if next.current(engine) || !owner.mailGateAbsent() {
 		t.Fatal("closed follower supplied approval state")
+	}
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("a closed follower gave a state for approved recipients", err)
 	}
 }

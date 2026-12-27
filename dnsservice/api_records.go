@@ -15,7 +15,8 @@
 // host the caller holds publish or admin on dns:<host> by the same gate, never the whole zone, which §12.8 keeps to
 // read roles on api. While the gate has not loaded the network, the view holds no RRset
 // (plan-DNS-sidecar-zone-read's interim), so no device starts an order on it. QD-2239 separately shows the
-// unscoped receiver its own reserved policy mappings and their one shared TXT.
+// unscoped receiver its own reserved policy mappings and their one shared TXT. A request that names an owner and a type
+// learns that one RRset of the user's as well, whatever the caller's grants, as any resolver would tell it.
 //
 // A block whose host gives no store answers 503 to both, and one whose host gives no gate answers 503 to a write under
 // a grant and shows no RRset, so nothing passes around the gate. §19.11's dns gate applies: disabled answers 503, and
@@ -438,6 +439,10 @@ func (self *DnsApi) serveZone(writer http.ResponseWriter, request *http.Request)
 			}
 		}
 	}
+	query := request.URL.Query()
+	if name, recordType := query.Get(sidecar.DnsZoneNameQuery), query.Get(sidecar.DnsZoneTypeQuery); name != "" && recordType != "" {
+		visible.Named = dnsZoneNamed(zone, name, recordType)
+	}
 	answer, err := json.Marshal(&visible)
 	if err != nil {
 		self.writeRecordsError(writer, &sidecar.DnsApiError{Status: http.StatusServiceUnavailable, Code: sidecar.DnsApiCodeUnavailable})
@@ -445,6 +450,18 @@ func (self *DnsApi) serveZone(writer http.ResponseWriter, request *http.Request)
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.Write(answer)
+}
+
+// The user's RRset of one owner and type in zone, with no values where it holds none. A row of the system's is no
+// user's, whatever its values.
+func dnsZoneNamed(zone *sidecar.DnsZone, name string, recordType string) *sidecar.DnsZoneNamed {
+	named := &sidecar.DnsZoneNamed{Name: name, Type: recordType}
+	for _, recordSet := range zone.RecordSets {
+		if recordSet.Name == name && recordSet.Type == recordType && recordSet.Kind == string(DnsRecordKindUser) {
+			named.Values = slices.Clone(recordSet.Values)
+		}
+	}
+	return named
 }
 
 // Only the authenticated host's verified receiver gate can project custom policies.

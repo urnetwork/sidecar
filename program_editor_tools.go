@@ -50,6 +50,8 @@ type programEditorTools struct {
 	allowHistory bool
 	settings     *ProgramSettings
 	current      func(context.Context) bool
+	// called once, after the editor's agent is registered and before its model is asked anything
+	registered   func(context.Context) bool
 	run          *HarnessRun
 	stop         func()
 	stateLock    sync.Mutex

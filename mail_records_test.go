@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The client JWT scopes all three routes. An API cannot mint a local approval.
@@ -193,7 +194,8 @@ func (self mailRecordsTestResolver) Forward(_ context.Context, kind dnsmessage.T
 func TestMailRecordsSelectorRecovery(t *testing.T) {
 	_, secrets := newSmtpDkimTestSecrets(t)
 	publisher := &smtpDkimTestPublisher{}
-	keys := newSmtpDkimTestKeys(secrets, publisher, newSmtpDkimTestClock())
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
 	var values []string
 	var events []SidecarEvent
 	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(_ context.Context, name string, kind uint16) ([]string, error) {
@@ -233,10 +235,35 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	if repaired, err := keys.checkRecords(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || publisher.callCount() != count+1 || repaired[0].State != "propagating" || !slices.Equal(publisher.lastCall().Publish[0].PublicKey, key.PublicKey) {
 		t.Fatalf("repair %v %v", repaired, err)
 	}
+	// served, and then lost to a restore: the next send posts it at once
+	values = []string{answer}
+	served, err := keys.Current(t.Context(), testDkimBurnerDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served.Release()
 	values = nil
 	current()
 	if publisher.callCount() != count+2 {
 		t.Fatal("restore did not post missing selector")
+	}
+	// posted and not served yet: more sends post nothing, until the name servers have had their time
+	current()
+	if publisher.callCount() != count+2 {
+		t.Fatal("a second send posted the selector again")
+	}
+	clock.advance(DefaultSmtpSenderSettings().DkimServeHoldTimeout)
+	// the zone's wildcard answers for a selector it does not hold: missing, never another device's key
+	values = []string{"v=spf1 -all"}
+	alarmed := len(events)
+	current()
+	if publisher.callCount() != count+3 {
+		t.Fatal("the wildcard's answer was taken for a key")
+	}
+	for _, event := range events[alarmed:] {
+		if event.Kind == SidecarEventDnsAlarm {
+			t.Fatal("the wildcard's answer raised the zone's alarm")
+		}
 	}
 	values = []string{answer}
 	held, err := keys.Current(t.Context(), testDkimBurnerDomain)
@@ -245,6 +272,140 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	}
 	defer held.Release()
 	checkSmtpDkimSigns(t, held)
+}
+
+// A restored server publishes again what this device retired after the dump. The post that puts the lost selector back
+// retires those again, whatever their domain, for as long as the device keeps them.
+func TestMailRecordsRepostRetiresAgain(t *testing.T) {
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimTestPublisher{}
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
+	served := map[string]string{}
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(_ context.Context, name string, _ uint16) ([]string, error) {
+		if value := served[name]; value != "" {
+			return []string{value}, nil
+		}
+		return nil, nil
+	}})
+	// the name servers load what the last call published
+	serve := func() string {
+		published := publisher.lastCall().Publish[0]
+		served[SmtpDkimKeyName(published.Selector, published.Domain)] = "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(published.PublicKey)
+		return published.Selector
+	}
+	unserved := func(domain string) {
+		t.Helper()
+		if _, err := keys.Current(t.Context(), domain); !errors.Is(err, ErrSmtpDkimSelectorUnanswered) && !errors.Is(err, ErrSmtpDkimSelectorUnserved) {
+			t.Fatalf("signed under a selector no name server has: %v", err)
+		}
+	}
+	signs := func() {
+		t.Helper()
+		held, err := keys.Current(t.Context(), testDkimBurnerDomain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held.Release()
+	}
+	const burnt = "burnt-1234.n1.root.example"
+	unserved(burnt)
+	gone := serve()
+	if err := keys.Retire(t.Context(), burnt); err != nil {
+		t.Fatal(err)
+	}
+	unserved(testDkimBurnerDomain)
+	old := serve()
+	signs()
+	clock.advance(time.Second)
+	if err := keys.Rotate(t.Context(), testDkimBurnerDomain); err != nil {
+		t.Fatal(err)
+	}
+	current := serve()
+	signs()
+
+	// the restore: the rotated selector is gone, and the two retired after the dump are back
+	delete(served, SmtpDkimKeyName(current, testDkimBurnerDomain))
+	unserved(testDkimBurnerDomain)
+	call := publisher.lastCall()
+	if len(call.Publish) != 1 || call.Publish[0].Selector != current || len(call.Retire) != 2 ||
+		call.Retire[0].Selector != old || call.Retire[0].Domain != testDkimBurnerDomain ||
+		call.Retire[1].Selector != gone || call.Retire[1].Domain != burnt {
+		t.Fatalf("the post after the restore: %+v", call)
+	}
+	serve()
+	signs()
+
+	// once the device has dropped them, a post names its own selector alone
+	clock.advance(DefaultSmtpSenderSettings().DkimRetiredKeepTimeout)
+	delete(served, SmtpDkimKeyName(current, testDkimBurnerDomain))
+	unserved(testDkimBurnerDomain)
+	if call := publisher.lastCall(); len(call.Publish) != 1 || call.Publish[0].Selector != current || len(call.Retire) != 0 {
+		t.Fatalf("a post past the retired selectors' week: %+v", call)
+	}
+}
+
+// A device that burned seventy burners within the week retires all of them again after a restore, each once, though one
+// call takes 32 selectors: what the lost selector's own call has no room for goes before it, and where that fails
+// nothing is published, since the selector once served no later post would name them.
+func TestMailRecordsRepostRetiresMoreThanOneCallTakes(t *testing.T) {
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimBoundedTestPublisher{}
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
+	network, err := keys.Current(t.Context(), testDkimNetworkDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.Release()
+	const burnedCount = 70
+	burned := map[string]bool{}
+	for range burnedCount {
+		selector, err := newSmtpDkimSelector()
+		if err != nil {
+			t.Fatal(err)
+		}
+		burned[selector] = true
+		if err := keys.putWithPublishLock(&smtpDkimRecord{
+			Version: smtpDkimRecordVersion, Selector: selector, Domain: testDkimBurnerDomain, State: smtpDkimStateRetired,
+			PublicKey: network.PublicKey, RetireTimeMs: clock.Now().UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the restored server has the burned ones published again and the network's own lost
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(context.Context, string, uint16) ([]string, error) {
+		return nil, nil
+	}})
+	clock.advance(DefaultSmtpSenderSettings().DkimServeHoldTimeout)
+	posted := len(publisher.calls)
+	publisher.err = errors.New("synthetic transport failure")
+	if _, err := keys.Current(t.Context(), testDkimNetworkDomain); err == nil {
+		t.Fatal("signed under a selector no name server has")
+	}
+	for _, call := range publisher.calls[posted:] {
+		if 0 < len(call.Publish) {
+			t.Error("published with burned selectors still to retire")
+		}
+	}
+	posted, publisher.err = len(publisher.calls), nil
+	if _, err := keys.Current(t.Context(), testDkimNetworkDomain); !errors.Is(err, ErrSmtpDkimSelectorUnserved) {
+		t.Fatalf("the post after the restore: %v", err)
+	}
+	retired := map[string]int{}
+	for _, call := range publisher.calls[posted:] {
+		for _, retire := range call.Retire {
+			retired[retire.Selector] += 1
+		}
+	}
+	for selector := range burned {
+		if retired[selector] != 1 {
+			t.Fatalf("%d of %d retired again, one of them %d times", len(retired), burnedCount, retired[selector])
+		}
+	}
+	if last := publisher.lastCall(); len(retired) != burnedCount || len(last.Publish) != 1 || last.Publish[0].Selector != network.Selector {
+		t.Errorf("%d selectors retired, the last call: %+v", len(retired), last)
+	}
 }
 
 // A records hint and a lost sequence both trigger a new inspection.
@@ -268,6 +429,8 @@ type mailRecordsTestApi struct {
 	*mailClientTestApi
 	repairs int
 	want    string
+	// called as api takes a repair
+	onRepair func()
 }
 
 // The snapshot deliberately knows nothing of a lost burner selector.
@@ -284,6 +447,9 @@ func (self *mailRecordsTestApi) CheckMailRecords(ctx context.Context) (*MailReco
 // Count requests to repair server state.
 func (self *mailRecordsTestApi) RepairMailRecords(ctx context.Context) (*MailRecords, error) {
 	self.repairs++
+	if self.onRepair != nil {
+		self.onRepair()
+	}
 	return self.GetMailRecords(ctx, false)
 }
 
@@ -346,6 +512,89 @@ func TestMailRecordsDeviceApproval(t *testing.T) {
 	client.withMailRecordKeys(answer, nil, client.mailRecordAuthority(client.binding)())
 	if answer.Domains[0].Prompt != "another_device" || answer.Preview != "" {
 		t.Fatal("missing hosted-key ownership gate")
+	}
+}
+
+// Api tells a device of the repair it approved, which wakes a pass that binds the client again: the approved repair still
+// posts the device's lost key. A pass that binds other routes, or an admin who is one no more, ends it, and a key that
+// replaces another ends with any new binding before its post, however often it is taken up.
+func TestMailRecordsApprovedRepairSurvivesItsWake(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	client.setNetworkRow(NetworkLabelRow{Label: "n1", Root: "root.example", NetworkId: testNetworkId})
+	api := &mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}
+	binding := *client.binding
+	binding.Api = api
+	client.Bind(&binding)
+	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimTestPublisher{}
+	keys := newSmtpDkimTestKeys(secrets, publisher, newSmtpDkimTestClock())
+	held, err := keys.Current(t.Context(), testDkimBurnerDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Release()
+	var values []string
+	var onLookup func()
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(context.Context, string, uint16) ([]string, error) {
+		if onLookup != nil {
+			onLookup()
+		}
+		return values, nil
+	}})
+	client.componentRun = &mailComponentRun{smtp: &mailComponentSmtp{dkim: keys}}
+	defer func() { client.componentRun = nil }()
+	apply := func(during func()) (int, error) {
+		t.Helper()
+		api.onRepair = nil
+		preview, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "preview"})
+		if err != nil || preview.Preview == "" {
+			t.Fatalf("preview %+v %v", preview, err)
+		}
+		before := publisher.callCount()
+		api.onRepair = during
+		_, err = client.MailRecords(t.Context(), &MailRecordsRequest{Action: "apply", Preview: preview.Preview})
+		return publisher.callCount() - before, err
+	}
+	if posts, err := apply(func() { client.Bind(&binding) }); err != nil || posts != 1 {
+		t.Errorf("a repair whose own wake bound the client again posted %d keys: %v", posts, err)
+	}
+	if posts, err := apply(func() {
+		other := binding
+		other.Api = &mailRecordsTestApi{mailClientTestApi: world.api, want: "proposed"}
+		client.Bind(&other)
+	}); !errors.Is(err, ErrMailRecordsApproval) || posts != 0 {
+		t.Errorf("a repair over other routes than the approved ones posted %d keys: %v", posts, err)
+	}
+	client.Bind(&binding)
+	values = []string{"substitution"}
+	preview, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "preview"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ""
+	for _, domain := range preview.Domains {
+		for _, row := range domain.Records {
+			if row.Replacement != "" {
+				replacement = row.Replacement
+			}
+		}
+	}
+	if replacement == "" {
+		t.Fatalf("no replacement to approve in %+v", preview)
+	}
+	before := publisher.callCount()
+	onLookup = func() { client.Bind(&binding) }
+	if _, err := client.MailRecords(t.Context(), &MailRecordsRequest{Action: "replace", Preview: replacement}); !errors.Is(err, ErrMailRecordsApproval) || publisher.callCount() != before {
+		t.Errorf("a replacement posted %d keys across a new binding: %v", publisher.callCount()-before, err)
+	}
+	onLookup, values = nil, nil
+	if posts, err := apply(func() {
+		client.Bind(&binding)
+		testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}); !errors.Is(err, ErrMailRecordsApproval) || posts != 0 {
+		t.Errorf("an admin no more posted %d keys: %v", posts, err)
 	}
 }
 
@@ -430,6 +679,36 @@ func TestMailRecordsCustomSelector(t *testing.T) {
 			t.Fatal("wrong signing selector")
 		}
 		held.Release()
+	}
+}
+
+// While a name server is down or behind the other, the device can say nothing of its own key: the page still opens
+// with what the servers found, and nothing is posted. Once both answer, a record that is gone shows.
+func TestMailRecordsReceiverNameServerDown(t *testing.T) {
+	world := newMailReceiverTestWorld(t, nil)
+	receiver := world.newReceiver(nil)
+	var failure error
+	receiver.recordLookup = func(context.Context, string, uint16) ([]string, error) { return nil, failure }
+	world.startServing()
+	client := newMailClientTestWorld(t).client
+	client.setNetworkRow(NetworkLabelRow{Label: "acme", Root: "root.example", NetworkId: testNetworkId})
+	client.componentRun = &mailComponentRun{receiver: receiver}
+	defer func() { client.componentRun = nil }()
+	initial := len(world.publisher.publishes())
+	for _, failure = range []error{ErrMailUnbound, ErrMailRecordsApproval, ErrSidecarApiReply} {
+		rows, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{})
+		if err != nil || len(rows) != 0 || len(world.publisher.publishes()) != initial {
+			t.Errorf("a lookup that fails with %v reads as %d records and %v", failure, len(rows), err)
+		}
+	}
+	failure = nil
+	if rows, err := client.mailRecordKeys(t.Context(), nil); err != nil || len(rows) != 1 || rows[0].State != "missing" {
+		t.Errorf("a record that both name servers lack reads as %d records and %v", len(rows), err)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if _, err := client.mailRecordKeys(ended, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller that gave up is answered %v", err)
 	}
 }
 

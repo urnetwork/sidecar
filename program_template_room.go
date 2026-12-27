@@ -496,7 +496,7 @@ func templateReceiptPath(target ProgramTemplateCheckout) string {
 }
 
 // A receipt from its file, refusing one that is too long or has members nobody knows.
-func readTemplateReceipt(text string) (*templateReceipt, error) {
+func readTemplateRoomReceipt(text string) (*templateReceipt, error) {
 	receipt := &templateReceipt{}
 	if len(text) > templateReceiptByteCount || strictProgramJson([]byte(text), receipt) != nil || receipt.Format != 1 {
 		return nil, ErrProgramStandingHistoryUnproved
@@ -531,7 +531,7 @@ func (self *templateRoomInstall) Receipt(ctx context.Context) (*ProgramTemplateR
 		return nil, err
 	}
 	if text != "" {
-		receipt, err := readTemplateReceipt(text)
+		receipt, err := readTemplateRoomReceipt(text)
 		if err != nil || signerId != runner.target.SidecarId || !receipt.of(self.target) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
@@ -566,7 +566,7 @@ func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *enclav
 	if !found || len(commit.ParentOids) != 1 || commit.ParentOids[0].String() != self.target.Scope.Base {
 		return nil, "", nil
 	}
-	receipt, err := readTemplateReceipt(text)
+	receipt, err := readTemplateRoomReceipt(text)
 	if err != nil || !receipt.of(self.target) {
 		return nil, "", nil
 	}
@@ -711,7 +711,7 @@ func (self *enclaveRoomHost) TemplateInstalled(ctx context.Context, owner Progra
 		if err != nil {
 			return nil, err
 		}
-		receipt, err := readTemplateReceipt(text)
+		receipt, err := readTemplateRoomReceipt(text)
 		if err != nil || signerId != runner.target.SidecarId || receipt.Template != id || receipt.Release != release || receipt.Repository != repository ||
 			receipt.Result.Schedule != schedule || name != templateReceiptFolder(schedule, release)+"/"+receipt.EntryId.String()+".json" {
 			// one that another device wrote proves nothing, and hides none that does

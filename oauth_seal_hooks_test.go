@@ -26,6 +26,8 @@ func TestDeviceSealHooksAtEverySealOpenAndWrite(t *testing.T) {
 	member := NewId()
 	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
 	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	// the laptop joins as the value is saved, so it holds an entry once it asked
+	world.unseen(laptop.id)
 	repoId := world.newRepo(member)
 	value := []byte("a token the privacy harness scans for")
 

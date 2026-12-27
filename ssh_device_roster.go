@@ -63,6 +63,25 @@ func sshDeviceListOrigin(ctx context.Context) (*HarnessOrigin, bool) {
 type sshDeviceProbes struct {
 	stateLock sync.Mutex
 	entries   map[Id]*sshDeviceProbe
+	// why each device last did not answer, so that one cause is told once
+	causes map[Id]string
+}
+
+// Whether device's cause is another than the last one told; no cause forgets it.
+func (self *sshDeviceProbes) newCause(device Id, cause string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if cause == "" || self.causes[device] == cause {
+		if cause == "" {
+			delete(self.causes, device)
+		}
+		return false
+	}
+	if self.causes == nil {
+		self.causes = map[Id]string{}
+	}
+	self.causes[device] = cause
+	return true
 }
 
 // An observation has no commands, names or credentials. A changed
@@ -114,10 +133,28 @@ func (self *sshDeviceProbes) observe(ctx context.Context, target RemoteHarnessTa
 	}
 }
 
+// A link that opened is an answer. A probe the host met before it was ready, refused or in vain, no longer stands for
+// the rest of its interval, or a person would read "not answering" of the harness she just opened, and none of its agents.
+func (self *sshDeviceProbes) opened(target RemoteHarnessTarget, state *ConfigState, now time.Time, interval time.Duration) {
+	if interval <= 0 || state == nil || target.writer == (Id{}) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.entries == nil {
+		self.entries = map[Id]*sshDeviceProbe{}
+	}
+	entry := &sshDeviceProbe{caller: target.CallerId, enclave: target.EnclaveId, incarnation: target.Incarnation, state: state,
+		until: now.Add(interval), done: make(chan struct{}), answered: true}
+	close(entry.done)
+	self.entries[target.writer] = entry
+	delete(self.causes, target.writer)
+}
+
 // Bind to the selected device and the original caller's signed state.
 // Recheck after the dial and before handing the link to SSH.
 func (self *Sidecar) dialDeviceRoster(ctx context.Context, target RemoteHarnessTarget, dial SshDeviceDial) (*sshDeviceIdentity, net.Conn, error) {
-	if target.scope == nil || !target.currentScope() || target.DeviceId == (Id{}) || target.writer != target.DeviceId ||
+	if target.scope == nil || !target.standing() || target.DeviceId == (Id{}) || target.writer != target.DeviceId ||
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, nil, ErrHarnessRpcRefused
 	}
@@ -129,7 +166,7 @@ func (self *Sidecar) dialDeviceRoster(ctx context.Context, target RemoteHarnessT
 	if err != nil {
 		return nil, nil, err
 	}
-	if conn == nil || !target.currentScope() || !local.active() || ctx.Err() != nil {
+	if conn == nil || !target.standing() || !local.active() || ctx.Err() != nil {
 		if conn != nil {
 			conn.Close()
 		}
@@ -175,6 +212,9 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 	settings := self.settings.Ssh
 	probes := &sshDeviceProbes{}
 	host := RemoteHarnessHost{Watch: watch}
+	host.opened = func(target RemoteHarnessTarget) {
+		probes.opened(target, target.scope.standing(), clockOrReal(self.clock).Now(), settings.RemoteHarnessProbeInterval)
+	}
 	host.scheduler = func(ctx context.Context, target RemoteHarnessTarget) (*HarnessHostSample, error) {
 		return self.schedulerHost(ctx, target, dial, dialEnclave)
 	}
@@ -204,15 +244,26 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 			ask = func() bool {
 				probe, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
 				defer cancel()
+				kind := "device"
+				var err error
 				if target.EnclaveId != (Id{}) {
-					_, err := self.openSshEnclaveHarness(probe, target, Id{}, origin, true, dialEnclave)
-					return err == nil && target.currentScope()
+					kind = "enclave"
+					_, err = self.openSshEnclaveHarness(probe, target, Id{}, origin, true, dialEnclave)
+				} else {
+					var local *sshDeviceIdentity
+					var conn net.Conn
+					if local, conn, err = self.dialDeviceRoster(probe, target, dial); err == nil {
+						_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
+					}
 				}
-				local, conn, err := self.dialDeviceRoster(probe, target, dial)
+				cause := ""
 				if err != nil {
-					return false
+					cause = err.Error()
 				}
-				_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
+				// the list itself says only that it does not answer; the cause may quote the other end
+				if probes.newCause(target.writer, cause) && ctx.Err() == nil && self.log != nil {
+					self.log.Infof("[ssh]%s %s does not answer: %q", kind, target.writer, cause)
+				}
 				return err == nil && target.currentScope()
 			}
 		}

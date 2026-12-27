@@ -206,7 +206,8 @@ func (self *Sidecar) UnsavedChangeCount() (int, bool) {
 	if err != nil {
 		return 0, true
 	}
-	return status.Count + status.Kept, false
+	// what waits for no store any more is on this device alone too
+	return status.Count + client.writeQueue().leftCount() + status.Kept, false
 }
 
 // The changes in networkId's write queue as its files' names tell, with no key: how many wait for the store, and whether
@@ -339,6 +340,7 @@ func (self *evsQueue) settle(queueId Id, alone bool) error {
 				return err
 			}
 			delete(self.unsettled, record.QueueId)
+			self.dropRefusalWithLock(record.QueueId)
 			if record.State == EvsQueueRefused {
 				self.refused -= 1
 			} else {

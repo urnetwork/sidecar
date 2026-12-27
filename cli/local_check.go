@@ -17,7 +17,7 @@ type urLocalCheck struct {
 }
 
 // The check over the instance's folders, or nil, logged, where it does not build: every decision then asks.
-func startUrLocalCheck(stateDirectory string, settings *sidecar.SidecarSettings, daemon *sidecar.Daemon, local *urLocalInference, log sidecar.Logger) *urLocalCheck {
+func startUrLocalCheck(stateDirectory string, settings *sidecar.SidecarSettings, inferSettings *sidecar.InferSettings, daemon *sidecar.Daemon, local *urLocalInference, log sidecar.Logger) *urLocalCheck {
 	files := sidecar.InferDesktopLocalDirectory(stateDirectory)
 	store, err := sidecar.NewSafetyModelStore(&sidecar.SafetyModelStoreArgs{
 		Device: func(ctx context.Context) (*sidecar.InferDeviceCapabilities, error) {
@@ -28,7 +28,7 @@ func startUrLocalCheck(stateDirectory string, settings *sidecar.SidecarSettings,
 		ApiUrl:          settings.ApiUrl,
 		Transport:       &urDaemonApiTransport{daemon: daemon},
 		Settings:        settings.Safety,
-		InferSettings:   settings.Infer,
+		InferSettings:   inferSettings,
 		Clock:           settings.Clock,
 		Log:             log,
 	})
@@ -43,7 +43,7 @@ func startUrLocalCheck(stateDirectory string, settings *sidecar.SidecarSettings,
 				EngineDirectory: sidecar.InferEngineDirectory(files),
 				ModelDirectory:  sidecar.InferModelDirectory(files),
 				StateDirectory:  stateDirectory,
-				Settings:        settings.Infer,
+				Settings:        inferSettings,
 				Clock:           settings.Clock,
 				Log:             log,
 			})

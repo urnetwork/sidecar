@@ -1,6 +1,7 @@
-//go:build linux && ur_enclave && !ios_extension && !sidecar_http && !sdk_mobile_bind && !android
+//go:build linux && (ur_enclave || sidecar_testhooks) && !ios_extension && !sidecar_http && !sdk_mobile_bind && !android
 
-// Measured boot is the sole owner of the daemon's enclave profile.
+// Measured boot is the sole owner of the daemon's enclave profile. A test
+// build has it too, so a world's room runs this harness.
 package sidecar
 
 import (
@@ -57,17 +58,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrEnclaveDaemonUnavailable
 	}
 	verified := func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
-		if !local.active() || !self.host.matchesKey(local.registry, local.device, local.signer.PublicKey()) {
-			return nil, ErrSshDeviceKeyRefused
-		}
-		settings, err := read(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := self.host.checkSponsorSettings(settings); err != nil {
-			return nil, err
-		}
-		return settings, nil
+		return self.host.sponsorSettings(ctx, local, read)
 	}
 	observe := func(ctx context.Context) (*harnessCrossingView, error) {
 		settings, err := verified(ctx)
@@ -107,9 +98,16 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrHarnessContainerUnavailable
 	}
 	serve, cancel := context.WithCancel(ctx)
-	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check, read: current, observe: observe})
+	// before the role takes its first run, whose outward acts are refused where no gate stands
+	removeGate, err := self.bridge.owner.installEnclaveAgentsGate(serve)
 	if err != nil {
 		cancel()
+		return nil, err
+	}
+	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, measured: true, mark: mark, check: check, read: current, observe: observe})
+	if err != nil {
+		cancel()
+		removeGate()
 		return nil, err
 	}
 	stopTemplates := self.bridge.owner.startTemplateRoom(serve, role, self.host.id, self.host.device, check)
@@ -121,12 +119,29 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 			cancel()
 			stop()
 			harness.Close()
+			removeGate()
 		},
 	}, nil
 }
 
+// As TakeOverCards, for an import's enclave (§43.7): the import's agent keeps its name and its threads
+// from one start to the next, which a new incarnation would else register beside its own old card. No former run of it
+// opens again, since a start brings back what the person approved and no conversation.
+func (self *EnclaveSshBinding) TakeOverImportCards(ctx context.Context) error {
+	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	agents, err := self.bridge.owner.AgentsClient()
+	if err != nil {
+		return err
+	}
+	_, err = agents.TakeOverEnclaveCards(ctx)
+	return err
+}
+
 // Step 8 transfers cards immediately. Waiting for old lease terms must
 // neither hold up readiness nor outlive this exact measured service.
+// The join calls this again while a key is missing.
 func (self *EnclaveSshBinding) TakeOverCards(ctx context.Context) error {
 	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
 		return ErrEnclaveDaemonUnavailable
@@ -144,8 +159,8 @@ func (self *EnclaveSshBinding) TakeOverCards(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	transfers := map[AgentName]enclaveCardTransfer{}
-	if _, err := agents.takeOverEnclaveCards(ctx, transfers); err != nil {
+	transfers, err := self.cards.take(ctx, agents)
+	if err != nil {
 		return err
 	}
 	if len(transfers) == 0 {

@@ -59,7 +59,7 @@ func TestListenersFileOnBothSidesOfTheFormatGate(t *testing.T) {
 		if err != nil || info.Version != version || info.Versioning != uint32(versioning) {
 			t.Fatalf("the newest is %+v, %v; want version %d of %s", info, err, version, versioning)
 		}
-		reads, err := readListenersFiles(t.Context(), readerRepo, nil, settings)
+		reads, err := readListenersSlots(t.Context(), readerRepo, settings, nil)
 		if err != nil || len(reads) != 1 || reads[0].SidecarId != writerId || reads[0].Signer != writerId || reads[0].Version != version {
 			t.Fatalf("the view reads %+v, %v", reads, err)
 		}

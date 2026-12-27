@@ -61,6 +61,9 @@ type ConfigSequencerHandoff struct {
 	Tip         *bridge.AuthPin `json:"tip"`
 	// The hosted store said that it has the log.
 	Hosted bool `json:"hosted,omitempty"`
+	// The new holder's own tip where it holds this log's start already, so it is handed what follows alone
+	// (storage_log_moved.go); nil for a holder that takes the whole log.
+	From *bridge.AuthPin `json:"from,omitempty"`
 }
 
 // Why the log takes no append whatever the append is, nil where it takes one: it went to another holder, a restore is
@@ -68,7 +71,7 @@ type ConfigSequencerHandoff struct {
 func (self ConfigSequencerCheckpoint) refusal() error {
 	switch {
 	case self.Moved != nil:
-		return &ConfigSequencerError{Status: http.StatusConflict, Code: "local_store_moved", Holder: self.Moved.HolderId}
+		return self.movedRefusal()
 	case self.restoring():
 		return configSequencerRestoreRequired()
 	case self.Arriving != nil:
@@ -291,7 +294,7 @@ func (self *ConfigSequencer) TakeOverLog(ctx context.Context, id Id, args *Confi
 		if err != nil {
 			return nil, err
 		}
-		if err := self.writeRun(ctx, id, run, configAdoptArriving); err != nil {
+		if err := self.writeRun(ctx, id, run, configAdoptArriving, nil); err != nil {
 			return nil, err
 		}
 		if err := args.Source.PostConfigHandoff(ctx, run.Tip()); errors.Is(err, ErrConfigTipMoved) {

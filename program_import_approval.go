@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Use an independent room identity, also on update. The human-facing
@@ -22,7 +23,7 @@ func programImportSpec(id Id, size string, detail *protocol.CanonicalActionDetai
 	if id == (Id{}) || !slices.Contains([]string{"cpu-2", "cpu-4", "cpu-8"}, size) {
 		return EnclaveLaunchSpec{}, ErrProgramImportTree
 	}
-	spec := EnclaveLaunchSpec{Name: "pack-" + id.String(), Shape: size, Role: "agents", Provider: EnclaveProviderCathedral, Egress: "auto"}
+	spec := EnclaveLaunchSpec{Name: programImportEnclaveName(id), Shape: size, Role: "agents", Provider: EnclaveProviderCathedral, Egress: "auto"}
 	if detail != nil {
 		if detail.Import == nil || detail.Import.Size != size || CheckCanonicalActionDetail5(nil, detail) != nil {
 			return EnclaveLaunchSpec{}, ErrProgramImportTree
@@ -37,10 +38,14 @@ func programImportSpec(id Id, size string, detail *protocol.CanonicalActionDetai
 // A catalog quote discloses no pack. An actual Get retains its exact
 // launcher review and model price, which must still match after approval.
 func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return nil, err
 	}
 	attempt, _ := ctx.Value(programImportAttemptKey{}).(*programImportAttempt)
+	launcher, err := self.offerLauncher(ctx, attempt)
+	if err != nil {
+		return nil, err
+	}
 	var detail *protocol.CanonicalActionDetail5
 	if attempt != nil {
 		if attempt.detail == nil || attempt.review.EnclaveId != (Id{}) {
@@ -53,7 +58,7 @@ func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (
 	if err != nil {
 		return nil, err
 	}
-	review, err := self.provider.launcher.plan(ctx, spec, id)
+	review, err := launcher.plan(ctx, spec, id)
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +78,22 @@ func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (
 		attempt.review = *review
 		attempt.price = price
 	}
-	if err = self.current(ctx); err != nil {
+	if err = self.reviewing(ctx); err != nil {
 		return nil, err
 	}
 	return clear, nil
+}
+
+// Whose price an offer is. A quote for the review comes from the device's own launcher, as any enclave's does. Only the
+// import provider's launcher prices a Get, since that offer is what the person's approval binds.
+func (self *programImportOwner) offerLauncher(ctx context.Context, attempt *programImportAttempt) (*EnclaveLauncher, error) {
+	if self.provider != nil && self.live != nil {
+		return self.provider.launcher, nil
+	}
+	if attempt != nil && attempt.progress != nil {
+		return nil, ErrProgramImportUnavailable
+	}
+	return self.member.EnclaveLauncher()
 }
 
 // A previous disclosure version's grace cannot authorize a fresh launch.
@@ -260,7 +277,7 @@ func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, e
 	}
 	claim := programImportClaim{networkId: owner.networkId, deviceId: owner.deviceId, memberId: owner.scope.memberId,
 		enclaveId: a.review.EnclaveId, agentId: a.progress.billingAgentId, effectKey: ProgramSha256(expected),
-		budget: a.detail.Import.BudgetMonth, image: provider.image.root, previousEntry: a.previousEntry}
+		budget: a.detail.Import.BudgetMonth, image: provider.image.root, previousEntry: a.previousEntry, name: a.detail.Name, vaultId: owner.scope.vaultId}
 	lease, err := provider.source.importReserve(ctx, claim)
 	if err != nil {
 		return nil, err
@@ -271,6 +288,7 @@ func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, e
 	self.lease = lease
 	self.effectKey = enclaveWireKey(key)
 	a.progress.rollback = lease.rollback
+	a.progress.track.enter(programImportStepStart)
 	if err = owner.current(ctx); err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
@@ -302,7 +320,13 @@ func (self *programImportOwner) CreateImport(ctx context.Context, action *Stored
 	if err != nil {
 		return err
 	}
-	decision, err := launch.host.Decide(ctx, bytes.Clone(attempt.canonical))
+	var decision *bridge.Signed
+	turn, _ := ctx.Value(programImportTurnKey{}).(*programImportTurn)
+	err = turn.during(ctx, func() error {
+		answer, err := launch.host.Decide(ctx, bytes.Clone(attempt.canonical))
+		decision = answer
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -319,7 +343,10 @@ func (self *programImportOwner) CreateImport(ctx context.Context, action *Stored
 	if err = self.member.Authorize(ctx, approved, decision); err != nil {
 		return err
 	}
-	if approved.Outcome == nil || approved.Outcome.State != ApprovalOutcomeDone || effect.lease == nil {
+	if err = enclaveLaunchOutcome(approved.Outcome); err != nil {
+		return err
+	}
+	if effect.lease == nil {
 		return ErrEnclaveLaunchPending
 	}
 	if err = self.checkImportApproval(ctx, attempt); err != nil {
@@ -344,7 +371,7 @@ func (self *programImportOwner) rollbackImport(ctx context.Context, state *Progr
 	if state == nil || state.rollback == nil || state.installedEntryId != (Id{}) {
 		return ErrProgramImportChanged
 	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultProgramImportSettings().SetupTimeout)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultProgramImportSettings().RollbackTimeout)
 	defer cancel()
 	if err := state.rollback(cleanup); err != nil {
 		return err

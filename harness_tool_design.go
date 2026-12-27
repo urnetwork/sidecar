@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,6 +42,8 @@ type harnessEvsRepo interface {
 	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)
 	History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error)
 	ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error)
+	ReadQueued(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error)
+	Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteResult, error)
 	WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error)
 	WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error)
 }
@@ -89,6 +92,13 @@ type harnessDesignNetwork interface {
 	SearchTools() (harnessSearchTools, error)
 	// The credentials no result may carry, read now; an error while locked or unenrolled.
 	SecretMatcher() (func(text []byte) bool, error)
+	// SecretMatcher's check of a whole result: its JSON as it is sent and as its reader decodes it, and the bytes any
+	// value of it encodes (SecretMatcher.MatchesDecoded).
+	ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error)
+	// The daemon's own credentials alone, for a result whose token forms the live check marks; as SecretMatcher else.
+	CredentialMatcher() (func(text []byte) bool, error)
+	// The secrets a write to a repo other people read is refused for: every match the person has not kept.
+	ScanSharedWrite(text []byte) ([]RedactMatch, error)
 	// The ingest settings, whose AgentConfigPaths make an evs write outward (§16.5).
 	Ingest() *SidecarIngestSettings
 	// MCP's settings, whose result and resource bounds the DESIGN tools hold to.
@@ -128,6 +138,8 @@ type harnessDesignResult struct {
 	markerBroken bool
 	tainted      bool
 	meteredBytes int64
+	// the bytes behind each value the data holds encoded, which the credential check reads in its place
+	encoded [][]byte
 }
 
 // A fresh result of call, its trust own.
@@ -149,6 +161,13 @@ func (self *harnessDesignResult) Member() {
 	if self.trust == harnessDesignTrustOwn {
 		self.trust = harnessDesignTrustMember
 	}
+}
+
+// Gives the credential check the bytes behind a value the result's data holds in an encoding, as a file's base64.
+func (self *harnessDesignResult) Encoded(raw []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.encoded = append(self.encoded, raw)
 }
 
 // Adds bytes an evs call read or wrote to the result's metered_bytes.
@@ -213,7 +232,7 @@ func (self *harnessDesignResult) toolResult(network harnessDesignNetwork, data a
 			MarkerBroken: self.markerBroken, Data: encoded}
 	}()
 	self.stateLock.Lock()
-	fenced, trust, tainted := self.fenced, self.trust, self.tainted
+	fenced, trust, tainted, raw := self.fenced, self.trust, self.tainted, slices.Clone(self.encoded)
 	self.stateLock.Unlock()
 	run := self.call.Run()
 	if (fenced && (trust != harnessDesignTrustUntrusted || !tainted)) || (trust == harnessDesignTrustUntrusted && (run == nil || !run.Tainted())) {
@@ -226,11 +245,11 @@ func (self *harnessDesignResult) toolResult(network harnessDesignNetwork, data a
 	if limit := network.Mcp().ResultByteCount; limit < len(text) {
 		return nil, errHarnessDesignTooLarge
 	}
-	matches, err := network.SecretMatcher()
+	matches, err := network.ResultMatcher()
 	if err != nil {
 		return nil, errHarnessDesignMatcher
 	}
-	if matches(text) {
+	if matches(text, raw...) {
 		return nil, errHarnessDesignSecret
 	}
 	shown := encoded
@@ -534,6 +553,31 @@ func (self *harnessSidecarNetwork) SecretMatcher() (func(text []byte) bool, erro
 		return nil, err
 	}
 	return matcher.Matches, nil
+}
+
+// Sidecar.SecretMatcher's Matches and MatchesDecoded.
+func (self *harnessSidecarNetwork) ResultMatcher() (func(data []byte, encoded ...[]byte) bool, error) {
+	matcher, err := self.sidecar.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return func(data []byte, encoded ...[]byte) bool {
+		return matcher.Matches(data) || matcher.MatchesDecoded(data, encoded...)
+	}, nil
+}
+
+// Sidecar.SecretMatcher's MatchesCredential.
+func (self *harnessSidecarNetwork) CredentialMatcher() (func(text []byte) bool, error) {
+	matcher, err := self.sidecar.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return matcher.MatchesCredential, nil
+}
+
+// Sidecar.ScanSharedWrite.
+func (self *harnessSidecarNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	return self.sidecar.ScanSharedWrite(text)
 }
 
 // The Sidecar's ingest settings.

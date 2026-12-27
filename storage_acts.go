@@ -9,9 +9,10 @@
 //	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount, and the
 //	                     running evs client's cache is held to it before the act answers (applyStorageCache)
 //	SetStorageKeepOffline
-//	                     a repository whose cached files no cap takes, on a device whose store another device holds: at
-//	                     once, kept in the cache itself (EvsClient.SetCacheKeepOffline). It fetches nothing: what this
-//	                     device read of the repository, and reads from then on, stays
+//	                     a repository whose cached files no cap takes, on a device whose store another device holds
+//	                     (DESIGN-UI.md's Keep offline): at once, kept in the cache itself (EvsClient.SetCacheKeepOffline).
+//	                     It fetches nothing: what this device read of the repository, and reads from then on, stays.
+//	                     StorageKeepsOffline answers for one, StorageKeptOffline lists them
 //	SetStorageCap        the held store's cap: bytes or none, the person's confirmed act on the store's holder alone
 //	DesignateStoreHolder the network's store indexer, an Owner's act (§7.9's store indexer): a daemon its store admits
 //	                     or the network's indexer enclave, by an IndexerSet with store (storage.designate's act)
@@ -32,6 +33,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"syscall"
@@ -68,8 +70,13 @@ const (
 	storageRefusedOfflineHosted   = "a hosted network's storage is URnetwork's: a device keeps no repository offline there"
 	storageRefusedOfflineHolder   = "this device holds the store, so everything in it is here already"
 	storageRefusedOfflineRepo     = "this network has no such repository"
+	storageRefusedCacheClosed     = "this device's files are not open yet"
 	storageRefusedBackupHost      = "only a phone's island goes into its OS backup"
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
+	storageRefusedDiskFull        = "that disk is full: make room there and start again, to go on from where it stopped"
+	storageRefusedFolderAccess    = "this device may not use that folder"
+	storageRefusedInsideExport    = "that folder is itself an export of a store: choose another, as the folder that holds it"
+	storageRefusedNaming          = "the device that holds the network's storage did not take this change: it may be taking the storage back into its own. Look at the storage there, and choose the device again"
 )
 
 // A choice of bytes, none or default that the act does not take, or a count out of its range. The text names no
@@ -139,21 +146,31 @@ func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	return err
 }
 
-// Keeps a repository offline on this device, or stops (storage.keep_offline; DESIGN-UI.md's Keep offline, D-UI-7): the
-// files of it that this device has read, and those it reads from then on, stay in its cache whatever the cap, so they open
-// while the store's holder is away. Nothing is fetched for it. Stopping lets the cap take them at once. Refused, as a
-// *StorageRefusalError, on a hosted network, on the store's holder, and for a repository the network does not have.
-func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
-	state := self.StorageStatus()
-	switch {
+// The client whose cache keeps repositories offline: refused, as a *StorageRefusalError, where this device caches no other
+// device's store (§11.11), on a hosted network and on the store's holder, or where its files are not open.
+func (self *Sidecar) storageCacheClient() (*EvsClient, error) {
+	switch state := self.StorageStatus(); {
 	case state.Mode == string(StorageModeHosted):
-		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHosted}
-	case state.HolderThis:
-		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHolder}
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHosted}
+	case state.HolderThis || state.Mode != string(StorageModeNetwork):
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHolder}
 	}
 	client := self.EvsClient()
 	if client == nil {
-		return ErrEvsNoConfig
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedCacheClosed}
+	}
+	return client, nil
+}
+
+// Keeps a repository offline on this device, or stops (storage.keep_offline; DESIGN-UI.md's Keep offline, D-UI-7;
+// §11.11's evict row): the files of it that this device has read, and those it reads from then on, stay in its cache
+// whatever the cap, so they open while the store's holder is away. Nothing is fetched for it. Stopping lets the cap take
+// them at once. Refused, as a *StorageRefusalError, where storageCacheClient refuses, and for a repository that this
+// device's verified state does not name.
+func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
+	client, err := self.storageCacheClient()
+	if err != nil {
+		return err
 	}
 	if keep {
 		config, err := self.configState()
@@ -171,12 +188,19 @@ func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
 	return nil
 }
 
-// The repositories this device keeps offline, in id order: none on a hosted network, on the store's holder and before
-// this device's client runs.
+// Whether this device keeps a repository offline, refused as SetStorageKeepOffline is.
+func (self *Sidecar) StorageKeepsOffline(repoId Id) (bool, error) {
+	client, err := self.storageCacheClient()
+	if err != nil {
+		return false, err
+	}
+	return client.CacheKeptOffline(repoId)
+}
+
+// The repositories this device keeps offline, in id order: none where storageCacheClient refuses.
 func (self *Sidecar) StorageKeptOffline() ([]Id, error) {
-	state := self.StorageStatus()
-	client := self.EvsClient()
-	if state.Mode == string(StorageModeHosted) || state.HolderThis || client == nil {
+	client, err := self.storageCacheClient()
+	if err != nil {
 		return []Id{}, nil
 	}
 	return client.CacheKeptOfflineRepos()
@@ -218,9 +242,10 @@ func (self *Sidecar) SetStorageCap(choice string, byteCount int64, origin Sideca
 // Sets a phone's switch for its island in its iCloud or Google backup (§18.5's SetBackup; §18.7's storage hosts): a
 // person's confirmed act alone, kept in storage.state over Storage.OsBackup, a storage event carrying the new Backup.
 // Refused, as a *StorageRefusalError, on any host but a phone and on a phone whose network's store is not its own
-// island. The app applies the switch to the island's directory; nothing here moves a file.
+// island, given to another device that has yet to take it or not. The app applies the switch to the island's directory;
+// nothing here moves a file.
 func (self *Sidecar) SetStorageBackup(enabled bool, origin SidecarActOrigin) error {
-	return self.setStorageBackup(enabled, origin, sidecarPhoneLeg)
+	return self.setStorageBackup(enabled, origin, self.storagePhone())
 }
 
 // SetStorageBackup, phone saying whether this host is a phone (a test's leg in place of this build's).
@@ -231,7 +256,7 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 	if !phone {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupHost}
 	}
-	if state := self.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.HolderThis {
+	if state := self.StorageStatus(); state.Mode == string(StorageModeHosted) || !state.HolderThis {
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedBackupIsland}
 	}
 	if err := self.updateStorageStateRecord(func(record *StorageStateRecord) {
@@ -249,9 +274,13 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 // enclaveId the network's indexer enclave, or neither for this device itself, which only a daemon may be. check is the
 // person's presence check where the log covers the act; nil where none is at hand. Refused, as a *StorageRefusalError
 // with STORAGE_REFUSED, where the signer refuses the designation before anything is signed (config_indexer.go's
-// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. Nothing here moves content, so while this device's migrations
-// can't bring one device's store into another's (bringsIslands) any holder but this device is refused too: a pair would
-// end by it, and each device that holds something would stay with its own store (owner decision 1473).
+// ErrIndexerStoreRefused), and, an ErrSidecarActRefused too, where the store's log does, as it refuses every naming while
+// its holder takes the store back (holdStoreNamings), or where that holder does not answer, which keeps no naming waiting
+// (identity_pending.go); both ids set is ErrStorageChoice. One the store's log has not taken yet is signed and goes there
+// by itself, so it is no error, which would have the person name the device once more. Nothing here moves content, so while
+// this device's migrations can't bring one device's store into another's (bringsIslands) any holder but this device is
+// refused too: a pair would end by it, and each device that holds something would stay with its own store (owner decision
+// 1473).
 func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, enclaveId *Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
@@ -259,9 +288,8 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	if subjectId != nil && enclaveId != nil {
 		return ErrStorageChoice
 	}
-	designation := &IndexerDesignation{
-		Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, thisDeviceAlone: !self.StorageMigrations().bringsIslands(),
-	}
+	// scope and store are designateStoreHolder's
+	designation := &IndexerDesignation{thisDeviceAlone: !self.StorageMigrations().bringsIslands()}
 	if subjectId != nil {
 		designation.SidecarId = *subjectId
 	}
@@ -269,16 +297,69 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 		id := *enclaveId
 		designation.EnclaveId = &id
 	}
+	err := self.designateStoreHolder(ctx, designation, check)
+	switch {
+	case errors.Is(err, ErrSidecarActPending):
+		return nil
+	case errors.Is(err, ErrSidecarActRefused):
+		message := storageRefusedNaming
+		if _, away := EvsHolderOfflineOf(err); away {
+			message = storageRemovalRefusedAway
+		}
+		return fmt.Errorf("%w: %w", &StorageRefusalError{Code: StorageRefusalRefused, Message: message}, err)
+	}
+	return err
+}
+
+// DesignateStoreHolder of designation's subject, a person's confirmed act; ErrSidecarActPending for one that waits.
+func (self *Sidecar) designateStoreHolder(ctx context.Context, designation *IndexerDesignation, check SidecarPresenceCheck) error {
+	designation.Scope, designation.Store = protocol.IndexerScope_INDEXER_SCOPE_NETWORK, true
 	if follower := self.ConfigFollower(); follower != nil {
 		designation.ConfigKey = follower.CurrentConfigKey
 	}
-	if err := self.DesignateIndexerSidecar(ctx, designation, origin, check); err != nil {
+	if err := self.DesignateIndexerSidecar(ctx, designation, SidecarActConfirmed, check); err != nil {
 		if refusal := storageDesignateRefusal(err); refusal != nil {
 			return refusal
 		}
 		return err
 	}
 	return nil
+}
+
+// Has a device's older word end no newer one (endsNewerStoreNaming).
+func init() {
+	storeDesignationNamedSince = (*Sidecar).endsNewerStoreNaming
+}
+
+// Whether pending ends the store designation of a device that was named the store's holder again since pending was signed.
+// A naming is signed with the ends of those before it, and a stop or a lost answer leaves those to be posted later: past a
+// newer naming of that device they would leave the network no store. A statement read back from the records is judged on
+// the log's newest state, and waits while the log does not answer.
+func (self *Sidecar) endsNewerStoreNaming(ctx context.Context, pending *sidecarPendingStatement) (bool, error) {
+	set := pending.networkIndexer()
+	if set == nil || set.GetStore() {
+		return false, nil
+	}
+	subjectId, err := IdFromBytes(set.GetSidecarId())
+	if err != nil {
+		// an enclave's own designation, which holds no store
+		return false, nil
+	}
+	if follower := self.ConfigFollower(); pending.stored && follower != nil && follower.Client() != nil {
+		if err := follower.Client().CatchUp(ctx); err != nil {
+			return false, err
+		}
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		if pending.stored {
+			return false, err
+		}
+		return false, nil
+	}
+	// read from its row, for a device that is suspended or parked now holds the store again once that ends
+	row := state.indexers[configIndexerKey{sidecarId: subjectId, scope: set.GetScope()}]
+	return row.GetStore() && set.GetHeader().GetAt().GetVersion() < row.GetAt(), nil
 }
 
 // A store designation the signer refused, as its refusal: the signer's reason without the sentinel's own words.
@@ -315,23 +396,36 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		}
 		return &StorageRefusalError{Code: StorageRefusalRefused, Message: "this computer asks for its unlock no more now: try again in a few minutes"}
 	}
-	code := ""
+	code, message := "", err.Error()
 	switch {
 	case errors.Is(err, ErrStorageClashOpen):
 		code = StorageRefusalClashOpen
 	case errors.Is(err, ErrStorageExportInvalid):
 		code = StorageRefusalExportInvalid
-	case errors.Is(err, ErrStorageExportIncomplete):
+	case errors.Is(err, ErrStorageExportIncomplete), errors.Is(err, ErrStorageExportOwner):
 		code = StorageRefusalNotDriver
-	case errors.Is(err, ErrStorageFolderName), errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.ENOSPC):
+		if errors.Is(err, ErrStorageExportOwner) {
+			// the holder's refusal says no more to a person
+			message = ErrStorageExportOwner.Error()
+		}
+	case errors.Is(err, syscall.ENOSPC):
+		// the system's error names the file
+		code, message = StorageRefusalFolder, storageRefusedDiskFull
+	case errors.Is(err, fs.ErrPermission):
+		code, message = StorageRefusalFolder, storageRefusedFolderAccess
+	case errors.Is(err, ErrStorageFolderName):
 		code = StorageRefusalFolder
 	case errors.Is(err, ErrStorageMigrationUnknown), errors.Is(err, ErrStorageMigrationState),
-		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused):
+		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused),
+		errors.Is(err, ErrStorageRestoreElsewhere), errors.Is(err, ErrStorageRestoreOther), errors.Is(err, ErrStorageRestoreInUse),
+		errors.Is(err, ErrStorageRestoreAbsent), errors.Is(err, ErrStorageRestoreMoving),
+		errors.Is(err, ErrStorageRestoreHere),
+		errors.Is(err, ErrStorageJoinUnknown), errors.Is(err, ErrStorageJoinMismatch), errors.Is(err, ErrStorageMoveOpen):
 		code = StorageRefusalRefused
 	default:
 		return nil
 	}
-	return &StorageRefusalError{Code: code, Message: err.Error()}
+	return &StorageRefusalError{Code: code, Message: message}
 }
 
 // A pairing act's error as its refusal, nil for any other error: STORAGE_PAIR_MISMATCH where either person said the
@@ -343,7 +437,7 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 	switch {
 	case errors.Is(err, ErrIslandPairingMismatch):
 		code = StorageRefusalPairMismatch
-	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown):
+	case errors.Is(err, ErrIslandPairingRefused), errors.Is(err, ErrIslandPairingUnknown), errors.Is(err, ErrIslandPairingFiling):
 		code = StorageRefusalRefused
 	case errors.Is(err, ErrIslandPairingOffline), errors.Is(err, ErrIslandPairingClosed):
 		code = StorageRefusalPairOffline
@@ -360,6 +454,8 @@ func StoragePairingRefusal(err error) *StorageRefusalError {
 		message = ErrIslandPairingMismatch.Error()
 	case errors.Is(err, ErrIslandPairingUnknown):
 		message = ErrIslandPairingUnknown.Error()
+	case errors.Is(err, ErrIslandPairingFiling):
+		message = ErrIslandPairingFiling.Error()
 	case errors.Is(err, ErrIslandPairingClosed):
 		message = ErrIslandPairingClosed.Error() + " on this device: open it first (ur pair add)"
 	case errors.Is(err, ErrIslandPairingOffline):

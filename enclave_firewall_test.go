@@ -78,7 +78,8 @@ func (self *testEnclaveFirewallSystem) List(ctx context.Context, family string, 
 
 // Each mode's table, with no container and with both admitted, held to its golden; TCP 25 refused outbound and
 // forwarded in every one; only direct opens the host interfaces, and only direct's containers leave anywhere but the
-// tun; the host interfaces take nothing but replies in every mode (§11.8, D-ENC-3, IC-8).
+// tun, with a connection opened under it too; the host interfaces take nothing but replies in every mode (§11.8,
+// D-ENC-3, IC-8).
 func TestEnclaveFirewallRuleset(t *testing.T) {
 	settings := DefaultEnclaveFirewallSettings()
 	regenerate := os.Getenv("SIDECAR_REGENERATE_ENCLAVE_FIREWALL") != ""
@@ -137,6 +138,12 @@ func TestEnclaveFirewallRuleset(t *testing.T) {
 				if strings.Contains(line, "accept") && !strings.Contains(line, "iifname") && !strings.Contains(line, "ct state") &&
 					!strings.Contains(line, "dport 68") && !strings.Contains(line, "nd-") {
 					t.Errorf("%s's input accepts something on the host interface: %q", name, line)
+				}
+			}
+			// what was opened under direct is not let on, either way, by its connection's state alone
+			for _, line := range chainOf["forward"] {
+				if mode != EnclaveEgressDirect && strings.HasSuffix(line, "accept") && !strings.Contains(line, `ifname "ur-ur"`) {
+					t.Errorf("%s forwards past the tun: %q", name, line)
 				}
 			}
 			if withContainers {

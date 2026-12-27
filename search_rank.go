@@ -25,6 +25,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -109,6 +110,8 @@ type searchRankSource struct {
 	companion bool
 	mask      *searchMask
 	confirmer *searchConfirmer
+	// What the search's caller may learn of, nil for every document.
+	admission searchRankAdmission
 }
 
 // One partition's candidates, as SEARCH-M10-23's match gave them.
@@ -402,12 +405,24 @@ func (self *searchRanker) phaseDone() bool {
 		len(self.matches) == 0 && len(self.possible) == 0 && len(self.nearHits) == 0
 }
 
-// Masks and checks one candidate, adding what it is to its tier. near says it is a corrected query's.
+// Whether the search's caller may learn of hit (search_admission.go).
+func (self *searchRankSource) admits(hit *searchRankedHit) (bool, error) {
+	if self.admission == nil {
+		return true, nil
+	}
+	return self.admission.admitsHit(hit)
+}
+
+// Masks and checks one candidate, adding what it is to its tier; one the search's caller may not learn of adds to no
+// count. near says it is a corrected query's. errSearchAdmissionEnded leaves the candidate as it was, to be checked again.
 func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandidate, near bool) error {
 	source := candidate.source
 	row, err := candidate.row()
 	if err != nil {
 		return err
+	}
+	if source.admission != nil && !source.admission.admitsRow(source.repoId, int(row.docKind), row.locator) {
+		return nil
 	}
 	verdict, err := source.mask.judge(&searchMaskCandidate{
 		key:         candidate.key,
@@ -419,6 +434,12 @@ func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandid
 	if err != nil {
 		return err
 	}
+	refId := source.refId
+	if source.companion {
+		if refId, err = IdFromBytes(row.refId); err != nil {
+			return err
+		}
+	}
 	switch verdict {
 	case searchMaskCurrent:
 	case searchMaskOtherRef:
@@ -427,18 +448,18 @@ func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandid
 		self.counts.unsearchable += 1
 		return nil
 	default:
-		self.counts.masked += 1
+		admitted, err := source.admits(&searchRankedHit{repoId: source.repoId, refId: refId, key: candidate.key, version: candidate.version, row: row})
+		if err != nil {
+			return err
+		}
+		if admitted {
+			self.counts.masked += 1
+		}
 		return nil
 	}
 	seenKey := searchSeenKey{repoId: source.repoId, key: candidate.key}
 	if self.seen[seenKey] {
 		return nil
-	}
-	refId := source.refId
-	if source.companion {
-		if refId, err = IdFromBytes(row.refId); err != nil {
-			return err
-		}
 	}
 	confirmation, err := source.confirmer.confirm(ctx, &searchConfirmCandidate{
 		refId:      refId,
@@ -475,6 +496,14 @@ func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandid
 		trigramCount: candidate.candidate.trigramCount,
 		inHeader:     confirmation.inHeader,
 		density:      confirmation.density,
+	}
+	admitted, err := source.admits(hit)
+	if err != nil {
+		delete(self.seen, seenKey)
+		return err
+	}
+	if !admitted {
+		return nil
 	}
 	switch {
 	case near:
@@ -558,7 +587,10 @@ func (self *searchRanker) page(ctx context.Context, hitCount int) (*searchRankPa
 			candidate := self.pending[self.next]
 			self.next += 1
 			checked += 1
-			if err := self.check(ctx, candidate, false); err != nil {
+			if err := self.check(ctx, candidate, false); errors.Is(err, errSearchAdmissionEnded) {
+				self.next -= 1
+				break
+			} else if err != nil {
 				return nil, err
 			}
 			continue
@@ -587,7 +619,10 @@ func (self *searchRanker) page(ctx context.Context, hitCount int) (*searchRankPa
 			candidate := self.nearPending[self.nearNext]
 			self.nearNext += 1
 			checked += 1
-			if err := self.check(ctx, candidate, true); err != nil {
+			if err := self.check(ctx, candidate, true); errors.Is(err, errSearchAdmissionEnded) {
+				self.nearNext -= 1
+				break
+			} else if err != nil {
 				return nil, err
 			}
 			continue

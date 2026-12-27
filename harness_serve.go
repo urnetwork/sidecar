@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -25,10 +26,12 @@ type enclaveHarnessService struct {
 	reopening sync.WaitGroup
 	ctx       context.Context
 	container HarnessContainer
-	check     func(context.Context) error
-	read      func(context.Context) (*MemberHarnessConfigRead, error)
-	mark      func()
-	observe   func(context.Context) (*harnessCrossingView, error)
+	// The container runs the measured image, whose read-only ur holds the thread scan's worker.
+	measured bool
+	check    func(context.Context) error
+	read     func(context.Context) (*MemberHarnessConfigRead, error)
+	mark     func()
+	observe  func(context.Context) (*harnessCrossingView, error)
 }
 
 // Refuse before startup, on shutdown, or when the sponsor's settings
@@ -51,6 +54,26 @@ func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainer
 		return nil, ErrHarnessContainerUnavailable
 	}
 	return service.container.Exec(ctx, spec)
+}
+
+// Counts a run's taint as input of the enclave's own (§7.10): a tainted prompt it took, or a read's answer.
+func (self *enclaveHarnessRole) noteTaint() {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service != nil {
+		service.mark()
+	}
+}
+
+// The container of the running incarnation, nil while none serves.
+func (self *enclaveHarnessRole) served() HarnessContainer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active == nil {
+		return nil
+	}
+	return self.active.container
 }
 
 // Activate only on an otherwise unused profile. Closing an older role
@@ -96,16 +119,39 @@ func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSpon
 	return nil
 }
 
+// The sponsor's settings as read gives them now, to the enclave local runs in
+// alone, whose own key must stand first. Every run's model call, command and
+// file change reads them, so one that comes as another device changes the
+// network waits for that change and is not refused (verifyOwnKey).
+func (self *sshEnclaveInstance) sponsorSettings(ctx context.Context, local *sshDeviceIdentity,
+	read func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonSponsorSettings, error) {
+	if err := self.verifyOwnKey(ctx, local); err != nil {
+		return nil, err
+	}
+	settings, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.checkSponsorSettings(settings); err != nil {
+		return nil, err
+	}
+	return settings, nil
+}
+
 // Inference can read the two settings covered by the current sponsor.
 // The role supplies no member store and exposes no write operation.
 func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	var readSettings func(context.Context) (*MemberHarnessConfigRead, error)
 	self.stateLock.Lock()
 	service := self.active
+	if service != nil {
+		readSettings = service.read
+	}
 	self.stateLock.Unlock()
-	if service == nil || service.read == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+	if readSettings == nil || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	read, err := service.read(ctx)
+	read, err := readSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -128,9 +174,12 @@ func (self *enclaveHarnessRole) crossingView(ctx context.Context) (*harnessCross
 		return nil, ErrConnectionPrivateContainer
 	}
 	view, err := service.observe(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, err)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err != nil || self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
+	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrConnectionPrivateContainer
 	}
 	return view, nil

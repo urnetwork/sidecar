@@ -127,6 +127,7 @@ func (self *DirectoryClient) View(args *DirectoryViewArgs) (*DirectoryView, erro
 		return nil, err
 	}
 	copy.store.cardsOnDisk = self.viewStore != nil
+	copy.lossCards = self.boundCards
 	if err := copy.store.Load(directoryId); err != nil {
 		return nil, err
 	}
@@ -210,12 +211,16 @@ func (self *DirectoryView) list(ctx context.Context, cards DirectoryCards) error
 	}
 	heldVersions := self.store.State().StreamVersions
 	streams := []*listed{}
+	woundIds := []Id{}
 	erasureMoved := false
 	var cardsHead uint64
 	for _, ref := range listing.Refs {
 		switch ref.Kind {
 		case DirectoryRefStream:
-			if held := heldVersions[ref.WriterSidecarId]; held < ref.Version {
+			held := heldVersions[ref.WriterSidecarId]
+			if ref.Version < held {
+				woundIds = append(woundIds, ref.WriterSidecarId)
+			} else if held < ref.Version {
 				stream := &directoryViewStream{writerId: ref.WriterSidecarId, pinVersion: held, headVersion: ref.Version}
 				streams = append(streams, &listed{stream: stream, sequence: ref.Sequence})
 			}
@@ -225,6 +230,22 @@ func (self *DirectoryView) list(ctx context.Context, cards DirectoryCards) error
 			}
 		case DirectoryRefErasure:
 			erasureMoved = erasureMoved || 0 < ref.Version
+		}
+	}
+	// a stream listed below what the view holds: a loss evs has a statement of, else one wound back, as in a sync
+	session := self.files.client
+	looked, err := session.lookAtWound(ctx, cards, self.directoryId, woundIds)
+	if err != nil {
+		return err
+	}
+	if 0 < len(woundIds) {
+		if taken, err := self.takeLosses(ctx, cards); err != nil {
+			return err
+		} else if taken {
+			return self.list(ctx, cards)
+		}
+		for _, writerId := range woundIds {
+			session.raise(SidecarRecordAlarmChainFork, self.directoryId, &writerId)
 		}
 	}
 	if err := self.store.NoteFormat(listing.Format); err != nil {
@@ -253,7 +274,10 @@ func (self *DirectoryView) list(ctx context.Context, cards DirectoryCards) error
 	}
 	self.queue = merged
 	self.erasureMoved = self.erasureMoved || erasureMoved
-	self.sequence = listing.Sequence
+	if looked {
+		// a look that failed is made again at the next listing, which names its stream once more
+		self.sequence = listing.Sequence
+	}
 	self.listed = true
 	self.refreshCards = false
 	return nil
@@ -508,6 +532,11 @@ func (self *DirectoryView) Fetch(ctx context.Context) (err error) {
 		}
 	}
 	cards := self.client.boundCards()
+	if taken, err := self.takeLosses(ctx, cards); err != nil {
+		return err
+	} else if taken {
+		listing = true
+	}
 	if listing {
 		if err := self.list(ctx, cards); err != nil {
 			return err
@@ -686,6 +715,27 @@ func (self *DirectoryView) List(filter *DirectoryFilter) *DirectoryViewPage {
 		items = directoryFilterItems(fold.View(self.client.auth(), self.client.clock.Now().UnixMilli()), filter)
 	}
 	return &DirectoryViewPage{Items: items, Coverage: self.Coverage()}
+}
+
+// Drops what an open view read before its directory came back shorter under a signed statement, which is then read again
+// from its start, so what is lost shows no more (directory_loss.go). Whether it did; a view that has listed nothing yet
+// only notes the losses. The caller holds fetchLock.
+func (self *DirectoryView) takeLosses(ctx context.Context, cards DirectoryCards) (bool, error) {
+	losses, lost, err := self.files.client.lossesNow(ctx, cards, self.directoryId)
+	if err != nil || !lost {
+		return false, err
+	}
+	listed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.listed
+	}()
+	if listed {
+		if err := self.resetData(); err != nil {
+			return false, err
+		}
+	}
+	return listed, self.store.NoteLosses(losses)
 }
 
 // Drops a lost read immediately. The same open subscription can try the current

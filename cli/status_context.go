@@ -3,6 +3,8 @@
 // gateway, since such a harness keeps its own provider and its runs keep only what their transcripts show
 // (context_partial). The daemon answers from each network's gateway recorder as it stands, building none, so a
 // network whose gateway has recorded nothing prints nothing. The lines name a harness and a run id, never a prompt.
+// Beside them, each connected harness that offers no models because its project selects none of several networks
+// (DESIGN §16.7's Attached relay).
 
 package cli
 
@@ -60,6 +62,10 @@ func urStatusContextMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					reply.Lines = append(reply.Lines, local.mcpServer.ReadRefusals(ctx, network.NetworkId)...)
 				}
 			}
+			// a session with no network selected belongs to none of them
+			if local, ok := target.(*urDaemonNetwork); ok && local.mcpServer != nil {
+				reply.Lines = append(reply.Lines, local.mcpServer.AttachedRefusals()...)
+			}
 			return reply, nil
 		},
 	}}
@@ -77,6 +83,6 @@ func printUrStatusContext(ctx context.Context, cli *urCli) {
 // The reply's lines as the daemon gave them.
 func printUrStatusContextReply(cli *urCli, reply *urStatusContextReply) {
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

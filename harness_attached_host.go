@@ -61,6 +61,9 @@ type AttachedHarnessHook struct {
 	Idle         bool
 	// Authenticated on the original daemon peer, outside the host lock.
 	Codex *AttachedCodexDelivery
+	// Starts further sessions of the harness while this one is busy (§34.11),
+	// from the same verified process owner. Nil where no release adapter does.
+	Starter AttachedSessionStarter
 }
 
 // The host projection kept until the associated relay closes.
@@ -74,11 +77,15 @@ type attachedHostSession struct {
 	hook         AttachedHarnessHook
 	session      *attachedSession
 	codex        *attachedCodexController
+	over         map[AgentThreadId]bool // the threads of its agent's inbox that have ended (end)
 }
 
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
+	// The harness sessions this host started for runs, each until its run is over. Their hooks reach it as any session's do.
+	ownSessions map[string]bool
+
 	claims         *harnessSessionClaims
 	finishObserver attachedFinishObserver
 	inspections    map[*attachedFinishReservation]struct{}
@@ -94,6 +101,11 @@ type AttachedHarnessHost struct {
 	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
+	// The runs whose sessions are over and whose threads do not say so yet, and the timer of the next try.
+	ended     []*attachedEndedRun
+	endedStop func() bool
+	// Those of the last vault the host published in, nil before the first.
+	settings *SkillSettings
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -178,6 +190,10 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		relay.NetworkId == (Id{}) || event.NetworkId != relay.NetworkId || !AttachedHarnessClient(relay.Binary, relay.Client) {
 		return errAttachedSession
 	}
+	if self.ownSessions[event.Session] {
+		// a run's own session is recorded by its hooks and offered to nobody
+		return errAttachedSession
+	}
 	previous := self.sessions[event.Session]
 	if previous != nil && previous.relay != relay {
 		if previous.claim != nil && previous.claim.lease.verify(ctx) {
@@ -189,8 +205,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if previous == nil {
 			return errAttachedSession
 		}
+		failed := self.endTasks(ctx, previous)
 		self.forget(event.Session)
-		return self.publish(ctx)
+		return errors.Join(failed, self.publish(ctx))
 	}
 	if previous == nil && !event.Start && !(event.FirstCapture && event.RecordStart != nil && (relay.Binary == "grok" || relay.Binary == "codex" && event.Codex != nil)) {
 		return errAttachedSession
@@ -199,13 +216,20 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if err != nil {
 		return err
 	}
-	if previous != nil && !self.holdsRegistration(ctx, vault, previous) {
-		self.forget(event.Session)
-		return errors.Join(errAttachedStale, self.publish(ctx))
+	if previous != nil {
+		// Without the store's answer the event still changes the session here,
+		// and publish asks again before it offers that.
+		if held, over := self.checkRegistration(ctx, vault, previous); over {
+			self.forget(event.Session)
+			return errors.Join(errAttachedStale, self.publish(ctx))
+		} else if !held && ctx.Err() != nil {
+			return errors.Join(errAttachedStale, ctx.Err())
+		}
 	}
 	// SessionStart is a new adapter registration, even if its process,
 	// session label and member are unchanged. It must reacquire the CAS.
 	if previous != nil && event.Start {
+		self.endTasks(ctx, previous)
 		self.forget(event.Session)
 		previous = nil
 	}
@@ -224,13 +248,17 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if previous != nil {
 		name = previous.session.Agent
 		hook.Codex = previous.hook.Codex
+		if hook.Starter == nil {
+			hook.Starter = previous.hook.Starter
+		}
 		if previous.codex != nil {
+			temporary := previous.codex.leaving && previous.session.Path == "app-server"
 			for _, task := range previous.tasks {
-				if task.started {
-					// A temporary turn model cannot replace the user's settings.
-					hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
-					break
-				}
+				temporary = temporary || task.inSession()
+			}
+			if temporary {
+				// A temporary turn model cannot replace the user's settings.
+				hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
 			}
 		}
 		hook.Directory = previous.hook.Directory
@@ -273,12 +301,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 		return errAttachedSession
 	}
-	if err := self.eligible(ctx, vault, relay); err != nil {
+	// A policy refusal keeps the session, and publish refuses what waits on it.
+	if err := self.eligible(ctx, vault, relay); err != nil && !attachedPolicyRefusal(relay.Binary, err) {
 		if previous == nil {
 			return err
 		}
-		retired := self.retireIneligible(ctx, vault, previous, err)
-		return errors.Join(err, retired, self.publish(ctx))
+		self.forget(event.Session)
+		return errors.Join(err, self.publish(ctx))
 	}
 	var registration Id
 	installed := false
@@ -344,14 +373,16 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	changed := false
+	var failed error
 	for key, row := range self.sessions {
 		if row.relay == relay {
+			failed = errors.Join(failed, self.endTasks(ctx, row))
 			self.forget(key)
 			changed = true
 		}
 	}
 	if changed {
-		return self.publish(ctx)
+		return errors.Join(failed, self.publish(ctx))
 	}
 	return nil
 }
@@ -370,16 +401,38 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 		return err
 	}
+	self.settings = vault.agents.settings
+	// What the device offers is not its caller's, whose process may have gone:
+	// a session that ended is withdrawn by then too, and no other with it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
 	sessions := []*attachedSession{}
-	var retired error
+	var refused, unanswered error
 	for key, row := range self.sessions {
-		if !self.holdsRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		held, over := self.checkRegistration(ctx, vault, row)
+		over = over || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
+		var cause error
+		if held && !over {
+			cause = self.eligible(ctx, vault, row.relay)
+		}
+		if ctx.Err() != nil {
+			// Out of time, which says nothing of the session: the retry asks again.
+			break
+		}
+		if over {
 			self.forget(key)
 			continue
 		}
-		if err := self.eligible(ctx, vault, row.relay); err != nil {
-			retired = errors.Join(retired, self.retireIneligible(ctx, vault, row, err))
-			continue
+		if !held {
+			// Nor does a store that did not answer for its claim.
+			unanswered = errAttachedStale
+			break
+		}
+		if cause != nil {
+			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, cause))
+			if self.sessions[key] != row {
+				continue
+			}
 		}
 		sessions = append(sessions, row.session)
 	}
@@ -390,7 +443,9 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			device = name
 		}
 	}
-	err = vault.publish(ctx, device, sessions)
+	if err = errors.Join(ctx.Err(), unanswered); err == nil {
+		err = vault.publish(ctx, device, sessions)
+	}
 	if len(sessions) > 0 || err != nil {
 		wait := vault.agents.settings.Attached.OfferRefresh
 		if err != nil {
@@ -404,7 +459,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			})
 		}
 	}
-	return errors.Join(retired, err)
+	return errors.Join(refused, err)
 }
 
 // Exactly the facts §7.12 keeps in a session's vault-only context entry.

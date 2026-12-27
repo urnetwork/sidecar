@@ -2,6 +2,10 @@
 
 // Template methods are reachable from a control session only. An ancestor check is
 // mandatory even on the confirmed call. The caller cannot supply repository data.
+//
+// An approved install fetches its tools and makes its first run before it answers,
+// and each check has a time of its own (minutes, in the release's own templates),
+// so the daemon's request bound stands still for it.
 
 package sidecar
 
@@ -69,6 +73,9 @@ func programTemplateDaemonMethods(underHarness func(context.Context, *DaemonCall
 			}
 			if underHarness == nil || underHarness(ctx, call) {
 				return nil, ErrProgramPersonAct
+			}
+			if name == DaemonMethodProgramTemplateInstall {
+				defer daemonPersonWait(ctx)()
 			}
 			service, err := open(call, request.Network)
 			if err != nil {

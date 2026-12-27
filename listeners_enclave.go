@@ -21,8 +21,8 @@
 //	ssh        the enclave's SSH server, `ssh` at its overlay address, port 22 (§12.4), the indexer enclave's saying it
 //	           admits no one (§11.10): ListenersInputs.SshServer and SshAdmitsNone
 //	map it     the sponsor's Map runs `ur bridge expose :<port>=<container address>:<port>` on the enclave over the
-//	           sponsor's own `root` session (ListenersRootSession: SSH's client, the person's tap or terminal confirming
-//	           that login, §12.8), whose expose then waits for the sponsor's approval as every expose does (I-8), the
+//	           sponsor's own `root` session (ListenersRootSession: SSH's client, listeners_enclave_session.go, the
+//	           person's tap or terminal confirming that login, §12.8), whose expose then waits for the sponsor's approval as every expose does (I-8), the
 //	           enclave signing the map as its host (D-LSTN-9); nothing here files a map itself, and nothing runs where no
 //	           session is installed. The person's own act alone asks for it, never MCP, a hook, a run or a caller with a
 //	           harness process among its ancestors. The address is the one the enclave's own view gave by the live ask.
@@ -436,8 +436,8 @@ func ListenersMapArgv(proto protocol.ListenersProtocol, port uint16, address net
 
 // "map it" (the file's map it row): the person's own act alone, as `ur ssh <enclave> --user root ur bridge expose …`
 // is; the enclave's container socket at proto and port as its last live answer gave it; then the expose on the enclave
-// over session within MapTimeout, its approval waited for there. ErrListenersMapUnavailable with no session, the
-// closed direction; ErrListenersMapFailed, with the run, where the expose answered a failure.
+// over session, or the component's own where nil, within MapTimeout, its approval waited for there.
+// ErrListenersMapUnavailable with neither, the closed direction; ErrListenersMapFailed, with the run, where the expose answered a failure.
 func (self *ListenersComponent) Map(ctx context.Context, origin SidecarActOrigin, harnessAncestor bool, enclaveId Id,
 	proto protocol.ListenersProtocol, port uint16, session ListenersRootSession) (*ListenersRootRun, error) {
 	if err := listenersCheckPersonAct(origin, harnessAncestor); err != nil {
@@ -450,6 +450,9 @@ func (self *ListenersComponent) Map(ctx context.Context, origin SidecarActOrigin
 	address, ok := viewer.liveContainerAddress(enclaveId, proto, port)
 	if !ok {
 		return nil, ErrListenersMapNoEntry
+	}
+	if session == nil {
+		session = self.args.RootSession
 	}
 	if session == nil {
 		return nil, ErrListenersMapUnavailable

@@ -32,15 +32,26 @@ type evsQueueOnline struct {
 	record *evsQueueRecord
 }
 
-// A source that is moving or moved leaves the queued authorization intact pending a verified handoff.
+// A source that is moving or moved leaves the queued authorization intact, for the store's next holder where it moved whole.
 func evsQueueStoreCutover(err error) bool {
 	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVING) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
 }
 
-// Takes the durable identity from the same endpoint snapshot that the HTTP operation uses.
+// Whether err says this device's log has yet to come as far as a write needs: to its end since the start, or to the entry
+// that a key or a statement the write rests on was made at (gkm_pin_wait.go). Nothing is wrong with the change, which
+// goes once the log is read, however long that takes.
+func evsQueueLogUnread(err error) bool {
+	return errors.Is(err, ErrConfigStartUnread) || errors.Is(err, ErrGkmAuthAhead)
+}
+
+// Takes the durable identity from the same endpoint snapshot that the HTTP operation uses: another holder's store, or this
+// device's own, which takes what this device made for it while another device held it.
 func (self *EvsClient) queueSource(endpoint *evsHttpEndpoint) (evsCacheStoreRef, error) {
 	holder, ok := self.cacheHolderOf(endpoint)
+	if !ok {
+		holder, ok = self.ownHolderOf(endpoint)
+	}
 	transport, hasGenesis := endpoint.transport.(interface{ StorageGenesisSha256() [sha256.Size]byte })
 	if !ok || !hasGenesis {
 		return evsCacheStoreRef{}, errEvsQueueStoreChanged
@@ -50,6 +61,48 @@ func (self *EvsClient) queueSource(endpoint *evsHttpEndpoint) (evsCacheStoreRef,
 		return evsCacheStoreRef{}, errEvsQueueStoreChanged
 	}
 	return evsCacheStoreRef{HolderId: holder, GenesisSha256: genesis}, nil
+}
+
+// This device's own sidecar where endpoint is the store it holds itself, false for any other.
+func (self *EvsClient) ownHolderOf(endpoint *evsHttpEndpoint) (Id, bool) {
+	source, ok := endpoint.transport.(StorageHintSource)
+	identity := self.args.Identity()
+	if !ok || !endpoint.peerAuthenticated || identity == nil || identity.SidecarId == (Id{}) || source.HintHolderId() != identity.SidecarId {
+		return Id{}, false
+	}
+	return identity.SidecarId, true
+}
+
+// Whether a change made at endpoint goes through the write queue: one for a store another device holds, and one for this
+// device's own while a change made before it still waits for that store, from when another device held it.
+func (self *EvsClient) queuesAt(endpoint *evsHttpEndpoint) bool {
+	if _, remote := self.cacheHolderOf(endpoint); remote {
+		return true
+	}
+	if _, own := self.ownHolderOf(endpoint); !own || !self.writeQueue().waits() {
+		return false
+	}
+	source, err := self.queueSource(endpoint)
+	return err == nil && self.writeQueue().waitsForStore(source.GenesisSha256)
+}
+
+// Whether any change waits. A queue that does not load yet tells of none.
+func (self *evsQueue) waits() bool {
+	if !self.loadedOnce.Load() {
+		self.lock.Lock()
+		err := self.loadWithLock()
+		self.lock.Unlock()
+		if err != nil {
+			return false
+		}
+	}
+	return 0 < self.waitingCount.Load()
+}
+
+// Whether a change waits for the store with genesis, once the queue has loaded.
+func (self *evsQueue) waitsForStore(genesis [sha256.Size]byte) bool {
+	sources := self.waitingBySource.Load()
+	return sources != nil && 0 < (*sources)[genesis]
 }
 
 // An effect-key retry must resolve its existing record through QueueLookup before making another change.
@@ -105,14 +158,31 @@ func (self *evsQueue) releaseOnline(record *evsQueueRecord, offline *EvsHolderOf
 }
 
 // Whether err is a conflict a queued write ends in: PATH_CONFLICT, evs's or the planner's, a base_version the path
-// moved past, and a removal of a path another removed meanwhile.
+// moved past, and a removal of a path another removed meanwhile. One that names other paths alone is none of its own
+// (evsQueueOvertaken).
 func evsQueueConflictOf(err error) bool {
+	if evsQueueOvertaken(err) {
+		return false
+	}
 	var conflict *EvsPathConflictError
 	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || errors.Is(err, ErrEvsPathAbsent) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
 }
 
-// Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery.
+// Whether the ref's other writers overtook every plan of a queued write (evsWriteOvertaken): an index file or a parent
+// directory moved under each, and none of the paths it writes, or a read that a plan is made of was overtaken each time
+// (evsReadOvertaken). evs took nothing of it and refused nothing of it, so the change waits and is planned again. A path
+// check's 409 names the paths that moved; one that names none refuses the push itself, and stands.
+func evsQueueOvertaken(err error) bool {
+	var conflict *EvsPathConflictError
+	if errors.As(err, &conflict) && len(conflict.Refusal.Paths) == 0 {
+		return false
+	}
+	return evsWriteOvertaken(err) || evsReadOvertaken(err)
+}
+
+// Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery. On a device that knows
+// it is out of the network a change of which nothing was sent ends too: only an answer that was lost is kept.
 func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error) (*EvsQueued, error) {
 	if errors.Is(failure, errEvsQueueKilled) {
 		return nil, failure
@@ -126,8 +196,23 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 	}
 	offline, away := EvsHolderOfflineOf(failure)
 	unapplied := evsQueueFileUnapplied(record, failure)
-	wait := away || unapplied || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
+	// A holder that has just gone is silent before it is known to be away, and the caller's time may run out in that
+	// silence. A deposit, which nobody's later write contradicts, waits for the holder as it does once that is known.
+	silent := record.Kind == EvsQueueKindDeposit && errors.Is(failure, context.DeadlineExceeded)
+	overtaken := evsQueueOvertaken(failure)
+	if overtaken {
+		// evs answered each push of it, so none is open: delivery plans the change again at once
+		record.Attempts = nil
+	}
+	wait := away || silent || unapplied || overtaken || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
 		errors.Is(failure, errEvsQueueStoreChanged)
+	var unsent *evsUnsentPushError
+	if err := self.client.checkNotOut(); err != nil && wait && (pushId == nil || errors.As(failure, &unsent)) {
+		// a holder that is away can be this device's own removal, learned as it sent: it delivers nothing it keeps, so the
+		// caller hears what its next write does, and not that the change waits
+		record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
+		return nil, errors.Join(err, self.end(record))
+	}
 	definitive := refused && pushId != nil && !refusal.OutcomeUnknown && !refusal.RefusesNothing() &&
 		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED &&
 		(refusal.PushId == nil || *refusal.PushId == *pushId)
@@ -141,11 +226,35 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 		}
 		return nil, errors.Join(failure, self.end(record))
 	}
+	// only an attempt with no answer waits for the history: delivery plans the change again at once where evs refused its
+	// push and the write failed as it was built again, or answered each send that it applied nothing, as in failed
+	record.closeRefused()
+	if refused && !unapplied && refusal.RefusesNothing() && (refusal.PushId == nil || pushId != nil && *refusal.PushId == *pushId) {
+		record.Attempts = nil
+	}
 	queued, err := self.releaseOnline(record, offline)
 	if err != nil {
 		return nil, errors.Join(failure, err)
 	}
+	if 0 < len(record.Attempts) && !unapplied {
+		// the change may now wait for as long as its statement could still land
+		self.client.log.Infof("[evs]a queued change's push lost its answer; the history will show whether it landed (%s)", evsQueueLostReason(failure))
+	}
 	return queued, nil
+}
+
+// Why a push has no answer, in evs's own code or a word of the transport's: never a path, an id or a holder's name.
+func evsQueueLostReason(err error) string {
+	var refusal *EvsError
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.Error()
+	case errors.Is(err, ErrEvsHolderOffline):
+		return "the holder is away"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "the caller's time ran out"
+	}
+	return "no answer"
 }
 
 // Replaces the pending attempt only after the new exact wire requests are durable.
@@ -326,17 +435,23 @@ func evsQueueSealTemplate(store SidecarStore, prefix string, wire *evsQueueWireF
 	return template, nil
 }
 
-// These unrecorded refusals prove the authenticated source did not commit this particular send.
+// These unrecorded refusals, and a push that never reached the source, prove that it did not commit this particular send:
+// the change goes again as it is, where an answer that was lost waits for the history (the resolve row).
 func evsQueueFileUnapplied(record *evsQueueRecord, err error) bool {
 	if record.Kind != EvsQueueKindFile || len(record.Attempts) != 1 {
 		return false
 	}
 	attempt := record.Attempts[0]
+	var unsent *evsUnsentPushError
+	if errors.As(err, &unsent) {
+		attempt.ReplayUnapplied = true
+		return true
+	}
 	refusal, ok := EvsErrorOf(err)
 	if !ok || refusal.OutcomeUnknown || refusal.Recorded || refusal.PushId != nil && *refusal.PushId != attempt.PushId {
 		return false
 	}
-	if refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_MOVING &&
+	if !evsQueueStoreCutover(err) &&
 		!(attempt.Parts && refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_PARTS_MISSING) {
 		return false
 	}
@@ -350,7 +465,7 @@ func (self *evsQueue) replayFileAttempt(
 ) (*protocol.EvsPushReply, error) {
 	ctx, endpoint := self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.queueSource(endpoint)
-	if err != nil || record.Source == nil || source != *record.Source {
+	if err != nil || record.Source == nil || !record.Source.sameStore(source) {
 		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()

@@ -40,9 +40,9 @@
 // replayed register and its event log, an SVSM vTPM's quote and credential activation (go-tpm), and setup over SSH's
 // secret s; GPU evidence waits for M15.
 //
-// The person's own cloud: evidence of gcp or aws is judged beside its release and, on Google Cloud, its firmware's
-// endorsement (EnclaveVerifyArgs.Cloud, attest_verifier.go), and is refused where the caller brings none. Google Cloud's
-// SEV-SNP needs the Shielded VM quote too (QD-1667), which no guest sends yet.
+// The person's own cloud: evidence of gcp or aws is judged beside its signed release (EnclaveVerifyArgs.cloud,
+// attest_verifier.go), Google Cloud's Shielded vTPM quote (QD-1667) with it, and is refused where the caller brings no
+// release check, as is an answer of any other provider with such a quote.
 //
 // Safe for concurrent use: stateLock guards the spent nonces alone, and no lock is held across a call out.
 
@@ -202,9 +202,9 @@ type EnclaveVerifyArgs struct {
 	Nonce []byte
 	// Step 5's answer, as the broker relayed it (EnclaveClient.Evidence) or an EVIDENCE result carries it.
 	Answer *protocol.EnclaveEvidenceAnswer
-	// For an enclave in the person's own cloud: what its evidence is held to beside the policy. The release's version
-	// and the answer are taken from B and Answer, never from here. Nil refuses every gcp or aws incarnation.
-	Cloud *AttestCloudEnclave
+	// The person's own cloud alone: what holds this incarnation's CPU evidence to the signed release beside the policy,
+	// the vTPM's quote in Answer with it (cloud_enclave_release.go). Nil refuses every gcp or aws incarnation.
+	cloud attestCloudVerifier
 }
 
 // What step 6 passed (the file header). Read-only once returned.
@@ -319,6 +319,8 @@ func (self *EnclaveVerifier) verify(ctx context.Context, args *EnclaveVerifyArgs
 		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: an event log, which EPC-1's third form replays", ErrEnclaveFormHeld))
 	case answer.GetSetupStatement() != nil:
 		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: a setup statement, which setup over SSH signs", ErrEnclaveFormHeld))
+	case answer.GetVtpmQuote() != nil && (args.cloud == nil || providerId != EnclaveProviderGcp):
+		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: a vTPM's quote, which only a Google Cloud VM's evidence held to the signed release carries", ErrEnclaveFormHeld))
 	}
 	keysSha256, err := EnclavePublicKeysSha256(answer.GetKeys())
 	if err != nil {
@@ -356,13 +358,6 @@ func (self *EnclaveVerifier) verify(ctx context.Context, args *EnclaveVerifyArgs
 			Reader:       keys.GetReaderPublicKey(),
 		},
 	}
-	var cloud *AttestCloudEnclave
-	if args.Cloud != nil {
-		// an ur-enclave release is versioned with ur, so B's image version names the release that must hold it (§11.5)
-		copied := *args.Cloud
-		copied.ReleaseVersion, copied.Answer = bootstrap.GetImageVersion(), answer
-		cloud = &copied
-	}
 	var pass *AttestPass
 	var attestErr error
 	for _, cpu := range image.Cpus {
@@ -372,7 +367,7 @@ func (self *EnclaveVerifier) verify(ctx context.Context, args *EnclaveVerifyArgs
 			Quote:            answer.GetEvidence(),
 			CertificateTable: answer.GetCertificateTable(),
 			InstanceId:       instanceId,
-			Cloud:            cloud,
+			cloud:            args.cloud,
 		}, AttestSchemeEnclave, expected)
 		if attestErr == nil || !slices.Equal(AttestChecksOf(attestErr), []string{AttestTeeCheckFormat}) {
 			break

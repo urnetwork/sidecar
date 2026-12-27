@@ -211,6 +211,65 @@ func TestTeamBroadcastTaintsEveryReader(t *testing.T) {
 	}
 }
 
+// A label key that could not be read is no bad entry of another member's agent: its message waits for the next read, and
+// reads unverified, with its alarm, only once the key stayed unread for CardUnreadTimeout.
+func TestTeamMessageWaitsForAnUnreadLabelKey(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	team := &testAgentsTeamInbox{world: world, team: true}
+	team.bind(env.a, world.laptop)
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.a, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := tools.Broadcast(world.ctx, (&testAgentsCaller{}).caller("alice"), &AgentBroadcastToolArgs{Scope: AgentFindScopeTeam, Body: "check the fixtures"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := ParseAgentThreadId(answer.Data.(*AgentSendToolResult).Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labelKey := env.b.args.LabelKey
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errors.New("gkm did not answer") }
+	for range 2 {
+		if read, err := env.b.Thread(world.ctx, world.teamInbox, thread); err == nil || world.alarmCount() != 0 {
+			t.Fatalf("the thread was judged without the label key: %+v, %+v", read, world.alarms)
+		}
+		world.clock.Set(world.now().Add(world.settings.CardUnreadTimeout / 2))
+	}
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); read.Trust.FromVerified || !read.Trust.SenderUnread || !read.Trust.Taints() || world.alarmCount() != 1 {
+		t.Fatalf("the message whose label nothing confirms: %+v, %+v", read.Trust, world.alarms)
+	}
+	env.b.args.LabelKey = labelKey
+	if read := env.only(t, env.b, world.teamInbox, thread, 1); !read.Trust.FromVerified || read.Trust.SenderUnread || world.alarmCount() != 1 {
+		t.Fatalf("the message once the key is read: %+v, %+v", read.Trust, world.alarms)
+	}
+}
+
+// The message of an agent with no repo of its own asks for no label key. Beside it another agent's message still waits for
+// an unread key no longer than CardUnreadTimeout.
+func TestLabelKeyWaitBesideAnAgentWithNoRepo(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	place, err := env.b.placeWithRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.b.args.LabelKey = func(ctx context.Context) (*AgentRepoLabelKey, error) { return nil, errors.New("gkm did not answer") }
+	for pass := range 3 {
+		judge := env.b.threadJudge(world.ctx, place, env.b.cardReader(world.ctx, place))
+		if labeled, err := judge.labeled(world.member, "helper", Id{}); labeled || err != nil {
+			t.Fatalf("pass %d, an agent with no repo: %t, %v", pass, labeled, err)
+		}
+		if labeled, err := judge.labeled(world.member, "alice", env.alice.InboxRepoId); labeled || err == nil ||
+			errors.Is(err, errAgentSenderUnread) != (pass == 2) {
+			t.Fatalf("pass %d, an agent whose label needs the key: %t, %v", pass, labeled, err)
+		}
+		world.clock.Set(world.now().Add(world.settings.CardUnreadTimeout / 2))
+	}
+}
+
 func TestTaintedTeamBroadcastRequiresKind24(t *testing.T) {
 	env := newTestAgentsCrossEnv(t)
 	world := env.world
@@ -313,6 +372,42 @@ func TestTeamFindAddsAnnouncedRuns(t *testing.T) {
 	caller.TeamSearch = nil
 	if _, err := env.tools.Find(world.ctx, caller, args, nil); !errors.Is(err, ErrAgentFindScope) || searches != 2 {
 		t.Fatalf("no caller authority: %v", err)
+	}
+}
+
+// A search of the Team directory that ended, but could not look in all of it, is no complete one: a run announced in the
+// part it left out may be the one asked for, so the find names no clear match and says so. Exclusions by the scope's own
+// rules are no gap.
+func TestATeamFindSaysThatItsSearchHadAGap(t *testing.T) {
+	env := newTestAgentToolsEnv(t)
+	repo := testConfigId("Team directory").String()
+	var coverage []*SearchToolCoverage
+	env.tools.args.SearchTeam = func(context.Context, Id, *SearchAgentsToolArgs, *AgentsTeamSearchAccess) (*SearchAgentsToolResult, error) {
+		return &SearchAgentsToolResult{Complete: true, Groups: []*SearchToolGroup{}, Coverage: coverage}, nil
+	}
+	caller := (&testAgentsCaller{}).caller("helper")
+	caller.TeamSearch = func(context.Context) (*AgentsTeamSearchAccess, error) {
+		return &AgentsTeamSearchAccess{Env: &SearchToolEnv{}}, nil
+	}
+	for _, test := range []struct {
+		row  *SearchToolCoverage
+		want bool
+	}{
+		{row: &SearchToolCoverage{RepoId: repo, State: "searched"}, want: true},
+		{row: &SearchToolCoverage{RepoId: repo, State: "searched", Uncovered: searchToolUncoveredOf(1)}},
+		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedUnbuilt}},
+		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedNoIndex}, want: true},
+	} {
+		coverage = []*SearchToolCoverage{test.row}
+		answer, err := env.tools.Find(env.world.ctx, caller, &AgentFindToolArgs{Scope: AgentFindScopeTeam, Task: "rate limiter"}, HarnessUntrustedText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := answer.Data.(*AgentFindResult)
+		if found.Team == nil || found.Team.Complete != test.want || strings.Contains(answer.Text, "Team search is incomplete.") == test.want ||
+			!test.want && (found.Clear != "" || !found.Confirm) {
+			t.Errorf("a search over %+v: %+v beside %+v, %s", test.row, found.Team, found, answer.Text)
+		}
 	}
 }
 

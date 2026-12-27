@@ -60,6 +60,10 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	core, devices, name, dials, _ := testHarnessRemoteControl(t)
 	lease := testJoinLease(t, devices)
 	devices.agent.running = true
+	// the conversation went on before any view was open, so its Harness keeps none of these events
+	if err := devices.server.target.Emit(devices.agent.id, NewHarnessEvent(HarnessEventMessageUpdate)); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	control := core.NewHarnessRemoteControl(ctx)
@@ -95,6 +99,7 @@ func TestHarnessJoinOnlyHeldSession(t *testing.T) {
 	for _, mode := range []string{HarnessRpcAbort, HarnessRpcFollowUp, HarnessRpcSteer, HarnessRpcContinue, HarnessRpcUiResponse, "edit"} {
 		refuse("command", &HarnessRemoteCommand{Agent: agent, Mode: mode, Text: "denied"})
 	}
+	refuse("watch", &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 0}})
 	if _, err := call("watch", &HarnessWatchOptions{Agents: []string{agent}}); err != nil {
 		t.Fatal("watch", err)
 	}

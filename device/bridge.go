@@ -99,6 +99,9 @@ type Bridge struct {
 	localReach atomic.Pointer[bridgeLocalReach]
 	// The reach restriction last incorporated in the compiled hook and DNS zone, under operationLock.
 	adoptedLocalReach *bridgeLocalReach
+	// The mode a measured enclave's daemon opened (SetEnclaveEgress), unspecified while it holds the egress closed;
+	// under operationLock.
+	enclaveEgress bridge.BridgeEgressMode
 	// when the hook's state was last published; under operationLock
 	publishedAt time.Time
 	// under operationLock: this device's local addresses, nil while unknown (SetLocalAddresses); each link entry's
@@ -109,9 +112,6 @@ type Bridge struct {
 	egressState       *BridgeEntryState
 	heldRejects       map[netip.Prefix]time.Time
 	overlayDrainSince map[string]time.Time
-
-	// a measured enclave's egress mode (SetEnclaveEgress), which every publication projects; none until its daemon says
-	enclaveEgress atomic.Int32
 
 	stateLock sync.Mutex
 	// the posture's decision the bridge last adopted
@@ -164,7 +164,6 @@ func NewBridge(ctx context.Context, store PostureStore, host BridgeHost, setting
 		overlayDrainSince: map[string]time.Time{},
 		reachDone:         make(chan struct{}),
 	}
-	self.enclaveEgress.Store(int32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE))
 	self.reach = newBridgeReach(self.policy.reach, settings)
 	// the shares' ratchets live in the posture's store, so a restart refuses a ShareCert below one kept (§17.9)
 	self.policy.SetShareRatchet(posture)
@@ -277,7 +276,8 @@ func (self *Bridge) CheckClock() {
 // a scan, so call it off the packet path.
 func (self *Bridge) Status() BridgeStatus {
 	pinnedPairCount := self.pins.PinnedCount()
-	verifiedCount, mismatchCount := self.policy.principalCounts()
+	verifiedCount, _ := self.policy.principalCounts()
+	mismatchCount := self.policy.principalMismatchStanding()
 	linkOpenCount, linkBuildingCount := self.links.counts()
 	rejectSentCount, rejectUnsentCount := self.reject.Counts()
 	resolverAnsweredCount, resolverPassedCount, resolverDroppedCount := self.resolver.Counts()

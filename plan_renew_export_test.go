@@ -12,6 +12,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // A plans line a test may change. Safe for concurrent use.
@@ -120,4 +121,28 @@ func (self *ConnectWorldForTest) WatchCount(repoId Id) int {
 // A steady selection on this device, installed before it asks for a token.
 func (self *PlanDeviceForTest) SetModelChoiceForTest(choice ModelEgress) {
 	self.Renewal.choice = func(context.Context, string) (ModelEgress, error) { return choice, nil }
+}
+
+// Has the device's plan leave as the person chose, from a page or from a native device, with dialer as its last hop. The
+// device keeps its login and its renewal.
+func (self *PlanDeviceForTest) LeaveForTest(choice ModelEgress, page bool, dialer ServiceEgressDialer) {
+	self.SetModelChoiceForTest(choice)
+	self.Renewal.page = func() bool { return page }
+	egress := &ModelEgressDialer{settings: DefaultPlanSettings(), clock: self.Device.world.world.clock,
+		route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+			return dialer, "", nil
+		}}
+	self.Renewal.http = func(ctx context.Context, planId string, choice ModelEgress) (*http.Client, error) {
+		return newModelPlanClient(ctx, self.Plans, egress, planId, choice, page)
+	}
+}
+
+// The client a call that leaves by egress takes.
+func (self *PlanDeviceForTest) ClientForTest(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error) {
+	return self.Renewal.http(ctx, planId, egress)
+}
+
+// Whether a wait set after the clock's first count is due within timeout, and a channel that closes at the next one set.
+func (self *ConnectWorldForTest) WaitDue(count int, timeout time.Duration) (bool, <-chan struct{}) {
+	return self.world.clock.waitDue(count, self.world.clock.Now().Add(timeout))
 }

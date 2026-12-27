@@ -8,8 +8,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -166,6 +168,62 @@ func TestInferTeeAdmissionRefusesBelowHalfIndependentList(t *testing.T) {
 	invoke, err := admission.takeInvocation(ctx, testInferTeePrepared(world), http.MethodPost, transport.Invoke, transport.Envelope)
 	if invoke != nil || InferErrorCodeOf(err) != InferErrorTeeUnverified || !strings.Contains(err.Error(), "covers 1 of 3 instances") {
 		t.Fatalf("a prepared key below half the independent list yielded %v, %v", invoke, err)
+	}
+}
+
+// A dialer whose tunnel the broker refuses.
+type testInferTeeRefusedDialer struct {
+	err error
+}
+
+// The broker's refusal.
+func (self *testInferTeeRefusedDialer) DialTls(ctx context.Context, address string) (*tls.Conn, error) {
+	return nil, self.err
+}
+
+// An evidence read refused for its rate fails the call capacity with the time to ask again, which a run waits out
+// (D-TEEP-10), whether the broker refused the tunnel or the provider the fetch; any other refusal leaves the call
+// unverified, with no time.
+func TestInferTeeAdmissionBacksOffRefusedEvidence(t *testing.T) {
+	host := func(status int, retryAfter string) attestTlsDialer {
+		return newTestAttestDialer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if retryAfter != "" {
+				writer.Header().Set("Retry-After", retryAfter)
+			}
+			writer.WriteHeader(status)
+		}))
+	}
+	broker := func(status int, code string, retryAfter time.Duration) attestTlsDialer {
+		return &testInferTeeRefusedDialer{err: &ComputeServiceError{Route: "GET /v1/tunnel", Status: status, Code: code, RetryAfter: retryAfter}}
+	}
+	for _, test := range []struct {
+		name       string
+		dialer     attestTlsDialer
+		code       InferErrorCode
+		retryAfter time.Duration
+	}{
+		{name: "the broker's rate", dialer: broker(http.StatusTooManyRequests, ComputeRefusalRateLimited, 41*time.Second), code: InferErrorCapacity, retryAfter: 41 * time.Second},
+		{name: "the provider's rate", dialer: host(http.StatusTooManyRequests, "17"), code: InferErrorCapacity, retryAfter: 17 * time.Second},
+		{name: "the provider's rate for longer than a duration holds", dialer: host(http.StatusTooManyRequests, "9223372037"), code: InferErrorCapacity},
+		{name: "the provider's rate for a time that would wrap to a moment", dialer: host(http.StatusTooManyRequests, "18446744074"), code: InferErrorCapacity},
+		{name: "the provider's rate with no time", dialer: host(http.StatusTooManyRequests, ""), code: InferErrorCapacity},
+		{name: "a host off the allowlist", dialer: broker(http.StatusForbidden, "tunnel_refused", 0), code: InferErrorTeeUnverified},
+		{name: "a provider's failure", dialer: host(http.StatusBadGateway, "17"), code: InferErrorTeeUnverified},
+	} {
+		world, call, verifier, _ := testInferTeeAdmissionWorld(t, nil)
+		verifier.dialer = test.dialer
+		admission, err := beginInferTeeAdmission(context.Background(), call, verifier)
+		var failure *InferError
+		if admission != nil || !errors.As(err, &failure) || failure.Code != test.code {
+			t.Fatalf("%s: admission %v, %v, want %s", test.name, admission != nil, err, test.code)
+		}
+		want := int64(0)
+		if 0 < test.retryAfter {
+			want = world.tdx.clock.Now().Add(test.retryAfter).UnixMilli()
+		}
+		if failure.RetryAtMs != want {
+			t.Errorf("%s: asks again at %d, want %d", test.name, failure.RetryAtMs, want)
+		}
 	}
 }
 

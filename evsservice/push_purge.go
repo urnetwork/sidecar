@@ -73,9 +73,12 @@ func evsPushVersionsOf(view *PushView) []*protocol.EvsEntryVersion {
 
 // The room a record of baseByteCount bytes, its staged item included, leaves its purge list within 1 MiB.
 func evsPurgeListRoom(baseByteCount int) int {
-	// the list's own item length
-	return max(0, sidecar.EvsBatchMaxRecordByteCount-baseByteCount-4)
+	// the list's own item length, and the replaced flag a part's list takes once it is measured
+	return max(0, sidecar.EvsBatchMaxRecordByteCount-baseByteCount-4-evsPurgeReplacedByteCount)
 }
+
+// What an EvsPurgeList's replaced flag takes encoded.
+const evsPurgeReplacedByteCount = 2
 
 // A one-part push's list: PurgeCandidates over step 4's versions, nil when nothing is left to purge.
 func evsPushPurge(view *PushView, roomByteCount int) *pushPurge {

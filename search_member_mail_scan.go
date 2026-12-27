@@ -63,7 +63,7 @@ func (self *memberSearchSource) mailScan(ctx context.Context, repo Id, ref Id, k
 	if !held() {
 		return nil, nil
 	}
-	return &SearchScanView{Source: memberFileSearchScan(scan.documents), RefKey: key, valid: held, leftOut: scan.leftOut}, nil
+	return &SearchScanView{Source: &memberFileSearchScan{repoId: repo, documents: scan.documents}, RefKey: key, valid: held, leftOut: scan.leftOut}, nil
 }
 
 // The repo's messages as the table stands, read once for it.

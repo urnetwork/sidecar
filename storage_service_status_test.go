@@ -96,9 +96,9 @@ func TestStorageServiceStatusAcrossFirstRecount(t *testing.T) {
 		t.Fatalf("during recount got bytes %d, counted %t, full %t, free %d",
 			before.StoreBytes, before.StoreCounted, before.Full, before.FreeBytes)
 	}
-	// The cap still uses the earlier disk baseline until the service samples the disk again.
+	// The files the recount found were on the disk when it was sampled: they take nothing from its free space.
 	since := storageCap.Status()
-	if since.StoreBytes != whole || !since.Full || since.FreeBytes != max(0, space.FreeByteCount-whole) {
+	if since.StoreBytes != whole || !since.Full || since.FreeBytes != space.FreeByteCount {
 		t.Fatalf("since the first sample got %+v", since)
 	}
 	after := status()

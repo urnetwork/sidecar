@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -15,9 +16,9 @@ import (
 // and the session goes on there.
 var ErrHarnessRemoteOutdated = errors.New("the other device needs an update before this session can be shown here")
 
-// ErrHarnessRemoteMissed: while the connection was down the other device let go of events that a view of it had not had, or
-// one of the agents it showed closed there. The view ends, since it can't go on without saying so. Opened again it begins
-// at the oldest event that the device keeps.
+// ErrHarnessRemoteMissed: while the connection was down the other device let go of events that a view of it had not had. A
+// view that has no way to be told of that (HarnessManagement.missed) ends, since it can't go on without saying so. Opened
+// again it begins at the oldest event that the device keeps.
 var ErrHarnessRemoteMissed = errors.New("some events of this session were missed while the connection was down: open it again")
 
 // The other device answered a watch with a refusal, as against one that this device did not send.
@@ -32,12 +33,36 @@ type harnessRemoteEventStream struct {
 	cursor  map[string]uint64
 	replies chan *HarnessRpcResponse
 	deliver func(*HarnessEvent)
+	// what was asked, whose success says where each agent's events begin, and what it said
+	options *HarnessWatchOptions
+	start   *harnessWatchStarted
+}
+
+// Takes where the host says the events begin, before the first is read.
+func (self *harnessRemoteEventStream) begin(response *HarnessRpcResponse) error {
+	start, ok := harnessWatchStartOf(response.Data, self.options)
+	if !ok {
+		return fmt.Errorf("%w: a watch that begins where none was asked", ErrHarnessRpcMalformed)
+	}
+	maps.Copy(self.cursor, start.Starts)
+	self.start = start
+	return nil
 }
 
 // Subscribe a sponsor management link to every agent or to one exact
 // selection. The event sink only forwards to a person's view. starts is
-// the seq that each agent's events come after (harnessWatchStarts).
+// the seq that each agent's events come after (harnessWatchStarted).
 func (self *HarnessRemoteSession) Watch(ctx context.Context, options *HarnessWatchOptions, deliver func(*HarnessEvent)) (starts map[string]uint64, err error) {
+	start, err := self.watchFrom(ctx, options, deliver)
+	if err != nil {
+		return nil, err
+	}
+	return start.seqs(options), nil
+}
+
+// As Watch, and answers the host's own words of where each agent's events begin, so that a view that has shown nothing
+// yet can resume.
+func (self *HarnessRemoteSession) watchFrom(ctx context.Context, options *HarnessWatchOptions, deliver func(*HarnessEvent)) (*harnessWatchStarted, error) {
 	if self == nil || options == nil || self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) ||
 		sshRequestedManagement(self.codec.link) || deliver == nil {
 		return nil, ErrHarnessRpcRefused
@@ -45,17 +70,23 @@ func (self *HarnessRemoteSession) Watch(ctx context.Context, options *HarnessWat
 	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcManageSubscribe)
 	if options.Agents != nil && cmd.SetField("agents", options.Agents) != nil ||
 		options.From != nil && cmd.SetField("from", options.From) != nil ||
-		options.Level != "" && cmd.SetField("level", options.Level) != nil {
+		options.Level != "" && cmd.SetField("level", options.Level) != nil ||
+		options.resume != "" && cmd.SetField("resume", options.resume) != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	return self.watchCommand(ctx, cmd, options, deliver)
+	stream, err := self.watchCommand(ctx, cmd, options, deliver)
+	if err != nil {
+		return nil, err
+	}
+	return stream.start, nil
 }
 
 // A session command never names an agent: the authenticated agent is
 // read back from the fixed session before enabling replay. From 0 the
 // events begin at the oldest the receiver keeps: a start past 0 says that
-// the earlier ones are gone there, and what comes is not the whole.
-func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64, deliver func(*HarnessEvent)) (start uint64, err error) {
+// the earlier ones are gone there, and what comes is not the whole. A nil
+// after asks for no replay: the view starts at the next event.
+func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after *uint64, deliver func(*HarnessEvent)) (start uint64, err error) {
 	if self == nil || self.codec.Mode() != HarnessRpcModeSession || (!sshAgentManagement(self.codec.link) && !sshJoinLink(self.codec.link, self.sessionId)) ||
 		sshRequestedManagement(self.codec.link) || deliver == nil {
 		return 0, ErrHarnessRpcRefused
@@ -65,12 +96,16 @@ func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64
 		return 0, err
 	}
 	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcSubscribe)
-	if cmd.SetField("from_seq", after) != nil {
-		return 0, ErrHarnessRpcRefused
-	}
 	agent := row.Id.String()
-	starts, err := self.watchCommand(ctx, cmd, &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: after}}, deliver)
-	if after == 0 && errors.Is(err, errHarnessWatchDeclined) {
+	opts := &HarnessWatchOptions{Agents: []string{agent}}
+	if after != nil {
+		if cmd.SetField("from_seq", *after) != nil {
+			return 0, ErrHarnessRpcRefused
+		}
+		opts.From = map[string]uint64{agent: *after}
+	}
+	stream, err := self.watchCommand(ctx, cmd, opts, deliver)
+	if after != nil && *after == 0 && errors.Is(err, errHarnessWatchDeclined) {
 		// one that only lacks the first event answers this still, as against one that ended the session or the grant
 		if again, stateErr := self.SessionAgent(ctx); stateErr == nil && again.Id == row.Id && again.Run == row.Run {
 			return 0, ErrHarnessRemoteOutdated
@@ -79,7 +114,7 @@ func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64
 	if err != nil {
 		return 0, err
 	}
-	return starts[agent], nil
+	return stream.start.seqs(opts)[agent], nil
 }
 
 // Resolve the concrete agent chosen by the receiving session, not the
@@ -101,9 +136,9 @@ func (self *HarnessRemoteSession) SessionAgent(ctx context.Context) (*HarnessMan
 }
 
 // Reserve the receive loop while still holding the ordinary request slot.
-func (self *HarnessRemoteSession) watchCommand(ctx context.Context, cmd *HarnessRpcCommand, opts *HarnessWatchOptions, deliver func(*HarnessEvent)) (starts map[string]uint64, err error) {
+func (self *HarnessRemoteSession) watchCommand(ctx context.Context, cmd *HarnessRpcCommand, opts *HarnessWatchOptions, deliver func(*HarnessEvent)) (*harnessRemoteEventStream, error) {
 	stream := &harnessRemoteEventStream{name: self.targetName, agents: slices.Clone(opts.Agents), cursor: map[string]uint64{}, status: opts.Level == "status",
-		replies: make(chan *HarnessRpcResponse), deliver: deliver}
+		replies: make(chan *HarnessRpcResponse), deliver: deliver, options: opts}
 	if stream.name == "" {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -117,12 +152,7 @@ func (self *HarnessRemoteSession) watchCommand(ctx context.Context, cmd *Harness
 	if response == nil || !response.Success {
 		return nil, errHarnessWatchDeclined
 	}
-	starts, ok := harnessWatchStarts(response.Data, opts)
-	if !ok {
-		self.Close()
-		return nil, ErrHarnessRpcMalformed
-	}
-	return starts, nil
+	return stream, nil
 }
 
 // A single reader demultiplexes push events and command replies. A
@@ -146,16 +176,20 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 				return
 			default:
 			}
-			if !self.allowed(self.life) {
-				self.Close()
+			if err := self.refusal(self.life, self.codec.Mode()); err != nil {
+				self.fail(err)
 				return
 			}
 			stream.deliver(event)
 		}
 	}()
-	for self.allowed(self.life) {
+	for {
 		response, event, err := self.codec.ReadRecord()
-		if err != nil || !self.allowed(self.life) {
+		if err == nil {
+			err = self.refusal(self.life, self.codec.Mode())
+		}
+		if err != nil {
+			self.fail(err)
 			return
 		}
 		if response != nil {
@@ -167,16 +201,19 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 			continue
 		}
 		if event == nil || event.Enclave != "" || event.Seq <= stream.cursor[event.Agent] || len(stream.agents) != 0 && !slices.Contains(stream.agents, event.Agent) {
+			self.fail(fmt.Errorf("%w: an event out of order, or of another agent", ErrHarnessRpcMalformed))
 			return
 		}
 		clean := harnessRemoteEvent(event, stream.status)
 		if clean == nil {
+			self.fail(fmt.Errorf("%w: an event of type %.40q does not cross", ErrHarnessRpcMalformed, event.Type))
 			return
 		}
 		stream.cursor[event.Agent] = event.Seq
 		clean.Enclave = stream.name
 		// text joins what a slow view has waiting; one that falls further behind ends, and resumes from its cursor
 		if !events.Offer(clean) {
+			self.fail(errors.New("this device fell behind the events"))
 			return
 		}
 	}

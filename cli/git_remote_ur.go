@@ -57,7 +57,17 @@ func urServeGit(ctx context.Context, session *sidecar.DaemonGitSession) error {
 	if urDaemonEvsClient == nil {
 		return urRefuseGit(session.Stream, "ur: "+errUrNoEvsClient.Error())
 	}
+	// a store this device is changing over to answers in a moment
+	if err := session.Sidecar.AwaitStoreClients(ctx); err != nil {
+		return urRefuseGit(session.Stream, "ur: "+err.Error())
+	}
 	client, err := urDaemonEvsClient(session.Sidecar)
+	if errors.Is(err, errUrEvsNotFollowing) {
+		if err := awaitUrStanding(ctx, session.Sidecar, defaultUrMountSettings().StandTimeout); err != nil {
+			return err
+		}
+		client, err = urDaemonEvsClient(session.Sidecar)
+	}
 	if err != nil {
 		return urRefuseGit(session.Stream, "ur: "+err.Error())
 	}
@@ -81,14 +91,14 @@ func runGitRemoteUr(ctx context.Context, cli *urCli, args []string) int {
 	}
 	instance, err := sidecar.SidecarInstanceName(cli.getenv("UR_INSTANCE"))
 	if err != nil {
-		fmt.Fprintf(cli.stderr, "git-remote-ur: %s\n", err)
+		fmt.Fprintf(cli.stderr, "git-remote-ur: %s\n", urTerminalText(err.Error()))
 		return urExitUsage
 	}
 	cli.instance = instance
 	// the clone's git-lfs agent, written from GIT_DIR during the fetch so the first checkout's smudge finds it
 	// (§11.11's agent row); a clone it cannot configure still fetches, and the tip check refuses what never arrived
 	if err := urConfigureRemoteLfs(ctx, cli, args[1]); err != nil {
-		fmt.Fprintf(cli.stderr, "git-remote-ur: git-lfs's agent is not configured: %s\n", err)
+		fmt.Fprintf(cli.stderr, "git-remote-ur: git-lfs's agent is not configured: %s\n", urTerminalText(err.Error()))
 	}
 	// the committer its first push needs; a clone without it still fetches, and the push's refusal prints both settings
 	if err := urConfigureRemoteCommitter(ctx, cli, args[0], args[1]); err != nil {

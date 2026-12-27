@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -16,9 +17,9 @@ func VerifyDeviceBudgetsForTest(t *testing.T, device *Sidecar) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	budgetOf := func(views []*ComputeBudgetView, subject string, period ComputeBudgetPeriod) *ComputeBudgetView {
+	budgetOf := func(views []*ComputeBudgetRow, subject string, period ComputeBudgetPeriod) *ComputeBudgetRow {
 		t.Helper()
-		found := (*ComputeBudgetView)(nil)
+		found := (*ComputeBudgetRow)(nil)
 		for _, view := range views {
 			if view.Subject == subject && view.Period == period.String() {
 				if found != nil {
@@ -32,7 +33,7 @@ func VerifyDeviceBudgetsForTest(t *testing.T, device *Sidecar) {
 		}
 		return found
 	}
-	views, err := device.ComputeBudgets(t.Context(), "")
+	views, err := device.ComputeBudgets(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,11 +43,11 @@ func VerifyDeviceBudgetsForTest(t *testing.T, device *Sidecar) {
 	agentId := NewId()
 	day := &ComputeBudget{Name: ComputeBudgetNameAgent, SubjectId: agentId, Period: ComputeBudgetPeriodDay, CapNanoUsd: testBudgetUsd(5), DeviceCounts: true}
 	testBudgetReviewSpend(t, ledger, []*ComputeBudget{day}, testBudgetUsd(4.90))
-	if views, err = device.ComputeBudgets(t.Context(), ""); err != nil {
+	if views, err = device.ComputeBudgets(nil); err != nil {
 		t.Fatal(err)
 	}
 	if view := budgetOf(views, ComputeBudgetNameAgent, ComputeBudgetPeriodDay); view.SubjectId != agentId || uint64(view.CapNanoUsd) != testBudgetUsd(5) ||
-		uint64(*view.LeftNanoUsd) != testBudgetUsd(.10) || view.RaisedUntilMillis != 0 {
+		uint64(*view.LeftNanoUsd) != testBudgetUsd(.10) || view.RaisedUntilMs != 0 {
 		t.Errorf("the agent's day: %+v", view)
 	}
 	selection := testBudgetReviewSelection(t)
@@ -78,19 +79,33 @@ func VerifyDeviceBudgetsForTest(t *testing.T, device *Sidecar) {
 		t.Fatal(err)
 	}
 	approvals.inbox.index(newApprovalIndexed(request, kept))
-	if views, err = device.ComputeBudgets(t.Context(), agentId.String()); err != nil || len(views) != 2 {
-		t.Fatalf("the agent's budgets: %d, %v", len(views), err)
+	// as the use's effect tells it when the broker answers
+	answer, err := ParseComputeBudgetRaiseReference(state.Outcomes[len(state.Outcomes)-1].EffectRef)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if view := budgetOf(views, ComputeBudgetNameAgent, ComputeBudgetPeriodDay); uint64(view.CapNanoUsd) != testBudgetUsd(12) || uint64(*view.LeftNanoUsd) != testBudgetUsd(7.10) || view.RaisedUntilMillis != expire.UnixMilli() {
+	device.noteComputeBudgetRaise(answer)
+	_, dayEndsMs := budgetLedgerWindow(day, device.clock.Now())
+	named, err := device.computeBudgetAgent(agentId.String())
+	if err != nil || named != agentId {
+		t.Fatalf("the agent by its id: %s, %v", named, err)
+	}
+	if views, err = device.ComputeBudgets(&named); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(slices.DeleteFunc(slices.Clone(views), func(view *ComputeBudgetRow) bool { return view.Subject != ComputeBudgetNameAgent })); count != 2 {
+		t.Fatalf("the agent's budgets: %d", count)
+	}
+	if view := budgetOf(views, ComputeBudgetNameAgent, ComputeBudgetPeriodDay); uint64(view.CapNanoUsd) != testBudgetUsd(12) || uint64(*view.LeftNanoUsd) != testBudgetUsd(7.10) || view.RaisedUntilMs != dayEndsMs {
 		t.Errorf("the raised day: %+v", view)
 	}
-	if month := budgetOf(views, ComputeBudgetNameAgent, ComputeBudgetPeriodMonth); uint64(month.CapNanoUsd) != testBudgetUsd(50) || month.RaisedUntilMillis != 0 {
+	if month := budgetOf(views, ComputeBudgetNameAgent, ComputeBudgetPeriodMonth); uint64(month.CapNanoUsd) != testBudgetUsd(50) || month.RaisedUntilMs != 0 {
 		t.Errorf("the month beside it: %+v", month)
 	}
 	if err := admit(); err != nil {
 		t.Errorf("the device refuses a call within the raised budget: %v", err)
 	}
-	if _, err := device.ComputeBudgets(t.Context(), "nobody-here"); err != errComputeBudgetAgent {
+	if _, err := device.computeBudgetAgent("nobody-here"); err != errComputeBudgetAgent {
 		t.Errorf("an agent nobody has: %v", err)
 	}
 }

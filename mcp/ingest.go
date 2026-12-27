@@ -47,6 +47,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -131,8 +132,10 @@ type IngestArgs struct {
 	Lifecycle RunLifecycle
 	// The person's home, for the instruction files there and `.ur`; empty reads none.
 	Home string
-	// §16.18's file events' watch (ingest_fsevents.go), cli's fsnotify; nil watches nothing.
+	// A followed folder's watch (ingest_links.go), cli's fsnotify; nil watches nothing.
 	FileWatch IngestFileWatch
+	// §16.18's file events' watch (ingest_fsevents.go), cli's; nil watches nothing.
+	WorktreeWatch IngestWorktreeWatch
 	// §16.8's record settings, for CoverageIdleTimeout and CardInterval. Nil takes the defaults.
 	Record *sidecar.SidecarRecordSettings
 	// What hears each run's card dues (ingest_runcard.go): the record log's companion schedule. Nil hears nothing.
@@ -188,29 +191,35 @@ type McpRecordNetwork interface {
 
 // §16.7's ingest. See the file's header.
 type Ingest struct {
-	server    *McpServer
-	clock     sidecar.Clock
-	log       sidecar.Logger
-	settings  *sidecar.SidecarIngestSettings
-	record    *sidecar.SidecarRecordSettings
-	writers   func(network McpNetwork) (sidecar.RecordWriter, error)
-	redactors func(network McpNetwork) (*sidecar.Redactor, error)
-	restore   *RestorePoints
-	lifecycle RunLifecycle
-	home      string
-	fileWatch IngestFileWatch
+	server        *McpServer
+	clock         sidecar.Clock
+	log           sidecar.Logger
+	settings      *sidecar.SidecarIngestSettings
+	record        *sidecar.SidecarRecordSettings
+	writers       func(network McpNetwork) (sidecar.RecordWriter, error)
+	redactors     func(network McpNetwork) (*sidecar.Redactor, error)
+	restore       *RestorePoints
+	lifecycle     RunLifecycle
+	home          string
+	fileWatch     IngestFileWatch
+	worktreeWatch IngestWorktreeWatch
 	// the worktrees watched for file events
 	fileEvents ingestFileEvents
 	// the run cards' schedule, nil for none, and the kinds a vault's card folds
 	runCards    RunCardSchedule
 	cardSources []sidecar.RecordKind
+	// set by Close: no run waits past it
+	closed atomic.Bool
 
 	stateLock sync.Mutex
 	runs      map[restorePointKey]*ingestRun
-	// events seen while a network was Locked, by session, each a missed_event once its run binds
+	// events seen while a network was Locked, or whose run's state did not read, by session, each a missed_event once
+	// the run binds
 	lockedEvents map[restoreLockedKey]int
 	// each run's gaps its file has yet to take, by code (countGap)
 	runHeldGaps map[restorePointKey]map[string]int
+	// each network's answers to its redactor's questions (ingest_private.go)
+	answers ingestAnswers
 }
 
 // Ingest over the server, installed on it: its hook capture and MCP-M3-20's holds.
@@ -249,29 +258,31 @@ func NewIngest(args *IngestArgs) *Ingest {
 		}
 	}
 	self := &Ingest{
-		server:       server,
-		clock:        server.clock,
-		log:          server.log,
-		settings:     server.settings.Ingest,
-		record:       record,
-		writers:      writers,
-		redactors:    redactors,
-		restore:      args.Restore,
-		lifecycle:    args.Lifecycle,
-		home:         args.Home,
-		fileWatch:    args.FileWatch,
-		fileEvents:   ingestFileEvents{rootWatches: map[string]*ingestRootWatch{}},
-		runCards:     args.RunCards,
-		cardSources:  ingestCardSources(),
-		runs:         map[restorePointKey]*ingestRun{},
-		lockedEvents: map[restoreLockedKey]int{},
-		runHeldGaps:  map[restorePointKey]map[string]int{},
+		server:        server,
+		clock:         server.clock,
+		log:           server.log,
+		settings:      server.settings.Ingest,
+		record:        record,
+		writers:       writers,
+		redactors:     redactors,
+		restore:       args.Restore,
+		lifecycle:     args.Lifecycle,
+		home:          args.Home,
+		fileWatch:     args.FileWatch,
+		worktreeWatch: args.WorktreeWatch,
+		fileEvents:    ingestFileEvents{rootWatches: map[string]*ingestRootWatch{}},
+		runCards:      args.RunCards,
+		cardSources:   ingestCardSources(),
+		runs:          map[restorePointKey]*ingestRun{},
+		lockedEvents:  map[restoreLockedKey]int{},
+		runHeldGaps:   map[restorePointKey]map[string]int{},
 	}
 	server.stateLock.Lock()
-	server.threadSource = self.threadSource
+	server.threadSession = self.threadSession
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
 	server.SetHookOvertaken(self.noteOvertaken)
+	server.SetHookMissed(self.noteMissed)
 	if self.restore != nil {
 		server.SetHookHolds(self.restore.HookHolds())
 		// run_restore reads the same points (MCP-M3-22)
@@ -295,6 +306,8 @@ type ingestRun struct {
 	// the timers of a live run: the idle coverage and the transcript tail
 	idleStop func() bool
 	tailStop func() bool
+	// the ended run's coverage does not count the person's newest answer yet (ingest_private.go)
+	answerDue bool
 	// whether the file needs writing
 	dirty bool
 	// the capture under way follows its hook's answer
@@ -318,6 +331,18 @@ type ingestRun struct {
 
 	// The last assistant answer, only after sealing the redacted transcript.
 	threadAssistant string
+
+	// the hash of what stands in the transcript before the tail's place, nil before this process's first tail
+	// (ingest_stores.go)
+	transcriptPlace []byte
+
+	// ur's own calls in the record, oldest first, whose hooks have not reported them (ingest_tools.go).
+	observedCalls []*ingestObservedCall
+
+	// the files the run left a value of the person's list in, and those values' entries that a commit of the run's holds
+	// (ingest_sent.go)
+	listedFiles       map[string]bool
+	committedEntryIds []string
 }
 
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and
@@ -335,6 +360,8 @@ type ingestRunState struct {
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
 	TranscriptLine uint64 `json:"transcript_line"`
+	// the harness's vendor keeps a copy of the session as it goes (ingest_sent.go)
+	Synced bool `json:"synced,omitempty"`
 	// the run-hour budget: the hour's start and what was captured in it
 	HourStartMillis int64 `json:"hour_start_millis"`
 	HourByteCount   int64 `json:"hour_byte_count"`
@@ -390,7 +417,13 @@ func (self *Ingest) runFor(ctx context.Context, network McpNetwork, networkId si
 	}
 	state := &ingestRunState{}
 	found, err := readRestoreJson(store, runId.String(), state, self.settings.IngestStateByteCount)
-	if err != nil {
+	if errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+		// a state that does not read would lose the run's every later event: the run starts over, its transcript from the
+		// first line, since a line recorded twice loses nothing and one never read does
+		self.log.Warningf("[ingest]a run's state starts over: %s", err)
+		self.gap(ctx, network, networkId, runId, sidecar.RecordCoverageGapDowntime)
+		state = &ingestRunState{}
+	} else if err != nil {
 		return nil, err
 	}
 	if found && state.Version == ingestStateVersion {
@@ -532,9 +565,12 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 	return self.redactors(network)
 }
 
-// text redacted, each match a redaction gap on the run.
+// Where the list says that a value of an attached session was met. A format value.
+const ingestRedactPlace = "attached_harness"
+
+// text redacted, each match a redaction gap on the run and a read of the harness's own model's. The run's lock is held.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
-	redacted, matches := redactor.RedactAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text)
+	redacted, matches := redactor.RedactSentAt(&sidecar.RedactWhere{RunId: &run.runId, Place: ingestRedactPlace}, text, self.readersWithLock(run)...)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
 	}
@@ -640,7 +676,6 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	defer func() { run.isFollowing = false }()
 	defer self.saveRunWithLock(run)
 	self.takeHeldGapsWithLock(ctx, run)
-	self.takeLockedGapsWithLock(ctx, run)
 	self.takeSpoolDropsWithLock(ctx, run)
 	now := self.clock.Now()
 	event := captured.Event
@@ -649,6 +684,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 	if state.Harness == "" {
 		state.Harness = event.Harness
 	}
+	// the event's own session among them: a run's first event may follow others seen while Locked
+	self.takeLockedGapsWithLock(ctx, run, state.SessionId, event.SessionId)
 	state.SessionId = event.SessionId
 	if event.Cwd != "" {
 		state.Cwd = event.Cwd
@@ -657,11 +694,12 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		state.TranscriptPath = event.TranscriptPath
 	}
 	run.dirty = true
+	self.noteStoresWithLock(run, event)
 	reopened := state.Covered
 	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
 		run.fileReads = nil
 	}
-	state.Covered = false
+	self.reopenWithLock(run)
 	if !slices.Contains(state.Sources, sidecar.RecordCoverageSourceHooks) {
 		state.Sources = append(state.Sources, sidecar.RecordCoverageSourceHooks)
 	}
@@ -707,6 +745,8 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		}
 	}
 	self.captureScanWithLock(ctx, run, redactor, event, payload)
+	// after the scan, which finds the commit a push made in the same call sent
+	self.notePushWithLock(ctx, run, redactor, event, payload)
 	switch event.Kind {
 	case HookEventStop, HookEventCompact, HookEventSessionEnd:
 		self.tailTranscriptWithLock(ctx, run, redactor)
@@ -721,7 +761,9 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		self.lifecycle.RunMoved(ctx, run.networkId, run.runId)
 	}
 	if event.Kind == HookEventSessionEnd {
-		self.coverWithLock(ctx, run, redactor)
+		if !self.coverWithLock(ctx, run, redactor) {
+			self.armIdleWithLock(run)
+		}
 		return nil
 	}
 	if reopened && self.lifecycle != nil && state.Started {
@@ -778,14 +820,21 @@ type restoreLockedKey struct {
 	session   runSessionKey
 }
 
-// Counts the run's events seen while Locked as missed_event gaps, once it binds.
-func (self *Ingest) takeLockedGapsWithLock(ctx context.Context, run *ingestRun) {
+// Counts the events of the run's sessions seen while Locked as missed_event gaps, once it binds.
+func (self *Ingest) takeLockedGapsWithLock(ctx context.Context, run *ingestRun, sessionIds ...string) {
 	count := func() int {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		key := restoreLockedKey{networkId: run.networkId, session: runSessionKey{harness: run.state.Harness, sessionId: run.state.SessionId}}
-		count := self.lockedEvents[key]
-		delete(self.lockedEvents, key)
+		count := 0
+		for _, sessionId := range sessionIds {
+			if sessionId == "" {
+				// an event that names no session is no run's
+				continue
+			}
+			key := restoreLockedKey{networkId: run.networkId, session: runSessionKey{harness: run.state.Harness, sessionId: sessionId}}
+			count += self.lockedEvents[key]
+			delete(self.lockedEvents, key)
+		}
 		return count
 	}()
 	for i := 0; i < count; i += 1 {
@@ -845,4 +894,14 @@ func ingestCut(text []byte, byteCount int64) ([]byte, bool) {
 		cut = byteCount
 	}
 	return text[:cut], true
+}
+
+// ingestCut of text the redactor read whole, before a value that is sealed as written and would stand there in part: the
+// person may redact it later, and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func ingestCutRedacted(redactor *sidecar.Redactor, redacted []byte, byteCount int64) ([]byte, bool) {
+	cut, truncated := ingestCut(redacted, byteCount)
+	if truncated {
+		cut = cut[:redactor.WholeEnd(redacted, len(cut))]
+	}
+	return cut, truncated
 }

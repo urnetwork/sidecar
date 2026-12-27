@@ -42,9 +42,14 @@ func (self *testUrEnclaveKeeper) Plan(ctx context.Context, id sidecar.Id, choice
 	if id != self.id || choice != "off" && choice != self.device.String() {
 		return nil, sidecar.ErrEnclaveSettingsInvalid
 	}
+	refusal := ""
+	if self.ineligible {
+		refusal = "Run `ur install-daemon`, then choose it again."
+	}
 	return &sidecar.EnclaveKeeperReview{EnclaveId: id, Name: "studio", Role: "agents", Incarnation: 7,
 		Current: self.id.String(), NetworkId: self.id, DeviceId: self.device, MemberId: self.id, Choice: choice, Eligible: !self.ineligible, Terms: "The keeper cannot undo a stop.",
-		CommitmentKnown: true, CommitmentNanoUsd: 2_000_000_000, ReserveDefault: choice != "off"}, nil
+		CommitmentKnown: true, CommitmentNanoUsd: 2_000_000_000, MonthNanoUsd: 4_320_000_000, ReserveDefault: choice != "off",
+		Refusal: refusal}, nil
 }
 
 // Only an exact confirmation is observable as a write.
@@ -88,7 +93,7 @@ func TestUrEnclaveKeeperDecision(t *testing.T) {
 			}
 			prompt := tty.written.String()
 			for _, part := range []string{target.id.String(), "Keeper", choice, "cannot undo a stop",
-				sidecar.EnclavePriceText(2_000_000_000), month, "No machine starts now"} {
+				"A month costs $4.32. Existing commitment " + sidecar.EnclavePriceText(2_000_000_000) + ", unchanged.", month, "No machine starts now"} {
 				if !strings.Contains(prompt, part) {
 					t.Fatal("missing", part, prompt)
 				}
@@ -107,12 +112,16 @@ func TestUrEnclaveKeeperUnavailable(t *testing.T) {
 		target := &testUrEnclaveKeeper{device: sidecar.NewId(), multiple: multiple, ineligible: !multiple}
 		target.id = sidecar.NewId()
 		daemon := startTestControlDaemon(t, target, nil)
-		cli, _, _ := newTestUrCli(daemon.socketPath)
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
 		tty := &testTty{lines: []string{"y"}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
 		args := []string{"ur", "enclave", "keeper", target.device.String(), "--network=work"}
 		if code := cli.main(t.Context(), args); code == urExitOk || tty.written.Len() != 0 || target.result() != "" {
 			t.Fatal("accepted ambiguous or unverified choice")
+		}
+		// the person is told what to do about a device that can't be the keeper
+		if said := stderr.String(); !multiple && !strings.Contains(said, "that device can't keep the enclave. Run `ur install-daemon`, then choose it again.") {
+			t.Fatal("refused without saying what to do", said)
 		}
 	}
 }

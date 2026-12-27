@@ -8,6 +8,10 @@
 //	L_r   the apply lock of ref r: held for local state only (EvsGitRef, the journal, the tips log and `git
 //	      update-ref`), never across a request to evs or a wait
 //	M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for git gc
+//	pack  shared by each git command that writes a pack in the bare repository, for that command alone, and held alone
+//	      as the packs left half written go; no other lock is taken and nothing is waited on while it is held
+//	import  held by the one import of the mount that runs, and tried by a second, which is refused, or waits where the
+//	      first one's caller stopped it; the others are taken under it
 //	order M (shared), then P_r, then L_r; L_r is never held while taking P_r or waiting on evs, and two refs' locks
 //	      are never held together. The sync engine takes L_r alone, so it never waits on a push.
 //
@@ -33,7 +37,11 @@ type EvsRefLocks struct {
 	settings *EvsSettings
 	clock    Clock
 
+	packLock sync.RWMutex
+
 	stateLock sync.Mutex
+	// the one import of the mount that runs, nil for none (LockImport)
+	importing *evsImportHold
 	// each held ref's release, closed when it is released: the apply locks and the publish locks
 	applyReleases   map[Id]chan struct{}
 	publishReleases map[Id]chan struct{}
@@ -41,6 +49,14 @@ type EvsRefLocks struct {
 	upkeepShared    int
 	upkeepExclusive bool
 	upkeepChanged   chan struct{}
+}
+
+// An import that runs.
+type evsImportHold struct {
+	// closed once its caller stopped it, nil for a caller that never does
+	stopped <-chan struct{}
+	// closed as it ends
+	ended chan struct{}
 }
 
 // No ref locked.
@@ -82,6 +98,45 @@ func (self *EvsRefLocks) lockIn(ctx context.Context, releases map[Id]chan struct
 			return nil, ctx.Err()
 		case <-deadline:
 			return nil, ErrEvsRefLockTimeout
+		}
+	}
+}
+
+// Takes the mount's import, for as long as it runs. While one runs a second is refused with ErrEvsImportRunning. One that its
+// caller stopped, its ctx over, runs only until its uploads and git commands have ended: a second waits for that, so a
+// person's same command right after a Ctrl-C goes on with the import instead of being told that another one runs. The answer
+// releases it, once.
+func (self *EvsRefLocks) LockImport(ctx context.Context) (func(), error) {
+	for {
+		running, hold := func() (*evsImportHold, *evsImportHold) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if self.importing != nil {
+				return self.importing, nil
+			}
+			self.importing = &evsImportHold{stopped: ctx.Done(), ended: make(chan struct{})}
+			return nil, self.importing
+		}()
+		if hold != nil {
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					self.stateLock.Lock()
+					defer self.stateLock.Unlock()
+					self.importing = nil
+					close(hold.ended)
+				})
+			}, nil
+		}
+		select {
+		case <-running.stopped:
+		default:
+			return nil, ErrEvsImportRunning
+		}
+		select {
+		case <-running.ended:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
 }

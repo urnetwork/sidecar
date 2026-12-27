@@ -33,6 +33,10 @@ type planSelection struct {
 	modelId string
 	// A private witness for independent review, never a public catalog signature.
 	review string
+	// What the signed definition says of modelId's strength, zero where it lists none, and the measured settings its row
+	// runs with, held apart from strength so two selections compare by value.
+	strength PlanModelStrength
+	settings HarnessModelSettings
 }
 
 // Company identifiers arrive without any trust. Strip no instructions from
@@ -86,11 +90,15 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		if output == 0 {
 			output = model.ContextWindow
 		}
+		harnessSettings := binding.bindStrength(definition, efforts)
+		strength, measured, _ := binding.strength.harness()
 		entry := &InferCatalogEntry{
 			Kind: InferCatalogKindPlan, Provider: definition.Id, Model: names[i].Model, Label: ComputeLabelNone,
 			Efforts: efforts, DefaultEffort: efforts[0], ContextWindow: model.ContextWindow, MaxOutput: output,
-			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: HarnessStrengthStrong,
-			PlanName: "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
+			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: strength,
+			Measured: measured, MeasuredOn: binding.strength.MeasuredOn, Frontier: binding.strength.Frontier,
+			HarnessSettings: harnessSettings,
+			PlanName:        "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
 		}
 		if entry.fault(self.infer) == "" {
 			entries = append(entries, entry)
@@ -116,17 +124,18 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 		if provider != "" && provider != id {
 			continue
 		}
-		definition, version, err := store.Definition(id)
-		if err != nil {
-			continue
-		}
+		// the login first: finding one has the device fetch a policy to follow one that expired
 		entry, err := store.Get(ctx, id)
 		if err != nil || (entry.Connection.State != ConnectionStateActive && entry.Connection.State != ConnectionStateLimited) {
 			continue
 		}
+		definition, version, err := store.Definition(id)
+		if err != nil {
+			continue
+		}
 		selection := &planSelection{path: self, repoId: entry.RepoId, version: version}
 		if provider == "" && entry.Connection.State == ConnectionStateActive {
-			self.refresh(ctx, store, definition, selection, entry.Connection.Plan, false)
+			self.refreshBeside(ctx, store, definition, selection, entry.Connection.Plan)
 			entry, err = store.Get(ctx, id)
 			if err != nil || entry.RepoId != selection.repoId {
 				continue
@@ -147,21 +156,94 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 	return base
 }
 
-// One refresh at a time per plan. Concurrent readers keep their cached view.
-// Never overwrite a newer answer or let a failed list end a valid sign-in.
-func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin, force bool) {
+// Whether the list of repoId's login is old enough to ask the company again, a refresh that has just failed aside.
+func (self *planPath) listDue(repoId Id, login *PlanLogin) bool {
 	now := self.clock.Now()
-	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 || !force && login.ModelsAtMs > 0 && now.Before(time.UnixMilli(login.ModelsAtMs).Add(self.settings.ModelListInterval)) {
+	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 ||
+		login.ModelsAtMs > 0 && now.Before(time.UnixMilli(login.ModelsAtMs).Add(self.settings.ModelListInterval)) {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	failedAt, failed := self.listFailedAt[repoId]
+	return !failed || self.settings.ModelListRetryInterval <= 0 || !now.Before(failedAt.Add(self.settings.ModelListRetryInterval))
+}
+
+// Takes the one refresh of repoId's login at a time, false while another runs. release ends it.
+func (self *planPath) beginList(repoId Id) (release func(), begun bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.listing[repoId] {
+		return nil, false
+	}
+	if self.listing == nil {
+		self.listing = map[Id]bool{}
+	}
+	self.listing[repoId] = true
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.listing, repoId)
+	}, true
+}
+
+// Remembers how the last refresh of repoId's login went, for listDue.
+func (self *planPath) listAnswered(repoId Id, kept bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if kept {
+		delete(self.listFailedAt, repoId)
 		return
 	}
-	slot := &self.chatGptList
-	if definition.Id == PlanIdGrok {
-		slot = &self.grokList
+	if self.listFailedAt == nil {
+		self.listFailedAt = map[Id]time.Time{}
 	}
-	if !slot.CompareAndSwap(false, true) {
+	self.listFailedAt[repoId] = self.clock.Now()
+}
+
+// Refreshes login's list where it is due, for ModelListWait in front of the reader and beside it after: a company that
+// does not answer holds no picker and no run, which go on with the last good list.
+func (self *planPath) refreshBeside(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin) {
+	if !self.listDue(selection.repoId, login) {
 		return
 	}
-	defer slot.Store(false)
+	refreshCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := func() bool { return false }
+	if self.life != nil {
+		stop = context.AfterFunc(self.life, cancel)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer stop()
+		self.refresh(refreshCtx, store, definition, selection, login)
+	}()
+	if self.settings.ModelListWait <= 0 {
+		return
+	}
+	passed := make(chan struct{})
+	stopTimer := self.clock.AfterFunc(self.settings.ModelListWait, func() { close(passed) })
+	defer stopTimer()
+	select {
+	case <-done:
+	case <-passed:
+	case <-ctx.Done():
+	}
+}
+
+// One refresh at a time per login. Concurrent readers keep their cached view.
+// Never overwrite a newer answer or let a failed list end a valid sign-in.
+func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin) {
+	now := self.clock.Now()
+	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 {
+		return
+	}
+	release, begun := self.beginList(selection.repoId)
+	if !begun {
+		return
+	}
+	defer release()
 	if self.checker == nil || self.checker.sources.Acknowledgments == nil || self.checker.sources.Policy == nil {
 		return
 	}
@@ -172,6 +254,8 @@ func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition 
 	if err := self.checker.checkDisclosureOf(inferCheckWithoutAsking(ctx), &InferCall{Name: definition.Name}, policy, definition.Disclosure); err != nil {
 		return
 	}
+	kept := false
+	defer func() { self.listAnswered(selection.repoId, kept) }()
 	var models struct {
 		Object string            `json:"object"`
 		Data   []planListedModel `json:"data"`
@@ -200,7 +284,7 @@ func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition 
 	if len(visible) != len(rows) {
 		return
 	}
-	_, _ = store.Update(ctx, selection.repoId, func(connection *Connection) (*Connection, error) {
+	_, err = store.Update(ctx, selection.repoId, func(connection *Connection) (*Connection, error) {
 		if connection.State != ConnectionStateActive || connection.Plan.Id != definition.Id || connection.Plan.ModelsAtMs != login.ModelsAtMs {
 			return nil, nil
 		}
@@ -208,6 +292,7 @@ func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition 
 		connection.Plan.Models = visible
 		return connection, nil
 	})
+	kept = err == nil
 }
 
 // Fetch only after the saved login can be reopened for its own device.
@@ -237,5 +322,5 @@ func (self *planPath) signedIn(ctx context.Context, entry *ConnectionEntry) {
 	if err != nil {
 		return
 	}
-	self.refresh(ctx, store, definition, &planSelection{path: self, repoId: entry.RepoId, version: version}, entry.Connection.Plan, true)
+	self.refresh(ctx, store, definition, &planSelection{path: self, repoId: entry.RepoId, version: version}, entry.Connection.Plan)
 }

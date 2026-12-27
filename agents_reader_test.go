@@ -60,6 +60,48 @@ func TestCardForgedWriterIgnored(t *testing.T) {
 	}
 }
 
+// A computer its person removes takes its agents' cards with it and alarms about none of what it wrote while it was
+// theirs; what it signs once removed, and what it wrote over another's card, alarms.
+func TestCardRemovedDeviceNoAlarm(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop, phone := world.client(world.laptop), world.client(world.phone)
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0", Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := phone.Register(world.ctx, &AgentRegisterArgs{Name: "tests", Harness: "ur 1.0", Model: "local-gemma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := *registration.Card
+	later.Model = "another model"
+	world.forge(world.laptop, &later)
+	view, err := phone.Card(world.ctx, "fix")
+	if err != nil || view.Card.Model != "another model" || world.alarmCount() != 0 {
+		t.Fatalf("the laptop's card while it stands: %+v, %v, %d alarms", view, err, world.alarmCount())
+	}
+
+	world.removeDevice(world.laptop, view.Version+1)
+	if _, err := phone.Card(world.ctx, "fix"); !errors.Is(err, ErrAgentCardAbsent) {
+		t.Fatalf("the removed laptop's card: %v", err)
+	}
+	if world.alarmCount() != 0 {
+		t.Fatalf("%d alarms for what the laptop wrote before its person removed it", world.alarmCount())
+	}
+
+	world.forge(world.laptop, &later)
+	if _, err := phone.Card(world.ctx, "fix"); !errors.Is(err, ErrAgentCardAbsent) || world.alarmCount() != 1 {
+		t.Fatalf("a version the laptop signed once removed: %v, %d alarms", err, world.alarmCount())
+	}
+	over := *other.Card
+	over.Model = "a model the agent never ran"
+	world.forge(world.laptop, &over)
+	view, err = phone.Card(world.ctx, "tests")
+	if err != nil || view.Card.Model != "local-gemma" || world.alarmCount() != 2 {
+		t.Fatalf("the laptop's version of the phone's card: %+v, %v, %d alarms", view, err, world.alarmCount())
+	}
+}
+
 func TestCardRetireOnRevokeAndIdle(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	laptop, phone := world.client(world.laptop), world.client(world.phone)

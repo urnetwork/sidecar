@@ -33,8 +33,21 @@ func urImportChangeText(review *sidecar.ProgramImportUpdate) string {
 		}
 		line("%s %s  %s  %s  %s", status, file.Area, file.Path, file.Before, file.After)
 	}
+	for _, host := range review.Hosts {
+		switch {
+		case !host.Added:
+			line("Setup host no longer open %s", host.Host)
+		case host.Allowed:
+			line("New setup host %s  %s", host.Host, host.Reason)
+		default:
+			line("New setup host %s  %s, closed unless you add --keep=host:%s", host.Host, host.Reason, host.Host)
+		}
+	}
 	for _, licence := range review.Licences {
 		line("Licence change in %s from %s to %s", licence.Folder, licence.Before, licence.After)
+	}
+	if review.Stop != "" {
+		line("%s", review.Stop)
 	}
 	line("Current settings")
 	text.WriteString(urImportText(&sidecar.ProgramPackReview{Reference: review.Before}))
@@ -94,7 +107,8 @@ func runUrPackUpdate(ctx context.Context, cli *urCli, options docopt.Opts, reque
 	request.LicenceReviewed = review.NeedsLicenceReview
 	request.Reviewed = review.Digest
 	result := &sidecar.ProgramImportProgress{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackUpdate, request, true, result); err != nil {
+	cli.importWaits(review.Before.Name)
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackUpdate, request, true, result); err != nil {
 		return err
 	}
 	if urOptionBool(options, "--json") {
@@ -126,11 +140,11 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackRemoval, request, false, review); err != nil {
 			return err
 		}
-		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" {
+		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" || review.Line == "" {
 			return sidecar.ErrProgramImportChanged
 		}
 		request.Reviewed = review.Digest
-		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\nThis deletes the enclave and its snapshot. Your program history, branches and open pull requests stay.\n"
+		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\n" + sidecar.HarnessSanitizeLine(review.Line) + "\n"
 		question = "Remove " + review.Name + "?"
 	}
 	if request.Reviewed == (sidecar.ProgramSha256{}) {
@@ -141,7 +155,14 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		return err
 	}
 	var done bool
-	if err := cli.callDaemon(ctx, method, request, true, &done); err != nil {
+	if keep {
+		err = cli.callDaemon(ctx, method, request, true, &done)
+	} else {
+		// the removal waits for the person's approval, which another device may give
+		fmt.Fprintf(cli.stderr, "%s: waiting for your approval where a device asks for it.\n", sidecar.HarnessSanitizeLine(request.Input))
+		err = cli.awaitDaemon(ctx, method, request, true, &done)
+	}
+	if err != nil {
 		return err
 	}
 	if !done {
@@ -163,12 +184,7 @@ func runUrPackChange(ctx context.Context, cli *urCli, options docopt.Opts) error
 			return printUrProgramJson(cli, rows)
 		}
 		for _, row := range rows {
-			text := fmt.Sprintf("%s  %s  %s", row.Skill.Category, row.Skill.Name, row.Skill.Summary)
-			// no price while nobody provides an enclave to get it in
-			if row.PricePerHour != 0 {
-				text += "  " + urProgramBudgetUsd(row.PricePerHour) + "/hour"
-			}
-			cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
+			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s", row.Skill.Category, row.Skill.Name, row.Skill.Summary, urSkillPrice(row))))
 		}
 		return nil
 	}

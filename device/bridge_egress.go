@@ -202,6 +202,12 @@ type BridgeEgressPolicy struct {
 	// does not bind, which §17.9's verify row alarms on
 	principalVerifiedCount atomic.Uint64
 	principalMismatchCount atomic.Uint64
+	// why the last delegation presented did not check, for the host's own log (noteSshRefusal); nil before one
+	principalRefusal atomic.Pointer[string]
+	// told of each client a contract was refused for because the state binds it to no device (bridge_refused_client.go)
+	refusedClients *connect.CallbackList[BridgeRefusedClientFunction]
+	// the refusals of those clients, until a state binds them (bridge_refused_client.go); its own lock
+	refusedContracts bridgeRefusedContracts
 
 	// which forwarding Delegation's key admitted a principal (bridge_principal.go)
 	forwardPrincipals bridgeForwardPrincipals
@@ -227,6 +233,9 @@ func NewBridgeEgressPolicy(profile BridgePolicyProfile, settings *BridgeSettings
 		settings: settings,
 		clock:    settings.clock(),
 		reach:    newBridgeReachQueue(settings.ReachQueueCount),
+
+		refusedClients:   connect.NewCallbackList[BridgeRefusedClientFunction](),
+		refusedContracts: bridgeRefusedContracts{counts: map[bridgeRefusedContract]uint64{}},
 	}
 	self.state.Store(newBridgePolicyState(&BridgePolicyInput{State: PosturePending}, 0, settings))
 	return self
@@ -238,8 +247,9 @@ func (self *BridgeEgressPolicy) Profile() BridgePolicyProfile {
 }
 
 // Builds the next state from input and swaps it in, returning its generation, one above the last. Off the packet path:
-// it reads and indexes every row. Takes no lock: a swap is a compare-and-swap on the state it built on, so concurrent
-// publishes each get their own generation, and the caller, the bridge, orders its inputs.
+// it reads and indexes every row. The swap takes no lock: it is a compare-and-swap on the state it built on, so
+// concurrent publishes each get their own generation, and the caller, the bridge, orders its inputs. After it, the refused
+// clients the new state binds are settled (bridge_refused_client.go).
 func (self *BridgeEgressPolicy) Publish(input *BridgePolicyInput) uint64 {
 	for {
 		previous := self.state.Load()
@@ -247,6 +257,7 @@ func (self *BridgeEgressPolicy) Publish(input *BridgePolicyInput) uint64 {
 		testHookBarrier("bridge_egress.publish.before", "")
 		if self.state.CompareAndSwap(previous, next) {
 			testHookBarrier("bridge_egress.publish.after", "")
+			self.settleRefusedClients()
 			return next.generation
 		}
 	}
@@ -285,8 +296,12 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
 	var reachEvent BridgeReachEvent
-	decision := self.resolveEgress(self.state.Load(), flow, &reachEvent)
+	state := self.state.Load()
+	decision := self.resolveEgress(state, flow, &reachEvent)
 	self.noteEgressReach(&reachEvent)
+	if decision.Verdict != connect.EgressVerdictLocalTcp {
+		self.noteSshRefusal(state, flow, false)
+	}
 	return decision
 }
 

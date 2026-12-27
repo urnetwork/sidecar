@@ -2,6 +2,11 @@
 // the console on Windows, never stdin, argv or the environment, which an agent driving ur could fill. A pass is read
 // with echo off and approves nothing: it only opens U (owner decisions 47, 75). A confirmation is what a Confirm
 // method's call carries as ur_confirmed, which any same-uid process can forge (owner decision 47's residual).
+//
+// What a question quotes, a file's path, a device's or a repo's name, a person's address, a daemon's reason, was
+// written by another member, an agent or a server. So the terminal takes no control of theirs (urTerminalText): with
+// one a path could move the cursor over the line that says what is destroyed, and the person would answer another
+// question than the one asked. A view that draws the screen itself cleans each text it is given (urFileSurface).
 
 package cli
 
@@ -12,10 +17,39 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The longest line read from the terminal: far past any pass a person types, so a stuck input cannot hold memory.
 const urTtyMaxLineByteCount = 4 * 1024
+
+// text as a terminal may show it: every control character but the newline and the tab, and every bidi control, left
+// out, and a byte that is not UTF-8 as U+FFFD.
+func urTerminalText(text string) string {
+	if !strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && r != '\t' && urSearchUnsafeRune(r) }) && utf8.ValidString(text) {
+		return text
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && urSearchUnsafeRune(r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+// p written to file as a terminal may show it, or as it is where a view draws the screen itself. Counts p as written
+// whole, as a writer answers for what it was given.
+func writeUrTerminal(file io.Writer, p []byte, drawn bool) (int, error) {
+	if drawn {
+		return file.Write(p)
+	}
+	if _, err := io.WriteString(file, urTerminalText(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
 
 // No terminal to ask: ur will not read a pass or a confirmation anywhere else.
 var errUrNoTty = errors.New("this needs a terminal: ur reads a pass or a confirmation only from /dev/tty")
@@ -23,8 +57,9 @@ var errUrNoTty = errors.New("this needs a terminal: ur reads a pass or a confirm
 // The controlling terminal, opened for one question.
 type urTty interface {
 	io.Writer
-	// One line without its newline, typed with echo off. The caller zeroes it.
-	readSecretLine() ([]byte, error)
+	// Asks prompt with echo already off, so an answer typed or pasted the moment it shows is never displayed, then
+	// one line without its newline. The caller zeroes it.
+	readSecretLine(prompt string) ([]byte, error)
 	// One line without its newline, echoed.
 	readLine() (string, error)
 	Close() error
@@ -33,19 +68,24 @@ type urTty interface {
 // A pass from the terminal, prompt first, echo off. Never stdin: with no terminal this fails (errUrNoTty). An empty
 // pass is refused. The caller zeroes what it answers.
 func readPassFromTty(cli *urCli, prompt string) ([]byte, error) {
+	pass, err := readPassOrNoneFromTty(cli, prompt)
+	if err == nil && len(pass) == 0 {
+		return nil, errors.New("no pass was typed")
+	}
+	return pass, err
+}
+
+// readPassFromTty where Enter alone answers that there is no pass yet.
+func readPassOrNoneFromTty(cli *urCli, prompt string) ([]byte, error) {
 	tty, err := cli.openTty()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	pass, err := tty.readSecretLine()
+	pass, err := tty.readSecretLine(prompt)
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err
-	}
-	if len(pass) == 0 {
-		return nil, errors.New("no pass was typed")
 	}
 	return pass, nil
 }
@@ -86,6 +126,11 @@ func askOnTty(cli *urCli, question string) (bool, error) {
 			return false, nil
 		}
 	}
+}
+
+// The person's next line at the terminal, waited for as long as they take.
+func awaitTtyLine(reader *bufio.Reader) ([]byte, error) {
+	return sidecar.AwaitPerson("your answer at the terminal", func() ([]byte, error) { return readTtyLine(reader) })
 }
 
 // One line from reader, at most urTtyMaxLineByteCount bytes, without its line ending.

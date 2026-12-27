@@ -12,12 +12,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
-
-// The model a Harness test talks to: canonical engy-glm-5.2-high, a remote entry whose window a test may change.
-const harnessTestModel = "engy-glm-5.2-high"
 
 // A fixed time for entries a test builds.
 var testHarnessTime = time.Date(2026, time.November, 24, 12, 0, 0, 0, time.UTC)
@@ -67,6 +66,13 @@ func (self *harnessScriptedRouter) script(calls ...*harnessScriptedCall) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.calls = append(self.calls, calls...)
+}
+
+// Takes back the calls scripted and not made yet.
+func (self *harnessScriptedRouter) leave() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.calls = nil
 }
 
 // The requests made so far.
@@ -172,9 +178,11 @@ func harnessToolsCall(calls ...[3]string) *harnessScriptedCall {
 }
 
 // The context journal and renderer HARN-M11-04's tests write through, standing in for CTXH's SessionJournal and harness-1
-// renderer: each node fsynced to a file in the test's temp directory before Journal returns, and each request rendered
+// renderer: each node written to a file in the test's temp directory before Journal returns, and each request rendered
 // from the run's nodes, the path from the input node to its root, its newest compaction honored, untrusted nodes between
-// the markers.
+// the markers. It never syncs the file. No test here reads what a power cut leaves, which TestAppendDurableBeforeReturn
+// and TestPageJournalDurableBeforeCall hold the journal itself to, and on darwin a Sync flushes the whole drive
+// (F_FULLFSYNC): beside other work on it that takes up to a second a node, and a first pass then journals for minutes.
 type harnessTestJournal struct {
 	file *os.File
 
@@ -187,6 +195,8 @@ type harnessTestJournal struct {
 	gate func(node *HarnessJournalNode) error
 	// takes nothing from a turn that has ended, as the session's journal does
 	isStrict bool
+	// called as each turn's record leaves
+	leaving func()
 }
 
 func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
@@ -199,7 +209,7 @@ func newHarnessTestJournal(t *testing.T) *harnessTestJournal {
 	return &harnessTestJournal{file: file, runNodes: map[Id]map[string]*HarnessJournalNode{}}
 }
 
-// Journals node, fsynced.
+// Journals node.
 func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJournalNode) error {
 	if self.isStrict && ctx.Err() != nil {
 		return ctx.Err()
@@ -223,9 +233,6 @@ func (self *harnessTestJournal) Journal(ctx context.Context, node *HarnessJourna
 	if _, err := self.file.Write(append(line, '\n')); err != nil {
 		return err
 	}
-	if err := self.file.Sync(); err != nil {
-		return err
-	}
 	nodes, ok := self.runNodes[node.RunId]
 	if !ok {
 		nodes = map[string]*HarnessJournalNode{}
@@ -245,6 +252,9 @@ func (self *harnessTestJournal) node(runId Id, id string) *HarnessJournalNode {
 
 // Counts a turn's end.
 func (self *harnessTestJournal) TurnEnd(ctx context.Context, runId Id) error {
+	if self.leaving != nil {
+		self.leaving()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.turnEnds += 1
@@ -347,7 +357,7 @@ func (self *harnessTestJournal) Render(ctx context.Context, args *HarnessRenderA
 				if err != nil {
 					return nil, err
 				}
-				real, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.Untrusted, Sender: node.Sender}, false, false)
+				real, err := sessionHarnessMessage(&SessionRenderItem{Item: item, Untrusted: node.Untrusted, Sender: node.Sender}, false)
 				if err != nil {
 					return nil, err
 				}
@@ -548,23 +558,47 @@ func harnessAwait[V any](t *testing.T, what string, done <-chan V) {
 	}
 }
 
-// The events up to and with the first of eventType, failing past a guard.
+// The most events until reads for one it waits for: a run that emits more goes round without end.
+const harnessEventLogMaxCount = 1 << 16
+
+// The events up to and with the first of eventType. Fails where the run falls silent before it, or goes round without
+// end. A run that still emits is slow and not stuck, so the guard starts again with each event: a first pass and its
+// later steps run hundreds of commands, which take minutes on a busy machine.
 func (self *harnessEventLog) until(t *testing.T, eventType HarnessEventType) []*HarnessEvent {
 	t.Helper()
 	events := []*HarnessEvent{}
-	guard := time.After(60 * time.Second)
-	for {
+	for len(events) < harnessEventLogMaxCount {
 		select {
 		case event := <-self.events:
 			events = append(events, event)
 			if event.Type == eventType {
 				return events
 			}
-		case <-guard:
-			t.Fatalf("no %s after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
+		case <-time.After(testScaled(60 * time.Second)):
+			t.Fatalf("no %s, and nothing else any more, after %d events: %v", eventType, len(events), harnessEventTypesOf(events))
 			return nil
 		}
 	}
+	t.Fatalf("no %s among %d events, the last %v", eventType, len(events), harnessEventTypesOf(events[len(events)-64:]))
+	return nil
+}
+
+// A run whose steps come slowly is waited for as long as they come.
+func TestHarnessEventLogWaitsForASlowRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &harnessEventLog{events: make(chan *HarnessEvent)}
+		const stepCount = 10
+		go func() {
+			for range stepCount {
+				<-RealClock{}.After(59 * time.Second)
+				log.events <- NewHarnessEvent(HarnessEventWait)
+			}
+			log.events <- NewHarnessEvent(HarnessEventAgentSettled)
+		}()
+		if events := log.until(t, HarnessEventAgentSettled); len(events) != stepCount+1 {
+			t.Fatalf("read %v", harnessEventTypesOf(events))
+		}
+	})
 }
 
 // The events' types, a message_update as its nested type.
@@ -814,6 +848,115 @@ func TestHarnessPromptWhileRunningRefused(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 }
 
+// A world whose settled runs, agent_settled out, wait for leave before their last record leaves.
+func newTestHarnessLeavingWorld(t *testing.T, router *harnessScriptedRouter, leave <-chan struct{}) *harnessTestWorld {
+	t.Helper()
+	settled := atomic.Bool{}
+	// the observer runs on the run's own goroutine, as the record does after it
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventAgentSettled {
+			settled.Store(true)
+		}
+	}})
+	world.journal.leaving = func() {
+		if settled.Load() {
+			// a test that fails before it lets the run leave does not hold the program
+			select {
+			case <-leave:
+			case <-t.Context().Done():
+			}
+		}
+	}
+	return world
+}
+
+// Once agent_settled is out the views read the agent idle, so a prompt that comes while the turn's record still leaves
+// waits for it instead of being refused, and no longer than its caller does.
+func TestHarnessPromptWaitsForASettledRunToLeave(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	router.script(harnessTextCall("first answer"), harnessTextCall("second answer"))
+	leave := make(chan struct{})
+	world := newTestHarnessLeavingWorld(t, router, leave)
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "first", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if !agent.Running() {
+		t.Fatal("the run left before its record did")
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := agent.Prompt(gone, "given up", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a prompt whose caller left while the settled run leaves: %v", err)
+	}
+	prompted := make(chan error, 1)
+	go func() { prompted <- agent.Prompt(t.Context(), "second", nil) }()
+	close(leave)
+	if err := <-prompted; err != nil {
+		t.Fatalf("a prompt while the settled run leaves: %v", err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	made := router.made()
+	if len(made) != 2 || made[1].Messages[len(made[1].Messages)-1].Text() != "second" {
+		t.Fatalf("%d model requests, the last without the second prompt", len(made))
+	}
+}
+
+// A steer or follow-up that comes after the run read its queues for the last time starts a turn of its own, where it
+// waited for a turn nobody starts. A run the person stopped keeps it queued.
+func TestHarnessLateMessageStartsATurn(t *testing.T) {
+	queues := map[string]func(agent HarnessAgent, text string){
+		"steer":     func(agent HarnessAgent, text string) { agent.Steer(text) },
+		"follow-up": func(agent HarnessAgent, text string) { agent.FollowUp(text) },
+	}
+	for name, queue := range queues {
+		for _, aborted := range []bool{false, true} {
+			router := newHarnessScriptedRouter(t)
+			first := harnessTextCall("first answer")
+			if aborted {
+				first.release = make(chan struct{})
+			}
+			router.script(first, harnessTextCall("late answer"))
+			leave := make(chan struct{})
+			world := newTestHarnessLeavingWorld(t, router, leave)
+			agent := world.agent(t, nil)
+			log := harnessCollect(t, agent)
+			if err := agent.Prompt(t.Context(), "first", nil); err != nil {
+				t.Fatal(err)
+			}
+			if aborted {
+				<-router.called
+				agent.Abort()
+			}
+			log.until(t, HarnessEventAgentSettled)
+			queue(agent, "one more thing")
+			close(leave)
+			if !aborted {
+				log.until(t, HarnessEventAgentSettled)
+			}
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			made, inner := router.made(), agent.(*harnessAgent)
+			steering, followUps := inner.queues()
+			if aborted {
+				if len(made) != 1 || len(steering)+len(followUps) != 1 {
+					t.Fatalf("%s after an abort: %d model requests and %d queued", name, len(made), len(steering)+len(followUps))
+				}
+				continue
+			}
+			if len(made) != 2 || made[1].Messages[len(made[1].Messages)-1].Text() != "one more thing" {
+				t.Fatalf("%s: %d model requests, the last without the late message", name, len(made))
+			}
+			if len(steering)+len(followUps) != 0 {
+				t.Fatalf("%s: the late message is still queued", name)
+			}
+		}
+	}
+}
+
 // A steer is delivered after the current turn, before the next model request.
 func TestHarnessSteerBeforeNextRequest(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
@@ -1055,6 +1198,45 @@ func TestHarnessSetModelTakesEffectAtNextCall(t *testing.T) {
 	json.Unmarshal(changes[1].Field("changedBy"), &changedBy)
 	if previous != harnessTestModel || changedBy != HarnessModelChangedByPerson {
 		t.Fatalf("the change: from %q by %q", previous, changedBy)
+	}
+}
+
+// A model the rules come to refuse during a run says which rule at the next prompt, and sends nothing. One the catalog
+// no longer lists has no rule to name.
+func TestHarnessRefusedModelNamesItsRule(t *testing.T) {
+	const rule = "residency requires a current supported projection"
+	for _, test := range []struct {
+		change func(catalog *InferCatalog) (*InferCatalog, error)
+		want   string
+	}{
+		{change: func(catalog *InferCatalog) (*InferCatalog, error) {
+			return catalog.Refuse(func(entry *InferCatalogEntry) string { return rule }, rule), nil
+		}, want: rule},
+		{change: func(catalog *InferCatalog) (*InferCatalog, error) {
+			return NewInferCatalog([]*InferCatalogEntry{testInferRemoteEntry("chutes", "qwen4-max", ComputeLabelAp, InferEffortHigh)}, DefaultInferSettings())
+		}, want: "the model does not resolve in the catalog"},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		catalog, err := test.change(router.catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		router.catalog = catalog
+		if err := agent.Prompt(t.Context(), "Go on.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		settled, message := events[len(events)-1], ""
+		settled.Decode("errorMessage", &message)
+		if harnessStopReason(settled) != HarnessStopError || !strings.Contains(message, string(InferErrorModelRefused)) || !strings.Contains(message, test.want) {
+			t.Fatalf("the refused prompt settled %q with %q, wanted %q", harnessStopReason(settled), message, test.want)
+		}
+		if requests := router.made(); len(requests) != 0 {
+			t.Fatalf("%d requests were sent", len(requests))
+		}
 	}
 }
 

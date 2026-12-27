@@ -383,6 +383,23 @@ func TestEvsPlanningRetriesKeepTheReadRefusalLimits(t *testing.T) {
 	}
 }
 
+// A person's save of a file and its draft says at once that the store is away, so its planning reads keep a read's own
+// limit, and the editor keeps the text.
+func TestEvsKeptWriteAnswersAnUnavailableStoreAfterTheReadLimit(t *testing.T) {
+	writer, lb := newEvsTestWriterBehind(t)
+	settings := writer.test.client.settings
+	for range settings.PushRetryCount + 1 {
+		lb.answer("read", &evsTestLbAnswer{status: http.StatusServiceUnavailable, body: []byte("no upstream\n")})
+	}
+	version := uint64(0)
+	_, err := writer.repo.WritePaths(withEvsWriteKept(t.Context()), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "notes.txt", IfBaseVersion: &version, Content: strings.NewReader("content")},
+	}})
+	if reads, pushes := len(lb.requestsOf("read")), len(lb.requestsOf("push")); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE) || reads != settings.ReadRetryCount+1 || pushes != 0 {
+		t.Fatalf("the save made %d reads and %d pushes and answered %v, want %d reads and a store that is away", reads, pushes, err, settings.ReadRetryCount+1)
+	}
+}
+
 // Waits for one value, failing the test after testScaled's 30 s. testAwait's file stays off the http leg, which
 // builds this one.
 func evsHttpTestAwait[T any](t *testing.T, values <-chan T, what string) T {
@@ -450,5 +467,43 @@ func TestEvsPushReturnsAnEvsRefusalInALbBadGateway(t *testing.T) {
 	}
 	if posts := lb.requestsOf("push"); len(posts) != 1 || len(writer.world.commits) != 0 {
 		t.Errorf("%d posts, %d commits", len(posts), len(writer.world.commits))
+	}
+}
+
+// Whoever keeps something open by the endpoint, as the store's hints stream, hears of the next swap alone. A swap under way
+// as it reads never gives it the new endpoint with the channel that this same swap closes: it would close the stream that it
+// just opened to that store, and open another.
+func TestEvsEndpointIsNotToldOfTheSwapThatBroughtIt(t *testing.T) {
+	endpointOf := func(url string) StorageEndpoint {
+		return StorageEndpoint{Url: url, PeerAuthenticated: true, Transport: evsTestRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("nothing is asked")
+		})}
+	}
+	const before, after = "http://before.example", "http://after.example"
+	client := &evsHttp{}
+	for round := range 5000 {
+		client.setEndpoint(endpointOf(before))
+		next := endpointOf(after)
+		swapped := make(chan struct{})
+		go func() {
+			defer close(swapped)
+			client.setEndpoint(next)
+		}()
+		endpoint, moved := client.endpointUntilSwapped()
+		for endpoint.baseUrl != after {
+			endpoint, moved = client.endpointUntilSwapped()
+		}
+		<-swapped
+		select {
+		case <-moved:
+			t.Fatalf("round %d: told of the swap that brought the endpoint", round)
+		default:
+		}
+		client.setEndpoint(endpointOf(before))
+		select {
+		case <-moved:
+		default:
+			t.Fatalf("round %d: not told of the swap after it", round)
+		}
 	}
 }

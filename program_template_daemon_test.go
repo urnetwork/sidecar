@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Tests the real control dispatch, including the confirmed call under a harness.
@@ -28,6 +30,35 @@ func TestProgramTemplateDaemonRefusal(t *testing.T) {
 			if result.Error == nil || mode == DaemonModeControl && !strings.Contains(result.Error.Message, "person_act") {
 				t.Fatalf("%s %s %+v", mode, method.Name, result)
 			}
+		}
+	}
+}
+
+// An install may take the minutes its checks have, past the daemon's bound on a request. A preview may not.
+func TestProgramTemplateInstallOutlastsTheRequestBound(t *testing.T) {
+	for _, row := range []struct {
+		method  string
+		expired int
+	}{{method: DaemonMethodProgramTemplatePreview, expired: 1}, {method: DaemonMethodProgramTemplateInstall, expired: 0}} {
+		clock := newPresenceActTestClock()
+		expired, reached := 0, errors.New("the service opened")
+		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+		methods := programTemplateDaemonMethods(func(context.Context, *DaemonCall) bool { return false }, func(*DaemonCall, string) (*ProgramStanding, error) {
+			clock.advance(20 * time.Minute)
+			return nil, reached
+		})
+		for _, method := range methods {
+			if method.Name != row.method {
+				continue
+			}
+			call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true, Params: []byte(`{"template":"guardrails"}`)}
+			if _, err := method.Handler(withDaemonRequestBound(t.Context(), bound), call); !errors.Is(err, reached) {
+				t.Fatal(method.Name, err)
+			}
+		}
+		bound.end()
+		if expired != row.expired {
+			t.Fatalf("%s: the request's bound ran out %d times", row.method, expired)
 		}
 	}
 }

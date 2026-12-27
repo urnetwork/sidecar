@@ -28,6 +28,7 @@ package fault
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -343,6 +344,15 @@ func (self *fsHookNetwork) RepoKind(repoId sidecar.Id) protocol.RepoKind {
 
 func (self *fsHookNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) {
 	return sidecar.NewSecretMatcher(nil, nil), nil
+}
+
+// The rules alone: these devices share no repo, and no person kept a value.
+func (self *fsHookNetwork) ScanSharedWrite(text []byte) ([]sidecar.RedactMatch, error) {
+	redactor, err := sidecar.NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return redactor.Scan(text), nil
 }
 
 // hook.event on the running daemon, as `ur hook` delivers it: an error while no daemon runs, which the hook reports

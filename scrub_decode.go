@@ -1,8 +1,10 @@
 // The redactor's decoding (DESIGN-COMPUTE §37.5's decodes row; D-SCRUB-1, Q-SCRUB-8): base64 at any offset inside a
 // longer base64 string, percent encoding, hex, JSON and unicode escapes, HTML entities and UTF-16, nested up to
-// ScrubSettings.DecodeDepth, before matching, as gitleaks and TruffleHog decode. Each decoded byte is traced to the span
-// of the original text it came from, so a match inside a decoded form is redacted where its encoded bytes stand, and the
-// encoded form never survives beside its marker.
+// ScrubSettings.DecodeDepth, before matching, as gitleaks and TruffleHog decode. Base64 and hex are read across the
+// lines base64 and xxd print them in too. A form's value, its spaces as plus signs, is read for the listed values
+// alone, since a rule would take the part of a random token before its own plus sign for a value. Each decoded byte is
+// traced to the span of the original text it came from, so a match inside a decoded form is redacted where its encoded
+// bytes stand, and the encoded form never survives beside its marker.
 //
 // A text can be a session part of 64 MiB, on a phone or in a page as well, so nothing here is kept per byte beside the
 // bytes themselves: where a decoded byte came from is worked out when a match asks, and runs too short to decode are
@@ -20,6 +22,7 @@ import (
 	"iter"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -32,6 +35,7 @@ const (
 	scrubFormEscape  = "escape"
 	scrubFormHtml    = "html"
 	scrubFormUtf16   = "utf16"
+	scrubFormPlus    = "plus"
 )
 
 // What the HTML decoder reads, at the start of what it is given.
@@ -53,7 +57,8 @@ type scrubPlace struct {
 	first int
 	last  int
 	// 6 for base64, whose characters carry 6 bits each, 4 for hex and UTF-16, two encoded bytes to a decoded one, and 0
-	// for a form that spells only some of its bytes, by spelling, which is read again from the nearest of points
+	// for a form that spells only some of its bytes, by spelling, which is read again from the nearest of points. No
+	// spelling is the lines of one value, each as it stands from its own of points on
 	bits     int
 	spelling *scrubSpelling
 	points   []scrubPoint
@@ -147,6 +152,9 @@ func (self *scrubPlace) of(text []byte, i int) (int, int) {
 		return 1
 	})
 	data, at := int(self.points[next-1].data), self.first+int(self.points[next-1].source)
+	if self.spelling == nil {
+		return at + i - data, at + i - data
+	}
 	text = text[:self.last+1]
 	for {
 		value, byteCount := self.spelling.next(text[at:])
@@ -169,6 +177,32 @@ func (self *scrubDecoded) sourceSpan(start int, end int) (int, int) {
 		_, last = decoded.place.of(decoded.outer.data, last)
 	}
 	return first, last + 1
+}
+
+// Where the original span data[at] came from starts.
+func (self *scrubDecoded) startAt(at int) int {
+	start, _ := self.sourceSpan(at, at+1)
+	return start
+}
+
+// Whether this is a reading of plus signs as spaces, for the listed values alone (the file's comment).
+func (self *scrubDecoded) isPlus() bool {
+	return 0 < len(self.forms) && self.forms[len(self.forms)-1] == scrubFormPlus
+}
+
+// The runs of a value that line breaks cut, read as the one run they were, each byte at its own place.
+func (self *scrubDecoded) unwrap(wrap [][2]int) *scrubDecoded {
+	byteCount := 0
+	for _, run := range wrap {
+		byteCount += run[1] - run[0]
+	}
+	joined := &scrubDecoded{data: make([]byte, 0, byteCount), forms: self.forms, outer: self,
+		place: scrubPlace{last: wrap[len(wrap)-1][1] - 1, points: make([]scrubPoint, 0, len(wrap))}}
+	for _, run := range wrap {
+		joined.place.points = append(joined.place.points, scrubPoint{data: int32(len(joined.data)), source: int32(run[0])})
+		joined.data = append(joined.data, self.data[run[0]:run[1]]...)
+	}
+	return joined
 }
 
 // What one text's decodings may still spend.
@@ -213,60 +247,74 @@ func scrubDecodeChecked(text []byte, settings *ScrubSettings) ([]*scrubDecoded, 
 			next = append(next, scrubDecodeOnce(outer, settings, budget)...)
 		}
 		decoded = append(decoded, next...)
-		layer = next
+		layer = slices.DeleteFunc(next, (*scrubDecoded).isPlus)
 	}
 	return decoded, !budget.omitted
 }
 
 // The decodings one layer down from outer.
 func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrubDecodeBudget) []*scrubDecoded {
-	minRun := settings.DecodeMinRunByteCount
-	if minRun <= 0 {
-		minRun = DefaultScrubSettings().DecodeMinRunByteCount
-	}
+	minRun := settings.decodeMinRun()
 	decoded := []*scrubDecoded{}
-	add := func(form string, data []byte, place scrubPlace) {
+	add := func(form string, data []byte, from *scrubDecoded, place scrubPlace) {
 		if len(data) == 0 || !budget.take(len(data)) {
 			return
 		}
 		forms := append(append([]string{}, outer.forms...), form)
-		decoded = append(decoded, &scrubDecoded{data: data, forms: forms, outer: outer, place: place})
+		decoded = append(decoded, &scrubDecoded{data: data, forms: forms, outer: from, place: place})
 	}
 	text := outer.data
-	// hex first: a hex run is base64's alphabet too, and its hex reading is the likelier
-	hexSpans := map[[2]int]bool{}
-	for start, end := range scrubRuns(text, scrubIsHex, 0) {
-		if end-start < minRun {
-			continue
-		}
+	addHex := func(from *scrubDecoded, start int, end int) bool {
 		data := make([]byte, (end-start)/2)
-		if _, err := hex.Decode(data, text[start:start+2*len(data)]); err != nil {
-			continue
+		if _, err := hex.Decode(data, from.data[start:start+2*len(data)]); err != nil {
+			return false
 		}
-		hexSpans[[2]int{start, end}] = true
-		add(scrubFormHex, data, scrubPlace{first: start, last: start + 2*len(data) - 1, bits: 4})
+		add(scrubFormHex, data, from, scrubPlace{first: start, last: start + 2*len(data) - 1, bits: 4})
+		return true
 	}
-	for start, end := range scrubRuns(text, scrubIsBase64, 2) {
-		if end-start < minRun || hexSpans[[2]int{start, end}] {
-			continue
-		}
-		run := bytes.TrimRight(text[start:end], "=")
+	addBase64 := func(from *scrubDecoded, start int, end int) {
+		run := bytes.TrimRight(from.data[start:end], "=")
 		// the run's own alignment first; a run cut mid-quantum reads at one of the other three
 		for offset := 0; offset < 4; offset += 1 {
 			data, place := scrubDecodeBase64(run[min(offset, len(run)):], start+offset)
 			if len(data) == 0 {
 				continue
 			}
-			add(scrubFormBase64, data, place)
+			add(scrubFormBase64, data, from, place)
 			if settings.DecodePrintableFraction <= scrubPrintableFraction(data) {
 				break
 			}
 		}
 	}
+	// hex first: a hex run is base64's alphabet too, and its hex reading is the likelier
+	hexSpans := map[[2]int]bool{}
+	hexRuns := scrubLongRuns(text, scrubIsHex, 0, minRun)
+	for _, span := range hexRuns {
+		if addHex(outer, span[0], span[1]) {
+			hexSpans[span] = true
+		}
+	}
+	base64Runs := scrubLongRuns(text, scrubIsBase64, 2, minRun)
+	for _, span := range base64Runs {
+		if !hexSpans[span] {
+			addBase64(outer, span[0], span[1])
+		}
+	}
 	for start, end := range scrubRuns(text, scrubIsPercentText, 0) {
 		if scrubPercentSpelling.isIn(text[start:end]) {
 			data, place := scrubPercentSpelling.decode(text[start:end], start)
-			add(scrubFormPercent, data, place)
+			add(scrubFormPercent, data, outer, place)
+		}
+	}
+	if bytes.IndexByte(text, '+') >= 0 {
+		// a form's or a query's value, what follows its equals sign, where a plus sign stands for a space
+		for start, end := range scrubRuns(text, scrubIsPlusText, 0) {
+			if start == 0 || text[start-1] != '=' || bytes.IndexByte(text[start:end], '+') < 0 {
+				continue
+			}
+			// its places are read from the text itself, where each plus sign is one byte as well
+			data, place := scrubPercentSpelling.decode(bytes.ReplaceAll(text[start-1:end], []byte("+"), []byte(" ")), start-1)
+			add(scrubFormPlus, data, outer, place)
 		}
 	}
 	for _, form := range []struct {
@@ -275,15 +323,33 @@ func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrub
 	}{{name: scrubFormEscape, spelling: scrubEscapeSpelling}, {name: scrubFormHtml, spelling: scrubHtmlSpelling}} {
 		if form.spelling.isIn(text) {
 			data, place := form.spelling.decode(text, 0)
-			add(form.name, data, place)
+			add(form.name, data, outer, place)
 		}
 	}
 	if bytes.IndexByte(text, 0) >= 0 {
 		for _, littleEndian := range []bool{true, false} {
 			for _, run := range scrubUtf16Runs(text, littleEndian, minRun/2) {
 				data := scrubDecodeUtf16(text[run[0]:run[1]], littleEndian)
-				add(scrubFormUtf16, data, scrubPlace{first: run[0], last: run[1] - 1, bits: 4})
+				add(scrubFormUtf16, data, outer, scrubPlace{first: run[0], last: run[1] - 1, bits: 4})
 			}
+		}
+	}
+	// last, so that what the lines read alone never lacks the budget these take: a value across a line break, which
+	// neither of its lines holds whole
+	hexWraps := map[[2]int][2]int{}
+	for _, wrap := range scrubWraps(text, hexRuns, scrubIsHex, 0) {
+		joined := outer.unwrap(wrap)
+		if addHex(joined, 0, len(joined.data)) {
+			hexWraps[wrap[0]] = wrap[len(wrap)-1]
+		}
+		// a place in it is asked for again, its bytes never
+		joined.data = nil
+	}
+	for _, wrap := range scrubWraps(text, base64Runs, scrubIsBase64, 2) {
+		if last, ok := hexWraps[wrap[0]]; !ok || last != wrap[len(wrap)-1] {
+			joined := outer.unwrap(wrap)
+			addBase64(joined, 0, len(joined.data))
+			joined.data = nil
 		}
 	}
 	return decoded
@@ -311,6 +377,91 @@ func scrubRuns(text []byte, is func(b byte) bool, tailCount int) iter.Seq2[int, 
 	}
 }
 
+// Those of scrubRuns that are at least minRun bytes long in all, which the base64 and hex decoders try: nearly every word
+// of a text is a shorter one.
+func scrubLongRuns(text []byte, is func(b byte) bool, tailCount int, minRun int) [][2]int {
+	runs := [][2]int{}
+	for start, end := range scrubRuns(text, is, tailCount) {
+		if minRun <= end-start {
+			runs = append(runs, [2]int{start, end})
+		}
+	}
+	return runs
+}
+
+// The values that line breaks cut, as base64 and xxd print a long one: each the runs of its lines in order, of which only
+// the first and the last may be of another length than the rest, their indentation aside. runs are text's own, by
+// scrubLongRuns, and only one of those begins a value, as a word at the end of a line does not.
+func scrubWraps(text []byte, runs [][2]int, member func(b byte) bool, padCount int) [][][2]int {
+	wraps := [][][2]int{}
+	end := 0
+	for _, run := range runs {
+		if run[0] < end {
+			continue
+		}
+		wrap := [][2]int{run}
+		for width := 0; ; {
+			last := wrap[len(wrap)-1]
+			next, ok := scrubRunOnNextLine(text, last[1], member, padCount)
+			if !ok || text[last[1]-1] == '=' || 0 < width && width < next[1]-next[0] {
+				break
+			}
+			wrap = append(wrap, next)
+			if next[1]-next[0] < width {
+				break
+			}
+			width = next[1] - next[0]
+		}
+		if 1 < len(wrap) {
+			wraps = append(wraps, wrap)
+			end = wrap[len(wrap)-1][1]
+		}
+	}
+	return wraps
+}
+
+// The run that begins the line after at, false where at ends no line or the next begins with something else.
+func scrubRunOnNextLine(text []byte, at int, member func(b byte) bool, padCount int) ([2]int, bool) {
+	if at < len(text) && text[at] == '\r' {
+		at += 1
+	}
+	if len(text) <= at || text[at] != '\n' {
+		return [2]int{}, false
+	}
+	at += 1
+	for at < len(text) && (text[at] == ' ' || text[at] == '\t') {
+		at += 1
+	}
+	start := at
+	for at < len(text) && member(text[at]) {
+		at += 1
+	}
+	if start == at {
+		return [2]int{}, false
+	}
+	for pad := 0; pad < padCount && at < len(text) && text[at] == '='; pad += 1 {
+		at += 1
+	}
+	return [2]int{start, at}, true
+}
+
+// Whether text ends in a line that ends in one run of at least minRun bytes, as base64 and xxd print a long value: the
+// next line may go on with it, and a value across the two shows in neither alone. A line ends at its "\r" too, whose "\n"
+// may come only with the next delta.
+func scrubWrapsAfter(text string, minRun int) bool {
+	body := strings.TrimRight(text, " \t")
+	line := strings.TrimSuffix(strings.TrimSuffix(body, "\n"), "\r")
+	if len(line) == len(body) || len(line) < minRun {
+		return false
+	}
+	for _, b := range []byte(line[len(line)-minRun:]) {
+		if !scrubIsBase64(b) {
+			return false
+		}
+	}
+	return true
+}
+
 // Whether b is of either base64 alphabet, padding aside.
 func scrubIsBase64(b byte) bool {
 	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || b == '+' || b == '/' || b == '-' || b == '_'
@@ -323,6 +474,11 @@ func scrubIsPercentText(b byte) bool {
 		return false
 	}
 	return true
+}
+
+// Whether b can stand in a form's or a query's value.
+func scrubIsPlusText(b byte) bool {
+	return scrubIsPercentText(b) && b != '&' && b != '='
 }
 
 // How many characters are translated to the standard alphabet at once. Whole quanta.

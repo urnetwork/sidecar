@@ -44,12 +44,13 @@ func (self *urCli) fileConsole(console *urHarnessConsole) *urHarnessConsole {
 			if err := ctx.Err(); err != nil {
 				return true, err
 			}
-			err = self.openConsoleFile(ctx, args.network, request.agent, request.words)
-			request.words = ""
+			var said string
+			said, err = self.openConsoleFile(ctx, args.network, request.agent, request.words)
+			request.words, request.notice = "", urSearchSafe(said)
 			if errors.Is(err, errUrFileDetach) {
 				return true, nil
 			}
-			if err != nil {
+			if err != nil && !errors.Is(err, errUrFilePrompt) {
 				request.notice = urSearchSafe(err.Error())
 			}
 		}
@@ -58,39 +59,32 @@ func (self *urCli) fileConsole(console *urHarnessConsole) *urHarnessConsole {
 }
 
 // Resolve a bare name in the active workspace first. A person's words
-// may select files, never a host or a different agent.
-func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words string) error {
+// may select files, never a host or a different agent. Answers what the
+// console shows of the edit as it comes back.
+func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words string) (string, error) {
 	tty, err := self.openTty()
 	if err != nil {
-		return errUrNoTty
+		return "", errUrNoTty
 	}
 	defer tty.Close()
-	editor := &urFileEditor{tty: tty, console: true, call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
-		args.Network = network
-		var answer sidecar.FileEditorAnswer
-		if err := self.callDaemon(ctx, method, args, true, &answer); err != nil {
-			return nil, err
-		}
-		return &answer, nil
-	}}
+	editor := &urFileEditor{tty: tty, console: true, call: self.fileEditorCall(network), clear: func(ctx context.Context) error { return self.clearConsoleDraft(ctx, network, agent) }}
+	// the agent names the session that records the open, for a file outside its workspace too
 	selection := sidecar.FileOpenArgs{Path: words, AgentId: agent}
-	if strings.HasPrefix(words, "ur://") || strings.HasPrefix(words, "/") {
-		selection.AgentId = ""
-	}
 	reply, err := editor.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: selection})
 	if selection.AgentId != "" && !strings.Contains(words, "/") && (err != nil || reply.Card == nil || len(reply.Card.Cards) == 0) {
 		selection.Query, selection.Path = words, ""
 		reply, err = editor.call(ctx, "files.card", &sidecar.FileEditorCall{FileOpenArgs: selection})
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	card, err := editor.chooseConsoleCard(ctx, selection, reply.Card)
 	if err != nil || card == nil {
-		return err
+		return "", err
 	}
 	selection.Path, selection.Query = card.Path, ""
-	return editor.openCard(ctx, self.getenv, card, selection, true)
+	err = editor.openCard(ctx, self.getenv, card, selection, true)
+	return editor.said, err
 }
 
 // Mark unsaved text without embedding any part of the file in a status.
@@ -98,6 +92,10 @@ func (self *urFileEditor) status(view *urFileView) string {
 	name := self.opened.Path
 	if self.opened.State == "draft" || self.opened.State == "waiting" || string(view.text) != self.opened.Text {
 		name += " · unsaved"
+	}
+	if self.unkept.Load() {
+		// nothing but this editor holds the text
+		name += ", no draft"
 	}
 	return name
 }
@@ -206,6 +204,9 @@ func (self *urFileEditor) consoleConflict(ctx context.Context, result *sidecar.F
 				}
 				continue
 			}
+		}
+		if key == 3 {
+			self.clearPrompt(ctx)
 		}
 		if choice, done, err := menu.key(key, sequence); done {
 			return choice, err

@@ -294,7 +294,7 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 			return socketAdmissionRefusal(protocol.StreamRejectCode_SR_RETRY)
 		}
 	}
-	if !self.allows(policy, request, inputs.sidecarId, ticket) {
+	if !self.allows(policy, request, inputs.sidecarId, [][]byte{ticket.GetNameToken()}) {
 		return socketAdmissionRefusal(protocol.StreamRejectCode_SR_DENIED)
 	}
 
@@ -303,40 +303,77 @@ func (self *socketAdmission) admit(ctx context.Context, request *socketAdmission
 }
 
 // Step 6's evaluation at now, which a stream's live check repeats as the state moves: the grant re-derived, never
-// the ticket's.
-func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, ticket *protocol.SocketTicket) bool {
+// the ticket's. nameTokens are the token paths of this listener's one name that a grant may cover it by: the ticket's at
+// an open, and a live stream's streamNameTokens; none is asked about for an edge name.
+func (self *socketAdmission) allows(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, nameTokens [][]byte) bool {
+	allowed, _ := self.allowsUntil(policy, request, sidecarId, nameTokens)
+	return allowed
+}
+
+// allows, and when the first grant that decided it ends by this device's own config, zero for one with no end: from
+// then on only another grant allows the stream, so a live one is judged again there, whatever end its ticket names.
+func (self *socketAdmission) allowsUntil(policy SocketPolicy, request *socketAdmissionRequest, sidecarId Id, nameTokens [][]byte) (bool, time.Time) {
 	if self.namespace == SocketNamespaceStore {
-		return self.storeCallerError(request) == nil
+		return self.storeCallerError(request) == nil, time.Time{}
 	}
 	if policy == nil {
-		return false
+		return false, time.Time{}
 	}
 	now := self.clock.Now()
 	switch self.namespace {
 	case SocketNamespaceTls:
 		if self.programShareHeld != nil {
 			// the member's active share naming the host stands in for the tls/ listen and publish grants
-			return self.programShareHeld(now)
+			return self.programShareHeld(now), time.Time{}
 		}
 		if self.name == SocketSystemPublishName {
 			// the receiver's own smtp/25/mx listen stands in for the tls/ listen and publish grants
-			return socketSystemPublishHeld(policy, sidecarId, now)
+			return socketDecisionsUntil(socketSystemPublishDecision(policy, sidecarId, now))
 		}
 		listenerSubject := AclSidecarSubject(sidecarId)
 		grants := socketGrantsAt(policy)
-		return grants.MayListen(listenerSubject, AclSocketName{PublicName: self.name}, now).Allowed &&
-			grants.MayPublish(listenerSubject, socketTlsHost(self.name), now).Allowed
+		listen := grants.MayListen(listenerSubject, AclSocketName{PublicName: self.name}, now)
+		if !listen.Allowed {
+			return false, time.Time{}
+		}
+		return socketDecisionsUntil(listen, grants.MayPublish(listenerSubject, socketTlsHost(self.name), now))
 	case SocketNamespaceSmtp:
-		return policy.MayListen(AclSidecarSubject(sidecarId), AclSocketName{PublicName: self.name}, now).Allowed
+		return socketDecisionsUntil(policy.MayListen(AclSidecarSubject(sidecarId), AclSocketName{PublicName: self.name}, now))
 	}
 	if request.peer == nil {
-		return false
+		return false, time.Time{}
 	}
-	return policy.AllowInbound(&AclInbound{
-		Source:     AclSidecarSubject(request.peer.SidecarId),
-		SocketName: self.name,
-		NameToken:  ticket.GetNameToken(),
-	}, now).Allowed
+	for _, nameToken := range nameTokens {
+		decision := policy.AllowInbound(&AclInbound{
+			Source:     AclSidecarSubject(request.peer.SidecarId),
+			SocketName: self.name,
+			NameToken:  nameToken,
+		}, now)
+		if decision.Allowed {
+			return socketDecisionsUntil(decision)
+		}
+	}
+	return false, time.Time{}
+}
+
+// Whether every decision allows, and the soonest end of the rules they stand on and of their subjects' own admissions, as an
+// ephemeral agent's: zero where none ends.
+func socketDecisionsUntil(decisions ...AclDecision) (bool, time.Time) {
+	endMillis := int64(0)
+	for _, decision := range decisions {
+		if !decision.Allowed {
+			return false, time.Time{}
+		}
+		for _, expireMillis := range [...]int64{decision.Rule.GetExpires(), decision.SubjectExpires} {
+			if 0 < expireMillis && (endMillis == 0 || expireMillis < endMillis) {
+				endMillis = expireMillis
+			}
+		}
+	}
+	if endMillis == 0 {
+		return true, time.Time{}
+	}
+	return true, time.UnixMilli(endMillis)
 }
 
 // The store's decision on the caller verified by this stream's Hello.
@@ -351,10 +388,12 @@ func (self *socketAdmission) storeCallerError(request *socketAdmissionRequest) e
 // system publish's tls/ listen and publish grants on the listener (§9.10, §13.9), so the grant's expiry or revocation
 // ends the publish.
 func socketSystemPublishHeld(policy SocketPolicy, sidecarId Id, now time.Time) bool {
-	if policy == nil {
-		return false
-	}
-	return policy.MayListen(AclSidecarSubject(sidecarId), AclSocketName{PublicName: SocketSystemPublishListenName}, now).Allowed
+	return policy != nil && socketSystemPublishDecision(policy, sidecarId, now).Allowed
+}
+
+// socketSystemPublishHeld's decision on a policy that stands.
+func socketSystemPublishDecision(policy SocketPolicy, sidecarId Id, now time.Time) AclDecision {
+	return policy.MayListen(AclSidecarSubject(sidecarId), AclSocketName{PublicName: SocketSystemPublishListenName}, now)
 }
 
 // The listener's registration of the system publish (SOCK-M8-01): what Listen asks in place of §5.4's gate, since the

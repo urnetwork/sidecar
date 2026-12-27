@@ -61,11 +61,14 @@ func (self *attachedVault) checkRoute(ctx context.Context, choice *AttachedModel
 
 // Read one initiating agent's task, including on a non-interactive host.
 func (self *attachedVault) agentTask(ctx context.Context, id string, from AgentName) (*attachedCard, error) {
-	card, err := self.current(ctx, id)
+	card, err := self.task(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if card.opening.Message.From.Person || card.opening.Message.From.Name != from || card.withdrawing {
+	if err := self.askedBy(card, from); err != nil {
+		return nil, err
+	}
+	if card.finished() || card.withdrawing {
 		return nil, errAttachedStale
 	}
 	return card, nil
@@ -100,15 +103,26 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		if vault.decode(data, request) != nil {
 			return nil, nil, errAttachedInput
 		}
+		if caller.AttachedHarness != "" {
+			// The harness the caller named is refused by its own rule, even
+			// if no session of it is open.
+			if !aclAttachedProvider("harness:" + caller.AttachedHarness) {
+				return nil, nil, errAttachedInput
+			}
+			if err := source.checkAttachedModel(ctx, caller.AttachedHarness); err != nil {
+				return nil, nil, err
+			}
+		}
 		choices, err := source.attachedTaskChoices(ctx, vault, request.Model)
 		if err != nil {
 			return nil, nil, err
 		}
+		choices = attachedHarnessChoices(choices, caller.AttachedHarness)
 		start := request.start()
 		start.Offer = caller.attachedOffer
 		matches, err := start.match(choices)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, source.attachedNoSession(ctx, vault, request.Model, caller.AttachedHarness, err)
 		}
 		if len(matches) != 1 {
 			return nil, matches, nil
@@ -154,8 +168,11 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 			return nil, nil, err
 		}
 		if run.Op == "steer" {
-			if card.Steer == "" || card.Steer == "after_turn" && run.Mode != "follow_up" {
+			if card.Steer == "" {
 				return nil, nil, errAttachedInput
+			}
+			if card.Steer == "after_turn" && run.Mode != "follow_up" {
+				return nil, nil, ErrAttachedTaskFollowUp
 			}
 			action.choice, _, err = source.attachedContinuation(ctx, vault, card.opening)
 			if err != nil {
@@ -298,7 +315,7 @@ func (self *attachedAction) approval() (*AgentTaintedSend, error) {
 	stored, err := NewCanonicalAction(&protocol.CanonicalAction{
 		Kind: uint32(SidecarActionTaintedSend), Version: canonicalActionVersionCompute,
 		Auto: SafetyAutoFields(SidecarActionTaintedSend, &SafetyAutoFacts{HarnessRun: true, Text: text}, nil),
-		DeviceAction: &protocol.DeviceActionFields{Tool: self.caller.tool(tool), Target: choice.offer.name(), Title: "Task for an attached session",
+		DeviceAction: &protocol.DeviceActionFields{Tool: self.caller.tool(tool), Target: choice.offer.name(), Title: approvalHarnessReviewTitle,
 			Lines: lines, Body: body, BodySha256: hash[:], TaintReasons: reasons},
 	})
 	if err != nil {

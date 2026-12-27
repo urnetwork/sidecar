@@ -42,8 +42,8 @@ type DirectoryServiceSettingsChange struct {
 }
 
 // Files ServiceSettings.directory into the config head, signed by this device: see the file's header's runs row.
-// Answers the settings as filed.
-func (self *Sidecar) SaveDirectoryServiceSettings(ctx context.Context, change *DirectoryServiceSettingsChange, origin SidecarActOrigin) (*protocol.ServiceDirectorySettings, error) {
+// Answers the settings as every device honors them from then on, a default for what the head leaves unsaid.
+func (self *Sidecar) SaveDirectoryServiceSettings(ctx context.Context, change *DirectoryServiceSettingsChange, origin SidecarActOrigin) (*ConfigDirectorySettings, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -80,7 +80,7 @@ func (self *Sidecar) SaveDirectoryServiceSettings(ctx context.Context, change *D
 	if err := configServiceSettingsSigner(state, writer.args.SidecarId); err != nil {
 		return nil, err
 	}
-	var filed *protocol.ServiceDirectorySettings
+	var filed *ConfigDirectorySettings
 	_, err := writer.SaveHead(ctx, func(head *ConfigHead) (*ConfigHead, error) {
 		current, _, err := head.ServiceSettings()
 		if err != nil {
@@ -105,7 +105,7 @@ func (self *Sidecar) SaveDirectoryServiceSettings(ctx context.Context, change *D
 		if err != nil {
 			return nil, err
 		}
-		filed = proto.Clone(directory).(*protocol.ServiceDirectorySettings)
+		filed = configDirectorySettingsOf(directory)
 		return head.WithFile(ConfigHeadServiceSettingsPath, signed)
 	})
 	if err != nil {

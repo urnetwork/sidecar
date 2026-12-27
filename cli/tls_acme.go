@@ -41,8 +41,9 @@ func init() {
 			"  ur tls account status [<domain>] [--network=<name>]",
 			"  ur tls account create <domain> [--agree-tos] [--network=<name>]",
 			"  ur tls account roll <domain> [--network=<name>]",
+			"  ur tls key rotate [--suspected] [--network=<name>]",
 		}, "\n"),
-		summary: "a Team custom domain's ACME account: show it, make it, change its key",
+		summary: "a Team custom domain's ACME account, and a new TLS key for this device",
 		run:     runUrTls,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTlsAccountMethods)
@@ -62,7 +63,7 @@ type urTlsAccountView struct {
 	AccountUri string `json:"account_uri"`
 	KeySeq     uint64 `json:"key_seq"`
 	KeyRepoId  string `json:"key_repo_id"`
-	// A key change is in flight: the row records its next key.
+	// A key change is in flight: the row records its next key, or this desktop's key file alone holds it.
 	NextInFlight bool `json:"next_in_flight,omitempty"`
 	// The key sequence this desktop's key file gives for the row, 0 for none.
 	HeldKeySeq  uint64 `json:"held_key_seq,omitempty"`
@@ -85,7 +86,7 @@ func newUrTlsAccountView(status *sidecar.TlsCustomAccountStatus) *urTlsAccountVi
 		AccountUri:   account.AccountUri,
 		KeySeq:       account.KeySeq,
 		KeyRepoId:    account.KeyRepoId.String(),
-		NextInFlight: 0 < len(account.NextKeyThumbprint),
+		NextInFlight: status.InFlight,
 		HeldKeySeq:   status.KeySeq,
 		RolloverDue:  status.RolloverDue,
 		MayRoll:      status.MayRoll,
@@ -194,7 +195,7 @@ func urTlsAccountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				} else if existing != nil {
 					return nil, sidecar.ErrTlsCustomAccountExists
 				}
-				// 17.2.13 step 1: the admin's own secret repo, made when the member has none
+				// 17.2.13 step 1: the admin's secret repo of account key files, made when the member has none
 				secret, created, err := host.SecretRepo(ctx, call.Confirmed)
 				if err != nil {
 					return nil, err
@@ -234,12 +235,17 @@ func urTlsAccountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, sidecar.ErrTlsCustomKeyUnavailable
 				}
 				// a change in flight is resumed whether or not a new one is due
-				inFlight := 0 < len(status.Account.NextKeyThumbprint)
-				reply := &urTlsAccountRollReply{Due: status.RolloverDue || inFlight, MayRoll: status.MayRoll}
+				reply := &urTlsAccountRollReply{Due: status.RolloverDue || status.InFlight, MayRoll: status.MayRoll}
 				if !reply.Due || !reply.MayRoll {
 					return reply, nil
 				}
-				if err := host.Orderer.RollAccount(ctx, status.Account, host.Repos); err != nil {
+				// where the key's owner left the network, the person's yes makes this desktop's member the next owner
+				// of the key and files the shares its other holders read it by (R2)
+				repos, err := host.ConfirmedRepos()
+				if err != nil {
+					return nil, err
+				}
+				if err := host.Orderer.RollAccount(ctx, status.Account, repos); err != nil {
 					return nil, err
 				}
 				reply.Rolled = true
@@ -259,10 +265,13 @@ var errUrTlsTermsNotAgreed = errors.New("the CA's terms are not agreed: pass --a
 var errUrTlsNoAccount = errors.New("the domain has no account")
 
 func runUrTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	if urOptionBool(options, "key") && urOptionBool(options, "rotate") {
+		return runUrTlsKeyRotate(ctx, cli, network, urOptionBool(options, "--suspected"))
+	}
 	if !urOptionBool(options, "account") {
 		return errUrTlsUsage
 	}
-	network := urOptionString(options, "--network")
 	domain := strings.ToLower(strings.TrimSuffix(urOptionString(options, "<domain>"), "."))
 	switch {
 	case urOptionBool(options, "status"):
@@ -349,6 +358,8 @@ func runUrTlsAccountCreate(ctx context.Context, cli *urCli, network string, doma
 	}
 	if 0 < len(status.Accounts) {
 		printUrTlsAccount(cli, status.Accounts[0])
+		// a run whose answer was lost printed no records, and the domain's first host waits for them
+		printUrTlsCaa(cli, status.Accounts[0])
 		return sidecar.ErrTlsCustomAccountExists
 	}
 	if status.TermsOfService != "" {
@@ -383,7 +394,8 @@ func runUrTlsAccountRoll(ctx context.Context, cli *urCli, network string, domain
 	if domain == "" {
 		return errUrTlsUsage
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("change the ACME account key of %s, if a change is due?", domain))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("change the ACME account key of %s, if a change is due? "+
+		"Where the member who held it left, it goes to your secret repo, shared with those who read it now.", domain))
 	if err != nil {
 		return err
 	}

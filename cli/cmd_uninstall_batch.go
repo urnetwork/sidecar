@@ -22,10 +22,13 @@ type urRemovalRow struct {
 	plan             *mcp.HarnessRemoval
 }
 
-// A shell-safe instruction for a project that remains installed.
-func urProjectUninstallCommand(path string) string {
-	if strings.ContainsAny(path, " \t\n\r$'\"&();|<>`\\*?[]{}!#") {
+// A shell-safe instruction for a project that remains installed, its folder under the home as ~, which a shell
+// expands only outside quotes.
+func urProjectUninstallCommand(home, path string) string {
+	if strings.ContainsAny(path, " \t\n\r$'\"&();|<>`\\*?[]{}!#~") {
 		path = "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+	} else {
+		path = urInstallPath(home, path)
 	}
 	return sidecar.HarnessSanitizeLine("cd " + path + " && ur uninstall --project")
 }
@@ -65,7 +68,7 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 				if list.notes == "" {
 					list.notes = "In projects, left as they are (committed files your team may share):\n"
 				}
-				list.notes += fmt.Sprintf("  %s  %s  %s\n", sidecar.HarnessSanitizeLine(urInstallPath(home, dir)), sidecar.HarnessSanitizeLine(seal.Harness), urProjectUninstallCommand(dir))
+				list.notes += fmt.Sprintf("  %s  %s  %s\n", sidecar.HarnessSanitizeLine(urInstallPath(home, dir)), sidecar.HarnessSanitizeLine(seal.Harness), urProjectUninstallCommand(home, dir))
 				continue
 			}
 		}
@@ -83,7 +86,7 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 			}
 		}
 		label := name + "   " + strings.Join(files, ", ") + " · skills"
-		if len(cli.installPrograms(home, dirs, name)) == 0 {
+		if paths, _ := cli.installPrograms(home, dirs, name); len(paths) == 0 {
 			label += " · program gone; its files still hold ur's entries"
 		}
 		if seal.Gateway != nil {
@@ -206,7 +209,7 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return 0
 	})
 	var plans []*urRemovalRow
-	var failures []error
+	var failures, unowned []error
 	for _, harness := range slices.Sorted(maps.Keys(unreadable)) {
 		failures = append(failures, fmt.Errorf("%s failed: %w", harness, unreadable[harness]))
 	}
@@ -217,6 +220,10 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 			return &urExitError{code: 130, err: ctx.Err()}
 		}
 		plan, err := mcp.PlanHarnessRemoval(&mcp.HarnessUninstallArgs{Harness: row.harness, Instance: cli.instance, Home: home, StateDirectory: state, UrPath: path, Ingest: cli.ingest}, row.project, earlier[row.project])
+		if errors.Is(err, mcp.ErrHarnessUnowned) {
+			unowned = append(unowned, fmt.Errorf("%s: %w", row.harness, err))
+			continue
+		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s failed: %w", row.harness, err))
 			continue
@@ -232,6 +239,13 @@ func runUrUninstallWhole(ctx context.Context, cli *urCli, options docopt.Opts) e
 		row.plan = plan
 		plans = append(plans, row)
 		earlier[row.project] = append(earlier[row.project], row.harness)
+	}
+	// QD-1810: every seal's ownership is known before anything is shown or written, and one without its record
+	// refuses them all
+	if len(unowned) > 0 {
+		return fmt.Errorf("nothing changed: ur cannot tell its own entries from yours; remove them by hand or leave them in place: %w", errors.Join(unowned...))
+	}
+	for _, row := range plans {
 		if err := row.preview(cli); err != nil {
 			return err
 		}
@@ -301,6 +315,6 @@ func (self *urRemovalRow) preview(cli *urCli) error {
 		fmt.Fprintf(&out, "keeping shared skill %q while another install needs it\n", path)
 	}
 	out.WriteString(self.plan.Diff())
-	_, err := fmt.Fprint(cli.stdout, out.String())
+	_, err := fmt.Fprint(cli.printed(), out.String())
 	return err
 }

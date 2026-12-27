@@ -493,8 +493,7 @@ func (self *urProviderKeys) readKey(reader string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Your %s key (not shown): ", reader)
-	key, err := tty.readSecretLine()
+	key, err := tty.readSecretLine(fmt.Sprintf("Your %s key (not shown): ", reader))
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err

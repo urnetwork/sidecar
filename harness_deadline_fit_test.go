@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,25 @@ func TestHarnessDeadlineAgreedQuestions(t *testing.T) {
 	if err != nil || len(items) != 1 || !strings.Contains(items[0], "offer") {
 		t.Fatalf("offers %v, %v", items, err)
 	}
+	// Her card ranks the offer after the plan's own later items, once however
+	// often it was asked.
+	agent.run.work.stateLock.Lock()
+	agent.run.work.current = &agentWorkGoal{goal: "login", intent: &agentWorkIntent{FirstPass: []string{"login"},
+		Later: []agentWorkLaterItem{{Text: "docs", Why: "after login", Kind: agentWorkIntentDo}}}}
+	agent.run.work.stateLock.Unlock()
+	card, err := world.harness.RunCard(t.Context(), agent.id, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []HarnessCardLater{{Text: "docs", Why: "after login", Kind: agentWorkIntentDo},
+		{Text: "fix the flaky cache test", Why: "Outside the agreed first pass", Kind: agentWorkIntentOffer}}; !slices.Equal(card.Later, want) {
+		t.Fatalf("the card's later items %+v", card.Later)
+	}
+	// The taught paragraph names the rule itself: "go on" alone read as advice to
+	// skip a question the person should have had.
+	if !strings.Contains(harnessDeadlineGuidance, "Don't ask whether to go on with agreed work") {
+		t.Fatalf("the paragraph omits the going-on rule: %q", harnessDeadlineGuidance)
+	}
 }
 
 // DUE-7. A first-pass key resets the consecutive drift count. At the
@@ -123,7 +143,7 @@ func TestHarnessDeadlineConsecutiveDrift(t *testing.T) {
 	agent.run.work.current = &agentWorkGoal{goal: "login", steps: []agentWorkStepState{{step: AgentWorkStep{Id: "login", Title: "Fix login", State: AgentWorkDoing, Makes: []string{"auth"}}}}}
 	step := func(name string) string {
 		call := &HarnessPiToolCall{Id: "edit", Name: "edit", Arguments: []byte(fmt.Sprintf(`{"path":%q}`, name))}
-		agent.observeDeadlineDrift(NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(call)}}))
+		agent.observeDeadlineDrift(NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(call)}}), nil)
 		return agent.deadlineSteer(now)
 	}
 	for _, name := range []string{"doc", "doc", "auth/login.go", "doc", "doc"} {
@@ -131,7 +151,8 @@ func TestHarnessDeadlineConsecutiveDrift(t *testing.T) {
 			t.Fatalf("early steer %q", got)
 		}
 	}
-	if got := step("doc"); !strings.Contains(got, "Next in the first pass") {
+	// the next action is the plan's own words, which the model reads as data
+	if got := step("doc"); !strings.HasSuffix(got, "Next in the first pass: "+HarnessUntrustedText("the plan", "login: Fix login")) {
 		t.Fatalf("missing steer %q", got)
 	}
 	for range 4 {

@@ -4,8 +4,9 @@
 //	user:, group:          the members their atoms list
 //	autogroup:member|owner|admin|auditor
 //	                       members by role, autogroup:admin being Owners and Admins
-//	autogroup:self         the requester's owner, or a tagged requester's sponsor
-//	autogroup:sponsor      the requester's sponsor
+//	autogroup:self         the requester's owner, or a tagged requester's sponsor, an agents' enclave's in standing
+//	                       among them, whose requests are its person's to decide (DESIGN-COMPUTE §11.4)
+//	autogroup:sponsor      the requester's sponsor, the same
 //	autogroup:dst-owner    from the grant's destinations: a subject's owner or a tagged sidecar's sponsor, and
 //	                       for a socket the one owner or sponsor of the subjects that hold listen on it in this
 //	                       state, never live registrations (plan-ACL-small-readings #5)
@@ -60,6 +61,15 @@ func (self *AclState) subjectOwner(subject AclSubject) (Id, bool) {
 	return Id{}, false
 }
 
+// The sponsor of a requester that is an agents' enclave's incarnation in standing at now (AgentsEnclaveSponsor), which
+// is no rule's subject and so has no owner slot; false for every other requester.
+func (self *AclState) enclaveRequesterSponsor(requester AclSubject, now time.Time) (Id, bool) {
+	if requester.Kind != AclSubjectSidecar {
+		return Id{}, false
+	}
+	return self.AgentsEnclaveSponsor(requester.Id, now.UnixMilli())
+}
+
 // Resolves a requests rule's approver atoms for one requester and the grant's destinations, as the rows
 // carry targets, at the statement's time now.
 func (self *AclState) ResolveApprovers(approverAtoms [][]byte, requester AclSubject, grantDst []*protocol.AclTarget, now time.Time) *AclApprovers {
@@ -82,10 +92,14 @@ func (self *AclState) ResolveApprovers(approverAtoms [][]byte, requester AclSubj
 		if autogroup, isAutogroup := aclAtomAutogroup(atom); isAutogroup {
 			switch autogroup {
 			case protocol.AclAutogroup_ACL_AUTOGROUP_SELF:
-				addOwner(self.subjectOwner(requester))
+				if sponsorId, sponsored := self.enclaveRequesterSponsor(requester, now); sponsored {
+					addOwner(sponsorId, true)
+				} else {
+					addOwner(self.subjectOwner(requester))
+				}
 			case protocol.AclAutogroup_ACL_AUTOGROUP_SPONSOR:
-				owner, hasOwner := Id{}, false
-				if requester.Kind == AclSubjectSidecar {
+				owner, hasOwner := self.enclaveRequesterSponsor(requester, now)
+				if !hasOwner && requester.Kind == AclSubjectSidecar {
 					if sidecar := self.sidecarState(requester.Id); sidecar != nil && sidecar.valid && sidecar.tagged {
 						owner, hasOwner = sidecar.owner, sidecar.hasOwner
 					}

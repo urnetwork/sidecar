@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -182,6 +183,42 @@ func TestTeeBrokerClientPreparesUnderTheCatalogVersion(t *testing.T) {
 	if err := proto.Unmarshal(broker.seen()[1].body, sent); err != nil || len(sent.GetAgentId()) != 0 {
 		t.Fatalf("a call without an agent named %x", sent.GetAgentId())
 	}
+	if sent.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_UNSPECIFIED {
+		t.Fatalf("a prepare that asks for no evidence named the authority %s", sent.GetNonceAuthority())
+	}
+}
+
+// A prepare that asks for the broker's beacon evidence says so on the wire, and reads an answer as large as the
+// evidence a device takes, past the bound of every other compute answer; the one that asks for none does not.
+func TestTeeBrokerClientAsksForBeaconEvidence(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	settings := DefaultInferSettings()
+	document := bytes.Repeat([]byte{7}, settings.ComputeServiceAnswerMaxByteCount+1)
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		testComputeAnswer(writer, &protocol.InferPrepareAnswer{
+			NonceLifetimeMs: 1000,
+			NonceAuthority:  protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON,
+			BeaconEvidence:  []*protocol.InferBeaconEvidence{{InstanceId: "instance-1", Round: 9, RoundSignature: []byte{1}, Document: document}},
+		}, clock.Now())
+	})
+	client := newTestTeeBrokerClient(t, broker, &testComputeCredentials{tokens: []string{"token-1"}}, nil, clock)
+	request := &inferTeePrepareRequest{Name: "chutes-synth-27b-off", RequestId: Id{0x51}, PolicyVersion: 3, NonceAuthority: inferTeeNonceAuthorityBeacon}
+	answer, err := client.Prepare(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.NonceAuthority != inferTeeNonceAuthorityBeacon || len(answer.Beacon) != 1 || !bytes.Equal(answer.Beacon[0].Document, document) {
+		t.Fatalf("prepare answered %d records under %q", len(answer.Beacon), answer.NonceAuthority)
+	}
+	sent := &protocol.InferPrepareRequest{}
+	if err := proto.Unmarshal(broker.seen()[0].body, sent); err != nil ||
+		sent.GetNonceAuthority() != protocol.InferNonceAuthority_INFER_NONCE_AUTHORITY_BEACON {
+		t.Fatalf("prepare asked %v: %v", sent, err)
+	}
+	request.NonceAuthority = inferTeeNonceAuthorityDevice
+	if _, err := client.Prepare(context.Background(), request); err == nil {
+		t.Fatal("a prepare that asked for no evidence read an answer past the compute answer's bound")
+	}
 }
 
 // A buffered call's invoke is one request carrying the call's header in Ur-Compute-Infer, unpadded base64url of its
@@ -266,6 +303,28 @@ func TestTeeBrokerClientRelaysAStreamedCallsFrames(t *testing.T) {
 	}
 }
 
+// A provider's refusal reaches the path as its status, with no answer and no charge, behind any keep-alives, for a
+// buffered call and a streamed one: a 429 there is what moves a call to its run's second instance.
+func TestTeeBrokerClientReadsTheProvidersRefusal(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+			broker := newTestComputeBroker(t, func(index int, seen *testComputeRequest, writer http.ResponseWriter) {
+				testTeeWriteStream(writer, ":\n\n:\n\n"+testTeeSseEvent(inferTeeStatusEvent, strconv.Itoa(status))+":\n\n")
+			})
+			client := newTestTeeBrokerClient(t, broker, &testComputeCredentials{tokens: []string{"token-1"}}, nil, newTestEnvelopeClock())
+			relayed, err := client.Invoke(context.Background(), testTeeClientInvoke(stream))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(relayed.Body)
+			relayed.Body.Close()
+			if relayed.StatusCode != status || err != nil || len(body) != 0 || relayed.Charge() != nil {
+				t.Fatalf("a refusal with %d read %d, %q, %v, %v", status, relayed.StatusCode, body, err, relayed.Charge())
+			}
+		}
+	}
+}
+
 // A stream that breaks the wire fails the body's read, never a clean end: data after the charge, a second answer event,
 // a provider frame in a buffered call, an answer event in a streamed one, a frame past RelayFrameMaxByteCount, an
 // answer past RelayAnswerMaxByteCount, a carriage return, a frame cut short, and an answer that does not decode.
@@ -299,6 +358,13 @@ func TestTeeBrokerClientFailsABrokenStream(t *testing.T) {
 		{name: "a frame cut short", body: func(usage string) string { return buffered("answer") + "event: ur_usage\ndata: " }},
 		{name: "an answer that does not decode", body: func(usage string) string { return testTeeSseEvent(inferTeeBufferedEvent, "not base64!") + usage }},
 		{name: "an empty answer", body: func(usage string) string { return testTeeSseEvent(inferTeeBufferedEvent, "") + usage }},
+		{name: "a status after an answer", body: func(usage string) string { return buffered("answer") + testTeeSseEvent(inferTeeStatusEvent, "429") }},
+		{name: "a status after a frame", stream: true, body: func(usage string) string { return "data: x\n\n" + testTeeSseEvent(inferTeeStatusEvent, "429") }},
+		{name: "a status before an answer", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "429") + buffered("answer") }},
+		{name: "a status before a charge", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "429") + usage }},
+		{name: "a status of 200", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "200") }},
+		{name: "a status that is no number", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "busy") }},
+		{name: "a status written another way", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "+429") }},
 	} {
 		request := testTeeClientInvoke(test.stream)
 		usage := testTeeUsageEvent(t, testTeeClientUsage(request))

@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionConfig = 3
+const supportLogRegistryVersionConfig = 4
 
 // The config component.
 const SupportLogComponentConfig SupportLogComponent = 7
@@ -26,6 +26,8 @@ const (
 	SupportLogCodeConfigFeatureHeld SupportLogCode = 7006
 	// config.fork_stopped, failed: no fields
 	SupportLogCodeConfigForkStopped SupportLogCode = 7007
+	// config.rolled_back, degraded: count
+	SupportLogCodeConfigRolledBack SupportLogCode = 7008
 )
 
 var supportLogRegistryPartConfig = supportLogRegistryPart{
@@ -38,5 +40,6 @@ var supportLogRegistryPartConfig = supportLogRegistryPart{
 		SupportLogCodeConfigWithheld:                       {component: SupportLogComponentConfig, name: "withheld", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
 		SupportLogCodeConfigFeatureHeld:                    {component: SupportLogComponentConfig, name: "feature_held", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeConfigForkStopped:                    {component: SupportLogComponentConfig, name: "fork_stopped", severity: SupportLogSeverityFailed, fields: []SupportLogFieldNumber{}},
+		SupportLogCodeConfigRolledBack:                     {component: SupportLogComponentConfig, name: "rolled_back", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
 	},
 }

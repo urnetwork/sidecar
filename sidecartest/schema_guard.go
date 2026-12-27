@@ -513,8 +513,14 @@ func (self *SchemaGuard) Reports() ([]string, error) {
 // Classifies every key the stores hold: a family a literal hid still shows here. Each finding names
 // the family and a key under it, sorted. An error means a store could not be read, which is no pass.
 func (self *SchemaGuard) CheckStores(ctx context.Context, stores *SchemaGuardStores) ([]string, error) {
+	findings, _, err := self.checkStores(ctx, stores)
+	return findings, err
+}
+
+// As CheckStores, with how many objects it saw.
+func (self *SchemaGuard) checkStores(ctx context.Context, stores *SchemaGuardStores) (findings []string, objectCount int, returnErr error) {
 	if stores == nil || (stores.Blobs == nil && len(stores.RedisKeys) == 0) {
-		return nil, errors.New("no store to read")
+		return nil, 0, errors.New("no store to read")
 	}
 	familyKeys := map[string]string{}
 	note := func(key string, family MetadataFamily, where string) {
@@ -529,25 +535,26 @@ func (self *SchemaGuard) CheckStores(ctx context.Context, stores *SchemaGuardSto
 	if stores.Blobs != nil {
 		clusters, err := schemaGuardClusters(stores.Blobs)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, cluster := range clusters {
 			err := schemaGuardListKeys(ctx, cluster, "", self.settings.ListPageCount, func(key string) {
+				objectCount++
 				note(key, schemaGuardObjectFamily(key), "cluster "+cluster.ClusterId())
 			})
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 		}
 	}
 	for _, key := range stores.RedisKeys {
 		note(key, schemaGuardRedisFamily(key), "Redis")
 	}
-	findings := []string{}
+	findings = []string{}
 	for _, name := range slices.Sorted(maps.Keys(familyKeys)) {
 		findings = append(findings, fmt.Sprintf("%s is in no row of metadata_list.yml: %s", name, familyKeys[name]))
 	}
-	return findings, nil
+	return findings, objectCount, nil
 }
 
 // Every cluster a store has: each metadata cluster, then the segment cluster.

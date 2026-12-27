@@ -89,6 +89,8 @@ type testConnect struct {
 type testConnectArgs struct {
 	// The settings of the strict issuer that has no grace.
 	strictSettings *computetest.FakeOauthIssuerSettings
+	// What that issuer does in place of strict rotation; empty for that.
+	strictRotation computetest.FakeOauthRotation
 }
 
 // A world with Google's, Microsoft's and an Okta-like strict definition at the fakes, and the test users at each.
@@ -109,7 +111,8 @@ func newTestConnect(t *testing.T, args *testConnectArgs) *testConnect {
 	if err != nil {
 		t.Fatal(err)
 	}
-	strict, err := computetest.NewFakeOauthIssuer(&computetest.FakeOauthIssuerArgs{Mode: computetest.FakeOauthIssuerStrict, Clock: clock, Seed: "conn", Beside: google, Settings: args.strictSettings})
+	strict, err := computetest.NewFakeOauthIssuer(&computetest.FakeOauthIssuerArgs{Mode: computetest.FakeOauthIssuerStrict, Clock: clock, Seed: "conn", Beside: google,
+		Settings: args.strictSettings, Rotation: args.strictRotation})
 	if err != nil {
 		t.Fatal(err)
 	}

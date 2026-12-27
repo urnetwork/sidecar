@@ -291,7 +291,7 @@ func (self *WebSearchOutcomeLog) Reported(sent *protocol.SearchOutcomes) error {
 }
 
 // The counts the daily report sends now, nil where none is due: counts held and none reported for
-// OutcomesReportInterval.
+// OutcomesReportInterval. A report kept as later than now was sent while the clock ran ahead, and holds none back.
 func (self *WebSearchOutcomeLog) ReportDue() (*protocol.SearchOutcomes, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -303,7 +303,8 @@ func (self *WebSearchOutcomeLog) ReportDue() (*protocol.SearchOutcomes, error) {
 	if outcomes == nil {
 		return nil, nil
 	}
-	if file.ReportedMs != 0 && self.clock.Now().Before(time.UnixMilli(file.ReportedMs).Add(self.settings.OutcomesReportInterval)) {
+	now := self.clock.Now()
+	if reported := time.UnixMilli(file.ReportedMs); file.ReportedMs != 0 && !now.Before(reported) && now.Before(reported.Add(self.settings.OutcomesReportInterval)) {
 		return nil, nil
 	}
 	return outcomes, nil

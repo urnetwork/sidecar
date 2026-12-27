@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"strings"
 	"unicode/utf8"
 )
@@ -104,15 +103,15 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 		}
 		return self.eligible(ctx, current, relay)
 	}
-	// The policy refusal follows the authenticated grant and process
-	// checks. It permits closing an exact waiting thread, never a write
-	// to the lease or receipt of a new task.
+	// A policy refusal follows the authenticated grant and process checks.
+	// The lease only names the device that speaks for this open session, so
+	// it outlives a policy that refuses the session new tasks: that device
+	// must answer what waits, and take tasks again once the policy allows it.
+	// Each task still needs the full gate (holdsSession).
 	bound.attached = func(ctx context.Context) bool {
 		err := currentGate(ctx)
-		refusal, blocked := errors.AsType[*AttachedModelRefusal](err)
-		return err == nil || blocked && refusal.binary == claim.harness
+		return err == nil || attachedPolicyRefusal(claim.harness, err)
 	}
-	bound.attachedAdmit = func(ctx context.Context) bool { return currentGate(ctx) == nil }
 	lease, err := self.claims.acquireIn(ctx, id, &bound)
 	if err != nil {
 		return nil, err
@@ -124,16 +123,60 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 // Use the observed registration and a fresh signed version even if a
 // sleep kept the local renewal timer from advancing.
 func (self *AttachedHarnessHost) holdsRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
-	if row == nil || row.session == nil || vault == nil || ctx.Err() != nil {
-		return false
+	held, _ := self.checkRegistration(ctx, vault, row)
+	return held
+}
+
+// Whether the row's registration is over.
+func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+	_, over := self.checkRegistration(ctx, vault, row)
+	return over
+}
+
+// Whether the row's registration stands, and whether it is over. Neither is
+// known where the check ended with its caller, at a hook's deadline or a
+// closing pipe, or the store did not answer for the claim: that proves nothing
+// about the session, whose lease goes on until its renewals or its term end it.
+func (self *AttachedHarnessHost) checkRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) (held bool, over bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	if row == nil || row.session == nil || vault == nil {
+		return false, true
 	}
 	claim := row.claim
 	if claim == nil {
-		return self.claims == nil && vault.vaultId == (Id{})
+		held = self.claims == nil && vault.vaultId == (Id{})
+		return held, !held
 	}
-	return row.registration == claim.registration && row.session.Session == claim.session &&
-		row.session.Harness == claim.harness && row.session.Version == claim.version &&
-		claim.matches(vault, row.relay) && claim.lease.verify(ctx)
+	if row.registration != claim.registration || row.session.Session != claim.session ||
+		row.session.Harness != claim.harness || row.session.Version != claim.version || !claim.matches(vault, row.relay) {
+		return false, true
+	}
+	held = claim.lease.verify(ctx)
+	return held, !held && ctx.Err() == nil && !claim.lease.live()
+}
+
+// Whether this device was the last to hold the session. Unlike a lease's own
+// check it asks nothing of the harness, which is gone once its session is over,
+// and a claim this device has given up since is still its own.
+func (self *AttachedHarnessHost) heldLast(ctx context.Context, claim *attachedSessionClaim) (bool, error) {
+	source, err := self.claims.openCurrent()
+	if err != nil {
+		return false, err
+	}
+	if source.device != claim.device || source.repo.RepoId() != claim.vault || source.repo.Client().NetworkId() != claim.network {
+		return false, nil
+	}
+	// Only names the attached sessions' files. Nothing is claimed here.
+	bound := *source
+	bound.attached = func(context.Context) bool { return false }
+	operation, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	last, _, err := bound.read(operation, claim.lease.claim.RunId, self.claims.settings)
+	return err == nil && last != nil && last.Holder == claim.device, err
 }
 
 // Reading any task, reusing a checkout or issuing a delivery requires the

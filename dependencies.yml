@@ -127,7 +127,6 @@ modules:
     spdx: Apache-2.0
     reason: v0.9.8, the TPM 2.0 structures of SVSM's vTPM quote check and credential activation (DESIGN-COMPUTE §11.7, ENC-M14-07; QD-1254); read from its LICENSE (CARCH-M11-02)
     leg: [client, engine, cli, test]
-    planned: true
   - module: github.com/google/jsonschema-go
     spdx: MIT
     reason: go-sdk's tool schemas, for mcp/ (§16), at v0.4.3 as go-sdk and server require it; read from its LICENSE
