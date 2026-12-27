@@ -13,6 +13,8 @@
 //	time       no measurement profile and no enclave image whose end has passed
 //	cathedral  at least one image to start
 //	lines      the search and services lines as their own readers take them
+//	search     no engine a device would leave out unsaid, for its name or its rail, and the text search:<engine> of each,
+//	           without which no device asks that engine
 //
 // A revocation is held to none of this: taking something away must never wait for a better value. What only looks right
 // can't be told here, so each value is still compared with its source by a person. Every fault is said at once, each
@@ -22,6 +24,7 @@ package sidecar
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -233,19 +236,45 @@ func (self *computePolicyValueFaults) enclaves(policy *ComputePolicy, at time.Ti
 	}
 }
 
-// The search line as the device that pays through it reads it, its addresses and key real ones.
+// The search line as the device that pays through it reads it, its addresses and key real ones, and each of its engines
+// one that a device asks: a device leaves out an engine or a rail it doesn't know, so a misspelt name would sign and
+// then be gone without a word.
 func (self *computePolicyValueFaults) search(policy *ComputePolicy) {
 	if len(policy.Search) == 0 {
 		return
 	}
 	line, err := ParseWebSearchPolicyLine(policy.Search, DefaultWebSearchSettings())
 	if err != nil {
-		self.add("search is no line a device can read, which needs host, asset, ceiling_amount, payer and signer_key: %s", err)
+		self.add("search is no line a device can read, which needs asset, payer, signer_key and engines, each with its engine, host and ceiling_amount: %s", err)
 		return
 	}
 	self.measured("search.asset.contract", line.Asset.Hex(), "the address of the coin's contract")
 	self.measured("search.payer", line.Payer.Hex(), "the address of our payer")
 	self.measured("search.signer_key", hex.EncodeToString(line.SignerKey.Bytes()), "the public key of our search signer")
+	for _, entry := range line.Engines {
+		for _, payee := range entry.Payees {
+			self.measured("search.engines, "+entry.Engine+", payees", payee.Hex(), "the address that "+entry.Engine+" names in its own offer")
+		}
+		if id := WebSearchDisclosureId(entry.Engine); policy.Disclosure(id) == nil {
+			self.add("search.engines, %s has no text for people to read, so no device would ask it: put in the disclosure %s", entry.Engine, id)
+		}
+	}
+	listed := &struct {
+		Engines []struct {
+			Engine string `json:"engine"`
+			Rail   string `json:"rail"`
+		} `json:"engines"`
+	}{}
+	if err := json.Unmarshal(policy.Search, listed); err != nil {
+		self.add("search.engines does not read: %s", err)
+		return
+	}
+	for _, entry := range listed.Engines {
+		if line.Engine(entry.Engine) == nil {
+			self.add("search.engines holds an engine that devices leave out, %q on rail %q: they know %s, on rail %s or with none named",
+				entry.Engine, entry.Rail, strings.Join(WebSearchEngines, " and "), webSearchRailX402)
+		}
+	}
 }
 
 // The day of an end in Unix milliseconds, UTC.

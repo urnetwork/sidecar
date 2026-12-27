@@ -289,18 +289,13 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 
 	fences = testDisclosureDesignFences(t, design, "### 21.6 ")
 	texts, _ = testDisclosureDesignParse(t, fences[0])
-	search := texts[""]
-	if search == nil || search.summary != "" {
-		t.Fatalf("§21.6's text %v", search)
+	for _, engine := range WebSearchEngines {
+		id := WebSearchDisclosureId(engine)
+		if texts[id] == nil || texts[id].summary == "" {
+			t.Fatalf("§21.6 holds no %s with its summary", id)
+		}
+		version1[id] = texts[id]
 	}
-	// §21.6's text has no Summary line; its To the UI row gives "the disclosure's one-line summary", which DESIGN-UI.md's
-	// T12 repeats
-	toTheUi := regexp.MustCompile(`the disclosure's one-line summary, "([^"]+)"`).FindStringSubmatch(design)
-	if toTheUi == nil {
-		t.Fatal("§21.6 names no one-line summary")
-	}
-	search.summary = toTheUi[1]
-	version1["search:parallel"] = search
 
 	fences = testDisclosureDesignFences(t, design, "### 25.12 ")
 	texts, fills = testDisclosureDesignParse(t, fences[0])
@@ -554,7 +549,7 @@ func testDisclosureRegenerateFixture(t *testing.T, version1 map[string]*testDisc
 		"inference:local", "inference:chutes", "inference:engy", "inference:saygm",
 		"harness:claude", "harness:codex", "harness:grok", "harness:agy", "harness:gemini", "harness:copilot",
 		"enclave:hippius", "enclave:lium", "enclave:cathedral", "enclave:gcp", "enclave:aws",
-		"search:parallel", "connect:google", "connect:microsoft", "connect:custom",
+		"search:brave", "search:parallel", "connect:google", "connect:microsoft", "connect:custom",
 		"listeners:publish", "approvals:auto", "support:urnetwork", "plan:chatgpt", "plan:grok", "plan:google", "import:enclave",
 	}
 	regenerated := []*ComputePolicyDisclosure{}
@@ -680,6 +675,7 @@ func TestComputeDisclosureAsks(t *testing.T) {
 		"enclave:hippius":   {asks: true, label: ComputeLabelAp},
 		"enclave:lium":      {asks: true, label: ComputeLabelAp},
 		"enclave:cathedral": {asks: true, label: ComputeLabelAp},
+		"search:brave":      {asks: true},
 		"search:parallel":   {asks: true},
 		"connect:google":    {asks: true},
 		"connect:microsoft": {asks: true},
