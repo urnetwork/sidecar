@@ -79,6 +79,35 @@ func TestAclTlsEndpointsTable(t *testing.T) {
 	}
 }
 
+// Under a standing's cap a page and the network's own host that leads to it are one, in either order, and a page beside
+// another's host is a second (owner decision 1544).
+func TestAclTlsEndpointsWithOwnHosts(t *testing.T) {
+	const nowMs = int64(1_800_000_000_000)
+	page := testingRowsState(testingPublishRule(0, "tls/443/shop"))
+	for _, c := range []struct {
+		name      string
+		state     *AclState
+		ask       *AclGrantAsk
+		limit     int64
+		hostNames []string
+		refused   bool
+		used      int64
+	}{
+		{name: "the page that the host leads to", state: testingRowsState(), ask: testingPublishAsk("tls/443/shop"), limit: 1, hostNames: []string{"tls/443/shop"}},
+		{name: "a page that it doesn't lead to", state: testingRowsState(), ask: testingPublishAsk("tls/443/blog"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "a second page beside a page with its host", state: page, ask: testingPublishAsk("tls/443/blog"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "another port of the page with its host", state: page, ask: testingPublishAsk("tls/8443/shop"), limit: 1, hostNames: []string{"tls/443/shop"}, refused: true, used: 1},
+		{name: "two hosts that lead to two names, one of them this page", state: testingRowsState(), ask: testingPublishAsk("tls/443/shop"), limit: 1, hostNames: []string{"tls/443/shop", "tls/443/blog"}, refused: true, used: 2},
+		{name: "a page and its host and a second page under a cap of two", state: page, ask: testingPublishAsk("tls/443/blog"), limit: 2, hostNames: []string{"tls/443/shop"}},
+		{name: "a page that is active already", state: page, ask: testingPublishAsk("tls/443/shop"), limit: 0, hostNames: []string{"tls/443/shop"}},
+	} {
+		refusal := AclCheckTlsEndpoints(c.state, c.ask, nowMs, c.limit, false, c.hostNames...)
+		if (refusal != nil) != c.refused || refusal != nil && (refusal.Limit != c.limit || refusal.Used != c.used) {
+			t.Errorf("%s: refusal %+v", c.name, refusal)
+		}
+	}
+}
+
 // The writer reads its limits from GET /sidecar/limits: tls_endpoints absent reads 0 and refuses, so a limit
 // this build does not know fails closed; Team's refusal names no upgrade.
 func TestAclCheckGrantActivateQuotaReadsTheWritersLimits(t *testing.T) {
