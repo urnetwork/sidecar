@@ -219,7 +219,7 @@ func harnessMailWriteAllowed(ctx context.Context, call *HarnessCall, client *Mai
 		}
 	}
 	outside := plan.outsideRecipients()
-	if len(outside) > 0 && !client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
+	if len(outside) > 0 && (!client.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) || client.sendTakenBack(ctx, plan, draft)) {
 		return false
 	}
 	return ctx.Err() == nil && !run.Tainted() && !plan.binding.RunTainted(run.Id())

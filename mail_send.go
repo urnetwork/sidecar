@@ -18,7 +18,8 @@
 //	          member part included, until the gate passes it. A send whose every internet recipient has an approval
 //	          record that verifies now, in a run that is not tainted, is W as well (MailApprovedRecipients, owner
 //	          decision 280): it goes at once, queued under a key of its own, and a device with no SpendState bound
-//	          reads no record as approving, the closed direction (mail_approved.go)
+//	          reads no record as approving, the closed direction (mail_approved.go). One
+//	          that the person took back before waits on the gate all the same (mail_send_taken_back.go)
 //	resolve   a same-network recipient goes through the signed mailcfg (MailConfig.Resolve): unknown, burned and
 //	          paused alike are MailSendUnknown; a known one's repo is judged by MailSendAuthority.MayDeposit
 //	copy      step 2: the message is kept in this device's member's mailbox as an ordinary m/ and i/ entry labeled sent
@@ -568,7 +569,7 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 	if len(outside) == 0 && !tainted {
 		return self.deliverSend(ctx, plan, content, nil, "")
 	}
-	if 0 < len(outside) && !tainted && self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) {
+	if 0 < len(outside) && !tainted && self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) && !self.sendTakenBack(ctx, plan, content.draft) {
 		// W by approval records alone: no use of the gate's, so a key of its own names the entry
 		return self.deliverSend(ctx, plan, content, mailSendStandingEffectKey(), "")
 	}
