@@ -276,3 +276,51 @@ func hexByteThenZeros(first byte, n int) string {
 	}
 	return string(text)
 }
+
+// A page ends once it read and hashed its bytes, however few objects those are, so that a list of large objects answers
+// before its caller gives up: every object is listed all the same, one larger than the bound on a page of its own.
+func TestObjectsListEndsAPageByItsBytes(t *testing.T) {
+	for _, byteCount := range []int64{1, 11, 1 << 20} {
+		fixture := newEvsFixtureWith(t, func(hostSettings *sidecartest.FakeHostSettings, settings *EvsSettings) {
+			settings.ObjectListHashByteCount = byteCount
+		})
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		fixture.plantRepoObjects(repoId)
+		if err := fixture.rawCluster("meta-1").Delete(fixture.ctx, HeadKey(repoId, testId("ref"))); err != nil {
+			t.Fatal(err)
+		}
+		// each planted object has 10 bytes
+		pageMax := int(min(1+(byteCount-1)/10, 1000))
+		if listed := fixture.listObjects(repoId, admin, pageMax); len(listed) != 3 {
+			t.Fatalf("pages of %d bytes list %v", byteCount, listed)
+		}
+		clusters, err := fixture.engine.storeClusters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := (&EvsEngine{settings: DefaultEvsSettings()}).listStoreObjects(fixture.ctx, clusters, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys := []string{}
+		for after := ""; ; {
+			reply, err := fixture.engine.listStoreObjects(fixture.ctx, clusters, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if byteCount == 1 && 1 < len(reply.GetObjects()) {
+				t.Fatalf("a page of one byte holds %d objects of the store", len(reply.GetObjects()))
+			}
+			for _, object := range reply.GetObjects() {
+				keys = append(keys, object.GetKey())
+			}
+			if after = reply.GetAfter(); after == "" {
+				break
+			}
+		}
+		if len(keys) != len(want.GetObjects()) {
+			t.Fatalf("pages of %d bytes list %d objects of the store, of %d", byteCount, len(keys), len(want.GetObjects()))
+		}
+	}
+}
