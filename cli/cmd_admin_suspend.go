@@ -1,7 +1,8 @@
 // ur admin members suspend and restore (owner decision 1446; DESIGN.md §7.10's Suspended members): a person's access to
-// the Team ended at once and given back, while they stay a member. The server does both alone, so neither needs a daemon
-// or a signature. `ur admin members remove` names suspend where the removal of an Owner or Admin has to wait, so nobody
-// who was let go keeps their access by that.
+// the Team ended at once and given back, while they stay a member. The server does both alone and the log says nothing of
+// them, but it does neither on a sign-in's word: the daemon signs for each after its presence check
+// (cmd_admin_member_statement.go). `ur admin members remove` names suspend where the removal of an Owner or Admin has to
+// wait, so nobody who was let go keeps their access by that.
 
 package cli
 
@@ -65,6 +66,11 @@ func runUrAdminMemberSuspend(ctx context.Context, cli *urCli, options docopt.Opt
 	if err != nil {
 		return err
 	}
+	// a computer that can't sign for it asks the person nothing
+	acting, err := cli.adminNetwork(ctx, urOptionString(options, "--network"), false)
+	if err != nil {
+		return fmt.Errorf("nothing changed: %w", err)
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -82,7 +88,7 @@ func runUrAdminMemberSuspend(ctx context.Context, cli *urCli, options docopt.Opt
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := urAdminMemberSetSuspended(ctx, cli, options, "/network/member-suspend", memberId, true); err != nil {
+	if err := urAdminMemberSetSuspended(ctx, cli, options, acting, "/network/member-suspend", memberId, true); err != nil {
 		return err
 	}
 	cli.printf("member %s has no access any more; ur admin members restore %s gives it back\n", memberId, memberId)
@@ -94,14 +100,18 @@ func runUrAdminMemberRestore(ctx context.Context, cli *urCli, options docopt.Opt
 	if err != nil {
 		return err
 	}
-	if err := urAdminMemberSetSuspended(ctx, cli, options, "/network/member-restore", memberId, false); err != nil {
+	acting, err := cli.adminNetwork(ctx, urOptionString(options, "--network"), false)
+	if err != nil {
+		return fmt.Errorf("nothing changed: %w", err)
+	}
+	if err := urAdminMemberSetSuspended(ctx, cli, options, acting, "/network/member-restore", memberId, false); err != nil {
 		return err
 	}
 	cli.printf("member %s has their access again\n", memberId)
 	return nil
 }
 
-func urAdminMemberSetSuspended(ctx context.Context, cli *urCli, options docopt.Opts, path string, memberId sidecar.Id, suspended bool) error {
+func urAdminMemberSetSuspended(ctx context.Context, cli *urCli, options docopt.Opts, acting *urAdminNetwork, path string, memberId sidecar.Id, suspended bool) error {
 	command, err := urAdminCommand("POST", path, map[string]any{"member_id": memberId.String()})
 	if err != nil {
 		return err
@@ -110,7 +120,11 @@ func urAdminMemberSetSuspended(ctx context.Context, cli *urCli, options docopt.O
 		MemberId  string `json:"member_id"`
 		Suspended *bool  `json:"suspended"`
 	}{}
-	if err := urAdminRun(ctx, cli, options, command, answer); err != nil {
+	params := &urMemberStatementParams{Network: acting.networkId.String(), Act: "restore", MemberId: &memberId}
+	if suspended {
+		params.Act = "suspend"
+	}
+	if err := urAdminRunSigned(ctx, cli, options, command, acting, cli.signMemberStatement(params), answer); err != nil {
 		return err
 	}
 	if answer.MemberId != memberId.String() || answer.Suspended == nil || *answer.Suspended != suspended {

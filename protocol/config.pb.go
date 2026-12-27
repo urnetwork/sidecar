@@ -601,6 +601,61 @@ func (BridgeLedgerDisposition) EnumDescriptor() ([]byte, []int) {
 	return file_protocol_config_proto_rawDescGZIP(), []int{10}
 }
 
+type MemberActKind int32
+
+const (
+	MemberActKind_MEMBER_ACT_KIND_UNSPECIFIED    MemberActKind = 0
+	MemberActKind_MEMBER_ACT_KIND_REMOVE         MemberActKind = 1
+	MemberActKind_MEMBER_ACT_KIND_SUSPEND        MemberActKind = 2
+	MemberActKind_MEMBER_ACT_KIND_RESTORE        MemberActKind = 3
+	MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS MemberActKind = 4
+)
+
+// Enum value maps for MemberActKind.
+var (
+	MemberActKind_name = map[int32]string{
+		0: "MEMBER_ACT_KIND_UNSPECIFIED",
+		1: "MEMBER_ACT_KIND_REMOVE",
+		2: "MEMBER_ACT_KIND_SUSPEND",
+		3: "MEMBER_ACT_KIND_RESTORE",
+		4: "MEMBER_ACT_KIND_REMOVE_CLIENTS",
+	}
+	MemberActKind_value = map[string]int32{
+		"MEMBER_ACT_KIND_UNSPECIFIED":    0,
+		"MEMBER_ACT_KIND_REMOVE":         1,
+		"MEMBER_ACT_KIND_SUSPEND":        2,
+		"MEMBER_ACT_KIND_RESTORE":        3,
+		"MEMBER_ACT_KIND_REMOVE_CLIENTS": 4,
+	}
+)
+
+func (x MemberActKind) Enum() *MemberActKind {
+	p := new(MemberActKind)
+	*p = x
+	return p
+}
+
+func (x MemberActKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MemberActKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_protocol_config_proto_enumTypes[11].Descriptor()
+}
+
+func (MemberActKind) Type() protoreflect.EnumType {
+	return &file_protocol_config_proto_enumTypes[11]
+}
+
+func (x MemberActKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MemberActKind.Descriptor instead.
+func (MemberActKind) EnumDescriptor() ([]byte, []int) {
+	return file_protocol_config_proto_rawDescGZIP(), []int{11}
+}
+
 type AdminSet struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	Header        *bridge.StatementHeader `protobuf:"bytes,1,opt,name=header,proto3" json:"header,omitempty"`
@@ -4221,6 +4276,109 @@ func (x *BridgeLedgerAliasRow) GetReleasedMs() int64 {
 	return 0
 }
 
+// What a device of the person signs for api alone, in the body of the request that it proves (§7.10): SIGNED_MEMBER_ACT,
+// purpose member-act, never in the log. It rides the same act as the log's own statement where there is one, so the
+// person confirms both at once.
+type MemberAct struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NetworkId     []byte                 `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
+	SidecarId     []byte                 `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the signer
+	Kind          MemberActKind          `protobuf:"varint,3,opt,name=kind,proto3,enum=urnetwork.sidecar.MemberActKind" json:"kind,omitempty"`
+	MemberId      []byte                 `protobuf:"bytes,4,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`                // whom; empty for REMOVE_CLIENTS
+	ClientsSha256 []byte                 `protobuf:"bytes,5,opt,name=clients_sha256,json=clientsSha256,proto3" json:"clients_sha256,omitempty"` // REMOVE_CLIENTS alone: SHA-256 over the clients' 16-byte ids, sorted, none twice
+	ClientCount   uint32                 `protobuf:"varint,6,opt,name=client_count,json=clientCount,proto3" json:"client_count,omitempty"`      // and how many they are
+	Nonce         []byte                 `protobuf:"bytes,7,opt,name=nonce,proto3" json:"nonce,omitempty"`                                      // 16 B: api takes a statement once
+	NotAfterMs    int64                  `protobuf:"varint,8,opt,name=not_after_ms,json=notAfterMs,proto3" json:"not_after_ms,omitempty"`       // ms since the epoch, minutes after it was signed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MemberAct) Reset() {
+	*x = MemberAct{}
+	mi := &file_protocol_config_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MemberAct) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MemberAct) ProtoMessage() {}
+
+func (x *MemberAct) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_config_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MemberAct.ProtoReflect.Descriptor instead.
+func (*MemberAct) Descriptor() ([]byte, []int) {
+	return file_protocol_config_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *MemberAct) GetNetworkId() []byte {
+	if x != nil {
+		return x.NetworkId
+	}
+	return nil
+}
+
+func (x *MemberAct) GetSidecarId() []byte {
+	if x != nil {
+		return x.SidecarId
+	}
+	return nil
+}
+
+func (x *MemberAct) GetKind() MemberActKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MemberActKind_MEMBER_ACT_KIND_UNSPECIFIED
+}
+
+func (x *MemberAct) GetMemberId() []byte {
+	if x != nil {
+		return x.MemberId
+	}
+	return nil
+}
+
+func (x *MemberAct) GetClientsSha256() []byte {
+	if x != nil {
+		return x.ClientsSha256
+	}
+	return nil
+}
+
+func (x *MemberAct) GetClientCount() uint32 {
+	if x != nil {
+		return x.ClientCount
+	}
+	return 0
+}
+
+func (x *MemberAct) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *MemberAct) GetNotAfterMs() int64 {
+	if x != nil {
+		return x.NotAfterMs
+	}
+	return 0
+}
+
 var File_protocol_config_proto protoreflect.FileDescriptor
 
 const file_protocol_config_proto_rawDesc = "" +
@@ -4530,7 +4688,19 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\vreleased_at\x18\x04 \x01(\x04R\n" +
 	"releasedAt\x12\x1f\n" +
 	"\vreleased_ms\x18\x05 \x01(\x03R\n" +
-	"releasedMs*|\n" +
+	"releasedMs\"\x9e\x02\n" +
+	"\tMemberAct\x12\x1d\n" +
+	"\n" +
+	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
+	"\n" +
+	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x124\n" +
+	"\x04kind\x18\x03 \x01(\x0e2 .urnetwork.sidecar.MemberActKindR\x04kind\x12\x1b\n" +
+	"\tmember_id\x18\x04 \x01(\fR\bmemberId\x12%\n" +
+	"\x0eclients_sha256\x18\x05 \x01(\fR\rclientsSha256\x12!\n" +
+	"\fclient_count\x18\x06 \x01(\rR\vclientCount\x12\x14\n" +
+	"\x05nonce\x18\a \x01(\fR\x05nonce\x12 \n" +
+	"\fnot_after_ms\x18\b \x01(\x03R\n" +
+	"notAfterMs*|\n" +
 	"\fIndexerScope\x12\x1d\n" +
 	"\x19INDEXER_SCOPE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15INDEXER_SCOPE_NETWORK\x10\x01\x12\x18\n" +
@@ -4580,7 +4750,13 @@ const file_protocol_config_proto_rawDesc = "" +
 	" BRIDGE_LEDGER_DISPOSITION_ACTIVE\x10\x01\x12\"\n" +
 	"\x1eBRIDGE_LEDGER_DISPOSITION_VOID\x10\x02\x12'\n" +
 	"#BRIDGE_LEDGER_DISPOSITION_WITHDRAWN\x10\x03\x12&\n" +
-	"\"BRIDGE_LEDGER_DISPOSITION_RESERVED\x10\x04B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
+	"\"BRIDGE_LEDGER_DISPOSITION_RESERVED\x10\x04*\xaa\x01\n" +
+	"\rMemberActKind\x12\x1f\n" +
+	"\x1bMEMBER_ACT_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16MEMBER_ACT_KIND_REMOVE\x10\x01\x12\x1b\n" +
+	"\x17MEMBER_ACT_KIND_SUSPEND\x10\x02\x12\x1b\n" +
+	"\x17MEMBER_ACT_KIND_RESTORE\x10\x03\x12\"\n" +
+	"\x1eMEMBER_ACT_KIND_REMOVE_CLIENTS\x10\x04B'Z%github.com/urnetwork/sidecar/protocolb\x06proto3"
 
 var (
 	file_protocol_config_proto_rawDescOnce sync.Once
@@ -4594,8 +4770,8 @@ func file_protocol_config_proto_rawDescGZIP() []byte {
 	return file_protocol_config_proto_rawDescData
 }
 
-var file_protocol_config_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_protocol_config_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_protocol_config_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
+var file_protocol_config_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_protocol_config_proto_goTypes = []any{
 	(IndexerScope)(0),                // 0: urnetwork.sidecar.IndexerScope
 	(IndexerService)(0),              // 1: urnetwork.sidecar.IndexerService
@@ -4608,138 +4784,141 @@ var file_protocol_config_proto_goTypes = []any{
 	(RecordCostMode)(0),              // 8: urnetwork.sidecar.RecordCostMode
 	(VersioningMode)(0),              // 9: urnetwork.sidecar.VersioningMode
 	(BridgeLedgerDisposition)(0),     // 10: urnetwork.sidecar.BridgeLedgerDisposition
-	(*AdminSet)(nil),                 // 11: urnetwork.sidecar.AdminSet
-	(*MemberAdmit)(nil),              // 12: urnetwork.sidecar.MemberAdmit
-	(*SidecarAdmit)(nil),             // 13: urnetwork.sidecar.SidecarAdmit
-	(*AdmissionConfirm)(nil),         // 14: urnetwork.sidecar.AdmissionConfirm
-	(*SponsorSet)(nil),               // 15: urnetwork.sidecar.SponsorSet
-	(*IndexerSet)(nil),               // 16: urnetwork.sidecar.IndexerSet
-	(*HostedMerge)(nil),              // 17: urnetwork.sidecar.HostedMerge
-	(*HostedMergeRepo)(nil),          // 18: urnetwork.sidecar.HostedMergeRepo
-	(*HostedMergeWriter)(nil),        // 19: urnetwork.sidecar.HostedMergeWriter
-	(*IndexerServices)(nil),          // 20: urnetwork.sidecar.IndexerServices
-	(*RecoveryBind)(nil),             // 21: urnetwork.sidecar.RecoveryBind
-	(*RecoveryBindBody)(nil),         // 22: urnetwork.sidecar.RecoveryBindBody
-	(*RecoveryRebind)(nil),           // 23: urnetwork.sidecar.RecoveryRebind
-	(*KeyRegister)(nil),              // 24: urnetwork.sidecar.KeyRegister
-	(*KeyRevoke)(nil),                // 25: urnetwork.sidecar.KeyRevoke
-	(*Delegation)(nil),               // 26: urnetwork.sidecar.Delegation
-	(*DelegationRevoke)(nil),         // 27: urnetwork.sidecar.DelegationRevoke
-	(*AuthKeyBundle)(nil),            // 28: urnetwork.sidecar.AuthKeyBundle
-	(*ServiceDirectorySettings)(nil), // 29: urnetwork.sidecar.ServiceDirectorySettings
-	(*ServiceSettings)(nil),          // 30: urnetwork.sidecar.ServiceSettings
-	(*VersioningRule)(nil),           // 31: urnetwork.sidecar.VersioningRule
-	(*SocketKeyFile)(nil),            // 32: urnetwork.sidecar.SocketKeyFile
-	(*VersioningRules)(nil),          // 33: urnetwork.sidecar.VersioningRules
-	(*AuthorityProposal)(nil),        // 34: urnetwork.sidecar.AuthorityProposal
-	(*AuthorityCosign)(nil),          // 35: urnetwork.sidecar.AuthorityCosign
-	(*RecoveryVeto)(nil),             // 36: urnetwork.sidecar.RecoveryVeto
-	(*ConfigRecord)(nil),             // 37: urnetwork.sidecar.ConfigRecord
-	(*ConfigFold)(nil),               // 38: urnetwork.sidecar.ConfigFold
-	(*ConfigNameTable)(nil),          // 39: urnetwork.sidecar.ConfigNameTable
-	(*ConfigName)(nil),               // 40: urnetwork.sidecar.ConfigName
-	(*ConfigAuthKeyName)(nil),        // 41: urnetwork.sidecar.ConfigAuthKeyName
-	(*ConfigRepoName)(nil),           // 42: urnetwork.sidecar.ConfigRepoName
-	(*ConfigAtomTable)(nil),          // 43: urnetwork.sidecar.ConfigAtomTable
-	(*ConfigAtomName)(nil),           // 44: urnetwork.sidecar.ConfigAtomName
-	(*ConfigRuleTable)(nil),          // 45: urnetwork.sidecar.ConfigRuleTable
-	(*ConfigRuleId)(nil),             // 46: urnetwork.sidecar.ConfigRuleId
-	(*ConfigLabelTable)(nil),         // 47: urnetwork.sidecar.ConfigLabelTable
-	(*ConfigRepoLabel)(nil),          // 48: urnetwork.sidecar.ConfigRepoLabel
-	(*ConfigResolution)(nil),         // 49: urnetwork.sidecar.ConfigResolution
-	(*ConfigMemberResolution)(nil),   // 50: urnetwork.sidecar.ConfigMemberResolution
-	(*ConfigNetworkResolution)(nil),  // 51: urnetwork.sidecar.ConfigNetworkResolution
-	(*ConfigClientResolution)(nil),   // 52: urnetwork.sidecar.ConfigClientResolution
-	(*BridgeLedgerManifest)(nil),     // 53: urnetwork.sidecar.BridgeLedgerManifest
-	(*BridgeLedgerFile)(nil),         // 54: urnetwork.sidecar.BridgeLedgerFile
-	(*BridgeLedgerAddresses)(nil),    // 55: urnetwork.sidecar.BridgeLedgerAddresses
-	(*BridgeLedgerAddressRow)(nil),   // 56: urnetwork.sidecar.BridgeLedgerAddressRow
-	(*BridgeLedgerRules)(nil),        // 57: urnetwork.sidecar.BridgeLedgerRules
-	(*BridgeLedgerRuleRow)(nil),      // 58: urnetwork.sidecar.BridgeLedgerRuleRow
-	(*BridgeLedgerEgressSpecs)(nil),  // 59: urnetwork.sidecar.BridgeLedgerEgressSpecs
-	(*BridgeLedgerEgressRow)(nil),    // 60: urnetwork.sidecar.BridgeLedgerEgressRow
-	(*BridgeLedgerAliases)(nil),      // 61: urnetwork.sidecar.BridgeLedgerAliases
-	(*BridgeLedgerAliasRow)(nil),     // 62: urnetwork.sidecar.BridgeLedgerAliasRow
-	(*bridge.StatementHeader)(nil),   // 63: urnetwork.sidecar.StatementHeader
-	(bridge.MemberRole)(0),           // 64: urnetwork.sidecar.MemberRole
-	(bridge.RecoveryRebindReason)(0), // 65: urnetwork.sidecar.RecoveryRebindReason
-	(bridge.KeyAlg)(0),               // 66: urnetwork.sidecar.KeyAlg
-	(bridge.KeyPurpose)(0),           // 67: urnetwork.sidecar.KeyPurpose
-	(*bridge.WebAuthnEvidence)(nil),  // 68: urnetwork.sidecar.WebAuthnEvidence
-	(*bridge.ForwardScope)(nil),      // 69: urnetwork.sidecar.ForwardScope
-	(*bridge.AuthPin)(nil),           // 70: urnetwork.sidecar.AuthPin
-	(*bridge.TeamScopeRow)(nil),      // 71: urnetwork.sidecar.TeamScopeRow
-	(*bridge.BridgeRouteBody)(nil),   // 72: urnetwork.sidecar.BridgeRouteBody
-	(*bridge.BridgeMapBody)(nil),     // 73: urnetwork.sidecar.BridgeMapBody
-	(bridge.BridgeWithdrawMode)(0),   // 74: urnetwork.sidecar.BridgeWithdrawMode
-	(bridge.BridgeEgressMode)(0),     // 75: urnetwork.sidecar.BridgeEgressMode
-	(*bridge.BridgeAliasBody)(nil),   // 76: urnetwork.sidecar.BridgeAliasBody
+	(MemberActKind)(0),               // 11: urnetwork.sidecar.MemberActKind
+	(*AdminSet)(nil),                 // 12: urnetwork.sidecar.AdminSet
+	(*MemberAdmit)(nil),              // 13: urnetwork.sidecar.MemberAdmit
+	(*SidecarAdmit)(nil),             // 14: urnetwork.sidecar.SidecarAdmit
+	(*AdmissionConfirm)(nil),         // 15: urnetwork.sidecar.AdmissionConfirm
+	(*SponsorSet)(nil),               // 16: urnetwork.sidecar.SponsorSet
+	(*IndexerSet)(nil),               // 17: urnetwork.sidecar.IndexerSet
+	(*HostedMerge)(nil),              // 18: urnetwork.sidecar.HostedMerge
+	(*HostedMergeRepo)(nil),          // 19: urnetwork.sidecar.HostedMergeRepo
+	(*HostedMergeWriter)(nil),        // 20: urnetwork.sidecar.HostedMergeWriter
+	(*IndexerServices)(nil),          // 21: urnetwork.sidecar.IndexerServices
+	(*RecoveryBind)(nil),             // 22: urnetwork.sidecar.RecoveryBind
+	(*RecoveryBindBody)(nil),         // 23: urnetwork.sidecar.RecoveryBindBody
+	(*RecoveryRebind)(nil),           // 24: urnetwork.sidecar.RecoveryRebind
+	(*KeyRegister)(nil),              // 25: urnetwork.sidecar.KeyRegister
+	(*KeyRevoke)(nil),                // 26: urnetwork.sidecar.KeyRevoke
+	(*Delegation)(nil),               // 27: urnetwork.sidecar.Delegation
+	(*DelegationRevoke)(nil),         // 28: urnetwork.sidecar.DelegationRevoke
+	(*AuthKeyBundle)(nil),            // 29: urnetwork.sidecar.AuthKeyBundle
+	(*ServiceDirectorySettings)(nil), // 30: urnetwork.sidecar.ServiceDirectorySettings
+	(*ServiceSettings)(nil),          // 31: urnetwork.sidecar.ServiceSettings
+	(*VersioningRule)(nil),           // 32: urnetwork.sidecar.VersioningRule
+	(*SocketKeyFile)(nil),            // 33: urnetwork.sidecar.SocketKeyFile
+	(*VersioningRules)(nil),          // 34: urnetwork.sidecar.VersioningRules
+	(*AuthorityProposal)(nil),        // 35: urnetwork.sidecar.AuthorityProposal
+	(*AuthorityCosign)(nil),          // 36: urnetwork.sidecar.AuthorityCosign
+	(*RecoveryVeto)(nil),             // 37: urnetwork.sidecar.RecoveryVeto
+	(*ConfigRecord)(nil),             // 38: urnetwork.sidecar.ConfigRecord
+	(*ConfigFold)(nil),               // 39: urnetwork.sidecar.ConfigFold
+	(*ConfigNameTable)(nil),          // 40: urnetwork.sidecar.ConfigNameTable
+	(*ConfigName)(nil),               // 41: urnetwork.sidecar.ConfigName
+	(*ConfigAuthKeyName)(nil),        // 42: urnetwork.sidecar.ConfigAuthKeyName
+	(*ConfigRepoName)(nil),           // 43: urnetwork.sidecar.ConfigRepoName
+	(*ConfigAtomTable)(nil),          // 44: urnetwork.sidecar.ConfigAtomTable
+	(*ConfigAtomName)(nil),           // 45: urnetwork.sidecar.ConfigAtomName
+	(*ConfigRuleTable)(nil),          // 46: urnetwork.sidecar.ConfigRuleTable
+	(*ConfigRuleId)(nil),             // 47: urnetwork.sidecar.ConfigRuleId
+	(*ConfigLabelTable)(nil),         // 48: urnetwork.sidecar.ConfigLabelTable
+	(*ConfigRepoLabel)(nil),          // 49: urnetwork.sidecar.ConfigRepoLabel
+	(*ConfigResolution)(nil),         // 50: urnetwork.sidecar.ConfigResolution
+	(*ConfigMemberResolution)(nil),   // 51: urnetwork.sidecar.ConfigMemberResolution
+	(*ConfigNetworkResolution)(nil),  // 52: urnetwork.sidecar.ConfigNetworkResolution
+	(*ConfigClientResolution)(nil),   // 53: urnetwork.sidecar.ConfigClientResolution
+	(*BridgeLedgerManifest)(nil),     // 54: urnetwork.sidecar.BridgeLedgerManifest
+	(*BridgeLedgerFile)(nil),         // 55: urnetwork.sidecar.BridgeLedgerFile
+	(*BridgeLedgerAddresses)(nil),    // 56: urnetwork.sidecar.BridgeLedgerAddresses
+	(*BridgeLedgerAddressRow)(nil),   // 57: urnetwork.sidecar.BridgeLedgerAddressRow
+	(*BridgeLedgerRules)(nil),        // 58: urnetwork.sidecar.BridgeLedgerRules
+	(*BridgeLedgerRuleRow)(nil),      // 59: urnetwork.sidecar.BridgeLedgerRuleRow
+	(*BridgeLedgerEgressSpecs)(nil),  // 60: urnetwork.sidecar.BridgeLedgerEgressSpecs
+	(*BridgeLedgerEgressRow)(nil),    // 61: urnetwork.sidecar.BridgeLedgerEgressRow
+	(*BridgeLedgerAliases)(nil),      // 62: urnetwork.sidecar.BridgeLedgerAliases
+	(*BridgeLedgerAliasRow)(nil),     // 63: urnetwork.sidecar.BridgeLedgerAliasRow
+	(*MemberAct)(nil),                // 64: urnetwork.sidecar.MemberAct
+	(*bridge.StatementHeader)(nil),   // 65: urnetwork.sidecar.StatementHeader
+	(bridge.MemberRole)(0),           // 66: urnetwork.sidecar.MemberRole
+	(bridge.RecoveryRebindReason)(0), // 67: urnetwork.sidecar.RecoveryRebindReason
+	(bridge.KeyAlg)(0),               // 68: urnetwork.sidecar.KeyAlg
+	(bridge.KeyPurpose)(0),           // 69: urnetwork.sidecar.KeyPurpose
+	(*bridge.WebAuthnEvidence)(nil),  // 70: urnetwork.sidecar.WebAuthnEvidence
+	(*bridge.ForwardScope)(nil),      // 71: urnetwork.sidecar.ForwardScope
+	(*bridge.AuthPin)(nil),           // 72: urnetwork.sidecar.AuthPin
+	(*bridge.TeamScopeRow)(nil),      // 73: urnetwork.sidecar.TeamScopeRow
+	(*bridge.BridgeRouteBody)(nil),   // 74: urnetwork.sidecar.BridgeRouteBody
+	(*bridge.BridgeMapBody)(nil),     // 75: urnetwork.sidecar.BridgeMapBody
+	(bridge.BridgeWithdrawMode)(0),   // 76: urnetwork.sidecar.BridgeWithdrawMode
+	(bridge.BridgeEgressMode)(0),     // 77: urnetwork.sidecar.BridgeEgressMode
+	(*bridge.BridgeAliasBody)(nil),   // 78: urnetwork.sidecar.BridgeAliasBody
 }
 var file_protocol_config_proto_depIdxs = []int32{
-	63, // 0: urnetwork.sidecar.AdminSet.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 1: urnetwork.sidecar.MemberAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
-	64, // 2: urnetwork.sidecar.MemberAdmit.role:type_name -> urnetwork.sidecar.MemberRole
-	63, // 3: urnetwork.sidecar.SidecarAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 4: urnetwork.sidecar.AdmissionConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 5: urnetwork.sidecar.SponsorSet.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 6: urnetwork.sidecar.IndexerSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 0: urnetwork.sidecar.AdminSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 1: urnetwork.sidecar.MemberAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
+	66, // 2: urnetwork.sidecar.MemberAdmit.role:type_name -> urnetwork.sidecar.MemberRole
+	65, // 3: urnetwork.sidecar.SidecarAdmit.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 4: urnetwork.sidecar.AdmissionConfirm.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 5: urnetwork.sidecar.SponsorSet.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 6: urnetwork.sidecar.IndexerSet.header:type_name -> urnetwork.sidecar.StatementHeader
 	0,  // 7: urnetwork.sidecar.IndexerSet.scope:type_name -> urnetwork.sidecar.IndexerScope
-	17, // 8: urnetwork.sidecar.IndexerSet.merge:type_name -> urnetwork.sidecar.HostedMerge
-	19, // 9: urnetwork.sidecar.HostedMerge.writers:type_name -> urnetwork.sidecar.HostedMergeWriter
-	18, // 10: urnetwork.sidecar.HostedMerge.repos:type_name -> urnetwork.sidecar.HostedMergeRepo
+	18, // 8: urnetwork.sidecar.IndexerSet.merge:type_name -> urnetwork.sidecar.HostedMerge
+	20, // 9: urnetwork.sidecar.HostedMerge.writers:type_name -> urnetwork.sidecar.HostedMergeWriter
+	19, // 10: urnetwork.sidecar.HostedMerge.repos:type_name -> urnetwork.sidecar.HostedMergeRepo
 	1,  // 11: urnetwork.sidecar.IndexerServices.services:type_name -> urnetwork.sidecar.IndexerService
-	63, // 12: urnetwork.sidecar.RecoveryBind.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 13: urnetwork.sidecar.RecoveryRebind.header:type_name -> urnetwork.sidecar.StatementHeader
-	65, // 14: urnetwork.sidecar.RecoveryRebind.reason:type_name -> urnetwork.sidecar.RecoveryRebindReason
-	63, // 15: urnetwork.sidecar.KeyRegister.header:type_name -> urnetwork.sidecar.StatementHeader
-	66, // 16: urnetwork.sidecar.KeyRegister.alg:type_name -> urnetwork.sidecar.KeyAlg
-	67, // 17: urnetwork.sidecar.KeyRegister.purpose:type_name -> urnetwork.sidecar.KeyPurpose
-	68, // 18: urnetwork.sidecar.KeyRegister.key_webauthn:type_name -> urnetwork.sidecar.WebAuthnEvidence
-	63, // 19: urnetwork.sidecar.KeyRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 20: urnetwork.sidecar.Delegation.header:type_name -> urnetwork.sidecar.StatementHeader
-	69, // 21: urnetwork.sidecar.Delegation.forward:type_name -> urnetwork.sidecar.ForwardScope
-	63, // 22: urnetwork.sidecar.DelegationRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
-	70, // 23: urnetwork.sidecar.AuthKeyBundle.head:type_name -> urnetwork.sidecar.AuthPin
+	65, // 12: urnetwork.sidecar.RecoveryBind.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 13: urnetwork.sidecar.RecoveryRebind.header:type_name -> urnetwork.sidecar.StatementHeader
+	67, // 14: urnetwork.sidecar.RecoveryRebind.reason:type_name -> urnetwork.sidecar.RecoveryRebindReason
+	65, // 15: urnetwork.sidecar.KeyRegister.header:type_name -> urnetwork.sidecar.StatementHeader
+	68, // 16: urnetwork.sidecar.KeyRegister.alg:type_name -> urnetwork.sidecar.KeyAlg
+	69, // 17: urnetwork.sidecar.KeyRegister.purpose:type_name -> urnetwork.sidecar.KeyPurpose
+	70, // 18: urnetwork.sidecar.KeyRegister.key_webauthn:type_name -> urnetwork.sidecar.WebAuthnEvidence
+	65, // 19: urnetwork.sidecar.KeyRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 20: urnetwork.sidecar.Delegation.header:type_name -> urnetwork.sidecar.StatementHeader
+	71, // 21: urnetwork.sidecar.Delegation.forward:type_name -> urnetwork.sidecar.ForwardScope
+	65, // 22: urnetwork.sidecar.DelegationRevoke.header:type_name -> urnetwork.sidecar.StatementHeader
+	72, // 23: urnetwork.sidecar.AuthKeyBundle.head:type_name -> urnetwork.sidecar.AuthPin
 	6,  // 24: urnetwork.sidecar.ServiceDirectorySettings.runs:type_name -> urnetwork.sidecar.DirectoryRunsMode
 	7,  // 25: urnetwork.sidecar.ServiceDirectorySettings.workers:type_name -> urnetwork.sidecar.DirectoryWorkersMode
 	2,  // 26: urnetwork.sidecar.ServiceSettings.team_mail:type_name -> urnetwork.sidecar.TeamMailMode
 	3,  // 27: urnetwork.sidecar.ServiceSettings.self_admit:type_name -> urnetwork.sidecar.SelfAdmitMode
-	29, // 28: urnetwork.sidecar.ServiceSettings.directory:type_name -> urnetwork.sidecar.ServiceDirectorySettings
+	30, // 28: urnetwork.sidecar.ServiceSettings.directory:type_name -> urnetwork.sidecar.ServiceDirectorySettings
 	8,  // 29: urnetwork.sidecar.ServiceSettings.record_cost:type_name -> urnetwork.sidecar.RecordCostMode
-	71, // 30: urnetwork.sidecar.ServiceSettings.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
+	73, // 30: urnetwork.sidecar.ServiceSettings.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
 	4,  // 31: urnetwork.sidecar.ServiceSettings.go_apps:type_name -> urnetwork.sidecar.GoAppsMode
 	5,  // 32: urnetwork.sidecar.ServiceSettings.direct_links:type_name -> urnetwork.sidecar.DirectLinksMode
 	9,  // 33: urnetwork.sidecar.VersioningRule.versioning:type_name -> urnetwork.sidecar.VersioningMode
-	31, // 34: urnetwork.sidecar.VersioningRules.rules:type_name -> urnetwork.sidecar.VersioningRule
-	63, // 35: urnetwork.sidecar.AuthorityProposal.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 36: urnetwork.sidecar.AuthorityCosign.header:type_name -> urnetwork.sidecar.StatementHeader
-	63, // 37: urnetwork.sidecar.RecoveryVeto.header:type_name -> urnetwork.sidecar.StatementHeader
-	37, // 38: urnetwork.sidecar.ConfigFold.records:type_name -> urnetwork.sidecar.ConfigRecord
-	40, // 39: urnetwork.sidecar.ConfigNameTable.names:type_name -> urnetwork.sidecar.ConfigName
-	41, // 40: urnetwork.sidecar.ConfigNameTable.auth_keys:type_name -> urnetwork.sidecar.ConfigAuthKeyName
-	42, // 41: urnetwork.sidecar.ConfigNameTable.repos:type_name -> urnetwork.sidecar.ConfigRepoName
-	44, // 42: urnetwork.sidecar.ConfigAtomTable.atoms:type_name -> urnetwork.sidecar.ConfigAtomName
-	46, // 43: urnetwork.sidecar.ConfigRuleTable.rules:type_name -> urnetwork.sidecar.ConfigRuleId
-	48, // 44: urnetwork.sidecar.ConfigLabelTable.labels:type_name -> urnetwork.sidecar.ConfigRepoLabel
-	50, // 45: urnetwork.sidecar.ConfigResolution.members:type_name -> urnetwork.sidecar.ConfigMemberResolution
-	51, // 46: urnetwork.sidecar.ConfigResolution.networks:type_name -> urnetwork.sidecar.ConfigNetworkResolution
-	52, // 47: urnetwork.sidecar.ConfigResolution.clients:type_name -> urnetwork.sidecar.ConfigClientResolution
-	54, // 48: urnetwork.sidecar.BridgeLedgerManifest.files:type_name -> urnetwork.sidecar.BridgeLedgerFile
-	56, // 49: urnetwork.sidecar.BridgeLedgerAddresses.rows:type_name -> urnetwork.sidecar.BridgeLedgerAddressRow
-	58, // 50: urnetwork.sidecar.BridgeLedgerRules.rows:type_name -> urnetwork.sidecar.BridgeLedgerRuleRow
+	32, // 34: urnetwork.sidecar.VersioningRules.rules:type_name -> urnetwork.sidecar.VersioningRule
+	65, // 35: urnetwork.sidecar.AuthorityProposal.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 36: urnetwork.sidecar.AuthorityCosign.header:type_name -> urnetwork.sidecar.StatementHeader
+	65, // 37: urnetwork.sidecar.RecoveryVeto.header:type_name -> urnetwork.sidecar.StatementHeader
+	38, // 38: urnetwork.sidecar.ConfigFold.records:type_name -> urnetwork.sidecar.ConfigRecord
+	41, // 39: urnetwork.sidecar.ConfigNameTable.names:type_name -> urnetwork.sidecar.ConfigName
+	42, // 40: urnetwork.sidecar.ConfigNameTable.auth_keys:type_name -> urnetwork.sidecar.ConfigAuthKeyName
+	43, // 41: urnetwork.sidecar.ConfigNameTable.repos:type_name -> urnetwork.sidecar.ConfigRepoName
+	45, // 42: urnetwork.sidecar.ConfigAtomTable.atoms:type_name -> urnetwork.sidecar.ConfigAtomName
+	47, // 43: urnetwork.sidecar.ConfigRuleTable.rules:type_name -> urnetwork.sidecar.ConfigRuleId
+	49, // 44: urnetwork.sidecar.ConfigLabelTable.labels:type_name -> urnetwork.sidecar.ConfigRepoLabel
+	51, // 45: urnetwork.sidecar.ConfigResolution.members:type_name -> urnetwork.sidecar.ConfigMemberResolution
+	52, // 46: urnetwork.sidecar.ConfigResolution.networks:type_name -> urnetwork.sidecar.ConfigNetworkResolution
+	53, // 47: urnetwork.sidecar.ConfigResolution.clients:type_name -> urnetwork.sidecar.ConfigClientResolution
+	55, // 48: urnetwork.sidecar.BridgeLedgerManifest.files:type_name -> urnetwork.sidecar.BridgeLedgerFile
+	57, // 49: urnetwork.sidecar.BridgeLedgerAddresses.rows:type_name -> urnetwork.sidecar.BridgeLedgerAddressRow
+	59, // 50: urnetwork.sidecar.BridgeLedgerRules.rows:type_name -> urnetwork.sidecar.BridgeLedgerRuleRow
 	10, // 51: urnetwork.sidecar.BridgeLedgerRuleRow.disposition:type_name -> urnetwork.sidecar.BridgeLedgerDisposition
-	72, // 52: urnetwork.sidecar.BridgeLedgerRuleRow.route:type_name -> urnetwork.sidecar.BridgeRouteBody
-	73, // 53: urnetwork.sidecar.BridgeLedgerRuleRow.map:type_name -> urnetwork.sidecar.BridgeMapBody
-	74, // 54: urnetwork.sidecar.BridgeLedgerRuleRow.withdraw_mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
-	60, // 55: urnetwork.sidecar.BridgeLedgerEgressSpecs.rows:type_name -> urnetwork.sidecar.BridgeLedgerEgressRow
-	75, // 56: urnetwork.sidecar.BridgeLedgerEgressRow.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
-	62, // 57: urnetwork.sidecar.BridgeLedgerAliases.rows:type_name -> urnetwork.sidecar.BridgeLedgerAliasRow
-	76, // 58: urnetwork.sidecar.BridgeLedgerAliasRow.body:type_name -> urnetwork.sidecar.BridgeAliasBody
-	59, // [59:59] is the sub-list for method output_type
-	59, // [59:59] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	74, // 52: urnetwork.sidecar.BridgeLedgerRuleRow.route:type_name -> urnetwork.sidecar.BridgeRouteBody
+	75, // 53: urnetwork.sidecar.BridgeLedgerRuleRow.map:type_name -> urnetwork.sidecar.BridgeMapBody
+	76, // 54: urnetwork.sidecar.BridgeLedgerRuleRow.withdraw_mode:type_name -> urnetwork.sidecar.BridgeWithdrawMode
+	61, // 55: urnetwork.sidecar.BridgeLedgerEgressSpecs.rows:type_name -> urnetwork.sidecar.BridgeLedgerEgressRow
+	77, // 56: urnetwork.sidecar.BridgeLedgerEgressRow.mode:type_name -> urnetwork.sidecar.BridgeEgressMode
+	63, // 57: urnetwork.sidecar.BridgeLedgerAliases.rows:type_name -> urnetwork.sidecar.BridgeLedgerAliasRow
+	78, // 58: urnetwork.sidecar.BridgeLedgerAliasRow.body:type_name -> urnetwork.sidecar.BridgeAliasBody
+	11, // 59: urnetwork.sidecar.MemberAct.kind:type_name -> urnetwork.sidecar.MemberActKind
+	60, // [60:60] is the sub-list for method output_type
+	60, // [60:60] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_protocol_config_proto_init() }
@@ -4752,8 +4931,8 @@ func file_protocol_config_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_protocol_config_proto_rawDesc), len(file_protocol_config_proto_rawDesc)),
-			NumEnums:      11,
-			NumMessages:   52,
+			NumEnums:      12,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
