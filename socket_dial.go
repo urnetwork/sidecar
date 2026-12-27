@@ -82,8 +82,8 @@ import (
 
 // §9.9's dial settings. A zero AcceptTimeout takes SidecarSocketSettings.DialAcceptTimeout, 5 s.
 type SocketDialSettings struct {
-	// §9.7's filter: "" and 0 ask nothing, and no ALPN ids match every listener. The service applies them once sock-2
-	// names them (plan-SOCK-metadata-rows); meanwhile a claim of another protocol fails the dialer's own check.
+	// §9.7's filter: "" and 0 ask nothing, and no ALPN ids match every listener. The service applies them, and a claim
+	// of another protocol fails the dialer's own check too.
 	Protocol   string
 	MinVersion int
 	Alpn       []string
