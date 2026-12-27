@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -110,9 +111,46 @@ func (self *testStandsGate) asksAndStands(act *testStandingAct) {
 type testDnsKeepingBlock struct {
 	*testDnsBlock
 	behind *DnsZone
+	// the network keeps its own storage: no use is kept, and one presented again writes nothing
+	keepsNoUse bool
+	// the next write under a decision is cut off: "request" before it is written, "answer" after
+	cut string
+	// the zone doesn't read
+	unread bool
 }
 
 func (self *testDnsKeepingBlock) RoundTrip(request *http.Request) (*http.Response, error) {
+	if self.keepsNoUse && request.Method == http.MethodPost && request.URL.Path == DnsRecordsPath {
+		body, err := io.ReadAll(request.Body)
+		written := &DnsRecordsRequest{}
+		if err != nil || json.Unmarshal(body, written) != nil {
+			return nil, errors.New("a body that does not parse")
+		}
+		if written.Approval != nil && written.Approval.Again {
+			refusal := &DnsApiError{Status: http.StatusConflict, Code: DnsApiCodeUseNotKept}
+			return &http.Response{StatusCode: refusal.Status, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(mustJson(refusal.HttpErrorResultBody()))), Request: request}, nil
+		}
+		cut := self.cut
+		self.cut = ""
+		if cut == "request" {
+			return nil, errors.New("connection reset before the write")
+		}
+		plain := request.Clone(request.Context())
+		plain.Body = io.NopCloser(bytes.NewReader(body))
+		plain.Header.Del(DnsIdempotencyKeyHeader)
+		response, err := self.write(plain)
+		if cut == "answer" {
+			return nil, errors.New("connection reset after the write")
+		}
+		return response, err
+	}
+	return self.write(request)
+}
+
+func (self *testDnsKeepingBlock) write(request *http.Request) (*http.Response, error) {
+	if self.unread && request.Method == http.MethodGet && request.URL.Path == DnsZonePath {
+		return nil, errors.New("connection reset before the zone was read")
+	}
 	if self.behind != nil && request.Method == http.MethodGet && request.URL.Path == DnsZonePath {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(mustJson(self.behind))), Request: request}, nil
 	}
@@ -268,6 +306,83 @@ func TestADnsRecordStandsPastWhatOthersWrite(t *testing.T) {
 		zone.RecordSets = slices.DeleteFunc(zone.RecordSets, func(recordSet DnsZoneRecordSet) bool { return recordSet.Name == testStandsDnsOwner })
 	})
 	gate.asks(removal)
+}
+
+// On a network that keeps its own storage our servers keep no use, so an approved record whose write was cut off is
+// never written a second time, by a retry or a restart, in the approval's time or after it: it is done where the zone
+// holds it, or holds none after a removal, and otherwise what became of it is not known and the zone stays as it is, a
+// later record of the person's too.
+func TestADnsRecordCutOffIsWrittenOnceWhereNoUseIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		cut   string
+		later string
+		// a removal, not a value
+		removal bool
+		unread  bool
+		late    bool
+		done    bool
+		// "" for no record
+		want string
+	}{
+		{name: "the answer lost", cut: "answer", done: true, want: "192.0.2.44"},
+		{name: "the answer lost and the yes run out", cut: "answer", late: true, done: true, want: "192.0.2.44"},
+		{name: "the answer lost and a later record", cut: "answer", later: "192.0.2.99", want: "192.0.2.99"},
+		{name: "a later record and the yes run out", cut: "answer", later: "192.0.2.99", late: true, want: "192.0.2.99"},
+		{name: "never written", cut: "request", want: "192.0.2.1"},
+		{name: "never written and the yes run out", cut: "request", late: true, want: "192.0.2.1"},
+		{name: "the answer lost and the zone not read", cut: "answer", unread: true, want: "192.0.2.44"},
+		{name: "a removal whose answer was lost", cut: "answer", removal: true, late: true, done: true},
+		{name: "a removal never written", cut: "request", removal: true, late: true, want: "192.0.2.1"},
+	} {
+		for _, restart := range []bool{false, true} {
+			gate, block, _, act := newTestStandsDns(t)
+			block.keepsNoUse, block.cut = true, c.cut
+			action := &protocol.CanonicalAction{Kind: uint32(SidecarActionDnsSet), DnsValue: "192.0.2.44", DnsTtl: 300}
+			if c.removal {
+				action = &protocol.CanonicalAction{Kind: uint32(SidecarActionDnsDelete)}
+			}
+			set := act("the write", action)
+			gate.world.phoneApproves(gate.asks(set))
+			if err := set.do(); err == nil || block.cut != "" {
+				t.Fatalf("%s: the write was not cut off: %v", c.name, err)
+			}
+			_, writes := block.counts()
+			if c.later != "" {
+				block.stateLock.Lock()
+				for index := range block.zone.RecordSets {
+					if recordSet := &block.zone.RecordSets[index]; recordSet.Name == testStandsDnsOwner && recordSet.Type == "A" {
+						recordSet.Values = []string{c.later}
+					}
+				}
+				block.zone.Version += 1
+				block.stateLock.Unlock()
+			}
+			block.unread = c.unread
+			if c.late {
+				gate.world.clock.advance(30 * 24 * time.Hour)
+			}
+			if restart {
+				gate.world.open()
+				if _, err := gate.world.gate.Reconcile(t.Context()); err != nil {
+					t.Fatalf("%s, after a restart: %v", c.name, err)
+				}
+				unresolved, err := gate.world.ledger.Unresolved()
+				if err != nil || len(unresolved) == 0 != c.done {
+					t.Fatalf("%s, after a restart: %d uses with no outcome, %v", c.name, len(unresolved), err)
+				}
+			} else if err := set.do(); err == nil != c.done {
+				t.Fatalf("%s, by a retry: %v", c.name, err)
+			}
+			want := []string(nil)
+			if c.want != "" {
+				want = []string{c.want}
+			}
+			if _, again := block.counts(); again != writes || !slices.Equal(block.held(), want) {
+				t.Fatalf("%s, restart %t: %d writes more, and the zone holds %v", c.name, restart, again-writes, block.held())
+			}
+		}
+	}
 }
 
 // A cloud computer set to direct internet, taken off it and set to it again.
