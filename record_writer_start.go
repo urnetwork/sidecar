@@ -359,7 +359,7 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 		holds:    &recordHolds{},
 	}
 	args.AgentSubkeys = self.settings.AgentSubkeys
-	if recordSidecarAgentSigner != nil && self.settings.AgentSubkeys != nil && self.settings.AgentSubkeys.SignRecordEntries {
+	if recordSidecarAgentSigner != nil && self.settings.AgentSubkeys != nil {
 		args.SignProvenance = recordSidecarAgentSigner(self)
 	}
 	if runsErr == nil {

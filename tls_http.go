@@ -348,6 +348,11 @@ type tlsHttpHandlerWriter struct {
 	wroteHeader bool
 }
 
+// For http.ResponseController: a component whose answer goes on, as the assistants' tools' does, sends it as it comes.
+func (self *tlsHttpHandlerWriter) Unwrap() http.ResponseWriter {
+	return self.ResponseWriter
+}
+
 // See http.ResponseWriter.
 func (self *tlsHttpHandlerWriter) WriteHeader(status int) {
 	if !self.wroteHeader {

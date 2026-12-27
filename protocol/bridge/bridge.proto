@@ -299,6 +299,14 @@ message BridgeShareSigner {            // Y's config file per accepted share; si
   uint64 config_generation = 2;        // g, as in share_cert
   bytes signer_seed = 3;               // g's ShareSigner: a fresh 32-byte signing seed (§6.9)
   bytes share_cert = 4;                // its Signed ShareCert
+  repeated BridgeShareVoucher vouchers = 5; // whose statements of the share X's side stands on, from the invite's table
+}
+
+// A device whose word on a share the other network takes: an admin's of the sharing network, as its sealed target table
+// named it or a statement of one so named did (BridgeShareStatement).
+message BridgeShareVoucher {
+  bytes sidecar_id = 1;
+  bytes identity_key_sha256 = 2;       // bridge.SigningKeyHash of its identity key, 32 B
 }
 
 message BridgeIpv4Prefix {
@@ -451,6 +459,7 @@ message BridgeShareGrant {
 // The share seal's bodies (§17.9; QD-108): each sealed under K with its label, padded by pad to a multiple of 256 B.
 message BridgeShareTargets {           // label "targets"
   repeated BridgeShareTarget targets = 1;
+  repeated BridgeShareVoucher vouchers = 2; // X's admins' devices as the invite was made, by sidecar_id
   bytes pad = 15;
 }
 

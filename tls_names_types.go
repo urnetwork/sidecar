@@ -74,15 +74,38 @@ const (
 	// A person said yes, and the certificate is on its way, which can take minutes.
 	TlsNameOpening = "opening"
 	TlsNameOpen    = "open"
+	// It was open before ur or the app started again, and opens by itself once what TlsName.Waits says is over. Nobody
+	// can reach it meanwhile.
+	TlsNameWaiting = "waiting"
 	TlsNameEnded   = "ended"
+)
+
+// Why a waiting name isn't open yet.
+const (
+	// This computer hasn't read the network's newest rules and plan since it started.
+	TlsNameWaitsNetwork = "network"
+	// Nothing listens on the port.
+	TlsNameWaitsPortClosed = "port_closed"
+	// Another program is on the port than the one that the person said yes to, or one that can't be told from another.
+	TlsNameWaitsChanged = "changed"
+	// The network's plan, or its first days, don't let it stay as long as was asked, or the plan's limit is used up:
+	// TlsName.Limit has the numbers then.
+	TlsNameWaitsPlan = "plan"
+	// The network's rules don't let it be open now.
+	TlsNameWaitsRules = "rules"
+	// Another device or program has the name.
+	TlsNameWaitsTaken       = "taken"
+	TlsNameWaitsCertificate = "certificate"
+	// Anything else. It is tried again.
+	TlsNameWaitsFailed = "failed"
 )
 
 // Why a name ended.
 const (
-	// ur restarted, which opens nothing again by itself.
+	// ur restarted while the request waited for its yes.
 	TlsNameEndRestarted = "restarted"
 	TlsNameEndTime      = "time"
-	// The person stopped it.
+	// The person stopped it, or took back what they had allowed, also while ur didn't run.
 	TlsNameEndStopped = "stopped"
 	// A person said no, or took the request back.
 	TlsNameEndRefused = "refused"
@@ -231,7 +254,9 @@ type TlsName struct {
 	// A TlsNameAsking to TlsNameEnded id, and for an ended one a TlsNameEnd* id.
 	State string `json:"state"`
 	Ended string `json:"ended,omitempty"`
-	// With TlsNameEndLimit: which limit, and how much of it is used.
+	// Of a waiting one a TlsNameWaits* id.
+	Waits string `json:"waits,omitempty"`
+	// With TlsNameEndLimit, and with TlsNameWaitsPlan where it is a limit: which one, and how much of it is used.
 	Limit *QuotaRefusal `json:"limit,omitempty"`
 	// The approval it waits for while it asks.
 	ApprovalId *Id `json:"approval_id,omitempty"`

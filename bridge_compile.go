@@ -146,8 +146,8 @@ type BridgeCompiled struct {
 
 // A share link of a compiled state: the share and its host in the sharing network.
 type BridgeCompiledShareLink struct {
-	ShareId         Id
-	TargetSidecarId Id
+	ShareId         Id `json:"share_id"`
+	TargetSidecarId Id `json:"target_sidecar_id"`
 }
 
 // SHA-256 of a state's deterministic marshal, which `ur bridge` shows and two compiles of one input share.

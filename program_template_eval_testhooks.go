@@ -23,6 +23,10 @@ type ProgramTemplateEvalExampleForTest struct {
 // What the worker of an evaluation does with one run: an isolated checkout, the agent's work and the grade.
 type ProgramTemplateEvalWorkerForTest = templateEvalWorker
 
+// What an arm puts before the agent, and what the worker read back of it.
+type ProgramTemplateEvalPlacementForTest = templateEvalPlacement
+type ProgramTemplateEvalReachForTest = templateEvalReach
+
 // One rule's evaluation, as its preview states it before a run.
 type ProgramTemplateEvalForTest struct {
 	Scope ProgramTemplateReadScope

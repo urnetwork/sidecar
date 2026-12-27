@@ -89,6 +89,8 @@ type EvsLocalRepo struct {
 	// Empty for an implicit mount.
 	Dir     string
 	BareDir string
+	// the record's Person
+	person bool
 	// The daemon-owned hooks directory, core.hooksPath.
 	HooksDir   string
 	AgentLabel string
@@ -210,6 +212,9 @@ type evsMountRecord struct {
 	AgentLabel string `json:"agent_label,omitempty"`
 	// 32 random bytes drawn at the first ur mount add (plan-EVS1-git-http-credential)
 	HttpSecret []byte `json:"http_secret,omitempty"`
+	// Its person mounted it (EvsMountArgs.Person), so that git's two listeners serve it, after a new start too. One that
+	// an agent made has no mark, and an agent's later mount of the same repo takes none away.
+	Person bool `json:"person,omitempty"`
 }
 
 // One daemon's mounts.
@@ -456,6 +461,7 @@ func (self *EvsMounts) localRepo(repoId Id, record *evsMountRecord) (*EvsLocalRe
 		locks:      NewEvsRefLocks(self.client.settings, self.client.clock),
 		git:        self.git,
 		httpSecret: record.HttpSecret,
+		person:     record.Person,
 	}
 	mount.remake = func(ctx context.Context) error { return self.makeBare(ctx, mount) }
 	mount.sync = newEvsGitSyncEngine(self.client, mount)
@@ -621,8 +627,16 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	if label == "" {
 		label = identity.SidecarId.String()
 	}
-	record := &evsMountRecord{Dir: args.Dir, AgentLabel: label}
-	if held, ok := self.Get(repoId); ok && 0 < len(held.httpSecret) {
+	dir, others, err := self.dirWithLock(repoId, args)
+	if err != nil {
+		return nil, err
+	}
+	record := &evsMountRecord{Dir: dir, AgentLabel: label, Person: args.Person}
+	held, ok := self.Get(repoId)
+	if ok && held.person {
+		record.Person = true
+	}
+	if ok && 0 < len(held.httpSecret) {
 		record.HttpSecret = held.httpSecret
 	} else {
 		record.HttpSecret = make([]byte, evsLocalHttpSecretByteCount)
@@ -682,19 +696,15 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 			}
 		}
 	}
-	data, err := json.Marshal(record)
-	if err != nil {
-		return nil, err
+	for _, other := range others {
+		if err := self.releaseDirWithLock(other); err != nil {
+			return nil, err
+		}
+		if args.Released != nil {
+			args.Released(other.RepoId)
+		}
 	}
-	writer, err := self.client.args.Store.Create(evsMountDirectory + repoId.String())
-	if err != nil {
-		return nil, err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(data); err != nil {
-		return nil, err
-	}
-	if err := writer.Commit(); err != nil {
+	if err := self.keepRecord(repoId, record); err != nil {
 		return nil, err
 	}
 	if held, ok := self.Get(repoId); ok {
@@ -707,6 +717,11 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	defer self.stateLock.Unlock()
 	self.repoIdMounts[repoId] = mount
 	return mount, nil
+}
+
+// Whether git's http and ssh listeners serve this mount: its person mounted it for a directory.
+func (self *EvsLocalRepo) Served() bool {
+	return self.Dir != "" && self.person
 }
 
 // Every mount, by repo id.

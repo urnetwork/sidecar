@@ -197,6 +197,7 @@ func mcpAgentsCaller(call *McpCall, result *McpResult, sessions *mcpAgentsSessio
 			caller.Agent = string(name)
 		}
 		caller.Registered = func(name sidecar.AgentName) { sessions.set(session, name) }
+		caller.Session = call.sharedSession()
 	}
 	return caller
 }

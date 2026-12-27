@@ -107,6 +107,9 @@ var storageMovesToHosted bool
 // What limits say of the network's storage with our servers, for a page. A network that pays nothing has room there for
 // its settings alone, which nobody is shown.
 func (self *SidecarStorageState) readHosted(limits *QuotaLimits) {
+	if limits != nil {
+		self.CanMoveHome, self.PlanEnd = limits.StorageHomeOpen, limits.PlanEnd
+	}
 	local, known := storageLimitsStoreLocal(limits)
 	switch {
 	case !known, limits.Tier == storageTierCommunity:

@@ -36,7 +36,10 @@ var errUrComputeSignInNotOwner = errors.New("refused: allow this read signed in 
 var errUrComputeActNotOwner = errors.New("refused: allow this signed in as the owner of this device's network; nothing was done")
 
 // Runs an act's command with the person's sign-in. A test replaces it.
-var urComputeRunAct = urAdminRunCommandBeside
+var urComputeRunAct = urAdminRunCommandOn
+
+// Why ur asks for a sign-in at all.
+const urComputeWhoseDevice = "This network's files are kept on your own devices, so the server can't tell whose device this is."
 
 // Whether a harness process is among this process's ancestors. A test replaces it.
 var urComputeSignInUnderHarness = func(ctx context.Context, cli *urCli) (bool, error) {
@@ -81,7 +84,7 @@ func callUrComputeView(ctx context.Context, cli *urCli, options docopt.Opts, met
 	if err != nil {
 		return err
 	}
-	body, err := urComputeReadSignedIn(ctx, cli, options, command)
+	body, err := urComputeReadSignedIn(ctx, cli, options, *networkId, command)
 	if err != nil {
 		return err
 	}
@@ -89,38 +92,52 @@ func callUrComputeView(ctx context.Context, cli *urCli, options docopt.Opts, met
 	return callUrCompute(ctx, cli, method, params, false, result)
 }
 
-// Runs one read with the person's own sign-in and answers api's body.
-func urComputeReadSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand) ([]byte, error) {
+// Runs one read with the person's own sign-in to networkId and answers api's body. A sign-in to another network runs
+// nothing: ur sees which one it is for, and api holds it to the network that the command names.
+func urComputeReadSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, networkId sidecar.Id, command *sidecar.AdminCommand) ([]byte, error) {
 	// on stderr, as the consent is, so --json prints the view alone
-	fmt.Fprintf(cli.stderr, "On this network this takes your own sign-in, for this one read.\n")
-	// the command names its network, which the api holds the sign-in to
-	body, err := urAdminRunCommand(ctx, cli, command, nil, urOptionBool(options, "--device"))
+	fmt.Fprintf(cli.stderr, "%s It takes your own sign-in, for this one read.\n", urComputeWhoseDevice)
+	body, err := urAdminRunCommand(ctx, cli, command, &urAdminNetwork{networkId: networkId}, urOptionBool(options, "--device"))
 	if httpErr := (*urcliHttpError)(nil); errors.As(err, &httpErr) && httpErr.Status == http.StatusForbidden {
 		return nil, errUrComputeSignInNotOwner
 	}
 	return body, err
 }
 
-// Runs one act with the person's own sign-in, beside as headers that open what its command commits to, and answers api's
-// body. A refusal's code reads as the device's own does.
-func urComputeActSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand, beside http.Header) ([]byte, error) {
-	fmt.Fprintf(cli.stderr, "On this network this takes your own sign-in, for this one act.\n")
-	body, err := urComputeRunAct(ctx, cli, command, beside, urOptionBool(options, "--device"))
+// An act that was sent and whose answer was lost or failed, with the command that shows what it did.
+type urComputeActLostError struct {
+	look string
+	err  error
+}
+
+func (self *urComputeActLostError) Error() string {
+	return fmt.Sprintf("%v; look at `%s` before you run it again", self.err, self.look)
+}
+
+func (self *urComputeActLostError) Unwrap() error {
+	return self.err
+}
+
+// Runs one act with the person's own sign-in to networkId, as urComputeReadSignedIn does a read, beside as headers that
+// open what its command commits to, and answers api's body. A refusal's code reads as the device's own does.
+func urComputeActSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, networkId sidecar.Id, command *sidecar.AdminCommand, beside http.Header) ([]byte, error) {
+	fmt.Fprintf(cli.stderr, "%s It takes your own sign-in, for this one act: only you can do it, never an agent.\n", urComputeWhoseDevice)
+	body, err := urComputeRunAct(ctx, cli, command, beside, &urAdminNetwork{networkId: networkId}, urOptionBool(options, "--device"))
 	if err == nil {
 		return body, nil
 	}
 	httpErr := (*urcliHttpError)(nil)
-	if !errors.As(err, &httpErr) {
-		return nil, err
-	}
+	answered := errors.As(err, &httpErr)
 	switch {
-	case 500 <= httpErr.Status:
-		// sent, and its answer lost or failed: what it did is in the balance alone, or in the terms
+	case errors.Is(err, errUrcliAnswerLost) || answered && 500 <= httpErr.Status:
+		// what it did is in the balance alone, or in the terms
 		look := "ur compute status"
 		if command.Path == "/compute/terms" {
 			look = "ur compute terms"
 		}
-		return nil, fmt.Errorf("%w; look at `%s` before you run it again", err, look)
+		return nil, &urComputeActLostError{look: look, err: err}
+	case !answered:
+		return nil, err
 	case httpErr.Status == http.StatusForbidden && httpErr.Code == "credential_refused":
 		return nil, errUrComputeActNotOwner
 	case httpErr.Status == http.StatusForbidden || httpErr.Status == http.StatusUnauthorized || httpErr.Code == "":

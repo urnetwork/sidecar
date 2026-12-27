@@ -96,7 +96,7 @@ type DaemonStorageLookForTeamReply struct {
 
 // The methods, beside DaemonStorageMigrateMethods.
 func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
-	return []*DaemonMethod{
+	return append(self.homeMethods(), []*DaemonMethod{
 		{
 			Name:    DaemonMethodStorageLookForTeam,
 			Network: true,
@@ -171,7 +171,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
-	}
+	}...)
 }
 
 // storage.look_for_team.
@@ -303,6 +303,10 @@ func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall
 	migrationId, err := ParseId(params.Migration)
 	if err != nil {
 		return nil, false, errDaemonStorageParams
+	}
+	if moves := call.Sidecar.StorageMoves(); moves.HoldsHome(migrationId) {
+		reply, err := self.homeOn(ctx, call, moves, migrationId, params.Destination)
+		return reply, true, err
 	}
 	moves := call.Sidecar.StorageMoves()
 	if !moves.Holds(migrationId) {

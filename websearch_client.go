@@ -488,7 +488,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	entries, passed, unasked, err := self.candidates(line, query.Engines)
 	if err != nil {
 		call.giveBack()
-		return nil, webSearchTierOff(err, query.TierOff)
+		return nil, webSearchTierOff(err, line, query.TierOff)
 	}
 	accepted, left := false, false
 	for i, entry := range entries {
@@ -516,7 +516,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 			}
 			err = webSearchEnded(err, entry.Engine, append(passed, unasked...))
 			if over {
-				err = webSearchTierOff(err, query.TierOff)
+				err = webSearchTierOff(err, line, query.TierOff)
 			}
 			return nil, err
 		}
@@ -532,7 +532,7 @@ func (self *WebSearchQuery) tierRefusal(ctx context.Context, entry *WebSearchPol
 		return nil
 	}
 	if err := self.AllowsTier(ctx, entry.tier()); err != nil {
-		return webSearchRefusal(WebSearchCodeSearchOff, err, "%s is %s, and that privacy tier is off", WebSearchEngineName(entry.Engine), entry.tier().Words()).over(WebSearchPassedTier)
+		return webSearchRefusal(WebSearchCodeSearchOff, err, "%s", WebSearchTierOffText(entry.Engine, entry.tier())).over(WebSearchPassedTier)
 	}
 	return nil
 }

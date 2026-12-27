@@ -324,9 +324,10 @@ func mcpMailNoteRead(call *McpCall, messageId string, whole bool) {
 	}
 }
 
-// Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow.
+// Whether a call withholds sign-in mail (the file header's sign-in row): true unless its network reads allow, and always
+// for an assistant outside URnetwork.
 func mcpMailWithholds(ctx context.Context, call *McpCall) bool {
-	if call == nil {
+	if call == nil || mcpOutsideOf(call) != nil {
 		return true
 	}
 	network, ok := call.Network.(mcpSignInMailNetwork)

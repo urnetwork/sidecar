@@ -343,7 +343,7 @@ func TestWebSearchTierOffKeepsParallelOut(t *testing.T) {
 		query := testWebSearchQuery()
 		query.Engines, query.TierOff = []string{sidecar.WebSearchEngineBrave}, []string{sidecar.WebSearchEngineParallel}
 		_, err := world.client.Search(t.Context(), query)
-		if came := testWebSearchCameTo(nil, err); came != c.came || world.traffic() != [4]int{c.brave, 0, 0, 0} || !strings.Contains(err.Error(), "Parallel wasn't used: its privacy tier is off") {
+		if came := testWebSearchCameTo(nil, err); came != c.came || world.traffic() != [4]int{c.brave, 0, 0, 0} || !strings.Contains(err.Error(), "Parallel is off while Not private is off") {
 			t.Errorf("Brave %s: %q, %v, %v", c.name, came, world.traffic(), err)
 		}
 	}

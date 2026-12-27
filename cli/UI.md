@@ -298,7 +298,13 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 ur devices                          the member's devices that are in, this one first, then the ones that wait
 ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
 ur devices refuse <sidecar_id>      takes one that waits, and that the person doesn't know, off the list
+ur devices list [--search=<text>] [--connected] [--all]
+                                    every device of the network, as the apps' Manage devices lists them
 ```
+
+- `ur devices list` asks for the person's own sign-in on the terminal. The connected devices come first, then the last
+  signed in, 100 of them, below how many there are. `--all` goes on to the end. `--search` finds a text in a name, a
+  description or the system and model, whatever its case, or a whole client id.
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
   name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
@@ -1009,6 +1015,32 @@ ur admin changes sign <change> [--network=<name>] [--device]
 - A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
 - A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
+## ur admin group-roles (§7.5, §7.6; DESIGN-UI TM8)
+
+```text
+ur admin group-roles [list] [--network=<name>]
+                                        the groups at the team's sign-in provider, the role each stands for, who waits
+                                        for one, and who left a group and still has its role
+ur admin group-roles follow <role> <group> [--network=<name>]
+                                        the role follows the group from then on
+ur admin group-roles unfollow <role> [--network=<name>]
+                                        it follows none any more; whoever has it keeps it
+ur admin group-roles give (--all | <person>...) [--network=<name>]
+                                        gives the people named the role of their group
+ur admin group-roles take <person>... [--network=<name>]
+                                        takes it from somebody who left, where that takes a person's word
+```
+
+- `<role>` is a role's name or an own role's id, `<group>` the provider's name for it or the access rules', and `<person>`
+  an address or a member_id. Owner follows no group.
+- Nobody gets a role by a group alone, since what the provider says comes through the server. Each person is named with
+  their member_id and devices before the question on /dev/tty.
+- Whoever leaves the group loses the role by themselves, with no command. `take` is for an Admin without whom the team
+  would ask fewer signatures.
+- A change may be several steps: the access rules, then what is signed. Each is planned again just before it is made, and
+  the first that isn't as it was shown ends it. What was made stays, and the list shows what is left.
+- A warning of the access rules takes a yes of its own, as with `ur acl`.
+
 ## ur admin team (§20.4)
 
 ```text
@@ -1106,6 +1138,9 @@ ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<clien
 ur admin idp secret <idp_id> [--device]
                                         a new client secret
 ur admin idp remove <idp_id> [--device]
+ur admin idp key [make|new] [--device]  the key that a private_key_jwt provider checks sign-ins with, and its address
+ur admin idp key use <key_id> [--device]
+                                        the new key takes over
 ur admin idp require (on|off) [--device]
                                         whether the Team takes its provider's sign-ins alone
 ur admin idp readmit <member> --network=<name>
@@ -1115,11 +1150,15 @@ ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]
 ur admin idp repair require off [--network=<name>]
 ```
 
-- The first five are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
+- The first seven are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
   The changes are an Owner's alone; an Admin may list. `ur` says on /dev/tty what a change does and asks first, and
   refuses a change that an agent's program asks for.
 - A client secret is typed on /dev/tty and never shown. The command that the person agrees to holds a commitment to it, and
   the secret follows once they agreed.
+- `key` prints the key address, and each key with its id, how it stands and its public half as text. The server keeps the
+  private half. `make` makes the first key, which `ur admin idp add` needs before it adds a `private_key_jwt` provider.
+  `new` makes the next one beside the one in use, and `key use` switches once the provider has it. The old one stays
+  readable for a day.
 - `require on` works once that Owner signed in through the provider themselves within seven days.
 - `remove` says whom it leaves outside. `readmit` lets one of them back in, by address or id: an Owner or an Admin signs in
   on /dev/tty, reads who comes back to which Team, and says yes. While the Team still takes only another provider's

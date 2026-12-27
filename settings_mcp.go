@@ -362,12 +362,21 @@ type SidecarIngestSettings struct {
 	// against a pinned release has not passed, Gemini CLI's at this release, is refused as not in this release, and
 	// joins this list in the change that records its passing live run.
 	InstallHarnesses []string
-	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. Off by default, M6's.
+	// §16.18's filesystem capture (MCP-M6-03): file events narrow a run's scan intervals. On by default.
 	FileEvents bool
-	// The most directories one worktree's watch holds: 4096. A worktree past it is not watched, a missed_event gap.
+	// The most directories one worktree's watch holds, those git ignores left out: 4096. A worktree past it is not
+	// watched, and its runs are captured by their hooks' scans alone.
 	FileEventDirectoryCount int
-	// §16.18's model calls (MCP-M6-03): Codex's PostModelRequest and harness OpenTelemetry as model_call entries. Off by
-	// default, M6's.
+	// How long a worktree must be quiet before what changed is scanned: 300 ms, a reading, a save's writes together.
+	FileEventQuiet time.Duration
+	// The least time between two of a worktree's file event scans, and the longest its changes wait for quiet: 5 s, a
+	// reading, about a busy run's own hooks, so that a log a server writes to costs no more than they do.
+	FileEventInterval time.Duration
+	// The most file_event entries one scan writes: 16, a reading. The change entry lists every path past it, and the
+	// run counts a truncation gap.
+	FileEventEntryCount int
+	// §16.18's model calls (MCP-M6-03): Codex's PostModelRequest and harness OpenTelemetry as model_call entries. On by
+	// default.
 	ModelCalls bool
 	// The largest OTLP export the telemetry receiver reads, in bytes: 4 MiB. A larger one is a dropped export, a gap.
 	TelemetryByteCount int64
@@ -612,10 +621,13 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		ObservedCallCount:           64,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 		InstallHarnesses:            []string{"claude", "codex", "grok"},
-		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on
-		FileEvents:              false,
+		// §16.18's v1 capture (MCP-M6-03)
+		FileEvents:              true,
 		FileEventDirectoryCount: 4096,
-		ModelCalls:              false,
+		FileEventQuiet:          300 * time.Millisecond,
+		FileEventInterval:       5 * time.Second,
+		FileEventEntryCount:     16,
+		ModelCalls:              true,
 		TelemetryByteCount:      4 * 1024 * 1024,
 		ModelCallFieldByteCount: 128,
 		// the telemetry listener and its token (QD-822)

@@ -174,8 +174,10 @@ type TeamAccessRole struct {
 	RoleId *Id    `json:"role_id,omitempty"`
 	Group  string `json:"group,omitempty"`
 	Tag    string `json:"tag,omitempty"`
-	// The directory's group that an own role is compared with, empty for none.
+	// The provider's group that an own role or a built-in one follows, empty for none, and whether the log says so too, so
+	// that whoever leaves the group loses the role (config_role_follow.go).
 	DirectoryGroup string `json:"directory_group,omitempty"`
+	Follows        bool   `json:"follows,omitempty"`
 	// The part of the block that its devices take their addresses from, <c>.<d>/<n> after the block's first two numbers,
 	// empty for none. An own role's or a built-in one's.
 	Range  string              `json:"range,omitempty"`
@@ -529,13 +531,15 @@ func (self *TeamAccessView) openOwnRoles() {
 	for _, entry := range self.compiler.policy.Roles {
 		if entry.BuiltIn != "" {
 			if role := byKey[TeamAccessRoleBuiltIn+":"+entry.BuiltIn]; role != nil {
-				role.Range = entry.Range
+				role.Range, role.DirectoryGroup = entry.Range, entry.Directory
+				role.Follows = self.source.State.RoleFollowsGroup(ConfigFollowRole{BuiltIn: aclRoleBuiltIns[entry.BuiltIn]}, entry.Directory)
 			}
 			continue
 		}
 		roleId := entry.Id
 		role := &TeamAccessRole{Key: teamAccessOwnRoleKey(roleId), Kind: TeamAccessRoleOwn, Name: entry.Name, RoleId: &roleId, Group: entry.Group, Tag: entry.Tag,
-			DirectoryGroup: entry.Directory, Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
+			DirectoryGroup: entry.Directory, Follows: self.source.State.RoleFollowsGroup(ConfigFollowRole{RoleId: roleId}, entry.Directory),
+			Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
 		for _, key := range []string{entry.Group, entry.Tag} {
 			part := byKey[key]
 			if part == nil {
@@ -556,9 +560,20 @@ func (self *TeamAccessView) openOwnRoles() {
 	self.roles = slices.Insert(self.roles, len(teamAccessBuiltInRoles), own...)
 }
 
+// The provider's group that the policy says a role follows, "" for none.
+func (self *TeamAccessView) followedGroup(role ConfigFollowRole) string {
+	for _, held := range self.roles {
+		if role.BuiltIn != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held.Kind == TeamAccessRoleBuiltIn && held.Name == teamAccessRoleName(role.BuiltIn) ||
+			role.BuiltIn == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED && held.RoleId != nil && *held.RoleId == role.RoleId {
+			return held.DirectoryGroup
+		}
+	}
+	return ""
+}
+
 // The key under which a role's own access is listed.
 func teamAccessOwnRoleKey(roleId Id) string {
-	return "role:" + roleId.String()
+	return teamAccessOwnRolePrefix + roleId.String()
 }
 
 // A role's key by its entry in the policy: an own one's, or a built-in one's.
@@ -568,6 +583,8 @@ func (self *AclOwnRole) key() string {
 	}
 	return teamAccessOwnRoleKey(self.Id)
 }
+
+const teamAccessOwnRolePrefix = "role:"
 
 // A tag role's key by its atom, empty for a tag the head's table does not hold.
 func (self *TeamAccessView) tagKey(tagBytes []byte) string {

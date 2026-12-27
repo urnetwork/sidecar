@@ -21,9 +21,9 @@
 //	           by a DELETE naming its LastModified (DESIGN-DETAILS 14.2.5, QD-765). A slot id a dead record lists may
 //	           name an object a committed push holds: an honest retoken's, which took over its refused statement's
 //	           object under its own origin, or a committed version's that a refused push listed again (14.1's A and
-//	           B), and neither is the dead record's own. While EvacuatorSettings.DeleteDeadSlots is off, in the
-//	           release that brings origins, none is queued and every one stays, counted (14.2.8's interim, QD-766),
-//	           a leak of objects of at most 8 KiB that loses no key
+//	           B), and neither is the dead record's own. With EvacuatorSettings.DeleteDeadSlots off, the
+//	           brake, none is queued and every one stays, counted: a leak of objects of at most 8 KiB that loses no
+//	           key
 //	pending    the ref's fence is raised, one head CAS with fence_ms, and the record resolved again on the fenced
 //	           head. While this process's clock is unsure no fence is raised and the record stays. A ref with no
 //	           head is fenced by a placeholder head created with its fence raised (DESIGN-DETAILS 2.2.3)

@@ -30,10 +30,10 @@
 //	          else, a body naming another agent than its header or a signature read at the other version among it:
 //	          invalid, never attributed, and the reader alarms bad_entry; the body still stands on the writer's own
 //	          signature over its commitment
-//	writer    a writer seals version 3 for a draft naming an agent once Sidecar.SignProvenance is bound, which
-//	          Sidecar.Record does only with AgentSubkeys.SignRecordEntries set, off until M6's rollout; an agent
-//	          whose subkey was revoked here (AgentRevoke), or that the signer fails for, seals version 1, since the
-//	          capture matters more than the stronger attribution
+//	writer    a Sidecar's writer seals version 3 for every draft naming an agent, signed for the draft's own time; an
+//	          agent whose subkey was revoked here (AgentRevoke), whose certificate doesn't cover that time, an entry
+//	          that waited in the spool longer than a day before the subkey was made, or that the signer fails for,
+//	          seals version 1, since the capture matters more than the stronger attribution
 //
 // A compromised daemon's entries from its revocation's since_n on are refused at the reader's right step before any
 // body opens (RECORD.md section 5.5), so nothing here reads them unattributed.
@@ -69,8 +69,8 @@ func init() {
 	recordAgentBodySealer = recordAgentBodySeal
 	recordAgentBodyOpener = recordAgentBodyOpen
 	recordAgentBodyStreamOpener = recordAgentBodyOpenStream
-	recordSidecarAgentSigner = func(sidecar *Sidecar) RecordAgentSignFunction {
-		return sidecar.SignProvenance
+	recordSidecarAgentSigner = func(sidecar *Sidecar) RecordAgentEntrySignFunction {
+		return sidecar.signProvenance
 	}
 }
 
