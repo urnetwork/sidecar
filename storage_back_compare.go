@@ -38,7 +38,9 @@ type storageBackCompare struct {
 	source *storageBackSource
 	client *EvsClient
 	// the log and the names of today
-	own       *ConfigState
+	own *ConfigState
+	// today's log didn't go on from the source's (storageBackLogsApart)
+	apart     bool
 	names     map[Id]string
 	sidecarId Id
 	// this device can give a repo its name, without which nobody would know what came
@@ -60,6 +62,7 @@ func (self *Sidecar) newStorageBackCompare(ctx context.Context, record *storageB
 	return &storageBackCompare{
 		sidecar: self, record: record, source: source, client: client, own: own, names: names, sidecarId: identity.SidecarId,
 		canName: configServiceSettingsSigner(own, identity.SidecarId) == nil,
+		apart:   source != nil && storageBackLogsApart(source.state, own, record.Copy),
 	}, nil
 }
 
@@ -186,7 +189,7 @@ func (self *storageBackCompare) repo(ctx context.Context, repoId Id) ([]*storage
 	case storageBackRefsGit(refs):
 		return self.gitPart(ctx, part, refs, present, held)
 	}
-	readerIds, err := storageBackReaders(self.source.state, repoId, self.own, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := storageBackReaders(self.source.state, repoId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +329,7 @@ func (self *storageBackCompare) gitPart(ctx context.Context, part *storageBackPa
 	if repoId, held := self.record.Made[self.record.madeKey(part)]; held && self.names[repoId] != "" {
 		part.As = self.names[repoId]
 	}
-	readerIds, err := storageBackReaders(self.source.state, *part.SourceId, self.own, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := storageBackReaders(self.source.state, *part.SourceId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +433,7 @@ func (self *storageBackCompare) takeoutAgainst(part *storageBackPart) (*storageB
 			}
 		}
 	}
-	readerIds, err := storageBackReaders(from, presentId, self.own, self.sidecarId, self.sidecar.clock.Now())
+	readerIds, err := storageBackReaders(from, presentId, self.own, self.apart, self.sidecarId, self.sidecar.clock.Now())
 	return against, len(readerIds) != 0, err
 }
 
@@ -526,9 +529,24 @@ func (self *storageBackCompare) takeoutLogins(ctx context.Context, takeout *stor
 	return []*storageBackPart{part}, nil
 }
 
+// Whether to, today's log, isn't one that went on from from: it is another storage's, it went another way, or it ends before.
+// from may then have shut somebody out whom to lets in. One that to no longer retains can't be told: an export's is an old one,
+// and a full copy's counts as apart, since a copy may have the entries that were lost with the storage's last holder.
+func storageBackLogsApart(from *ConfigState, to *ConfigState, isCopy bool) bool {
+	if from == to {
+		return false
+	}
+	if !bytes.Equal(from.GenesisSha256(), to.GenesisSha256()) {
+		return true
+	}
+	_, err := to.At(from.Pin())
+	return err != nil && (isCopy || !errors.Is(err, ErrGkmAuthNotRetained))
+}
+
 // The devices that could read a new general repo of this device's, and couldn't read what goes into it: fromId in from, or
-// in the log of today where it stands there, and nothing at all for a nil from. None of this device's own person's.
-func storageBackReaders(from *ConfigState, fromId Id, to *ConfigState, sidecarId Id, now time.Time) ([]Id, error) {
+// in the log of today where it stands there, and nothing at all for a nil from. Where the two logs are apart, a device must
+// have been able to read it in both. None of this device's own person's.
+func storageBackReaders(from *ConfigState, fromId Id, to *ConfigState, apart bool, sidecarId Id, now time.Time) ([]Id, error) {
 	rows := &protocol.AclRows{}
 	if to.aclRows != nil {
 		rows = proto.CloneOf(to.aclRows)
@@ -542,14 +560,23 @@ func storageBackReaders(from *ConfigState, fromId Id, to *ConfigState, sidecarId
 	if err != nil {
 		return nil, err
 	}
-	var fromAcl *AclState
+	fromAcls := []*AclState{}
 	if from != nil {
+		froms := []*ConfigState{from}
 		if row := to.Repo(fromId); row != nil && aclRepoRowStands(row) {
 			// somebody who was shut out since stays so
-			from = to
+			froms = []*ConfigState{to}
+			if apart {
+				// neither log is the later one, so whom either shuts out stays so
+				froms = []*ConfigState{from, to}
+			}
 		}
-		if fromAcl, err = from.Acl(); err != nil {
-			return nil, err
+		for _, state := range froms {
+			acl, err := state.Acl()
+			if err != nil {
+				return nil, err
+			}
+			fromAcls = append(fromAcls, acl)
 		}
 	}
 	ownMemberId, ownMember := configRowMember(to.SidecarRow(sidecarId))
@@ -562,7 +589,8 @@ func storageBackReaders(from *ConfigState, fromId Id, to *ConfigState, sidecarId
 		reads := func(acl *AclState, repoId Id) bool {
 			return acl.EvsAccess(AclSidecarSubject(readerId), repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead)
 		}
-		if reads(toAcl, newId) && (fromAcl == nil || !reads(fromAcl, fromId)) {
+		readBefore := len(fromAcls) != 0 && !slices.ContainsFunc(fromAcls, func(acl *AclState) bool { return !reads(acl, fromId) })
+		if reads(toAcl, newId) && !readBefore {
 			readerIds = append(readerIds, readerId)
 		}
 	}

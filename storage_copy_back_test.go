@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"testing"
@@ -66,17 +67,27 @@ func TestACopyThatIsAheadIsPickedAsAnExport(t *testing.T) {
 	}
 	copies.directoryLock.Unlock()
 
-	// from here on it is picked files, checked and on this disk apart from the copy
-	if err := sidecar.checkStorageBackCopy(ctx); err != nil {
+	// from here on it is picked files, checked and on this disk apart from the copy. The comparison waits: no storage is here
+	if err := sidecar.ActOnStorageBringBack(ctx, &StorageBringBackAct{Act: StorageBringBackActCheckCopy}, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
 	}
-	record, err := sidecar.storageBackRecord()
-	if err != nil {
-		t.Fatal(err)
+	picked := func() *storageBackRecord {
+		record, err := sidecar.storageBackRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
 	}
-	if record.Step != storageBackStepCopied || record.SourceKind != StorageBringBackExport || !record.Own || record.MadeAtMs != take.answer.CurrentAtMs {
+	awaitTestState(t, "the copy is checked", func() bool { return picked().Step == storageBackStepCopied })
+	sidecar.storageBack().stop()
+	record := picked()
+	if record.SourceKind != StorageBringBackExport || !record.Own || !record.Copy || record.MadeAtMs != take.answer.CurrentAtMs {
 		t.Errorf("what is picked: %+v", record)
 	}
+	if !copies.directoryLock.TryLock() {
+		t.Fatal("the copy is held after it was checked")
+	}
+	copies.directoryLock.Unlock()
 	if state := take.copyIn(directory); state == nil || state.Tip.Version != take.copiedThrough {
 		t.Errorf("the copy after it: %+v", state)
 	}
@@ -90,6 +101,7 @@ func TestACopyWhoseLogTheStorageLostComesBack(t *testing.T) {
 	ahead := *take.answer
 	ahead.State = StorageCopyAhead
 	sidecar.storageCopies().setOwn(&ahead)
+	own := take.record().Own
 	folder, close, err := sidecar.openStorageCopyFolder(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -100,11 +112,14 @@ func TestACopyWhoseLogTheStorageLostComesBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer offer.Reader.Close()
-	tip := offer.Reader.Manifest().GetTip()
-	tip.Chain = append([]byte{tip.Chain[0] ^ 1}, tip.Chain[1:]...)
-	state, err := sidecar.verifiedConfigState()
-	if err != nil {
-		t.Fatal(err)
+	// the same storage up to its last entries, where other devices came in than the copy has
+	other := newStorageJoinTestWorld(t).net
+	for _, label := range []string{"another device", "a second one", "a third one"} {
+		other.admitDevice(other.owner, other.device(label, other.ownerMemberId), 0)
+	}
+	state := other.log.State()
+	if tip := offer.Reader.Manifest().GetTip(); !bytes.Equal(state.GenesisSha256(), own.GenesisSha256) || state.n < tip.GetVersion() {
+		t.Fatalf("the storage at %d isn't the copy's gone on, which ends at %d", state.n, tip.GetVersion())
 	}
 	if err := storageBackOwnChain(state, offer); !errors.Is(err, ErrStorageExportInvalid) {
 		t.Errorf("a log that isn't a part of the storage's: %v", err)
