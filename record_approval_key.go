@@ -39,6 +39,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -223,6 +224,19 @@ func approvalKeyWords(action *protocol.CanonicalAction) string {
 			act += ", where it may " + last + " without asking"
 		}
 		return act
+	case StandingApprovalAssistant:
+		use, err := parseAssistantUse(device)
+		if err != nil {
+			return ""
+		}
+		act := "let the assistant that calls itself " + name(use.Name) + " and returns to " + name(use.Site) + " read " + strings.ToLower(use.areaWords())
+		if use.Change {
+			act += " and change things there"
+		}
+		if use.Relay {
+			act += ", also through URnetwork's server, which could read it"
+		}
+		return act + ", for " + strconv.Itoa(use.Days) + " days, with the code " + use.Code
 	case StandingApprovalRepository:
 		use, err := parseGitRepositoryUse(device)
 		if err != nil {

@@ -488,7 +488,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionComputeBudgetRaise,
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
-	SidecarActionGitRepositoryUse, SidecarActionGitPush,
+	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
