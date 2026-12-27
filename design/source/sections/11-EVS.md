@@ -3355,7 +3355,10 @@ designate an Owner designates the store indexer from one of their devices, the d
           step (join, below), one paired with the designating device with no second comparison, its pairing's standing
           for the join's, the rest by the safety number (§7.9's retire row); each island's pairings end as it moves
           in, its merge re-admitting none of the member devices it was paired with, which join by themselves (11.12's
-          config merge), and no device pairs while the network has a network store
+          config merge), and no device pairs while the network has a network store; while no store takes in what
+          another one holds, a device designates itself alone, by `ur indexer add --store` on the computer that becomes
+          the store: storage.designate refuses any other subject before anything is signed and says why, and the mail
+          setup of §15.4 isn't offered (owner decision 1473)
 enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store only on a persistent volume that outlives
           incarnations and is reattached to each new one, its admission carrying capability bit 4, persistent_disk,
           which the admitting device sets once the evidence verifies and without which readers refuse its designation
@@ -4383,8 +4386,11 @@ coverage  a content version newer than the index's coverage is not yet searchabl
           opened document with its row; every writer of a ref writes its index, so an agent could otherwise hide a
           document or plant hits
 off       a ref with no index: hosts with the text scan it (exact, linear), phones and browsers match names and,
-          for mail, i/'s fields, and the result says "index off"; an index in a newer format turns search off for
-          that ref, status "update"; no search reaches a secret, config or mailcfg repo; an owner-bound repo's
+          for mail, i/'s fields, and the result says "index off"; mail is searched so on every host, by i/'s
+          entries of the messages the person's inbox lists, newest first and up to a bound, and the result says
+          what it left out: the text past a message's start, mail older than it got, mail it couldn't read; an
+          index in a newer format turns search off for that ref, status "update"; no search reaches a secret,
+          config or mailcfg repo; an owner-bound repo's
           reader that is not one of its owner's consented devices (an EvsShare subject, the audit reader) deposits
           §16.8's read receipt naming the index files before it decrypts them
 ```

@@ -466,7 +466,8 @@ func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailF
 	self.inboxLock.Lock()
 	defer self.inboxLock.Unlock()
 	self.found = append(self.found, args)
-	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true}, nil
+	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true,
+		LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 7}}, nil
 }
 
 func (self *testUrMailInboxClient) AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error) {

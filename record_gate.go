@@ -25,7 +25,9 @@
 //	   decision the ledger keeps spends only once the log holds it and its request (IC-22's record before the effect)
 //
 // A request whose newest decision for this action denies, or that an approver cancelled, refuses rather than filing
-// again, so a person's no stops the agent instead of asking again, and so does one for the template an action asks.
+// again, so a person's no stops the agent instead of asking again, and so does one for the template an action asks. What
+// the person pressed themselves is the exception (owner decision 1482; person_start.go): their no ends that request, it
+// answers the press that waited on it, and their next press files a new request.
 // An action whose request expired with no use reserved files a new one. A retry of an action whose use is done or
 // not_done answers that outcome, the effect not run again (AU4).
 //
@@ -421,7 +423,7 @@ func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAc
 // path, while that use still answers (answersAgain); one whose use does not is added to over, and none of over counts as
 // usable, since the spend would answer that very use. Then the newest whose decisions approve it, filed tainted first where this run is tainted, so the spend's
 // stale refusal meets only an untainted request the run has no tainted one beside. A newest decided approval that
-// denies or was cancelled refuses.
+// denies or was cancelled refuses, but for the person's own next press, which nothing older answers either.
 func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time,
 	over map[Id]bool) (Id, bool, error) {
 	candidates := self.inbox.candidates(action, sidecarAction.Detail, sidecarAction.RunId, sidecarAction.AgentId)
@@ -430,6 +432,9 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 	// the newest decided request for exactly this action, of the run's taint and of the other: a denial or a cancel
 	// there refuses ahead of an approval of the other taint, which would only be stale and ask again
 	var refusal, refusalTaintMatch error
+	var refusalId, refusalTaintMatchId Id
+	// whether a request of the run's taint is newer than the newest decided one
+	passed := false
 	decidedTaintMatch := false
 	decidedOther := false
 	for _, candidate := range candidates {
@@ -449,12 +454,13 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 			}
 			over[approvalId] = true
 		}
+		taintMatch := candidate.request.Request.GetTainted() == tainted
 		if !candidate.decided || candidate.withdrawn {
 			// one its requester took back says nothing of what is asked now
+			passed = passed || taintMatch && !decidedTaintMatch && bytesEqualAction(candidate.request.Action, action)
 			continue
 		}
 		logCancelled := self.inbox.logCancelled(approvalId)
-		taintMatch := candidate.request.Request.GetTainted() == tainted
 		if answersEarlier && !over[approvalId] && approvalUsable(state, logCancelled, now) {
 			approved = append(approved, approvalId)
 			if taintMatch {
@@ -474,21 +480,27 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 		// only the newest decided request of each taint speaks for it
 		if taintMatch && !decidedTaintMatch {
 			decidedTaintMatch = true
-			refusalTaintMatch = answer
+			refusalTaintMatch, refusalTaintMatchId = answer, approvalId
 		} else if !taintMatch && !decidedOther {
 			decidedOther = true
-			refusal = answer
+			refusal, refusalId = answer, approvalId
 		}
+	}
+	refused := func(answer error, approvalId Id) (Id, bool, error) {
+		if personPresses(ctx, sidecarAction, tainted) && !self.inbox.answersPress(ctx, approvalId, passed) {
+			return Id{}, false, nil
+		}
+		return Id{}, false, answer
 	}
 	switch {
 	case 0 < len(approvedTaintMatch):
 		return approvedTaintMatch[0], true, nil
 	case refusalTaintMatch != nil:
-		return Id{}, false, refusalTaintMatch
+		return refused(refusalTaintMatch, refusalTaintMatchId)
 	case 0 < len(approved):
 		return approved[0], true, nil
 	case refusal != nil:
-		return Id{}, false, refusal
+		return refused(refusal, refusalId)
 	}
 	return Id{}, false, nil
 }

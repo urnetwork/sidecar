@@ -126,7 +126,7 @@ func DaemonGitHostMethods() []*DaemonMethod {
 				if repository.KeyId != nil {
 					keyId = *repository.KeyId
 				}
-				return setup.AllowAddress(ctx, call.Confirmed, repository.Address, keyId)
+				return setup.AllowAddress(ctx, call.Confirmed, repository.Address, keyId, repository.CloudComputers)
 			}),
 		method(DaemonMethodGitHostsRepositoryRemove, true, repositoryParams,
 			func(ctx context.Context, call *DaemonCall, setup *GitHostSetup, params any, reply *DaemonGitHostsReply) error {

@@ -1,6 +1,7 @@
 // GET and POST /compute/terms (DESIGN-COMPUTE §14.3, §21.9; BAL-M13-03): api's compute terms routes, registered with
 // the api/compute frame (compute_api.go), which has checked by then that a GET comes from a member device, untagged,
-// or the network's own credential, and that a POST comes from an Owner or an Admin on a person's surface (an untagged
+// from a device of a network that keeps its own storage, for which api knows no member, or from the network's own
+// credential, and that a POST comes from an Owner or an Admin on a person's surface (an untagged
 // member device, neither an enclave nor admitted by a Delegation, or the network's credential), so no agent, MCP
 // session, tagged sidecar or enclave accepts, and that a POST's body is a JSON object of bounded size with no query.
 //

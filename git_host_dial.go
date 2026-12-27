@@ -11,6 +11,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -24,6 +25,8 @@ type gitHostEgress struct {
 	choice func() (*ServiceEgressDialArgs, error)
 	// The device's own connection, for DialOwn alone; nil for none.
 	own ServiceEgressDialer
+	// Whether this device can have none at all, as a browser: a port that no way out carries is refused for good then.
+	ownNever bool
 }
 
 // See gitHostOpenArgs.Dial.
@@ -32,9 +35,13 @@ func (self *gitHostEgress) Dial(ctx context.Context, host string, port int) (net
 	if err != nil {
 		return nil, err
 	}
-	return gitHostDialBy(ctx, self.dialer, args, host, func(session ServiceEgressDialSession, addrs []netip.Addr) (net.Conn, error) {
+	conn, err := gitHostDialBy(ctx, self.dialer, args, host, func(session ServiceEgressDialSession, addrs []netip.Addr) (net.Conn, error) {
 		return session.DialPinned(ctx, host, uint16(port), addrs)
 	})
+	if self.ownNever && errors.Is(err, ErrGitHostPort) {
+		return nil, ErrGitHostOwnNever
+	}
+	return conn, err
 }
 
 // Opens a window of dialer, looks host up in it, and connects by dial to what was checked.

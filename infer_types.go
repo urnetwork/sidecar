@@ -114,6 +114,9 @@ type InferBinding struct {
 	// The gateway's key for the harness process the token binds; empty for an unbound token, whose calls are checked
 	// against every run of the grant's live harness processes.
 	Handle string `json:"handle,omitempty"`
+	// The marks of the gateway that bound the call, as they stand at the check (GatewayServer.BindingMarks). Nil for a
+	// binding no gateway of this process made, whose marks nobody here can read.
+	marks func(ctx context.Context) ([]string, error)
 }
 
 // Whose budget a call spends (§16.4).

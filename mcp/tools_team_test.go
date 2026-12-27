@@ -264,7 +264,7 @@ func testAwaitResourceUpdated(t *testing.T, conn *testMcpConn, uri string) {
 func TestGrantsChangeNotifies(t *testing.T) {
 	env := newTestTeamToolEnv(t)
 	follower := env.admission.Follower()
-	remove := env.resources.WatchConfig(follower)
+	remove := env.resources.WatchConfig(env.networkId, follower)
 	defer remove()
 	conn := env.conn("2025-11-25")
 	if response := conn.call("resources/subscribe", map[string]any{"uri": McpAclGrantsUri}); response.Error != nil {

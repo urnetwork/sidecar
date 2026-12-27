@@ -175,8 +175,9 @@ func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
 
 	allowed("a device alone")
 	listeners.Listeners = append(listeners.Listeners, &SocketListenerInfo{SidecarId: live, AppMode: SocketStoreAppModeIsland})
-	refused("a live store", indexerStoreRefusedOthers, nil, live)
-	refused("a live store, and another that was shown", indexerStoreRefusedOthers, []Id{NewId()}, live)
+	// storage.designate asked the person nothing, and says where they are asked
+	refused("a live store", indexerStoreRefusedUnasked, nil, live)
+	refused("a live store, and another that was shown", indexerStoreRefusedUnasked, []Id{NewId()}, live)
 	allowed("a live store that was shown", live)
 	net.admitDevice(net.owner, paired, configCapabilityPaired)
 	authority.setState(net.log.State())
@@ -199,6 +200,82 @@ func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
 	if stores := sidecar.StoresElsewhere(t.Context()); len(stores) != 0 {
 		t.Errorf("a hosted network's device asks about %d stores", len(stores))
 	}
+}
+
+// An engine that brings what one store holds into another, in the place of sidecar's own, which can't yet.
+func installTestStorageMerge(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+		MergeAccess: func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+}
+
+// While nothing brings a device's files into another one's store, a device names no other one the network's store: an app
+// isn't offered it, and storage.designate and the mail setup refuse it before anything is signed, with the reason. Itself
+// it may name. With an engine that brings the files over, all of it goes on as before (owner decision 1473).
+func TestDaemonStorageDesignateNamesNoOtherDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	other := net.device("the network's NAS", net.ownerMemberId)
+	net.admitDevice(net.owner, other, 0)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, net.owner.sidecarId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	authority := &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()}
+	sidecar.InstallAuthority(authority)
+	sidecar.setStorageJoinList(func(ctx context.Context) (*SocketListeners, error) { return &SocketListeners{}, nil })
+	refused := func(when string, params *DaemonStorageDesignateParams, want bool) {
+		t.Helper()
+		if err := sidecar.DesignateStoreIndexer(t.Context(), params, SidecarActConfirmed); storageRefusalIs(err, indexerStoreRefusedElsewhere) != want {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	nas := &DaemonStorageDesignateParams{Subject: other.sidecarId.String()}
+	refused("another device", nas, true)
+	refused("this device by its id", &DaemonStorageDesignateParams{Subject: net.owner.sidecarId.String()}, false)
+	refused("this device", &DaemonStorageDesignateParams{}, false)
+	if sidecar.CanSetUpMailStore() {
+		t.Error("the mail setup is offered")
+	}
+	if err := sidecar.DesignateMailStoreReceiver(t.Context(), other.sidecarId, SidecarActConfirmed, nil); !errors.Is(err, ErrMailRemoteRefused) {
+		t.Errorf("the mail setup's act: %v", err)
+	}
+
+	installTestStorageMerge(t, sidecar)
+	refused("another device, whose store takes the files", nas, false)
+	if !sidecar.CanSetUpMailStore() {
+		t.Error("the mail setup isn't offered to the Owner of an island whose files can move")
+	}
+
+	// the one that holds the network's store already may be confirmed by any engine
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(other))
+	authority.setState(net.log.State())
+	installTestStorageNoMerge(t, sidecar)
+	refused("the device that holds the store", nas, false)
+}
+
+// The engine that every Sidecar makes itself, in the place of the one that a test installed.
+func installTestStorageNoMerge(t *testing.T, sidecar *Sidecar) {
+	t.Helper()
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
 }
 
 // Whether err is storage.designate's refusal with message.

@@ -290,7 +290,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
 | `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
 
-**The computer's own unlock (owner decision 1151; built, in no released app, 2026-12-26).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; built, in no released app, 2026-12-26).
+**The computer's own unlock (owner decision 1151; built, in no released app, 2026-12-26).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request. What lasts it approves only where the person started it themselves (owner decision 1472), with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; built, in no released app, 2026-12-26).
 
 **Where there is no `ur` (owner decision 1269; a condition of the first release, not joined yet, 2026-12-24).** Each desktop app runs the sidecar inside itself and asks for the computer's unlock itself. What the unlock can't approve by the rules above is said before the person tries.
 
@@ -341,7 +341,7 @@ What isn't held:
 - *`ur`'s own keys on Windows and Linux.* A program of the same person that reads `ur`'s memory or its key store there has the identity key. It then needs one yes to a key prompt that names only ur.io, and for a single act, where the policy takes the unlock, none. This is so without 1272 too. Closing it takes keys that such a program can't use: a store that gives them to `ur`'s signed program alone, or a signature made in the computer's security chip. A Mac's keychain does the first already for what the signed bundle stores.
 - *On Linux* every program of the person can call `ur-unlock` on the system bus and have it open the password window with words of its own. The window is the system's, nothing is handed over, and the answer goes to that program alone, so it approves nothing.
 
-**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
+**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Since owner decision 1472 also open ports, how a device reaches the internet, a group's mail address and a higher spending limit. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. Where ending it is itself an act that needs a yes, as setting a device's internet access back to automatic or deleting a group's address, Take back asks for that yes, and the line stands until it is given. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language (owner decision 1161; built, in no released app, 2026-12-26).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 
@@ -547,7 +547,7 @@ AD3  a decision evaluated on a projection the spender knows to be forked is refu
 AD4  a gate learns no field it lacked: requester_sidecar_id is the bearer's own, auth_pin holds public ids
 ```
 
-**Approving with the computer's unlock (owner decision 1151).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
+**Approving with the computer's unlock (owner decisions 1151, 1472).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
 
 ```text
 prompt       ur was asked to approve: <act>, for the agent "<name>" on this computer (request <code>). Unlock
@@ -562,20 +562,32 @@ order        the app sends approvals.unlock with the request's id and review, th
              differ, asks, and reads the request again: it must be the same bytes, still open and under the same
              policy. Then it signs over the stored bytes, once. A denial takes the ordinary yes and no unlock
 refused      before any prompt: a caller that is an agent, a container, below a harness's process or one whose
-             process cannot be told; another sidecar's request; anything that lasts or covers more than one act
-             (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
+             process cannot be told; another sidecar's request; anything that lasts and that the person didn't
+             start here, or that covers several acts (below); a policy without unlock; a network whose keys are lost. One prompt at a time, and the
              same limits as a login's password has
 one act      alias_create without a group, alias_delete, dns_set, dns_delete, mail_send, restore, enclave_create,
              enclave_delete, fetch_unlisted_url, tainted_send, calendar_write, service_write, support_send,
              mail_unsubscribe, delivery_review, git_push, and threads_finish for one Finish. A push says the
-             worst it does: deletes, replaces commits, moves a tag, else pushes. A template, a schedule, a
-             standing Finish, reach, a share, an invite, a publish, an egress change, an agent's configuration
-             and a budget are refused: an unlock never gives a lasting permission. A new kind is refused until
-             this list names it
+             worst it does: deletes, replaces commits, moves a tag, else pushes. These pass whoever asks. A new
+             kind is refused until this list or the next one names it
+what lasts   only where the person started it at this computer (owner decision 1472): publish, listen and forward
+             for this computer itself, a share taken from another network included; expose of this computer;
+             egress_change of a device; compute_budget_raise of an agent's limit; program_share;
+             program_schedule; alias_create for a group; threads_finish for a standing Finish. The prompt names
+             what, for whom and how long, from the action's own fields. Each stands under Settings, Approvals
+             with Take back, which works from this computer
+the start    a mark that this process alone sets, for one call and for the kinds that the call's method starts: ur
+             daemon where the caller's whole ancestry is known and holds no agent's program, an app for its own
+             button, a run for the person's own answer in it. No field of a call says it. It is kept beside the
+             request in this computer's own ledger and not in the signed request, so another device or a server
+             learns nothing of it and takes this computer's word. No mark, or a process that can't be told, is no
+             start. A request of an agent's never gets the mark later, and a person's start never joins one
+never        a template, an invite, a share given to another network, a shell on another device, an agent's
+             configuration, an enclave's direct egress and a gateway key's budget, whoever started them
 one session  git_repository_use, only where the repository is on the person's list already: a session that has read
              text from outside asks again, or a scheduled program asks for one that wasn't chosen for it. The yes
-             ends with that session or run (owner decision 1212). Putting a repository on the list, or letting it
-             onto the person's cloud computers, lasts and is refused
+             ends with that session or run (owner decision 1212). A request to put a repository on the list, or to
+             let it onto the person's cloud computers, is refused: the person does both in Settings themselves
 exception    the listen for this device's own mail, smtp/25/mx or a scope's beneath it (owner decisions 1151,
              1152). It lasts until mail is turned off, it receives and never sends, and the prompt says which
              addresses, that it lasts and how to turn it off
@@ -724,6 +736,13 @@ retry       the same action, through a fresh MCP session too, returns the record
             answer from a done outcome says that it was not done now and when it was: the harness before the
             tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
             something standing (an address, a served name, a bridge, a socket's grant) answers what stands
+a no        a denied request refuses the same act of the same run and agent for as long as the request would have
+            lasted, and files nothing, so an agent's or a background worker's act isn't asked again. What the
+            person pressed themselves, in an app or in ur, is the exception: their no ends that request alone.
+            The press that waited on it hears the no, and their next press files a new request, which needs a yes
+            of its own. The mark of the person's start (below) says whose press it is, for acts of every kind.
+            An act in a run, with an agent, in a tainted run, or with what a page's text chose never counts as
+            a press. A caller that can't say which requests its press waited on hears an earlier no once
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the
@@ -1841,7 +1860,10 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
               snippet (<= 200 B), line, open {tool, arguments}
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
-  coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
+  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before_ms,
+              unread} for mail searched without an index: the text past a message's start, mail from before that
+              time, mail that couldn't be read; counts {confirmed, possible, near, untrusted_withheld, masked,
+              repos, excluded}
   status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub

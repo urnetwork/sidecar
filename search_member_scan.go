@@ -58,7 +58,10 @@ func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*Search
 	if memberSearchRecordKind(row.Kind) {
 		return self.recordScan(ctx, repo, ref, row.Kind, key)
 	}
-	if row.Kind != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) {
+	if row.Kind == protocol.RepoKind_REPO_KIND_MAILBOX || AclRepoIsInbox(row) {
+		return self.mailScan(ctx, repo, ref, key)
+	}
+	if row.Kind != protocol.RepoKind_REPO_KIND_GENERAL {
 		return nil, nil
 	}
 	pins := self.evs.pins

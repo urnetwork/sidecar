@@ -200,6 +200,8 @@ type searchRankedHit struct {
 	density      float64
 	// Found by a scan of a ref with no index (search_no_index.go): no index partition.
 	scanned bool
+	// A scanned message's, by its i/ entry.
+	mailEntry *SearchScanDisplay
 }
 
 // §16.10's counts for a phase so far.

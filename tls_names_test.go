@@ -197,7 +197,8 @@ func (self *tlsNamesTestWorld) publish(t *testing.T) *TlsName {
 	return published.Name
 }
 
-// Waits until the newest name stands as state.
+// Waits until the newest name stands as state and is kept so: a list says an end once the name is closed, which is
+// before its grant is taken back.
 func (self *tlsNamesTestWorld) until(t *testing.T, state string) *TlsName {
 	t.Helper()
 	var newest *TlsName
@@ -205,7 +206,11 @@ func (self *tlsNamesTestWorld) until(t *testing.T, state string) *TlsName {
 		if names := self.names.list().Names; len(names) != 0 {
 			newest = names[0]
 		}
-		return newest != nil && newest.State == state
+		if newest == nil || newest.State != state {
+			return false
+		}
+		row := self.names.row(newest.Key)
+		return row == nil || row.State == state
 	})
 	return newest
 }
@@ -655,6 +660,36 @@ func TestTlsNamesSayWhyTheyEnded(t *testing.T) {
 		if len(world.publisher.list()) != 0 || (len(world.revoked()) == 1) != over.grant {
 			t.Errorf("%s: %d open, revoked %x", over.end, len(world.publisher.list()), world.revoked())
 		}
+	}
+}
+
+// The end of a name, looked at while it closes.
+type tlsNamesTestEnding struct {
+	tlsPublishEndpoint
+	look func()
+}
+
+func (self *tlsNamesTestEnding) Close() error {
+	self.look()
+	return self.tlsPublishEndpoint.Close()
+}
+
+// A list read while a name is taken down says why it ends, and not that a person stopped it.
+func TestTlsNamesSayWhyTheyEndWhileTheyClose(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	looks := make(chan *TlsName, 1)
+	world.gate.wrap = func(endpoint tlsPublishEndpoint) tlsPublishEndpoint {
+		return &tlsNamesTestEnding{tlsPublishEndpoint: endpoint, look: func() { looks <- world.names.list().Names[0] }}
+	}
+	world.publish(t)
+	world.backend.approve()
+	world.until(t, TlsNameOpen)
+	world.backend.read(world.port, &tlsNameService{name: "nginx", owner: ListenersOwnerProgram, address: world.backend.services[world.port].address})
+	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndChanged {
+		t.Fatalf("%+v", ended)
+	}
+	if ending := <-looks; ending.State != TlsNameEnded || ending.Ended != TlsNameEndChanged {
+		t.Fatalf("while it closes: %+v", ending)
 	}
 }
 

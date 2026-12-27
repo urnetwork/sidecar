@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 // A page that is its member's full device has no composition to add the evs component, as each app's does, and without
@@ -65,4 +66,46 @@ func TestAFullPagesReplicaRunsTheEvsComponent(t *testing.T) {
 			})
 		})
 	}
+}
+
+// What a page's person changed while the device that holds the network's store was away reaches it once that device is
+// back, with no press and no reload: the replica's component delivers it.
+func TestAPagesQueuedChangeReachesTheStoresHolderOnceItIsBack(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, "out/a.txt", []byte("written in a browser"), 1, nil)
+	pushes := writer.holder.pushCount()
+	changed := make(chan struct{}, 1)
+	client.args.QueueChanged = func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	}
+
+	instance, enrollment := newTestEnrolledInstance(t)
+	local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, SidecarForegroundSettings{})
+	awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
+	replica := &MemberReplica{running: local, evs: client}
+	if err := replica.attachEvs(); err != nil {
+		t.Fatal(err)
+	}
+	defer replica.removeEvs()
+	if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting || writer.holder.pushCount() != pushes {
+		t.Fatalf("with its holder away the change is %v, after %d pushes", entry.State, writer.holder.pushCount()-pushes)
+	}
+
+	writer.holder.comeBack()
+	deadline := time.After(testScaled(30 * time.Second))
+	for client.QueueCount() != 0 {
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("the change still waits: %+v", writer.entry(t, queueId))
+		}
+	}
+	writer.requireCommitted(t, queueId)
+	writer.requireRead(t, "out/a.txt", []byte("written in a browser"))
 }

@@ -75,6 +75,8 @@ type SearchExclusion struct {
 	// The ref, where one ref of the repo is left out; nil for the whole repo.
 	RefId  *Id
 	Reason string
+	// A mailbox or a group inbox.
+	Mail bool
 }
 
 // One ref's coverage in a search (§16.10's coverage row): a gap is reported, never hidden.
@@ -93,6 +95,8 @@ type SearchRepoCoverage struct {
 	AllTotal    int
 	// "searched", or one of the exclusion reasons for a ref outside the search.
 	State string
+	// What a search without its index left out of the ref; nil for nothing, and where nothing is known of it.
+	LeftOut *SearchLeftOut
 }
 
 // A record row's field 7, its writer's sidecar_id (§16.10's records doc table): a field number.
@@ -135,7 +139,7 @@ func searchHitOf(hit *searchRankedHit) SearchHit {
 		result.Partition = SearchPartitionAll
 	}
 	result.PartitionName = searchPartitionName(hit.partition, hit.scanned)
-	result.DocKey = hit.key
+	result.DocKey, result.mailEntry = hit.key, hit.mailEntry
 	if hit.row != nil {
 		result.Path = hit.row.locator
 		result.DocKind = int(hit.row.docKind)
