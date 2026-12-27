@@ -15,7 +15,9 @@
 //     empty effect key a standing grant's write, else the decision the use spends, from the context, with its action
 //     and Idempotency-Key: <effect_key>, so a retry after a lost answer reads the stored result. Lookup re-presents
 //     a stored action under its key, so a restart reconciles a reserved use with no caller alive; the sidecar
-//     registers it for both kinds (RegisterDnsEffectLookups).
+//     registers it for both kinds (RegisterDnsEffectLookups). On a network that keeps its own storage the server keeps
+//     no use (owner decision 816), so there a use presented again writes nothing: it is done where the zone holds what
+//     it wrote and uncertain otherwise, since the record there now may be a later one.
 //   - A refusal is a *DnsApiError, a limit's QuotaRefusal kept whole. Under a decision a refusal proves no effect
 //     only at a use's first presentation (§16.6), which the gate judges; the effect says only that this request
 //     wrote nothing (ErrSidecarEffectNotDone).
@@ -501,7 +503,7 @@ func dnsRecordsApprovalOf(ctx context.Context, canonical []byte) (*DnsRecordsApp
 	if !ok {
 		return nil, false
 	}
-	approval := &DnsRecordsApproval{Decisions: spend.Decisions, Action: canonical}
+	approval := &DnsRecordsApproval{Decisions: spend.Decisions, Action: canonical, Again: spend.Retry}
 	if !bytes.Equal(spend.Action, canonical) {
 		approval.Template = spend.Action
 	}
@@ -539,6 +541,9 @@ func (self *DnsRecordEffect) Run(ctx context.Context, effectKey []byte) ([]byte,
 		request.Approval = approval
 	}
 	answer, err := self.client.write(ctx, request, effectKey)
+	if dnsUseNotKept(err) {
+		return self.client.readUse(ctx, request)
+	}
 	if err != nil {
 		var apiError *DnsApiError
 		if errors.As(err, &apiError) && apiError.Status/100 == 4 {
@@ -547,6 +552,57 @@ func (self *DnsRecordEffect) Run(ctx context.Context, effectKey []byte) ([]byte,
 		return nil, err
 	}
 	return answer, nil
+}
+
+// Whether err is the server's answer that it keeps no use of the network's and wrote nothing.
+func dnsUseNotKept(err error) bool {
+	var apiError *DnsApiError
+	return errors.As(err, &apiError) && apiError.Code == DnsApiCodeUseNotKept
+}
+
+// The answer of a use presented again that the server keeps no row of, writing nothing: the zone read now, where it
+// holds what request writes. An error otherwise, since the record may have been written and changed after.
+func (self *DnsClient) readUse(ctx context.Context, request *DnsRecordsRequest) ([]byte, error) {
+	zone, err := self.fetchZone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !dnsZoneHolds(zone, request) {
+		return nil, errors.New("dns: the zone doesn't hold what the use writes, and whether it did is not known")
+	}
+	return json.Marshal(&DnsRecordsAnswer{Version: zone.Version})
+}
+
+// The record set of name and mnemonic in zone, any type's for "", nil for none.
+func dnsZoneRecordSetOf(zone *DnsZone, name string, mnemonic string) *DnsZoneRecordSet {
+	for index := range zone.RecordSets {
+		recordSet := &zone.RecordSets[index]
+		if CanonicalDnsRecordName(recordSet.Name) == CanonicalDnsRecordName(name) && (mnemonic == "" || recordSet.Type == mnemonic) {
+			return recordSet
+		}
+	}
+	return nil
+}
+
+// Whether zone shows each record set request replaces with its one value and none that it removes, compared as the
+// zone's watch compares one.
+func dnsZoneHolds(zone *DnsZone, request *DnsRecordsRequest) bool {
+	for _, removal := range request.Deletes {
+		if dnsZoneRecordSetOf(zone, removal.Name, removal.Type) != nil {
+			return false
+		}
+	}
+	for _, upsert := range request.Upserts {
+		held := dnsZoneRecordSetOf(zone, upsert.Name, upsert.Type)
+		if held == nil || len(held.Values) != 1 || upsert.Ttl != 0 && held.Ttl != upsert.Ttl {
+			return false
+		}
+		recordType := dnsWatchTypeOf(upsert.Type)
+		if canonicalDnsWatchValue(recordType, held.Values[0]) != canonicalDnsWatchValue(recordType, upsert.Values[0]) {
+			return false
+		}
+	}
+	return true
 }
 
 var _ SidecarEffectStanding = (*DnsRecordEffect)(nil)
@@ -582,39 +638,21 @@ func (self *DnsRecordEffect) Stands(ctx context.Context, effectKey []byte, effec
 		}
 		return false, fmt.Errorf("%w: GET %s is behind this device's own write", ErrDnsClientReply, DnsZonePath)
 	}
-	find := func(name string, mnemonic string) *DnsZoneRecordSet {
-		for index := range zone.RecordSets {
-			recordSet := &zone.RecordSets[index]
-			if CanonicalDnsRecordName(recordSet.Name) == CanonicalDnsRecordName(name) && (mnemonic == "" || recordSet.Type == mnemonic) {
-				return recordSet
-			}
-		}
-		return nil
+	if !dnsZoneHolds(zone, request) {
+		return false, nil
 	}
 	for _, removal := range request.Deletes {
-		if find(removal.Name, removal.Type) != nil {
-			return false, nil
-		}
-		if find(removal.Name, "") == nil {
+		if dnsZoneRecordSetOf(zone, removal.Name, "") == nil {
 			return false, fmt.Errorf("%w: GET %s shows nothing of the name", ErrDnsClientReply, DnsZonePath)
-		}
-	}
-	for _, upsert := range request.Upserts {
-		held := find(upsert.Name, upsert.Type)
-		if held == nil || len(held.Values) != 1 || upsert.Ttl != 0 && held.Ttl != upsert.Ttl {
-			return false, nil
-		}
-		recordType := dnsWatchTypeOf(upsert.Type)
-		if canonicalDnsWatchValue(recordType, held.Values[0]) != canonicalDnsWatchValue(recordType, upsert.Values[0]) {
-			return false, nil
 		}
 	}
 	return true, nil
 }
 
 // A kind's Lookup for dns_set and dns_delete: re-presents the stored action under its effect key with the spend on
-// the context, which the server answers from the use's row once it committed. done with the answer as the effect's
-// reference; anything else leaves the use uncertain, since only the gate knows a first presentation.
+// the context, which the server answers from the use's row once it committed, or, where it keeps no uses, not at all,
+// so the zone is read (readUse). done with the answer as the effect's reference; anything else leaves the use
+// uncertain, since only the gate knows a first presentation.
 func (self *DnsClient) Lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
 	request, err := dnsRecordsRequestOfAction(canonical)
 	if err != nil {
@@ -627,8 +665,12 @@ func (self *DnsClient) Lookup(ctx context.Context, canonical []byte, effectKey [
 	if !ok {
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 	}
+	approval.Again = true
 	request.Approval = approval
 	answer, err := self.write(ctx, request, effectKey)
+	if dnsUseNotKept(err) {
+		answer, err = self.readUse(ctx, request)
+	}
 	if err != nil {
 		return &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: err}, nil
 	}
