@@ -273,7 +273,7 @@ func TestCalendarCaldavKeepsASendersZone(t *testing.T) {
 	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
 		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
 		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
-		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
+		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
 		Clock:     stand.clock,
 	})
 	if err != nil {

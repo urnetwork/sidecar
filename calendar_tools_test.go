@@ -84,7 +84,7 @@ func (self *testCalendarStand) tools(settings *sidecar.CalendarSettings) (*sidec
 		Settings:  settings,
 		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
 		Transport: func() (*sidecar.CalendarTransport, error) { return self.transport, nil },
-		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return self.policy, nil },
+		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return self.policy, nil },
 		Clock:     self.clock,
 	})
 	if err != nil {
@@ -282,7 +282,7 @@ func TestCalendarListDayIsTheCalendars(t *testing.T) {
 	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
 		Links:     func() (sidecar.CalendarToolLinks, error) { return links, nil },
 		Transport: func() (*sidecar.CalendarTransport, error) { return stand.transport, nil },
-		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
+		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return stand.policy, nil },
 		Clock:     stand.clock,
 	})
 	if err != nil {

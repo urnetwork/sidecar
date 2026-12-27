@@ -56,7 +56,9 @@ func newTestCalendarProposalHost(t *testing.T, readOnly bool) *testCalendarPropo
 			host.forbidden.Add(1)
 			return nil, errTestCalendarProposalExternal
 		},
-		Policy:    func() (*ComputeRoutePolicy, error) { return &ComputeRoutePolicy{Enabled: host.enabled}, nil },
+		Policy: func(context.Context) (*ComputeRoutePolicy, error) {
+			return &ComputeRoutePolicy{Enabled: host.enabled}, nil
+		},
 		MailReads: host,
 	})
 	if err != nil {

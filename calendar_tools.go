@@ -92,8 +92,8 @@ type CalendarToolsArgs struct {
 	Links func() (CalendarToolLinks, error)
 	// The transport every call leaves through. Required.
 	Transport func() (*CalendarTransport, error)
-	// The network's calendar route; an error refuses every call. Required.
-	Policy func() (*ComputeRoutePolicy, error)
+	// The network's calendar route, as CalendarTransportArgs.Policy has it; an error refuses the call. Required.
+	Policy func(ctx context.Context) (*ComputeRoutePolicy, error)
 	// Nil refuses every source.
 	MailReads CalendarMailRunReads
 	// Nil flags every URL a tainted run's text carries.
@@ -114,7 +114,7 @@ type CalendarTools struct {
 	settings  *CalendarSettings
 	links     func() (CalendarToolLinks, error)
 	transport func() (*CalendarTransport, error)
-	policy    func() (*ComputeRoutePolicy, error)
+	policy    func(ctx context.Context) (*ComputeRoutePolicy, error)
 	mailReads CalendarMailRunReads
 	runUrls   CalendarRunUrls
 	secrets   func() (SafetySecretMatcher, error)
@@ -226,8 +226,8 @@ func calendarToolDisclosed(ctx context.Context, env *CalendarToolEnv, entries ..
 }
 
 // Whether the network's calendar route is on, refused otherwise.
-func (self *CalendarTools) enabled() error {
-	policy, err := self.policy()
+func (self *CalendarTools) enabled(ctx context.Context) error {
+	policy, err := self.policy(ctx)
 	if err != nil {
 		return calendarRefusal(CalendarCodeUnreachable, err)
 	}
@@ -370,13 +370,7 @@ func newSidecarCalendarTools(sidecar *Sidecar) (*CalendarTools, error) {
 			return sidecar.CalendarLinkStore()
 		},
 		Transport: sidecar.CalendarTransport,
-		Policy: func() (*ComputeRoutePolicy, error) {
-			view, err := sidecar.ComputePolicy()
-			if err != nil {
-				return nil, err
-			}
-			return view.Calendar(), nil
-		},
+		Policy:    sidecar.settledCalendarRoute,
 		Secrets: func() (SafetySecretMatcher, error) {
 			return sidecar.SecretMatcher()
 		},

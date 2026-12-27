@@ -203,7 +203,7 @@ func (self *testCalendarDispatch) write(tool string, args string, selected []uin
 	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
 		Links:     func() (sidecar.CalendarToolLinks, error) { return self.links, nil },
 		Transport: func() (*sidecar.CalendarTransport, error) { return self.stand.transport, nil },
-		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return self.stand.policy, nil },
+		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return self.stand.policy, nil },
 		Clock:     self.stand.clock,
 		Component: func() (*sidecar.CalendarComponent, error) { return self.component, nil },
 	})

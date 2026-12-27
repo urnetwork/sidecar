@@ -257,7 +257,7 @@ func newTestMcpCalendarEnv(t *testing.T, transport func() (*sidecar.CalendarTran
 	tools, err := sidecar.NewCalendarTools(&sidecar.CalendarToolsArgs{
 		Links:     func() (sidecar.CalendarToolLinks, error) { return env.links, nil },
 		Transport: transport,
-		Policy:    func() (*sidecar.ComputeRoutePolicy, error) { return env.policy, nil },
+		Policy:    func(context.Context) (*sidecar.ComputeRoutePolicy, error) { return env.policy, nil },
 		Clock:     env.clock,
 	})
 	if err != nil {

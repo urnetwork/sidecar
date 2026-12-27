@@ -668,7 +668,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 	if env == nil || env.Taint == nil {
 		return nil, errCalendarToolNoRun
 	}
-	if err := self.enabled(); err != nil {
+	if err := self.enabled(ctx); err != nil {
 		return nil, err
 	}
 	calendar, items, err := self.writeItems(tool, raw)
