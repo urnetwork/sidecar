@@ -44,6 +44,9 @@ type takeoutItem struct {
 	aside bool
 	// how many things of the person's it holds, 0 for the one that it is
 	holds int64
+	// it says something of many things, as a table of logins does, so an older one may have what was removed since. The
+	// copy ends with it as it is then
+	table bool
 	// Writes the whole of it. It may be called again after a failure.
 	write func(ctx context.Context, out io.Writer) error
 	// what the last write left out of it, for the index, "" for nothing. Nil is that too
