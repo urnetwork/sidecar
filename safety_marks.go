@@ -16,7 +16,7 @@
 // Nothing said is lost. Where the config has no room for one more, the oldest marks become one that stands for them all
 // (All): then the check approves nothing more anywhere, until the person has approved such a request there themselves.
 // The marks of a device that was removed since stay in force beside the person's own, with nothing to answer
-// (models_member_unconfirmed.go).
+// (models_member_unconfirmed.go), each as said no later than the person's next version, so that they can always end it.
 //
 // Safe for concurrent use.
 
@@ -174,7 +174,29 @@ func bothSafetyMarks(a json.RawMessage, b json.RawMessage) (json.RawMessage, boo
 	return harnessModelsJson(boundSafetyMarks(both, DefaultSafetySettings().AutoMarkMaxCount)), true, nil
 }
 
-// Adds mark, which stays as it is where that act has one, holding the config to maxCount (boundSafetyMarks).
+// marks, none said later than millis. A mark's time is the word of the device that wrote it, and only a later approval of
+// the person's ends it: one dated ahead, by a wrong clock or a thief, would stand against them until that day.
+func safetyMarksUntil(marks []*SafetyMark, millis int64) []*SafetyMark {
+	until := make([]*SafetyMark, len(marks))
+	for i, mark := range marks {
+		held := *mark
+		held.TimeMillis = min(held.TimeMillis, millis)
+		until[i] = &held
+	}
+	return until
+}
+
+// The marks of value as the person's own version takes them in at millis.
+func keepSafetyMarks(value json.RawMessage, millis int64) json.RawMessage {
+	marks, err := parseSafetyMarks(value)
+	if err != nil {
+		// one that doesn't read makes every decision ask
+		return value
+	}
+	return harnessModelsJson(safetyMarksUntil(marks, millis))
+}
+
+// Adds mark, said now, which stays as it is where that act has one, holding the config to maxCount (boundSafetyMarks).
 func safetyMarkChange(mark *SafetyMark, maxCount int) MemberHarnessConfigChange {
 	return func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		marks, err := readSafetyMarks(config)
@@ -184,7 +206,7 @@ func safetyMarkChange(mark *SafetyMark, maxCount int) MemberHarnessConfigChange 
 		if slices.ContainsFunc(marks, func(held *SafetyMark) bool { return held.ApprovalId == mark.ApprovalId }) {
 			return nil, nil
 		}
-		data, err := json.Marshal(boundSafetyMarks(append(marks, mark), maxCount))
+		data, err := json.Marshal(boundSafetyMarks(append(safetyMarksUntil(marks, mark.TimeMillis), mark), maxCount))
 		if err != nil {
 			return nil, err
 		}
