@@ -187,10 +187,14 @@ func (self *Own) secret(ctx context.Context) (*Desktop, *sidecar.TlsCustomSecret
 	if err != nil {
 		return nil, nil, err
 	}
-	if secret := self.args.Running.TlsCustomSecretRepo(); secret == nil || !secret.Admin {
+	secret, err := self.args.Running.TlsCustomSecretRepo(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if secret == nil || !secret.Admin {
 		return nil, nil, sidecar.ErrTlsOwnAdmin
 	}
-	secret, _, err := desktop.SecretRepo(ctx, true)
+	secret, _, err = desktop.SecretRepo(ctx, true)
 	return desktop, secret, err
 }
 

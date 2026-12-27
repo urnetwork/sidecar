@@ -221,7 +221,7 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 	}
 	self.credentials = sidecar.NewCloudCredentialStore(self.secrets)
 	self.Host = world.AddHost("device", owner.MemberId, owner, 0)
-	enclaveFiles, err := newCloudWorldEnclaveFiles(owner.SidecarId, owner.MemberId)
+	enclaveFiles, err := newCloudWorldEnclaveFiles(world.Admission().NetworkId(), owner.SidecarId, owner.MemberId)
 	if err != nil {
 		t.Fatal(err)
 	}
