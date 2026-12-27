@@ -79,7 +79,7 @@ var (
 	// No model was named, and the catalog recommends none for this device.
 	ErrHarnessModelUnnamed = errors.New("name a model: this device's catalog recommends none (ur models lists them)")
 	// A run budget that is not a positive amount of whole cents, or one an open agent does not have.
-	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open agent keeps its own")
+	ErrHarnessRunBudgetInvalid = errors.New("a run budget is a positive amount of USD in whole cents, and an open session keeps its own")
 )
 
 // harness.agent's params.
@@ -591,7 +591,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if agent != nil {
 					if runBudget != nil && harnessAgentRunBudget(agent) != runBudget.RunNanoUsd {
 						// an open agent's budget changes only through kind 21
-						return nil, fmt.Errorf("%w: the open agent's run budget is another", ErrHarnessRunBudgetInvalid)
+						return nil, fmt.Errorf("%w: the open session's run budget is another", ErrHarnessRunBudgetInvalid)
 					}
 					if params.Model != "" {
 						if !person(ctx, call) {

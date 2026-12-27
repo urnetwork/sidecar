@@ -134,7 +134,7 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesInternetAfter:   "It had read content from outside while it couldn't reach the internet.",
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
-	ApprovalNoteDoesManageAgents:    "This device can give tasks to the agents there, steer them and stop them. They spend their sponsor's budget. It can't start new agents or open a shell.",
+	ApprovalNoteDoesManageAgents:    "This device can give tasks to the sessions there, steer them and stop them. They spend their sponsor's budget. It can't start new sessions or open a shell.",
 	ApprovalNoteDoesCreateEnclave:   "This creates a private machine in the cloud.",
 	ApprovalNoteDoesOwnCloud:        "Your own cloud account is billed for it.",
 	ApprovalNoteDoesPriceUnknown:    "Its price isn't known here.",

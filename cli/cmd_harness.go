@@ -109,7 +109,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "harness",
 		usage:   urHarnessUsageLines(),
-		summary: "the Harness in the terminal: prompt an agent of the daemon's and watch it work",
+		summary: "the Harness in the terminal: start or open a session and watch it work",
 		run:     runUrHarness,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHarnessMethods)

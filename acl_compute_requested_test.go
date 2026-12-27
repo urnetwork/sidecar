@@ -32,7 +32,7 @@ func TestHarnessRequestedActionStrictVersion(t *testing.T) {
 		t.Fatal("a repeated version passed")
 	}
 	meaning := approvalRenderMeaning(stored.Action)
-	for _, want := range []string{"manage existing agents", aclTestDst(dst), "until", "budget", "cannot launch"} {
+	for _, want := range []string{"manage existing sessions", aclTestDst(dst), "until", "budget", "cannot start"} {
 		if !strings.Contains(meaning, want) {
 			t.Fatalf("missing %q in %q", want, meaning)
 		}
