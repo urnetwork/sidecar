@@ -82,7 +82,7 @@ func (self *enclaveIndexerCheck) services(indexer ConfigIndexer) ([]protocol.Ind
 	return ConfigIndexerServicesOpener(keys.ConfigKeyAt)(indexer)
 }
 
-// Whether the incarnation told this device a short time ago that its mail receiver is up. It asks nothing.
+// Whether the incarnation told this device a short time ago that the mail edge gives it streams. It asks nothing.
 func (self *enclaveIndexerCheck) receives(sidecarId Id) bool {
 	answer, ok := self.answer(sidecarId)
 	return ok && answer.receiving && self.device.clock.Now().Sub(answer.at) < self.device.enclaveSettings().UnreachableAfter
@@ -182,7 +182,7 @@ func (self *enclaveIndexerCheck) verify(ctx context.Context, enclaveId Id, sidec
 	if indexer, ok := state.EnclaveIndexer(self.device.clock.Now().UnixMilli(), 0, nil); ok && indexer.EnclaveId == enclaveId {
 		incarnations = append(incarnations, indexer.Incarnations...)
 	}
-	self.keep(enclaveIndexerAnswer{enclaveId: enclaveId, sidecarId: sidecarId, provider: provider, receiving: result.MailReceiverUp,
+	self.keep(enclaveIndexerAnswer{enclaveId: enclaveId, sidecarId: sidecarId, provider: provider, receiving: result.MailReceiving,
 		at: self.device.clock.Now()}, incarnations)
 	return EnclaveIndexerConsent{EnclaveId: enclaveId, Provider: provider}, nil
 }
@@ -271,7 +271,10 @@ func (self *Sidecar) EnclaveIndexerNotice(ctx context.Context) (*EnclaveIndexerN
 	notice.SavedMail = self.enclaveSavedMail(ctx, notice.EnclaveId)
 	if indexer, ok := state.EnclaveIndexer(now.UnixMilli(), settings.IndexerTeamReceptionDelay, verification.Receives); ok && indexer.HasRunning {
 		notice.SidecarId = indexer.Running
-		notice.Receiving = indexer.Receiving
+		// the log lets it listen and its time has come, and it told this device itself that the mail edge has it
+		acl, err := state.Acl()
+		notice.Receiving = indexer.Receiving && err == nil && acl.mayReceive(AclSidecarSubject(indexer.Running), AclScope{}, now).Allowed &&
+			verification.Receives(indexer.Running)
 		if signers := state.SidecarRow(indexer.Running).GetAdmissionSigners(); len(signers) != 0 {
 			if starterId, err := IdFromBytes(signers[0]); err == nil {
 				notice.StarterId, notice.StarterMemberId = starterId, memberOf(starterId)

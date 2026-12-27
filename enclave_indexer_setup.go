@@ -235,7 +235,9 @@ type EnclaveIndexerNotice struct {
 	Disclosure   string    `json:"disclosure"`
 	MailAccess   string    `json:"mail_access"`
 	// The incarnation that receives, or will once ReadAt has passed; the zero Id while none is let in.
-	SidecarId Id   `json:"sidecar_id"`
+	SidecarId Id `json:"sidecar_id"`
+	// It receives now: the log lets it listen for the network's mail, its time has come, and a short time ago it told this
+	// device that the mail edge gives it streams. False while any of that isn't known.
 	Receiving bool `json:"receiving"`
 	// The device that started that incarnation and let it in, and its member: another than the signer's after a restart, by
 	// the keeper too.

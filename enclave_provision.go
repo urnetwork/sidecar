@@ -654,7 +654,7 @@ func (self *enclaveAttempt) health(ctx context.Context) (*protocol.EnclaveReadyR
 		report.MailReceiverUp, report.SearchUp = true, true
 		return report, nil
 	}
-	if result.MailReceiverUp || result.SearchUp {
+	if result.MailReceiverUp || result.MailReceiving || result.SearchUp {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	if !result.CardsTakenOver || !result.HarnessServing {

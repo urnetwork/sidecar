@@ -811,12 +811,13 @@ func TestEnclaveDaemonIndexerRole(t *testing.T) {
 	args.StartIndexer = func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error) {
 		return &EnclaveDaemonIndexer{
 			Service: &EnclaveDaemonService{Done: done, Close: func() { close(done) }},
-			Health: func() (bool, bool) {
+			Health: func() EnclaveReadiness {
 				select {
 				case liveness <- time.Time{}:
 				default:
 				}
-				return true, false
+				// what an agents' enclave says is nothing of its
+				return EnclaveReadiness{MailReceiverUp: true, HarnessServing: true, CardsTakenOver: true}
 			},
 		}, nil
 	}

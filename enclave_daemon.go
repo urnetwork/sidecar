@@ -129,7 +129,8 @@ type EnclaveDaemonAgents struct {
 // The indexer's service and its own mail and search health sources.
 type EnclaveDaemonIndexer struct {
 	Service *EnclaveDaemonService
-	Health  func() (mailReceiverUp, searchUp bool)
+	// The indexer's own fields alone; what else it says is left out.
+	Health func() EnclaveReadiness
 }
 
 // What wires one enrolled guest to its network and role.
@@ -495,11 +496,11 @@ func (self *EnclaveDaemon) Readiness() EnclaveReadiness {
 	ssh, harness, cards, indexer := self.ssh, self.harness, self.cards, self.indexer
 	self.lock.Unlock()
 	if indexer != nil && enclaveDaemonServiceRunning(indexer.Service) {
-		mail, search := indexer.Health()
+		health := indexer.Health()
 		if self.stopping.Load() {
 			return EnclaveReadiness{}
 		}
-		return EnclaveReadiness{MailReceiverUp: mail, SearchUp: search}
+		return EnclaveReadiness{MailReceiverUp: health.MailReceiverUp, MailReceiving: health.MailReceiving, SearchUp: health.SearchUp}
 	}
 	serving := enclaveDaemonServiceRunning(ssh) && enclaveDaemonServiceRunning(harness) && !self.stopping.Load()
 	return EnclaveReadiness{HarnessServing: serving, CardsTakenOver: serving && cards}
