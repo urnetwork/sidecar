@@ -11,6 +11,7 @@
 //	POST /network/member-invite-join        Client: the join proof of the bearer's own bound sidecar
 //	                                        (fake_api_invite_join.go)
 //	GET  /network/member-invite-joins       Client: the joins of the devices the test gave a member, a page at a time
+//	POST /sidecar/removal-preview           Client: what a removal signs out (fake_api_removal_preview.go)
 //	POST /sidecar/waiting-refuse            Client: ends the client of a device that waits (fake_api_waiting_refuse.go)
 //	GET  /auth/refresh                      Client, with the ClientKey's proof: a new token, same client and device
 //
@@ -282,6 +283,7 @@ func (self *FakeApi) addCoreRoutes() {
 	self.mux.HandleFunc("GET /sidecar/identity", self.counted("GET /sidecar/identity", self.handleIdentityByClient))
 	self.mux.HandleFunc(fakeApiInviteJoinRoute, self.counted(fakeApiInviteJoinRoute, self.handleInviteJoin))
 	self.mux.HandleFunc(FakeApiInviteJoinsRoute, self.counted(FakeApiInviteJoinsRoute, self.handleInviteJoins))
+	self.mux.HandleFunc(FakeApiRemovalPreviewRoute, self.counted(FakeApiRemovalPreviewRoute, self.handleRemovalPreview))
 	self.mux.HandleFunc(FakeApiWaitingRefuseRoute, self.counted(FakeApiWaitingRefuseRoute, self.handleWaitingRefuse))
 	self.mux.HandleFunc("GET /auth/refresh", self.counted("GET /auth/refresh", self.handleRefresh))
 }

@@ -159,7 +159,6 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 			This:         sidecarId == identity.SidecarId,
 			ReadOnly:     sidecarIsPageWorker(admission.Row.GetCapabilities()),
 			Ephemeral:    admission.Ephemeral,
-			SignsOut:     configRowSignsOut(admission.Row) && !admission.Ephemeral,
 			CanApprove:   revokes != nil && revokes.ApprovalCapable(sidecarId),
 			State:        memberDeviceState(admission, revokes != nil && revokes.Suspended(sidecarId)),
 			RevokeReason: memberDeviceRevokeReason(admission.Row),

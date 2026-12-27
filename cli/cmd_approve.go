@@ -103,7 +103,7 @@ func (self *urDaemonNetwork) approvalRevokePlan(ctx context.Context, approvalId 
 	if err != nil {
 		return nil, err
 	}
-	return running.PreviewApprovalRevoke(approvalId)
+	return running.PreviewApprovalRevoke(ctx, approvalId)
 }
 
 // What a target answers of §7.10's cleanup, beside the approvals: the list a cleanup item's revoke signs, which the
@@ -200,8 +200,8 @@ type urApprovalItem struct {
 	RaisedMs     int64    `json:"raised_ms,omitempty"`
 	SafetyNumber string   `json:"safety_number,omitempty"`
 	Decisions    []string `json:"decisions"`
-	// its revoke answer signs the device's app out of URnetwork too
-	SignsOut bool `json:"signs_out,omitempty"`
+	// what its revoke answer does to the device's app: sidecar.DeviceSignOutEnds, DeviceSignOutUnless, or empty
+	SignOut string `json:"sign_out,omitempty"`
 	// an admission's: the signatures that count so far, and how many it needs
 	SignatureCount   int `json:"signature_count,omitempty"`
 	SignaturesNeeded int `json:"signatures_needed,omitempty"`
@@ -279,6 +279,20 @@ func (self *urDaemonNetwork) admissionClaims(ctx context.Context, items []*sidec
 	return running.AdmissionClaims(ctx, items)
 }
 
+// What a target answers of the sign-ins that a revoke answer ends: Sidecar.ApprovalSignOuts. Optional, as
+// urAdmissionClaimsTarget is.
+type urApprovalSignOutsTarget interface {
+	approvalSignOuts(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]string
+}
+
+func (self *urDaemonNetwork) approvalSignOuts(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]string {
+	running, err := self.approveSidecar(ctx)
+	if err != nil {
+		return nil
+	}
+	return running.ApprovalSignOuts(ctx, items)
+}
+
 // approvals.list's reply.
 type urApprovalsReply struct {
 	Items []*urApprovalItem `json:"items"`
@@ -321,6 +335,10 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if claimed, ok := target.(urAdmissionClaimsTarget); ok {
 					claims = claimed.admissionClaims(ctx, items)
 				}
+				signOuts := map[sidecar.Id]string{}
+				if asked, ok := target.(urApprovalSignOutsTarget); ok {
+					signOuts = asked.approvalSignOuts(ctx, items)
+				}
 				reply := &urApprovalsReply{Items: []*urApprovalItem{}}
 				for _, item := range items {
 					activatesAfterMs := int64(0)
@@ -342,7 +360,7 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						RaisedMs:     max(item.RaisedAt.UnixMilli(), 0),
 						SafetyNumber: item.SafetyNumber,
 						Decisions:    item.Decisions,
-						SignsOut:     item.SignsOut,
+						SignOut:      signOuts[item.ApprovalId],
 
 						SignatureCount:   item.SignatureCount,
 						SignaturesNeeded: item.SignaturesNeeded,
@@ -645,7 +663,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
 		urPrintRevokeLoses(tty, revokePlan.Loses, urRevokeLosesAlarm)
-		urPrintRevokeSignsOut(tty, revokePlan)
+		urPrintRevokeSignOut(tty, revokePlan)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}

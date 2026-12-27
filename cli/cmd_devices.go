@@ -314,11 +314,14 @@ func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, h
 	fmt.Fprintf(tty, "  %s\n", strings.ReplaceAll(hint, "{since}", since))
 }
 
-// What a removal ends beside the device's Sidecar, in the words every app has for it (owner decision 1592). Nothing for a
-// device that lives on no person's sign-in.
-func urPrintRevokeSignsOut(tty io.Writer, plan *sidecar.DaemonDeviceRevokePlan) {
-	if plan.SignsOut {
+// What a removal ends beside the device's Sidecar, in the words every app has for it (owner decision 1592), where the
+// plan says so.
+func urPrintRevokeSignOut(tty io.Writer, plan *sidecar.DaemonDeviceRevokePlan) {
+	switch plan.SignOut {
+	case sidecar.DeviceSignOutEnds:
 		fmt.Fprintln(tty, "  It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again.")
+	case sidecar.DeviceSignOutUnless:
+		fmt.Fprintln(tty, "  It's also signed out of URnetwork, unless you've set up Sidecar there again. Its VPN and providing then stop until you sign in there again.")
 	}
 }
 
@@ -450,7 +453,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
 	urPrintRevokeLoses(tty, plan.Loses, urRevokeLosesOwn)
-	urPrintRevokeSignsOut(tty, plan)
+	urPrintRevokeSignOut(tty, plan)
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}

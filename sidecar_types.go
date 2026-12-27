@@ -112,6 +112,8 @@ type Sidecar struct {
 	alarms sidecarAlarms
 	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
 	admissionNames sync.Map
+	// What api answered of the sign-ins that an approval's revoke ends, by sidecar id (identity_revoke_sign_out.go).
+	approvalSignOuts sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -133,6 +135,8 @@ type Sidecar struct {
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
 	apiRemovalRetry sidecarRetryLoop
+	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
+	removesAgain sidecarRemovesAgain
 	// The statements signed and not landed, posted again one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
@@ -1036,8 +1040,6 @@ type MemberDevice struct {
 	ReadOnly bool
 	// A quick burner.
 	Ephemeral bool
-	// Its removal, as lost or as used by somebody else, signs its app out of URnetwork too: configRowSignsOut.
-	SignsOut bool
 	// It can answer this member's approvals (§16.6's approval-capable device): consented, neither ReadOnly nor
 	// Ephemeral, and standing. False while this sidecar can't tell.
 	CanApprove bool
@@ -1090,8 +1092,9 @@ type DeviceRevokePlan struct {
 	Presence bool
 	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
 	Loses *DeviceRevokeLoses
-	// The device's app is signed out of URnetwork as well: configRowSignsOut.
-	SignsOut bool
+	// What it does to the device's app: a DeviceSignOut* value (identity_revoke_sign_out.go). Only to be shown, and only a
+	// preview's plan has it.
+	SignOut string
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.

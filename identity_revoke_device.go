@@ -764,7 +764,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 // The plan an alarm's revoke answer signs, for a UI to show before the person decides (§5.6's revocation: §18.5's
 // alarm answers that revoke a named device run as PreviewDeviceRevoke and RevokeDevice with the since_n the alarm
 // fixes): a compromise revocation of the item's device from the entry that opened the item. Signing it decides the item.
-func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, error) {
+func (self *Sidecar) PreviewApprovalRevoke(ctx context.Context, approvalId Id) (*DeviceRevokePlan, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
@@ -793,7 +793,9 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	}
 	derivation.cloudScope, derivation.approvalId = cloudScope, &approvalId
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(self.ctx, derivation), nil
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.SignOut = self.planSignOut(ctx, derivation)
+	return plan, nil
 }
 
 // The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed, whatever that loses

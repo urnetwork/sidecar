@@ -333,7 +333,7 @@ func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarA
 // Removes one device as lost: with the effects of the person's own removal where it is the member's device, and by the
 // statement alone for a tagged one.
 func (self *Sidecar) removeAloneDevice(ctx context.Context, sidecarId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	plan, err := self.PreviewDeviceRevoke(ctx, sidecarId, DeviceRevokeLost, time.Time{}, 0)
+	derivation, err := self.previewDeviceRevoke(sidecarId, DeviceRevokeLost, time.Time{}, 0)
 	var refusal *DeviceRevokeError
 	if errors.As(err, &refusal) && refusal.Code == DeviceRevokeCodeNotOwn {
 		return self.runOneStatement(ctx, origin, check, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
@@ -343,7 +343,7 @@ func (self *Sidecar) removeAloneDevice(ctx context.Context, sidecarId Id, origin
 	if err != nil {
 		return err
 	}
-	_, err = self.RevokeDevicePlan(ctx, plan.PlanId, nil, origin, check)
+	_, err = self.RevokeDevicePlan(ctx, derivation.plan.PlanId, nil, origin, check)
 	return err
 }
 

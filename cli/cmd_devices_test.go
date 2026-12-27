@@ -325,9 +325,17 @@ func TestRevokeNeedsTty(t *testing.T) {
 // that, ur says that the device is still signed in and where to remove it.
 func TestRevokeSaysWhetherTheAppIsSignedOut(t *testing.T) {
 	phoneId := sidecar.NewId()
-	for _, one := range []struct{ signsOut, stillSignedIn bool }{{true, false}, {true, true}, {false, false}} {
+	for _, one := range []struct {
+		signOut       string
+		stillSignedIn bool
+		said          string
+	}{
+		{sidecar.DeviceSignOutEnds, false, "It's also signed out of URnetwork. Its VPN and providing stop until you sign in there again."},
+		{sidecar.DeviceSignOutUnless, true, "It's also signed out of URnetwork, unless you've set up Sidecar there again. Its VPN and providing then stop until you sign in there again."},
+		{sidecar.DeviceSignOutNone, false, ""},
+	} {
 		plan := testDevicesPlan(phoneId)
-		plan.SignsOut = one.signsOut
+		plan.SignOut = one.signOut
 		daemon := startTestDevicesDaemon(t, &testUrDevices{
 			preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
 			revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 41, VaultRead: true, StillSignedIn: one.stillSignedIn},
@@ -338,8 +346,8 @@ func TestRevokeSaysWhetherTheAppIsSignedOut(t *testing.T) {
 		if code := cli.main(context.Background(), []string{"ur", "devices", "revoke", phoneId.String(), "--still-have"}); code != urExitOk {
 			t.Fatalf("%+v: exit %d: %q", one, code, stderr.String())
 		}
-		if said := strings.Contains(tty.written.String(), "It's also signed out of URnetwork."); said != one.signsOut {
-			t.Errorf("%+v: the terminal showed %q", one, tty.written.String())
+		if written := tty.written.String(); !strings.Contains(written, one.said) || strings.Contains(written, "signed out") != (one.said != "") {
+			t.Errorf("%+v: the terminal showed %q", one, written)
 		}
 		if said := strings.Contains(stdout.String(), "still signed in to URnetwork"); said != one.stillSignedIn {
 			t.Errorf("%+v: the result: %q", one, stdout.String())

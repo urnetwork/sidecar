@@ -90,8 +90,6 @@ type DaemonDevice struct {
 	This      bool   `json:"this,omitempty"`
 	ReadOnly  bool   `json:"read_only,omitempty"`
 	Ephemeral bool   `json:"ephemeral,omitempty"`
-	// MemberDevice.SignsOut.
-	SignsOut bool `json:"signs_out,omitempty"`
 	// It can answer this member's approvals. An older daemon leaves it out.
 	CanApprove bool   `json:"can_approve,omitempty"`
 	State      string `json:"state"`
@@ -172,8 +170,8 @@ type DaemonDeviceRevokePlan struct {
 	Signatures  int                       `json:"signatures"`
 	Presence    bool                      `json:"presence,omitempty"`
 	Loses       *DaemonDeviceRevokeLoses  `json:"loses,omitempty"`
-	// DeviceRevokePlan.SignsOut.
-	SignsOut bool `json:"signs_out,omitempty"`
+	// DeviceRevokePlan.SignOut.
+	SignOut string `json:"sign_out,omitempty"`
 }
 
 // What no device could open any more after a removal: see DeviceRevokeLoses.
@@ -328,7 +326,6 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			This:         device.This,
 			ReadOnly:     device.ReadOnly,
 			Ephemeral:    device.Ephemeral,
-			SignsOut:     device.SignsOut,
 			CanApprove:   device.CanApprove,
 			State:        device.State,
 			RevokeReason: device.RevokeReason,
@@ -370,7 +367,7 @@ func NewDaemonDeviceRevokePlan(plan *DeviceRevokePlan) *DaemonDeviceRevokePlan {
 		Signatures:  plan.Signatures,
 		Presence:    plan.Presence,
 		Loses:       daemonDeviceRevokeLoses(plan.Loses),
-		SignsOut:    plan.SignsOut,
+		SignOut:     plan.SignOut,
 	}
 }
 
@@ -423,7 +420,7 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 // The plan that devices.preview's params ask for.
 func daemonDevicesPreview(ctx context.Context, running *Sidecar, params *DaemonDevicesPreviewParams) (*DeviceRevokePlan, error) {
 	if params.ApprovalId != nil {
-		return running.PreviewApprovalRevoke(*params.ApprovalId)
+		return running.PreviewApprovalRevoke(ctx, *params.ApprovalId)
 	}
 	sidecarId, err := daemonDevicesTarget(running, params.Device)
 	if err != nil {

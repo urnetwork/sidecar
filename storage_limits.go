@@ -207,14 +207,16 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errors.New("storage limits: no api")
 	}
 	networkId := self.enrolledNetworkId()
-	limits, err := api.Limits(ctx)
+	answer, err := api.limitsAnswer(ctx)
 	if err != nil {
 		return err
 	}
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimits(networkId, limits)
+	self.setNetworkStorageLimits(networkId, answer.QuotaLimits)
+	// by the mode that these limits give
+	self.noteRestoredSince(answer.RestoredSinceMs)
 	return nil
 }
 

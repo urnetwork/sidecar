@@ -990,7 +990,10 @@ api        api            next, behind restore_hold, before api's public routes,
                           TLSA deletions committing as ordinary dns writes; re-creates rev/ objects for those
                           under 20 min old (§7.8); and raises every sidecar_push_token row's rev by 2^32 and
                           its update_time to now, so §18.7's sweep re-applies each row above any revision the
-                          lost primary applied (FS-42)
+                          lost primary applied (FS-42). A removal since the dump ends the device's sign-in
+                          again (7.10); one from before it signs nobody out. It ends only once sidecar.yml's
+                          restored_since names the older dump's time (19.11), which has the devices of
+                          Community networks send theirs again
 labels     taskworker     re-reads CT for <root> names logged since the sidecar dump's time minus 7 d; a
                           label or alias missing from dns_label goes in as retiring, owner unknown; a device
                           that signs (name, network_id, nonce = the incident id) with the key of a logged
@@ -1127,6 +1130,10 @@ sidecar:
                              # answers ContractError.Setup; open streams, sockets and edges run on, the dns and api
                              # steps run as jobs behind it, the runbook's first step sets it and the api step's end
                              # clears it; a reader that cannot read the file keeps its last answer
+  restored_since: <time>     # 19.10's restore: the older dump's snapshot time, RFC 3339, absent where nothing was ever
+                             # restored. Set beside restore_hold and left there until the next restore, since a device
+                             # may be away for long: GET /sidecar/limits answers it, and on Community a device sends the
+                             # removals that it signed since then again (7.10)
   place_new: meta-1          # 19.9: the metadata cluster that takes new repos; absent, the first
   drained: []                # W1: lb interfaces the dns edges and warpctl dns's <env>-lb sets leave out
   certs: {enabled: false}    # §13.15's two installs, api's and taskworker's: off, nothing of certs runs, so the

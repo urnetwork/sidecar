@@ -28,6 +28,8 @@
 //	        at a time, and at each repost of the pending statements, ahead of them: the daemon's at each generation's
 //	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements)
 //
+// After a restore of api's database this device's removals since the backup go again: identity_remove_again.go.
+//
 // Pro and Team (StorageMode hosted) keep no record: their revocation lands at api's own log, as today. Nothing here
 // creates or unwraps a key.
 //
@@ -77,6 +79,8 @@ type sidecarPendingRemove struct {
 	stale *sidecarStaleRevocation
 	// api's refusal, once it gave one: never kept
 	refusal *SidecarApiError
+	// api answered it, a removal or a refusal: never kept
+	answered bool
 }
 
 // A loop that posts again what stayed unanswered, one at a time (Sidecar.retryUntilNoneStays): the removals'
@@ -334,6 +338,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 	if err != nil && !sidecarRemoveAnswered(err) {
 		return err
 	}
+	remove.answered = true
 	if errors.As(err, &remove.refusal) {
 		self.log.Warningf("[identity]api refused the removal of statement %s: %s", remove.id, err)
 	}

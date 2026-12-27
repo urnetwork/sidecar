@@ -707,7 +707,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # hold keeps a network's support messages past their time, and no dump holds them. Written, and in no release.
 # v123, updated 2026-12-27 for the end of a removed device's sign-in (owner decision 1592). api-5 keeps with each binding the
 # app's own client and the session of the sign-in that the device lives on, and api-7 the ids of the removals appended here
-# whose effects are owed. Written, and in no release.
+# whose effects are owed; api sees, and keeps nowhere, which other devices a removal, or the question before it, may leave a
+# sign-in to. Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -813,7 +814,7 @@ api-4:
 api-5:
   service: api
   store: sidecar_identity, sidecar_identity_binding
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15

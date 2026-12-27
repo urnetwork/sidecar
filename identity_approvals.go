@@ -91,8 +91,6 @@ type SidecarApprovalItem struct {
 	// What this device may answer it: approve, deny, revoke. Empty for an admission this device's member has signed
 	// that waits for others.
 	Decisions []string
-	// Its revoke answer signs the device's app out of URnetwork too: DeviceRevokePlan.SignsOut.
-	SignsOut bool
 	// A recovery_window's: who may stop it, SidecarStopByOwner or SidecarStopByAdmin, whether or not this device is one of
 	// them, and whether nobody else has to sign it. Zero for any other kind.
 	StopBy string
@@ -506,11 +504,6 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		}
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
-		}
-		if item.SidecarId != nil && slices.Contains(approvalItem.Decisions, SidecarDecisionRevoke) {
-			if admission := authority.Admission(*item.SidecarId); admission != nil {
-				approvalItem.SignsOut = configRowSignsOut(admission.Row)
-			}
 		}
 		self.setApprovalRecovery(authority, item, approvalItem)
 		if item.Kind == SidecarApprovalAdmission {

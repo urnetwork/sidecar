@@ -362,8 +362,8 @@ func TestRemoveAtApiTellsThatTheAppIsStillSignedIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !plan.SignsOut {
-			t.Errorf("%s: the plan of a person's device doesn't say that its app is signed out", answer)
+		if plan.SignOut != DeviceSignOutUnless {
+			t.Errorf("%s: with no log at hand the plan of a person's device says %q", answer, plan.SignOut)
 		}
 		revocation, err := world.sidecar.RevokeDevicePlan(context.Background(), plan.PlanId, nil, SidecarActConfirmed, nil)
 		if !errors.Is(err, ErrSidecarActPending) || revocation == nil || revocation.StillSignedIn != still {
