@@ -235,6 +235,8 @@ type sidecarAct struct {
 	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
 	// asks for; never the other way round
 	keyed bool
+	// what a browser's sheet says of the act beside its statements' own lines
+	adds []*ApprovalLine
 	// Asked once the presence check or the hold has answered, right before anything is signed: a person may take minutes
 	// over either, the log moves on meanwhile, and what they confirmed may no longer hold. Its error signs nothing. Nil
 	// where the act means the same wherever the log stands.
@@ -527,6 +529,15 @@ func (self *sidecarAct) CountersignedBytes() ([]byte, bool, error) {
 	self.countersigned = bridge.PresenceActBytes(self.identity.SidecarId.Bytes(), uint32(len(self.statements)), root)
 	self.presence = presence
 	return bytes.Clone(self.countersigned), presence, nil
+}
+
+// What the act does, for a browser's sheet: nil, so that nobody is asked, where its statements can't be said.
+func (self *sidecarAct) facts() []*ApprovalLine {
+	lines := self.sidecar.signedActFacts(self.statements)
+	if lines == nil {
+		return nil
+	}
+	return append(lines, self.adds...)
 }
 
 // The countersignature statement i carries: evidence with its act fields set.

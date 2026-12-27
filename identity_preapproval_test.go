@@ -24,6 +24,9 @@ type testPreApprovalWorld struct {
 	logger  *testApprovalLogger
 	wrapped [][]byte
 	wrapErr error
+	// what the computer's person was asked to unlock for, and their answer, nil for an unlock
+	asked     []sidecarLetIn
+	unlockErr error
 	// runs once the Delegation landed, as its wraps are asked for
 	onWraps func()
 }
@@ -63,7 +66,15 @@ func (self *testPreApprovalWorld) args(maxUses int, lifetime time.Duration) *Pre
 
 // Pre-approves a key as its person's confirmed act.
 func (self *testPreApprovalWorld) preApprove(args *PreApprovalArgs) (string, error) {
-	return self.sidecar.PreApproveAuthKey(self.t.Context(), args, SidecarActConfirmed, nil)
+	return self.sidecar.PreApproveAuthKey(self.unlocking(), args, SidecarActConfirmed, nil)
+}
+
+// The context of a call on a computer that asks its person to unlock.
+func (self *testPreApprovalWorld) unlocking() context.Context {
+	return withDeviceUnlock(self.t.Context(), func(ctx context.Context, running *Sidecar, device sidecarLetIn) error {
+		self.asked = append(self.asked, device)
+		return self.unlockErr
+	})
 }
 
 // START-3, §7.8, §7.9: the key's bundle names the network's Genesis, a head that holds the Delegation, and the seeds of
