@@ -4,6 +4,8 @@ The owner, 2026-12-18: "instead of writing these ammendments to DESIGN-SECOND-PA
 
 **What this is.** The design of the agent track: agents as URnetwork's customers, with or without a person, and the whole sidecar available through MCP (CO-146), locally under any connected harness and hosted through a network's MCP enclave. All of it is v1 scope (CO-156: "i want this full new spec done for v1").
 
+**Changed on 2026-12-27** (DESIGN.md owner decisions 1596 and 1597). The handoff and the plain front aren't built, and URnetwork's server gives no sign-in for a private tool. A person's own computer serves the private tools to assistants outside URnetwork, on every plan, at its own address (51.30). Where a text below still names the handoff or the plain front, in the alternatives, the risks and the changes of 2026-12-18, it tells what was planned then.
+
 **How it relates to the other documents.** It amends [DESIGN.md](DESIGN.md), [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md), [DESIGN-UI.md](DESIGN-UI.md), [HANDOFF.md](HANDOFF.md), [DESIGN-DEFER.md](DESIGN-DEFER.md) and [INTEGRATION.md](INTEGRATION.md) section 10, as an entry of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) does, and is written in that file's entry format ("How to read an entry"). It was drafted as that file's entry 31 and moved here by CO-159.
 - Its design text becomes DESIGN-COMPUTE.md §51 ("To become DESIGN-COMPUTE.md §51", below).
 - Its numbered changes ("Changes to the current text") are applied when it is folded in, in one commit, as DESIGN-SECOND-PASS.md's "Folding an entry in" says: with the second pass, after that file's entry 30. Its body here then becomes one line naming the fold.
@@ -159,7 +161,7 @@ IDs of 2026-12-19: CO-176 to CO-179, UI-98, D-AG-42 to D-AG-45 and Q-AG-37 follo
 
 **Around it.** Usage per key per day, counts only (Q-AG-13). A one-line local egress for agents without `ur`: `bringyour/egress` on Docker Hub, `npx @urnetwork/egress` and the pip SDK (Q-AG-16, CO-157). The agent track is open by feature gate, not the Burner and Bot waitlist (Q-AG-17). Docs for the local `ur` MCP under any harness (CO-153). A new agents page built at `ur.io/mcp`, first named `/agent-beta` (UI-92 renamed it), noindex and linked from `/agents` until launch, when `/agents` redirects to it (UI-86 to UI-88, UI-97; 51.15).
 
-**What it keeps.** No traffic logs: usage is counts, never sites, content or DNS. The server never stores a user's IP. No content key outside a device or an enclave. The plain front logs no content and goes to counsel with the no-logs switch. No superlatives, no earnings figures.
+**What it keeps.** No traffic logs: usage is counts, never sites, content or DNS. The server never stores a user's IP. No content key outside a device or an enclave. No server of URnetwork's carries a private tool's call (51.9). No superlatives, no earnings figures.
 
 **Since the merge** (CO-163 to CO-175, UI-89 to UI-97; §51.28 has each one's status):
 - **On-demand start** at the network's own address, the front answering only the payment until the enclave runs (CO-163; 51.22).
@@ -199,11 +201,11 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 | R-AG-2 | One catalog: local and hosted modes serve the same tool names and schemas; a tool a mode can't serve yet answers what it needs | CO-147; Q-AG-1 |
 | R-AG-3 | An agent signs itself up, mints its own scoped key and runs with no person; a person may attach its network later | CO-148 |
 | R-AG-4 | An MCP enclave is a sidecar enclave that runs `ur` commands and a remote Harness for its network, its keys made inside it | CO-149 |
-| R-AG-5 | An MCP enclave runs only on a network with a Team plan, and can be started and run entirely over x402 | CO-150 |
+| R-AG-5 | In an agent-only network an MCP enclave runs only on a network with a Team plan, and can be started and run entirely over x402 | CO-150 |
 | R-AG-6 | x402 buys prepaid compute credit, and a short balance answers 402 inline with the top-up | CO-150; Q-AG-8 |
-| R-AG-7 | `mcp.bringyour.com` is the canonical address; it fronts the network's MCP enclave and hands off to `mcp.<net>.<root>` where the client can follow | CO-151 |
+| R-AG-7 | `mcp.bringyour.com` is the canonical address. In an agent-only network it names the network's MCP enclave at `mcp.<net>.<root>`; in a network with a person it serves the public tools and names the person's own address. It never sends a session on | CO-151, DESIGN.md owner decision 1596 |
 | R-AG-8 | Every enclave endpoint is reached by ECH split mode, `mcp.bringyour.com` its public name, TLS ending inside the enclave | CO-151 |
-| R-AG-9 | A session the plain front serves is disclosed as readable there; the front keeps no content | Q-AG-10 |
+| R-AG-9 | No server of URnetwork reads a private tool's call or answer: the plain front isn't built | DESIGN.md owner decision 1596, in place of Q-AG-10 |
 | R-AG-10 | A ur.io docs page says exactly what each party sees on a split-mode MCP session, and claims nothing the design doesn't support | CO-152 |
 | R-AG-11 | A harness, or any MCP client, can hand a task to the MCP enclave's Harness to run on a private model | CO-155 |
 | R-AG-12 | A member's harness models and model servers serve their own network and, by their own grant, their Team's members' agents; never across Teams, never resold | Q-AG-6 |
@@ -224,6 +226,7 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 | R-AG-27 | Wherever `ur`'s install is shown, a sandboxed Docker option and the install script are both offered | CO-166 |
 | R-AG-28 | ur.io's home band shows the count of MCP enclaves ever created, an aggregate from stats.json | UI-95; Q-AG-27 |
 | R-AG-29 | Contract deadlines are judged on server time; a device, `ur` host or enclave whose clock is off by more than a few minutes is told so, with the fix, never "Can't reach URnetwork" | CO-174 |
+| R-AG-30 | A person's own computer serves the private tools to assistants outside URnetwork, on every plan. It is off until the person turns it on at that computer. Each assistant is let in by itself, by the person's approval, for chosen parts of the network and a chosen time, and is seen and removed in every app. TLS and the sign-in end on that computer | DESIGN.md owner decisions 1596, 1597 |
 
 ### 51.3 What exists (2026-12-18)
 
@@ -240,18 +243,18 @@ It builds on §7.10's remote Harness, §7.12's attached sessions, §9's balance 
 
 ### 51.4 Two modes, one catalog
 
-| | Local | Hosted |
-|---|---|---|
-| What runs | `ur mcp`, the stdio server, under the agent's harness: a connected harness (51.13) | `mcp.bringyour.com`, then the network's MCP enclave at `mcp.<net>.<root>` (51.7, 51.9) |
-| Install | `ur`, in one line (51.13) | none; any MCP client |
-| Keys | on the agent's device | made in the MCP enclave, never leaving it (§11.4) |
-| The catalog | all of it, each tool group behind its milestone's gate | all of it once the network has an MCP enclave; before that the control-plane tools only |
+| | Local | Hosted | By a person's own computer |
+|---|---|---|---|
+| What runs | `ur mcp`, the stdio server, under the agent's harness: a connected harness (51.13) | `mcp.bringyour.com`, then an agent-only network's MCP enclave at `mcp.<net>.<root>` (51.7, 51.9) | the same MCP server as `ur mcp`, in `ur`'s daemon or the desktop app, at `https://assistant-<h>.<net>.<root>/mcp` (51.30) |
+| Install | `ur`, in one line (51.13) | none; any MCP client | the URnetwork app or `ur` on a computer that is awake; nothing for the assistant |
+| Keys | on the agent's device | made in the MCP enclave, never leaving it (§11.4) | on that computer |
+| The catalog | all of it, each tool group behind its milestone's gate | all of it once the network has an MCP enclave; before that the control-plane tools only | the tools of the parts that the person allowed (51.30) |
 
 **One catalog** (R-AG-2; Q-AG-1). Both modes serve DESIGN §16.5's catalog with §15.2's additions, by the same names and schemas, generated from `mcp/catalog.go`. A tool a mode can't serve yet is listed and answers what it needs, never missing: on hosted mode before the network has an MCP enclave, a content tool (storage, mail, the record, search, the Harness) answers `needs_enclave`, naming `enclave_create` and the one-line `ur` install; a tool whose gate is closed answers `not_available_yet`, naming its milestone. The plan's short names (`models`, `run`, `run_status`, `steer`, `stop`) are not added: the catalog keeps §15.2's `harness_models`, `harness_run`, `harness_run_wait`, `harness_run_steer` and `harness_run_stop`.
 
-**The control-plane tools** need no content key and are served by `mcp.bringyour.com` itself on server main: `providerLocations`, an agent's proxy (`proxy_create`, `proxy_release`: an HTTPS or SOCKS5 proxy at a chosen location), `compute_balance`, `buy` (an x402 SKU), `usage` (51.12), and `enclave_create`, `enclave_status` and `enclave_stop` for the network's MCP enclave. They keep the names the catalog gives them in both modes.
+**The control-plane tools** need no content key and are served by `mcp.bringyour.com` itself on server main: `providerLocations`, an agent's proxy (`proxy_create`, `proxy_release`: an HTTPS or SOCKS5 proxy at a chosen location), `buy` (an x402 SKU), `usage` (51.12), and `enclave_create`, `enclave_status` and `enclave_stop` for the network's MCP enclave. They keep the names the catalog gives them in both modes. `compute_balance` is a private tool, since the balance is the network's own and our public server can't read it. `providerLocations` is served in both modes. In `ur mcp`, `proxy_create`, `proxy_release` and `usage` answer `hosted`, with the address of the server that has them. `buy` and `approval_answer` answer `person` and say where the person does it. `disclosure_ack` gives the disclosure's text and version and acknowledges nothing outside an agent-only network.
 
-**The answers' wire** (D-AG-37, the designer's, proposed, as track B built it). Both modes send a tool they list but can't serve as one JSON-RPC error: code -32011, sidecar's `McpCodeUnavailable` ("The call needs what this daemon does not offer yet, or cannot read now"), with a constant message that echoes no argument. Its data is `{answer, tool}` and, for `not_available_yet`, the `milestone` or the `gate`, or for `needs_enclave`, `next_tool: "enclave_create"` and the one-line `install`. An agent tells the answers apart by `data.answer`, never by the message. The hosted MCP embeds the catalog's rendered document, `mcp/catalog.json`, which ur.io's local `ur` MCP page also builds its tool table from (51.13), and a test fails when either copy is stale.
+**The answers' wire** (D-AG-37, the designer's, proposed, as track B built it). Both modes send a tool they list but can't serve as one JSON-RPC error: code -32011, sidecar's `McpCodeUnavailable` ("The call needs what this daemon does not offer yet, or cannot read now"), with a constant message that echoes no argument. Its data is `{answer, tool}` and, for `not_available_yet`, the `milestone` or the `gate`, or for `needs_enclave`, `next_tool: "enclave_create"` and the one-line `install`; it has `address` where another server serves the tool, and `answer` may also be `hosted` or `person`. An agent tells the answers apart by `data.answer`, never by the message. The hosted MCP embeds the catalog's rendered document, `mcp/catalog.json`, which ur.io's local `ur` MCP page also builds its tool table from (51.13), and a test fails when either copy is stale.
 
 **The scopes** (D-AG-38, the designer's, proposed, as track C built it). The hosted MCP's authorization server and resource metadata keep `mcp:read` and `mcp:fetch`, and gain `mcp:enclave`, which `enclave_create`, `enclave_stop` and `disclosure_ack` need, since each bills the network or binds it. `proxy_create` and `proxy_release` need `mcp:fetch`. A token without a tool's scope gets the challenge that names it.
 
@@ -324,7 +327,7 @@ Once a provider whose incarnations attest one by one passes its gate, an MCP enc
 
 ### 51.8 The Team plan and x402
 
-**A Team plan first** (R-AG-5; CO-150). `enclave_create` for an MCP enclave answers `team_required` on a network without a live Team plan, naming the Team SKU, and over x402 its price. Any network may hold a Team plan bought on Stripe or in a store, as today, or by x402.
+**A Team plan first** (R-AG-5; CO-150). `enclave_create` for an MCP enclave answers `team_required` in an agent-only network without a live Team plan, naming the Team SKU, and over x402 its price. In a network with a person it answers `person_needed`: the private tools are served by the person's own computer, on every plan, and the text says how to turn that on (51.30; DESIGN.md owner decision 1597). Any network may hold a Team plan bought on Stripe or in a store, as today, or by x402.
 
 **What x402 sells** (Q-AG-14, "Same prices over x402"). Beside today's Pro month and data packs, which are unchanged, and of which agents buy only the data packs (CO-165, below):
 - **a Team month**: the Team plan's three seats for a month at UI-16's price (DESIGN §20.9), and a further seat for a month at a seat's price;
@@ -346,26 +349,22 @@ Once a provider whose incarnations attest one by one passes its gate, an MCP enc
 
 **Entirely over x402** (CO-150). A wallet is enough: an agent signs up with it (51.5), buys a Team month and credit by x402, and starts its MCP enclave, whose hours, egress, storage, mail and model calls all draw on that credit, with no card, store or person.
 
-### 51.9 The endpoint: the front, the handoff and the stdio bridge
+### 51.9 The endpoint: the public server and the stdio bridge
 
-**`mcp.bringyour.com` is the canonical address** (R-AG-7; CO-151). An agent starts there with any MCP client. It signs in with its agent key or OAuth, uses the control-plane tools, creates or wakes its MCP enclave, and gets the enclave's own address, `https://mcp.<net>.<root>/mcp`, with the ECH config list for it. That address and its record exist from the network's creation, so an agent that knows its network's name may also start at its own address, where the front answers until the enclave runs (51.22; CO-163).
+**`mcp.bringyour.com` is the canonical address** (R-AG-7; CO-151). An agent starts there with any MCP client. It signs in with its agent key or OAuth, uses the control-plane tools, creates or wakes its MCP enclave, and gets, in an agent-only network, the enclave's own address, `https://mcp.<net>.<root>/mcp`, with the ECH config list for it. That address and its record exist from the network's creation, so an agent that knows its network's name may also start at its own address, where the front answers until the enclave runs (51.22; CO-163). In a network with a person a private tool answers with the way to the person's own address (51.30). `mcp.bringyour.com` never sends a session on, and never carries a private tool's call or answer (DESIGN.md owner decision 1596).
 
-**Four ways to reach the enclave**, in the order the docs give them:
+**Two ways to reach the enclave**, in the order the docs give them:
 
 | Way | The client | Where TLS ends | What the path sees |
 |---|---|---|---|
 | `ur mcp --enclave <net>` | any harness, by one line in its config | in the enclave | `mcp.bringyour.com` |
 | ECH split mode (51.10) | an MCP client whose TLS library speaks ECH, set up with the enclave's address | in the enclave | `mcp.bringyour.com` |
-| The handoff | a client set up with `mcp.bringyour.com` that follows a redirect | in the enclave | `mcp.<net>.<root>` |
-| The plain front | a client that does neither | at `mcp.bringyour.com`, a plain server | `mcp.bringyour.com` |
 
 - **The stdio bridge** (`ur mcp --enclave <net>`). The local `ur` dials the enclave with ECH, since Go's TLS client supports it, fetches the enclave's evidence (51.15), checks it against the published measurement, checks that the certificate's key is the one the evidence binds, and only then carries the session, end to end. A mismatch ends the session with the reason, sending nothing. With `ur` signed in to the network it is also a verifying device (R-ENC-6). On Cathedral as offered, which serves no evidence of the room's own, the bridge checks the room's host key and TLS key against the policy's pins and the provisioning record (DESIGN-SECOND-PASS.md entry 28 item 5), and before carrying anything says that the room has no attestation of its own and that URnetwork and Cathedral can run commands inside. The local `ur` MCP docs lead with it.
-- **The handoff.** For a network whose MCP enclave is running, `mcp.bringyour.com` answers a session's first request with HTTP 307 to the enclave's address, and its OAuth protected-resource metadata names that address. A client that follows reconnects there by SNI passthrough (DESIGN §13.5), TLS ending in the enclave, the network's name visible on the path.
-- **The plain front** (R-AG-9; Q-AG-10, "Plain front, disclosed"). For a client that neither speaks ECH nor follows the handoff, `mcp.bringyour.com` ends TLS and relays each MCP message to the enclave over its own session to the enclave's address, so it reads every command and result in memory. The privacy pages and the MCP docs say so, and recommend a client that follows the handoff. The front keeps no content: it writes only the service logs Wording A describes, kept 7 days, IP addresses dropped and account and device ids replaced with keyed hashes (mmm/dop-plan/no-logs-switch-plan.md). It refuses a birth (51.6) and never carries a recovery code. This disclosure changes the privacy pages, so it goes to counsel with the no-logs switch before it ships. It is an exception to DESIGN's owner directive, which the owner chose (Q-AG-10).
 
-**Signing in at the enclave.** The enclave's endpoint is an OAuth 2.1 resource server, as `server/mcp` is. Tokens come from URnetwork's authorization server at the agent's sign-in, bound by resource indicator (RFC 8707) to `https://mcp.<net>.<root>`, and the enclave checks each against URnetwork's published key, refusing any other audience; an unattended agent uses its key's `client_credentials` grant (51.5). `ur mcp --enclave` signs in the same way. At `mcp.bringyour.com` the enclave tools need the `mcp:enclave` scope (51.4).
+**Signing in.** Whoever serves the tools gives the sign-in (DESIGN.md owner decision 1596): the MCP enclave or the person's own computer is its own OAuth 2.1 authorization server and the resource. URnetwork's servers issue no token for a private tool, hold none and can check none, so none of them opens one. In a network with a person each sign-in follows the person's approval of that one assistant (kind 35, 51.30). At `mcp.bringyour.com` the enclave tools need the `mcp:enclave` scope (51.4).
 
-**The name** (Q-AG-18, "Yes, one exception (Recommended)", CO-162). `mcp` becomes a system label in every network zone, refused to a member's records and publishes (DESIGN §12.7's refused owners), and `tls/mcp` is registered only by the network's MCP enclave. DESIGN §13.7 refuses to publish the daemon's MCP port, and R-TLS-5 says "no agent control panels": both stand for every device and every other name. The MCP enclave's own name is the one exception: only the network's MCP enclave serves `mcp.<net>.<root>`, reached by ECH split mode (51.10), behind audience-bound tokens, never a device's daemon. While no enclave runs, the front's bootstrap answers that name with the payment and the start alone, and serves no MCP (51.22; CO-163); a device's daemon still never does.
+**The name** (Q-AG-18, "Yes, one exception (Recommended)", CO-162). `mcp` becomes a system label in every network zone, refused to a member's records and publishes (DESIGN §12.7's refused owners), and `tls/mcp` is registered only by the network's MCP enclave. DESIGN §13.7 refuses to publish the daemon's MCP port, and R-TLS-5 says "no agent control panels": both stand for every device and every other name. The MCP enclave's own name is the one exception beside `assistant-<h>`, a person's own computer (51.30), which that computer alone may register: only the network's MCP enclave serves `mcp.<net>.<root>`, reached by ECH split mode (51.10), behind audience-bound tokens. While no enclave runs, the front's bootstrap answers that name with the payment and the start alone, and serves no MCP (51.22; CO-163); a device's daemon never does at this name.
 
 ### 51.10 ECH split mode on every enclave endpoint
 
@@ -439,6 +438,8 @@ The image's name and the volume path `/var/lib/ur` are the drafting's, for the o
 
 **Status (2026-12-18):** the egress is built on a branch (sdk `feat/agent-egress-1218`, 9c096059), its release a draft recipe (factury `feat/agent-egress-release-1218`, ca65ade07), nothing pushed; the `bringyour/ur` image is built on a branch (sidecar `feat/ur-docker-image-1218`, e32b09722), nothing pushed; both wait on the owner's Docker Hub and npm accounts and a signed `ur` release.
 
+A connected harness on the computer itself keeps `ur mcp`: it needs no address and no sign-in of 51.30.
+
 ### 51.14 Who gets it: open by feature gate
 
 **Each feature by its gate** (R-AG-16; Q-AG-17, "Open by feature gate"). The local `ur` MCP, each tool group, the MCP enclave, ECH split mode and the egress open to any network, an agent-only one included, as each feature's `config/<env>/sidecar.yml` gate opens. Agents skip the Burner and Bot beta's account flag and waitlist (mmm/SIDECAR-BETA.md, Q-SB-1: "the account decides"), which still decides who gets Burner and Bot in the apps. So an account outside the beta can reach the mail tools through an agent key once their gate opens.
@@ -452,7 +453,7 @@ The image's name and the volume path `/var/lib/ur` are the drafting's, for the o
 - **Hidden:** from an observer, the network's name, every command and every result; from the front and our plain servers, every command and every result (the front reads the network's name to route).
 - **Still visible:** that a connection went to `mcp.bringyour.com`; its timing and size; and the address it came from, at connection time, which our service logs drop (Wording A).
 - **The attestation:** on a provider whose incarnations attest one by one, what it proves (that the enclave's TLS key, and in an agent-only network the network's keys, were made inside a TEE running URnetwork's measured image, untouched), and how to check it: `ur enclave verify <net>`, or by hand from the evidence the enclave serves at `/.well-known/ur-attestation` on its own address, against the published measurement, comparing the certificate's key.
-- **The limits:** clients without ECH, which use the handoff, showing the name on the path, or the disclosed plain front, which reads everything; a client that doesn't check the attestation trusts the certificate for the network's name, which Certificate Transparency logs and the enclave's evidence names, but which it doesn't check itself (`ur mcp --enclave` does); a DNS lookup of the network's name without encrypted DNS; the provider inside the TEE boundary and physical attacks, as sidecar's threat model says (§2); traffic analysis; and Cathedral as offered, where split mode's promise doesn't hold: its rooms have no attestation of their own, and URnetwork and Cathedral can run commands inside (CO-143, CO-161); and before a network's enclave runs, the front answering its name itself, with only a payment request, reading no body (51.22; CO-163).
+- **The limits:** clients without ECH, set up with the enclave's own address, which show the name on the path; a client that doesn't check the attestation trusts the certificate for the network's name, which Certificate Transparency logs and the enclave's evidence names, but which it doesn't check itself (`ur mcp --enclave` does); a DNS lookup of the network's name without encrypted DNS; the provider inside the TEE boundary and physical attacks, as sidecar's threat model says (§2); traffic analysis; and Cathedral as offered, where split mode's promise doesn't hold: its rooms have no attestation of their own, and URnetwork and Cathedral can run commands inside (CO-143, CO-161); and before a network's enclave runs, the front answering its name itself, with only a payment request, reading no body (51.22; CO-163).
 
 It claims nothing the design doesn't support and uses no superlatives: its title is plain, and the owner's words "truly private" are not used as a claim. Every sentence that says who sees what cites a row of 51.16; a check fails the page's build on a claim with no row, or a row the page contradicts (AGENT-22). It goes through the docs corpus's allowlist and crib, and to counsel with the no-logs switch.
 
@@ -486,7 +487,6 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 - The key's id on charges and lots, and per-key day rollups (51.12), kept 400 days.
 - An x402 Team month or seat as a plan period, with its settlement id, as Pro's crypto period is kept.
 - tls-1's *sees* gains, for a hello under `mcp.bringyour.com` with ECH: the inner ClientHello, opened in memory to read its SNI, and the front's ECH keys; its *ttl* stays connection memory, and tls-3's record keeps the inner name as its host, as it keeps an SNI today.
-- The plain front (a new row): a fronted session's MCP messages in memory only, for the session; service logs as Wording A describes; no content kept.
 - The front's bootstrap (a new row; 51.22): its certificates and their keys for `mcp.<net>.<root>`, in the front's process memory, by name; a request's headers while no enclave runs, in memory for the request; no body read, nothing kept but the label and the payment the api settles.
 - The listing-safe allowlist (51.25): store clients' OAuth client ids or metadata document URLs, in config; it names clients, never a person or network.
 - A paid purchase with no sign-in (51.25): the agent-only network it creates, bound to the paying wallet as a wallet sign-up's is, with the settlement id; no address.
@@ -536,13 +536,13 @@ It claims nothing the design doesn't support and uses no superlatives: its title
 
 **D-AG-11 (decided by the owner).** `mcp.bringyour.com` is the canonical address; it hands a client off to `mcp.<net>.<root>` by redirect, and `ur mcp --enclave` is a stdio bridge that speaks ECH and checks the enclave's attestation and certificate key. *Why:* CO-151.
 
-**D-AG-12 (decided by the owner).** A client that can neither speak ECH nor follow the handoff is served by a plain front that reads the session in memory, keeps no content, logs as Wording A says, refuses a birth and a recovery code, and is disclosed in the privacy pages and docs after counsel's review. *Why:* Q-AG-10.
+**D-AG-12 (decided by the owner).** A client that can neither speak ECH nor follow the handoff is served by a plain front that reads the session in memory, keeps no content, logs as Wording A says, refuses a birth and a recovery code, and is disclosed in the privacy pages and docs after counsel's review. *Why:* Q-AG-10. **Replaced 2026-12-27 (DESIGN.md owner decision 1596):** the front isn't built, and no session is handed on.
 
 **D-AG-13 (decided by the owner).** Every enclave endpoint is reached by ECH split mode with public name `mcp.bringyour.com`: the ingress opens the outer hello with the front's own key set and forwards the inner hello unread; TLS ends in the enclave. *Why:* CO-151.
 
 **D-AG-14 (decided by the owner).** The enclave set's config lists offer the hybrid kem first and X25519 second, the front counting X25519 sessions. *Why:* connect/ECH.md's hybrid-only choice is for connect's own clients, all Go; X25519 is the kem browsers' and Cloudflare's ECH use (connect/ECH.md §3); Q-AG-21 (CO-162).
 
-**D-AG-15 (decided by the owner).** `mcp` is a reserved system label in every network zone, refused to members' own records and publishes; only the network's MCP enclave registers `tls/mcp` and serves `mcp.<net>.<root>`, behind ECH split mode; §13.7's refusal of a daemon's MCP port and R-TLS-5's "no agent control panels" stand for everything else. *Why:* CO-151 names `mcp.<x>.ur.network`; Q-AG-18 (CO-162).
+**D-AG-15 (decided by the owner).** `mcp` is a reserved system label in every network zone, refused to members' own records and publishes; only the network's MCP enclave registers `tls/mcp` and serves `mcp.<net>.<root>`, behind ECH split mode; §13.7's refusal of a daemon's MCP port and R-TLS-5's "no agent control panels" stand for everything else. *Why:* CO-151 names `mcp.<x>.ur.network`; Q-AG-18 (CO-162). A person's own computer serves at `assistant-<h>`, which only it registers (DESIGN.md owner decision 1597).
 
 **D-AG-16 (decided by the owner).** Any MCP client hands a task to the MCP enclave's Harness with `harness_run` `on: "enclave"` and a model: a granted model server, a Team member's connected-harness model by grant, or later an enclave model; progress, approvals and the result return on the same session. *Why:* CO-155.
 
@@ -606,6 +606,12 @@ Since the merge:
 
 **D-AG-45 (decided by the owner).** Until 51.29's gate opens, `/mcp`'s subline and its agent version read exactly "An MCP enclave keeps your agent's work out of sight of the network. You keep the audit, the caps and the off switch." The clause ", and out of reach of our servers" returns, as UI-89 approved it, when the gate opens. *Why:* UI-98; on Cathedral as offered, URnetwork and Cathedral can run commands inside, and the clause is a claim about the enclave's privacy that D-AG-43 holds, while ECH split mode keeps the first sentence true on every venue. *Rejected:* the full line only where a Team's enclave runs in its own cloud; the line unchanged, with the disclosures carrying the limits.
 
+**D-AG-46 (decided by the owner; DESIGN.md owner decision 1597).** A person's own computer may serve the private tools to assistants outside URnetwork, on every plan, off until they turn it on, each assistant approved singly. *Why:* otherwise it is a paid feature that needs a rented computer whose holder may be able to look in.
+
+**D-AG-47 (DESIGN.md owner decision 1596).** Only the computer that serves gives a sign-in for private tools. *Why:* a token that our server could issue is a way in for whoever holds our server.
+
+**D-AG-48 (the designer's).** Port opening, money, sign-ins elsewhere and sessions on the computer are closed to outside assistants without a choice. *Why:* text from outside steers such an assistant, and a yes given for 30 days isn't one to those.
+
 ### 51.19 Questions
 
 The owner's answers to the plan's questions, then the drafting's five, all answered (CO-161, CO-162), then the questions since the merge (Q-AG-23 to Q-AG-36).
@@ -621,7 +627,7 @@ The owner's answers to the plan's questions, then the drafting's five, all answe
 | Q-AG-7 | Where do MCP enclaves run? | Where R-ENC-10 allows (CO-158) | owner, decided |
 | Q-AG-8 | How does x402 pay for compute? | Prepaid credit and the inline 402 (CO-158) | owner, decided |
 | Q-AG-9 | What is the canonical address? | `mcp.bringyour.com`, fronting the enclave and handing off to `mcp.<net>.<root>`; ECH split mode (CO-151) | owner, decided |
-| Q-AG-10 | Does the front for clients that can't follow the handoff run in an attested enclave? | No: a plain front, disclosed (CO-158) | owner, decided |
+| Q-AG-10 | Does the front for clients that can't follow the handoff run in an attested enclave? | No plain front at all: DESIGN.md owner decision 1596 replaced the answer "a plain front, disclosed" (CO-158) | owner, decided |
 | Q-AG-11 | Does Team billing land ahead of M6? | Yes, with the track as this entry, in v1 (CO-154, CO-156) | owner, decided |
 | Q-AG-12 | When does the new agents page publish? | Built at `/agent-beta`, noindex, linked from `/agents`, taking over `/agents` at launch (UI-87, UI-88); the route renamed `/mcp` by UI-92, `/agents` at launch being Q-AG-35 | owner, decided |
 | Q-AG-13 | A usage API? | Yes, counts only (CO-158) | owner, decided |
@@ -649,7 +655,7 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 | Q-AG-35 | At launch, does `/agents` redirect to `/mcp`, or keep its setup recipes with a link? | "/mcp is the page; /agents redirects (Recommended)": `/agents` redirects permanently at launch, its recipes moved into `/mcp` or its docs first (UI-97). The drafting had recommended keeping the recipes at `/agents` | owner, decided |
 | Q-AG-36 | What does `fetch`'s 402 offer in place of the Pro month? | "Team month, once it ships (Recommended)": at the proxy cap the limit in plain words until then; data packs when out of data; nothing for a listing-safe client (CO-175) | owner, decided |
 
-**Q-AG-18.** May the MCP enclave serve MCP on `mcp.<net>.<root>` through the TLS edge, when DESIGN §13.7 refuses to publish a daemon's MCP port and R-TLS-5 says "no agent control panels"? *Options:* (a) yes, as the one exception: a system name only the network's MCP enclave registers, behind audience-bound OAuth tokens, never a device's daemon; (b) no: MCP enclaves are reached only through `ur mcp --enclave` over the overlay. *Recommended:* (a), since CO-151 names `mcp.<x>.ur.network` and (b) leaves every MCP client without `ur` outside. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Yes, one exception (Recommended)". *Decider:* owner, decided.
+**Q-AG-18.** May the MCP enclave serve MCP on `mcp.<net>.<root>` through the TLS edge, when DESIGN §13.7 refuses to publish a daemon's MCP port and R-TLS-5 says "no agent control panels"? *Options:* (a) yes, as the one exception: a system name only the network's MCP enclave registers, behind audience-bound OAuth tokens, never a device's daemon; (b) no: MCP enclaves are reached only through `ur mcp --enclave` over the overlay. *Recommended:* (a), since CO-151 names `mcp.<x>.ur.network` and (b) leaves every MCP client without `ur` outside. *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Yes, one exception (Recommended)". *Decider:* owner, decided. *Replaced by DESIGN.md owner decisions 1596 and 1597:* a person's own computer is a second exception, at its own host.
 
 **Q-AG-19.** How does an agent-only network's MCP enclave come back with no device to admit it? *Options:* (a) make before break for planned replacements, no idle stop, and after a loss the agent's recovery code admits the next incarnation with no veto window while the network has no other device; (b) the same, but with owner decision 127's 72-hour window, so the network is down three days after a loss; (c) no recovery: a loss ends the network's data. *Recommended:* (a). *Answer:* (a), decided by the owner 2026-12-18 (CO-162): "Accept as proposed (Recommended)". *Decider:* owner, decided.
 
@@ -664,7 +670,7 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | Few MCP clients' TLS libraries speak ECH, so most hosted sessions use the handoff, the name visible, or the plain front | high at first | privacy below what split mode gives | `ur mcp --enclave` for any harness, led with in the docs; the docs say which way each client takes |
-| `mcp.bringyour.com` as the public name names URnetwork, and blocking it blocks every enclave endpoint's ECH | medium | split mode unavailable where it's blocked | the handoff still reaches the enclave; the public name can move in the config list alone |
+| `mcp.bringyour.com` as the public name names URnetwork, and blocking it blocks every enclave endpoint's ECH | medium | split mode unavailable where it's blocked | the enclave's address still reaches the enclave; the public name can move in the config list alone |
 | The front's ECH keys leak | low | inner names (which networks) readable for sessions under those keys; no content | keys in the vault only, rotation, retirement as connect/ECH.md's |
 | An agent loses its recovery code | medium | a lost agent-only network's data can't be read | the result at birth says so; the agent's own `ur` device as a second device |
 | A consumer harness plan shared across a Team breaks its vendor's terms | medium | the member's login suspended | the grant names the login's kind and the terms; the member decides; never resold |
@@ -678,6 +684,10 @@ Since the merge, the owner answered ten more, one at a time (CO-163, CO-164, CO-
 | A store re-reviews a listing after a tool change, `fetch`'s retirement at Bot launch among them | high | listings in review for weeks | the slow stores get the post-Bot tool set where it is known (51.26) |
 | A shared cache hands a person an agent version, or an agent the page | medium | the wrong version, never wrong facts | agent versions `Cache-Control: private, no-cache` and `Vary: Accept`; the Cloudflare cache rule, an owner step (51.23) |
 | An agent host's clock is hours off | medium | no contracts, read as an outage | server time from the signed timestamps, and the clock named as the cause (51.27; CO-174) |
+| A model outside is steered by text it reads, a mail or a file, into reading more and sending it on | medium | what it was allowed to read is at its company | it gets only the ticked parts; no port, no web search, no sign-in elsewhere; what reaches other people asks; the page and the request say before the yes where it goes |
+| Somebody else starts a sign-in and gets the person to finish it | low | a stranger's assistant reads the ticked parts | only in the 15 minutes that the person opened; the page and the request name the site to which the sign-in returns, and the person compares the code |
+| URnetwork runs the names' DNS, so whoever holds our servers could get a certificate of their own for such a host and stand in between | low | calls read on the way | the same as for every page of a person's under `<net>.<root>`: certificates are in the public logs, and §13's watch covers these hosts too. No text says that URnetwork can't read; they say that it doesn't |
+| The address is known to a stranger | medium | requests that bother the person | it takes requests for 15 minutes at a time, 3 at once; without a sign-in there is nothing to read |
 
 ### 51.21 Phasing: v1
 
@@ -770,7 +780,7 @@ Until it passes, a request to `mcp.<net>.<root>` with no enclave running gets no
   - the front learns the network's name;
   - timing and size are visible;
   - before the enclave runs, the front answers its name itself, with only a payment request (51.22);
-  - a client without ECH gets the handoff or the disclosed plain front.
+  - a client without ECH reaches the enclave at its own address, whose name the path then sees.
 - **Under the hood** (UI-91: "how ech does a redirect direct to your enclave under the hood"). Four steps, as 51.10 designs them and RFC 9849's split mode names them:
   1. The DNS HTTPS record holds the front's public key and the public name `mcp.bringyour.com`.
   2. The hello goes in two layers: an outer one for `mcp.bringyour.com`, and an inner one, encrypted to the front's key, naming the enclave.
@@ -852,7 +862,7 @@ So, on the same `mcp.bringyour.com`:
 **One endpoint, two ways to pay** (R-AG-24; D-AG-30).
 - **One endpoint.** `mcp.bringyour.com` is listed everywhere. It fronts every network's MCP enclave, so each listing of it is also the enclave's front door, and every store's one-URL rule is met with no per-network URL.
 - **Two ways to pay.** Curated stores get listing-safe mode (51.25). Open registries, plugin channels and x402 indexes carry x402.
-- **The enclave's privacy.** A listing claims it only for a host whose client passed a test of ECH and of the handoff. Elsewhere the listing describes the plain front as disclosed.
+- **The enclave's privacy.** A listing claims it only for a host whose client passed a test of ECH.
 - **Timing.** Enclave copy goes into curated listings at launch, with the Team SKU, and not before.
 
 **The registry name** (CO-171; Q-AG-26). Done on 2026-12-18:
@@ -1117,6 +1127,38 @@ Nothing merges into a `sidecar` branch or main without the owner's OK.
 26. D-TIER-39's credit expiry is unbuilt.
 27. AGENT-5 step 1 expects two $5 steps for a $7 need against a $2 balance. §51.8 and the code offer one, covering the $5 shortfall. The test is corrected at the fold.
 
+### 51.30 A person's own computer serves
+
+In the core, `ur`, the desktop apps and every app's pages, and in no release (2026-12-27).
+
+**The one rule** (DESIGN.md owner decision 1597; `AssistantServeFacts`). A computer may serve when it is a device of a person's that may write, in a network with a name. A phone, a tablet, a browser page, a cloud computer, a device that only reads and one paired by code can't. Every screen, the command and the daemon say why by the same six words of the core.
+
+**On and off.** Off until the person turns it on, at that computer, by a confirmed act: Settings › Agents › Assistants in the desktop app, or `ur assistants on`. No agent and no tool can. Off ends every assistant and every sign-in of that computer at once, and so does its removal from the network. If the computer can't save "off", it says so and stays off until a restart.
+
+**The address.** `assistant-<h>.<net>.<root>`, `<h>` being 80 bits of a hash over the network and the device, so that it isn't found by trying and a device can take no other's. A device in a Team's scope has it under that scope. It is a system publish on `tls/443` without a grant or a port of the person's; the sockets service gives it to the device it names, in a verified network that isn't suspended, and asks again at each sweep. Certificate and key are the computer's own (DESIGN §13.8). Members can't publish or record a label that starts with `assistant-`.
+
+**Two computers** have two addresses, and nothing of the one counts on the other. The page lists the person's others from a row that each writes into the person's own secret repo.
+
+**Asleep, off or offline** the address answers nobody. Nothing stands in for it, since that could read. The assistant shows its own connection error; what an assistant is told at its start says what that means.
+
+**Letting one in.** The person opens it for 15 minutes ("Connect an assistant"), gives the assistant the address, and the assistant registers (RFC 7591; nothing is kept), and opens this computer's page in the browser. There the person chooses the parts it reads (files and repositories; mail and calendar; sessions and agents; devices and network; the first alone is ticked), whether it also changes things, and 1, 7, 30 or 90 days, 30 by default. The page then shows a code of six digits, and a request with the same code comes under Approvals on their devices. Only an approval there makes the sign-in; the page has no yes. The request has the assistant's name, marked as its own claim, and the site to which the sign-in returns, which is checked. "Always", a lasting unlock, a rule and the automatic approvals never answer it.
+
+**The sign-in.** OAuth 2.1, PKCE S256 alone. An access token lasts an hour. A refresh token is used once; one that comes a second time later than 2 minutes after ends the assistant's access. The computer keeps hashes alone. A return address is https on a public name, this computer itself, or an installed app's scheme.
+
+**Each call** asks again: is it on, may this computer still serve, is the time over, did anyone take the yes back. Where that can't be told, nothing is given.
+
+**What no assistant outside gets,** whatever was allowed: opening a port or publishing a site (`bridge_expose`, `bridge_forward`, `socket_listen`, `tls_publish`); money (`buy`, `harness_run`, `harness_run_steer`, `web_search`); the person's sign-ins elsewhere (`connections_list`, `service_call`); what belongs to a session on the computer (`ur`, `enclave_*`, `run_restore`, `threads_list`, `thread_file` and the rest of `harness_*`); the person's own acts (`approval_answer`, `disclosure_ack`); the vault, and the mailboxes, the record and the agents' own repos otherwise than through their tools; subscriptions. A tool without a line in `outside_rights.go` is refused, and a test holds the catalog to that table.
+
+**Acts and taint.** Its run is tainted before its first call. What it changes needs the choice "also changes things"; what leaves the network, or reaches other people, also needs the person's approval each time.
+
+**Rules for models hold.** An assistant outside is no model in a TEE or on the device. Where a Team allows only those, or a person has "Not private" off, no read is given, and the answer says which rule it is. So a Team forbids outside assistants by its rule for models.
+
+**Floods.** At most 3 requests wait at once, and after 3 refusals none is taken until the person opens it again; 120 requests a minute without a sign-in, 600 a minute and 8 at once for one assistant, 16 assistants on one computer, 4 MiB a call.
+
+**Seen and removed.** Each is a lasting approval of kind `assistant`, listed first in Lasting approvals and on the page Assistants of all nine apps, with its parts, its computer and its end. Removing one ends its calls that run.
+
+**Not in this part.** A cloud computer as the server, for a person with only a phone or a browser: its page and the request would have to say, before the yes, that URnetwork and Cathedral can run commands in such a room. An agent-only network's MCP enclave (51.6), whose tools and broker are there, and which no block starts: `enclave_create` says so. ECH for the computer's own address.
+
 ## Changes to the current text
 
 Each item quotes the current words, as entries 1 to 30 leave them where they change the same text.
@@ -1195,7 +1237,7 @@ Each item quotes the current words, as entries 1 to 30 leave them where they cha
 
 ### DESIGN.md
 
-30. **The owner directive, "Everything else."** After "A server component that would see plaintext content is a design error and is never offered as an option." add: "One exception is the owner's: `mcp.bringyour.com`'s plain front for an MCP client that can neither speak ECH nor follow the handoff, which reads that session in memory, keeps none of it, and is disclosed (DESIGN-COMPUTE §51.9; Q-AG-10)."
+30. **The owner directive, "Everything else."** No exception: the plain front isn't built (DESIGN.md owner decision 1596).
 
 31. **§2.8, tls-1.** In its *sees*, after "the whole ClientHello (ALPN list, ECH presence, size)," add "and, for a hello under `mcp.bringyour.com` with ECH, its inner ClientHello, opened in memory with the front's ECH key to read the inner SNI (DESIGN-COMPUTE §51.10)". In its *why*, after "route by SNI without terminating (X1);" add "route an enclave endpoint's ECH connection by its inner SNI without terminating;". tls-3's host is the inner SNI for such a connection.
 
@@ -1438,7 +1480,7 @@ This section is where the tests are indexed (CO-159): INTEGRATION-SECOND-PASS.md
 | [AGENT-10](#agent-10) | Disclosures and approvals in an agent-only network | **P0** | second pass and v1, on M14 | stack (FakeEnclaveProvider, a scripted MCP client) |
 | [AGENT-11](#agent-11) | ECH split mode: the path sees `mcp.bringyour.com`, the front sees only the name | **P0** | second pass and v1, on M14 | stack (test ECH front, tlsedge, FakeEnclaveProvider, a packet recorder) |
 | [AGENT-12](#agent-12) | Every enclave endpoint gets split mode; nothing else does | P1 | second pass and v1, on M14 | stack (test ECH front, tlsedge, a device listener, FakeEnclaveProvider) |
-| [AGENT-13](#agent-13) | The handoff, and the plain front's limits | **P0** | second pass and v1, on M14 | stack (test front, scripted MCP clients, a recorder at the front) |
+| [AGENT-13](#agent-13) | No session is handed on, and no private call crosses our server | **P0** | second pass and v1, on M14 | stack (scripted MCP clients) |
 | [AGENT-14](#agent-14) | `ur mcp --enclave` checks the enclave before it carries anything | **P0** | second pass and v1, on M14 | stack (FakeEnclaveProvider, FakeTeeEvidence, a test ECH front) |
 | [AGENT-15](#agent-15) | One catalog in both modes | **P0** | second pass and v1, on M11 | stack (a local `ur mcp`, the hosted MCP, FakeEnclaveProvider) |
 | [AGENT-16](#agent-16) | The `ur` tool runs `ur`, at the tier of the tool it maps to | **P0** | second pass and v1, on M14 | stack (FakeEnclaveProvider, a scripted MCP client) |
@@ -1575,7 +1617,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 1. `enclave_create` boots the first incarnation, which makes Genesis and base 1, the account's keys, the network's config keys and the recovery code inside the VM and signs Genesis. Its evidence binds them.
 2. The checker verifies the evidence against the published measurement and finds every key bound. The recovery code reaches the agent once, in the result, and the recorder sees it nowhere else.
-3. Over the plain front the same call is refused as a birth. No key or code leaves the enclave in any step.
+3. `mcp.bringyour.com` carries no birth. No key or code leaves the enclave in any step.
 
 <a id="agent-8"></a>
 
@@ -1639,15 +1681,15 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 <a id="agent-13"></a>
 
-#### AGENT-13. The handoff, and the plain front's limits
+#### AGENT-13. No session is handed on, and no private call crosses our server
 
-*P0 · second pass and v1, on M14 · stack (test front, scripted MCP clients, a recorder at the front) · from CO-151, Q-AG-10*
+*P0 · second pass and v1, on M14 · stack (scripted MCP clients) · from DESIGN.md owner decision 1596, in place of CO-151 and Q-AG-10*
 
-**Who** — Two MCP clients without ECH: one that follows redirects, one that doesn't.
+**Who** — An MCP client set up with `mcp.bringyour.com`, in a network with a person and in an agent-only network.
 
-1. The first, set up with `mcp.bringyour.com`, gets a 307 to the enclave's address and reconnects there by SNI passthrough; TLS ends in the enclave.
-2. The second is served by the plain front, which relays its messages to the enclave. The front's recorder shows them in memory only; after the session nothing remains but service log lines as Wording A says, with no IP address and keyed ids.
-3. Over the plain front, a birth and a recovery code are refused. Before G-MCP-front is passed in config, the second client gets the handoff's instructions and no plain front.
+1. It calls a private tool. The answer names the person's own address, or the enclave's; it is no redirect, and the server neither relays the call nor keeps it.
+2. It calls a public tool, `providerLocations`, and gets the answer there.
+3. A token that URnetwork's server issued opens no private tool, at the enclave or at a person's computer.
 
 <a id="agent-14"></a>
 
@@ -1816,7 +1858,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 **Who** — A member publishing records and names, a device's daemon, and the network's MCP enclave.
 
 1. A member's record at `mcp.<net>.<root>`, and a device's `tls/mcp` registration, are refused.
-2. A device's attempt to publish its daemon's MCP port under any name is refused and recorded, as §13.7 says.
+2. A device's attempt to publish its daemon's MCP port under any name is refused and recorded, as §13.7 says; its assistants' address (51.30) is taken for that device alone, and for no other name.
 3. The MCP enclave registers `tls/mcp`, and its endpoint accepts only tokens whose audience is `https://mcp.<net>.<root>`; a token for another network's address is refused.
 
 <a id="agent-28"></a>
@@ -1975,7 +2017,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 1. `server.json` names `io.github.urnetwork/mcp`. A listing-safe row's copy holds no x402, price or plan; an x402 row's copy names x402 chain-neutral and only SKUs that are live.
 2. Every listing's copy is approved English, says "MCP enclave", never "private MCP", and holds no "anonymous", "truly" or "works in", no superlative, no Cure53 claim beyond its scope, and a vendor disclosure with support@ur.io.
-3. A listing that claims the enclave's privacy fails unless its host's ECH and handoff test is marked passed; where it failed, the copy describes the plain front as disclosed.
+3. A listing that claims the enclave's privacy fails unless its host's ECH test is marked passed.
 
 ### Section 10 totals after the fold
 
