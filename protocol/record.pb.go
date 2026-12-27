@@ -438,21 +438,23 @@ const (
 	AutoReason_AUTO_REASON_UNAVAILABLE      AutoReason = 7
 	AutoReason_AUTO_REASON_INPUTS_UNKNOWN   AutoReason = 8
 	AutoReason_AUTO_REASON_NOT_ACKNOWLEDGED AutoReason = 9
+	AutoReason_AUTO_REASON_MARKED           AutoReason = 10
 )
 
 // Enum value maps for AutoReason.
 var (
 	AutoReason_name = map[int32]string{
-		0: "AUTO_REASON_UNSPECIFIED",
-		1: "AUTO_REASON_CLEAN",
-		2: "AUTO_REASON_INJECTION",
-		3: "AUTO_REASON_HIDDEN_TEXT",
-		4: "AUTO_REASON_RULE",
-		5: "AUTO_REASON_LIMIT",
-		6: "AUTO_REASON_RUN_FLAGGED",
-		7: "AUTO_REASON_UNAVAILABLE",
-		8: "AUTO_REASON_INPUTS_UNKNOWN",
-		9: "AUTO_REASON_NOT_ACKNOWLEDGED",
+		0:  "AUTO_REASON_UNSPECIFIED",
+		1:  "AUTO_REASON_CLEAN",
+		2:  "AUTO_REASON_INJECTION",
+		3:  "AUTO_REASON_HIDDEN_TEXT",
+		4:  "AUTO_REASON_RULE",
+		5:  "AUTO_REASON_LIMIT",
+		6:  "AUTO_REASON_RUN_FLAGGED",
+		7:  "AUTO_REASON_UNAVAILABLE",
+		8:  "AUTO_REASON_INPUTS_UNKNOWN",
+		9:  "AUTO_REASON_NOT_ACKNOWLEDGED",
+		10: "AUTO_REASON_MARKED",
 	}
 	AutoReason_value = map[string]int32{
 		"AUTO_REASON_UNSPECIFIED":      0,
@@ -465,6 +467,7 @@ var (
 		"AUTO_REASON_UNAVAILABLE":      7,
 		"AUTO_REASON_INPUTS_UNKNOWN":   8,
 		"AUTO_REASON_NOT_ACKNOWLEDGED": 9,
+		"AUTO_REASON_MARKED":           10,
 	}
 )
 
@@ -11986,7 +11989,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x0fApprovalVerdict\x12 \n" +
 	"\x1cAPPROVAL_VERDICT_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18APPROVAL_VERDICT_APPROVE\x10\x01\x12\x19\n" +
-	"\x15APPROVAL_VERDICT_DENY\x10\x02*\xa1\x02\n" +
+	"\x15APPROVAL_VERDICT_DENY\x10\x02*\xb9\x02\n" +
 	"\n" +
 	"AutoReason\x12\x1b\n" +
 	"\x17AUTO_REASON_UNSPECIFIED\x10\x00\x12\x15\n" +
@@ -11998,7 +12001,9 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x17AUTO_REASON_RUN_FLAGGED\x10\x06\x12\x1b\n" +
 	"\x17AUTO_REASON_UNAVAILABLE\x10\a\x12\x1e\n" +
 	"\x1aAUTO_REASON_INPUTS_UNKNOWN\x10\b\x12 \n" +
-	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t*\xae\x04\n" +
+	"\x1cAUTO_REASON_NOT_ACKNOWLEDGED\x10\t\x12\x16\n" +
+	"\x12AUTO_REASON_MARKED\x10\n" +
+	"*\xae\x04\n" +
 	"\bAutoRule\x12\x19\n" +
 	"\x15AUTO_RULE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AUTO_RULE_OTHER_MEMBER\x10\x01\x12\x1c\n" +

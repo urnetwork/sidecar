@@ -1,10 +1,15 @@
-//go:build ur_engine && !ios_extension && !sidecar_http
+//go:build (ur_engine || darwin || (android && cgo && (arm64 || amd64))) && !ios_extension && !sidecar_http
 
-// ONNX Runtime's C API through purego (DESIGN-COMPUTE §27.5's desktop row; SAFE-M13-03): the binding the classify
-// methods run on in the ur-engine helper (infer_engine_classify.go), and their registration in its method registry.
-// Only the ur_engine build tag builds this file, which the helper's executable sets, so ur and the sdk link no binding
-// and no ONNX Runtime symbol. There is no cgo: purego opens the library, by the path the helper checked against its
-// pin, and calls it.
+// ONNX Runtime's C API through purego (DESIGN-COMPUTE §27.5; SAFE-M13-03): the binding the classify methods run on in the
+// ur-engine helper (infer_engine_classify.go; infer_engine_classify_helper.go registers them), and the one the phones' and
+// the macOS apps run in their own process, over the library in their bundle (safety_bundled.go). On Linux and Windows only
+// the ur_engine build tag builds this file, which the helper's executable sets, so ur links no binding. There is no cgo
+// of ours: purego opens the library, by the path the helper checked against its pin or the app was signed with, and calls
+// it.
+//
+// The version is the release's to choose with care: from a later one on, ONNX Runtime's own builds send usage to
+// Microsoft on every platform, on by default (its docs/Privacy.md in 1.32.0), a first event before any call can turn it
+// off. 1.23.2, the one pinned, holds no such sender on any platform; tools/safety_files refuses a library that does.
 //
 // What it holds to:
 //
@@ -17,9 +22,9 @@
 //     ORTCHAR_T, UTF-16 on Windows (infer_engine_classify_ort_windows.go). The runtime's memory, a tensor's data, is
 //     read and written only through the table's own pointers.
 //
-// The positions and signatures are the C API's as its header gives them; a hand run on each desktop, with the
-// release's runtime and model, confirms them (External): until then a mismatch fails the load, or crashes the helper,
-// never the daemon, and the daemon answers unavailable, which asks.
+// The positions and signatures are the C API's as its header gives them, which the release bench runs on
+// (safety_bench_release_test.go). A mismatch would fail the load, or crash the helper, never the daemon, and the daemon
+// answers unavailable, which asks.
 
 package sidecar
 
@@ -64,14 +69,6 @@ const (
 // The library's one exported symbol the binding reads.
 const ortGetApiBaseSymbol = "OrtGetApiBase"
 
-// Registers the classify methods in the helper's registry, over the binding.
-func init() {
-	classify := newInferEngineClassify(ortOpenLibrary, DefaultSafetySettings())
-	for name, method := range classify.methods() {
-		registerInferEngineMethod(name, method)
-	}
-}
-
 // The runtime's memory at address, as a pointer Go reads through. The address is the runtime's, never Go's, so the
 // collector neither moves nor frees what it points at.
 func ortPointer(address uintptr) unsafe.Pointer {
@@ -89,6 +86,11 @@ func ortOpenLibrary(path string) (*ortLibrary, error) {
 	if err != nil || symbol == 0 {
 		return nil, fmt.Errorf("the library exports no %s", ortGetApiBaseSymbol)
 	}
+	return ortLibraryAt(symbol)
+}
+
+// The runtime whose OrtGetApiBase is at symbol: an opened library's, or one linked into the app.
+func ortLibraryAt(symbol uintptr) (*ortLibrary, error) {
 	var getApiBase func() uintptr
 	purego.RegisterFunc(&getApiBase, symbol)
 	base := getApiBase()

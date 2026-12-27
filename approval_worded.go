@@ -97,7 +97,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteCheckCalendarShared: true, ApprovalNoteCheckEventLink: true, ApprovalNoteCheckSupportPrivate: true,
 	ApprovalNoteCheckSupportTee: true, ApprovalNoteCheckReadMissing: true, ApprovalNoteCheckAlways: true,
 	ApprovalNoteCheckLimit: true, ApprovalNoteCheckAskedBefore: true, ApprovalNoteCheckUnavailable: true,
-	ApprovalNoteCheckNotAcknowledged: true, ApprovalNoteCheckOther: true, ApprovalNoteDoesAdmitDevice: true,
+	ApprovalNoteCheckNotAcknowledged: true, ApprovalNoteCheckMarked: true, ApprovalNoteCheckOther: true, ApprovalNoteDoesAdmitDevice: true,
 	ApprovalNoteDoesAdmitBrowser: true,
 	ApprovalNoteDoesRecoverMine:  true, ApprovalNoteDoesRecoverAsk: true, ApprovalNoteDoesRecoverOwner: true,
 	ApprovalNoteDoesRecoverCosign: true, ApprovalNoteDoesRecoverSigned: true, ApprovalNoteDoesRecoverFrom: true,
