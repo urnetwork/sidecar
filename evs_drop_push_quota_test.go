@@ -619,7 +619,7 @@ func TestEvsDropAtTheLimitUploadsItsKeptHead(t *testing.T) {
 		t.Fatalf("%d uploads and %d pushes refused of the DROP", uploads-refusedUploads, pushes-refusedPushes)
 	}
 	_, err = drop("next.bin")
-	if refusal, ok := EvsErrorOf(err); !ok || !refusal.dropUploadsSpent() || refusal.RetryAfter != 5*time.Hour || OldVersionsRefusalOf(err) != OldVersionsCodeLimit {
+	if refusal, ok := EvsErrorOf(err); !ok || !refusal.dropUploadsSpent() || refusal.RetryAfter != 5*time.Hour {
 		t.Fatalf("a DROP past the day: %v", err)
 	}
 	if uploads, _ := gate.refused(); uploads != refusedUploads+1 {

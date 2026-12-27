@@ -2617,7 +2617,7 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 	}
 	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
 	if err == nil {
-		self.landed.note(self.knownNetworkId(), pin.GetVersion(), signedBytes)
+		self.noteLanded(pin, signedBytes)
 	}
 	if err != nil {
 		apiErr := &SidecarApiError{}

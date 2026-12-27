@@ -30,9 +30,11 @@ type testPhoneIsland struct {
 	networkId sidecar.Id
 	directory string
 	instance  *sidecartest.TestInstance
+	// what a test changes in the app's settings
+	change []func(settings *sidecar.SidecarSettings)
 }
 
-func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error) *testPhoneIsland {
+func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error, change ...func(settings *sidecar.SidecarSettings)) *testPhoneIsland {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
@@ -42,7 +44,7 @@ func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone := &testPhoneIsland{t: t, ctx: ctx, net: net, api: api, networkId: sidecar.NewId(), directory: t.TempDir()}
+	phone := &testPhoneIsland{t: t, ctx: ctx, net: net, api: api, networkId: sidecar.NewId(), directory: t.TempDir(), change: change}
 	api.SetPersonalOwner(phone.networkId, sidecar.NewId())
 	phone.instance, err = net.StartInstance("phone", &sidecartest.TestInstanceArgs{
 		Foreground: sidecar.SidecarForegroundSettings{ForegroundOnly: true},
@@ -65,18 +67,26 @@ func (self *testPhoneIsland) settings() *sidecar.SidecarSettings {
 	}
 	settings.Connect.StorageFs = disk
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
+	for _, change := range self.change {
+		change(settings)
+	}
 	return settings
 }
 
 // Lets time pass five times as fast as a person's clock, for the waits between a component's tries, until the function it
 // answers is called. The store's limits run on it too: any faster, and a loaded disk's requests end before their answer.
 func (self *testPhoneIsland) passTime() (stop func()) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	return passTestTime(self.ctx, self.net)
+}
+
+// testPhoneIsland.passTime for any test's net: what a call tries again after a wait moves only while time passes.
+func passTestTime(ctx context.Context, net *sidecartest.Net) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			self.net.Clock().Advance(100 * time.Millisecond)
+			net.Clock().Advance(100 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 			case <-time.After(20 * time.Millisecond):

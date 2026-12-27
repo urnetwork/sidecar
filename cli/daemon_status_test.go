@@ -42,6 +42,9 @@ func TestUrStatusReadsTheNetworksStorage(t *testing.T) {
 	if early := section(printUrStatusVersionless); strings.Contains(early, "no evs client") || strings.Contains(early, "reads no storage") {
 		t.Errorf("the storage section: %s", early)
 	}
+	// a read that a loaded machine's store refused for now is tried again after a wait
+	stop := passTestTime(device.world.ctx, device.world.net)
+	defer stop()
 	clients := testUrClientsOf(device.running)
 	if _, counting := clients.storageCount.read(clients.now(), func() ([]string, bool) { return nil, false }); counting != nil {
 		select {

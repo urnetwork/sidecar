@@ -925,17 +925,25 @@ func TestARestartCompilesWhatTheSinkTookPastItsState(t *testing.T) {
 func TestTheForwarderCompilesAgainForTheZonesItIsHanded(t *testing.T) {
 	world := newTestForwarderWorld(t)
 	world.nameZones = nil
+	// the device holds the config's key and the other's binding: a compile that waits for one is tried again later, and
+	// a change meanwhile goes with that try
+	world.rotate(world.recipient())
+	world.bind(world.peer)
 	var zones []string
 	world.sink.onState = func(state *bridge.BridgeState) error {
 		zones = slices.Clone(state.GetNameZones())
 		return nil
 	}
 	forwarder := world.forwarder()
-	if world.stateCount() != 1 || len(zones) != 0 || forwarder.NameZones() != nil {
+	world.net.consentedMember("one who joins before the hand-over")
+	world.hint(forwarder)
+	first := world.stateCount()
+	if first == 0 || len(zones) != 0 || forwarder.NameZones() != nil || forwarder.Status().CompiledPin.GetVersion() != world.net.n {
 		t.Fatalf("before the hand-over: zones %v, %v", zones, world.events.list())
 	}
-	hand := func(names *BridgeNameZones, wantStateCount int, wantZones ...string) {
+	hand := func(names *BridgeNameZones, wantMore int, wantZones ...string) {
 		t.Helper()
+		wantStateCount := first + wantMore
 		forwarder.SetNameZones(names)
 		world.settle(forwarder)
 		if world.stateCount() != wantStateCount || !slices.Equal(zones, wantZones) {
@@ -943,22 +951,22 @@ func TestTheForwarderCompilesAgainForTheZonesItIsHanded(t *testing.T) {
 		}
 	}
 	const label, alias = "a7q2m9x4k1.users.example", "team.users.example"
-	hand(&BridgeNameZones{Zones: []string{label}}, 2, label)
-	hand(&BridgeNameZones{Zones: []string{label}}, 2, label)
-	hand(nil, 2, label)
-	hand(&BridgeNameZones{Zones: []string{label, alias}}, 3, label, alias)
-	hand(&BridgeNameZones{Zones: []string{label, alias}, PublishedNames: []string{"laptop"}}, 4, label, alias)
+	hand(&BridgeNameZones{Zones: []string{label}}, 1, label)
+	hand(&BridgeNameZones{Zones: []string{label}}, 1, label)
+	hand(nil, 1, label)
+	hand(&BridgeNameZones{Zones: []string{label, alias}}, 2, label, alias)
+	hand(&BridgeNameZones{Zones: []string{label, alias}, PublishedNames: []string{"laptop"}}, 3, label, alias)
 
 	world.nameZones = forwarder.NameZones()
 	forwarder.Close()
 	forwarder = world.forwarder()
-	if world.stateCount() != 4 {
+	if world.stateCount() != first+3 {
 		t.Fatalf("a restart with the zones it had compiled again: %v", world.events.list())
 	}
 	forwarder.Close()
 	world.nameZones = &BridgeNameZones{Zones: []string{label}}
 	world.forwarder()
-	if world.stateCount() != 5 || !slices.Equal(zones, []string{label}) {
+	if world.stateCount() != first+4 || !slices.Equal(zones, []string{label}) {
 		t.Fatalf("a restart whose zones came after its compile: %d states, zones %v", world.stateCount(), zones)
 	}
 }

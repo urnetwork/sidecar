@@ -94,8 +94,9 @@ func TestUrHarnessConsolePreservesCommandRoutes(t *testing.T) {
 			wantModes = []string{c.mode}
 		}
 		if c.stdoutTty && c.code == urExitFailed {
-			// a command that ran asks then whether a network needs a newer version (cmd_newer_version.go)
-			wantModes = append(wantModes, sidecar.DaemonModeControl)
+			// a command that ran asks then whether a network needs a newer version (cmd_newer_version.go), and which
+			// programs finished (program_finish_lines.go)
+			wantModes = append(wantModes, sidecar.DaemonModeControl, sidecar.DaemonModeControl)
 		}
 		if !slices.Equal(modes, wantModes) {
 			t.Errorf("%s: daemon hello modes %v, expected %v", c.name, modes, wantModes)

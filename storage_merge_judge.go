@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -45,6 +46,10 @@ type storageMergeWatch struct {
 	sign   func(body []byte) ([]byte, error)
 	// held for each judgement, and by the change-over from its closing to its end
 	judgeLock sync.Mutex
+
+	// the hosted store has the network's log, and nothing brings this device's own store into it yet
+	// (storageTeamMover.tellApart)
+	apart atomic.Bool
 
 	stateLock sync.Mutex
 	home      storageMergeHome

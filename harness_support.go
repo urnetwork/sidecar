@@ -6,8 +6,8 @@
 // second-pass entry 29 item 2). Every tool
 // is answered by the network's support client (support_client.go), which alone holds the feedback service's token and
 // the outbox, so no agent holds either (I-7, R-CTX-9). The Harness reaches the client through HarnessArgs.Support, read
-// at use, which a Sidecar sets only while the release's support switch is on (SupportSettings.ServiceEnabled): until
-// G-SUP-service passes no agent lists the tools or the skill (§28.21).
+// at use, which a Sidecar sets only while the release's support switch is on (SupportSettings.ServiceEnabled): with it
+// off no agent lists the tools or the skill (§28.21).
 //
 //   - support_send(text, entry?, kind?, logs?, files?) runs as W in the Harness: the client runs §28.6's checks and
 //     its own gate, W for a run that has read nothing untrusted, carries no private mark and names no file, and kind 27

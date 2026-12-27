@@ -7,53 +7,13 @@ package sidecar_test
 // the price included: by the client alone and by each way a search starts.
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
 )
-
-// The terms our service answers, or its failure.
-type testWebSearchTerms struct {
-	stateLock sync.Mutex
-	terms     *sidecar.ComputeTerms
-	err       error
-	reads     int
-}
-
-func (self *testWebSearchTerms) Terms(ctx context.Context) (*sidecar.ComputeTerms, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.reads += 1
-	return self.terms, self.err
-}
-
-func (self *testWebSearchTerms) set(terms *sidecar.ComputeTerms, err error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.terms, self.err = terms, err
-}
-
-// The terms of a network that accepted version accepted of a clause published at version 2, 0 for none, its searches
-// open or not.
-func testWebSearchTermsAt(accepted int64, open bool) *sidecar.ComputeTerms {
-	terms := &sidecar.ComputeTerms{
-		TermsVersion:    1,
-		WebSearchClause: &sidecar.ComputeTermsClause{Version: 2, Text: "synthetic terms"},
-		MayAccept:       true,
-		SearchAccepted:  0 < accepted,
-		SearchCurrent:   accepted == 2,
-		SearchOpen:      open,
-	}
-	if 0 < accepted {
-		terms.Accepted = []*sidecar.ComputeTermsAcceptance{{Clause: sidecar.ComputeTermsClauseWebSearch, Version: accepted, MemberId: sidecar.NewId()}}
-	}
-	return terms
-}
 
 // The states in which no search may leave, the code each answers and words its text holds.
 func testWebSearchTermsRefusals() map[string]struct {

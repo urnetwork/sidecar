@@ -31,6 +31,44 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// The terms our service answers, or its failure.
+type testWebSearchTerms struct {
+	stateLock sync.Mutex
+	terms     *sidecar.ComputeTerms
+	err       error
+	reads     int
+}
+
+func (self *testWebSearchTerms) Terms(ctx context.Context) (*sidecar.ComputeTerms, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.reads += 1
+	return self.terms, self.err
+}
+
+func (self *testWebSearchTerms) set(terms *sidecar.ComputeTerms, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.terms, self.err = terms, err
+}
+
+// The terms of a network that accepted version accepted of a clause published at version 2, 0 for none, its searches
+// open or not.
+func testWebSearchTermsAt(accepted int64, open bool) *sidecar.ComputeTerms {
+	terms := &sidecar.ComputeTerms{
+		TermsVersion:    1,
+		WebSearchClause: &sidecar.ComputeTermsClause{Version: 2, Text: "synthetic terms"},
+		MayAccept:       true,
+		SearchAccepted:  0 < accepted,
+		SearchCurrent:   accepted == 2,
+		SearchOpen:      open,
+	}
+	if 0 < accepted {
+		terms.Accepted = []*sidecar.ComputeTermsAcceptance{{Clause: sidecar.ComputeTermsClauseWebSearch, Version: accepted, MemberId: sidecar.NewId()}}
+	}
+	return terms
+}
+
 // The world a search runs in.
 type testWebSearchWorld struct {
 	t             *testing.T

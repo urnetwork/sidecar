@@ -60,10 +60,12 @@ func VerifyDeviceBudgetsForTest(t *testing.T, device *Sidecar) {
 	}
 	expire := device.clock.Now().Add(100 * 365 * 24 * time.Hour).Truncate(time.Millisecond)
 	world, request := testBudgetRaised(t, agentId, ComputeBudgetPeriodDay, testBudgetUsd(12), expire, func(*testApprovalWorld, Id) {})
-	approvals, err := device.ApprovalGate()
+	// the gate that the device's daemon installs at its start
+	approvals, uninstall, err := device.InstallApprovalGate(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(uninstall)
 	// the same approval as this device would hold it: its request, its use and the broker's answer
 	state := world.state(request.ApprovalId())
 	for _, row := range []ApprovalLedgerRowBody{&ApprovalRequestRow{Request: state.Request}, state.Reserves[0], state.Outcomes[len(state.Outcomes)-1]} {
