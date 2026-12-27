@@ -22,8 +22,8 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 		// api knows nobody by the device's token, and a person buys signed in
 		signedIn bool
 		cap      int64
-		sheet  string
-		plan   string
+		sheet    string
+		plan     string
 	}{
 		{action: ComputeAction{Action: "model", Reason: "balance"}, sheet: "tiers", plan: "pro"},
 		{action: ComputeAction{Action: "search", Reason: "balance"}, sheet: "tiers", plan: "mini"},
