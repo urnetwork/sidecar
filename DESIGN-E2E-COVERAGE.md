@@ -8,7 +8,7 @@ Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Communit
 
 What no scheduled test gives, for any row, is the evidence of physical phones, Macs and Windows computers, of live accounts at other companies, and of T6's production-like mail and device wake. No live runner exists (INTEGRATION.md 10.8, item 8).
 
-The suite runs in Linux containers on the Mac that builds it, and some tests cannot run there: all 52 live legs, UPD-6 on a Mac and a Windows computer with a signed test release, INST-19 (no PowerShell in the image), OVR-7's step 3 (no promtool) and ENC-6's store on an encrypted disk of its own (no block device). The other tests left out wait for a feature that is not built, a release or an owner's decision, as section 11 says of each.
+The suite runs in Linux containers on the Mac that builds it, and some tests cannot run there: all 52 live legs, UPD-6 on a Mac and a Windows computer with a signed test release, and ENC-6's store on an encrypted disk of its own (no block device). The other tests left out wait for a feature that is not built, a release or an owner's decision, as section 11 says of each.
 
 [The December 5 handoff](#december-5-development-handoff) and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
 

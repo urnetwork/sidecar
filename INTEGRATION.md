@@ -550,14 +550,18 @@ sidecare2e/container/worker.py nightly <log-dir> --leg stack --test START-2 --va
 sidecare2e/container/worker.py nightly <log-dir> --plan-only
 ```
 
-`container/make-inputs.py` makes what some tests need besides, such as ur.io's built pages and the older releases
-([its README](../server/sidecare2e/container/README.md)). `smoke` runs 12 cases on one variant each, `nightly` every
-row with one seed, and `full` the same with chaos and three seeds. Inside each container the ordinary runner works:
-`server/sidecar-e2e.sh` and `sidecare2e/run.py`, which a dedicated Linux worker with a private fixture can also run by
-itself ([README](../server/sidecare2e/README.md)). Their walls are 1 hour for smoke, 90 minutes for nightly and 4 hours
-for full, a shard. They write `plan.json`, `results.jsonl` (seed, tips, leg, variant, and a qualification receipt for
-each user test) and `runner.log`. `--leg live` reports every live leg `not run`. Systemd user timers for nightly at
-02:00 UTC and full at 05:00 UTC on Sundays are written (`systemd/`) and still have to be given a worker.
+`container/make-inputs.py` makes what some tests need besides, such as ur.io's built pages and the older releases ([its
+README](../server/sidecare2e/container/README.md)). It also hands over programs that the worker's image lacks or has in
+another version, each from a file that its command line names, for it downloads nothing: promtool 3.5.0
+([OVR-7](#ovr-7)), ripgrep 15.2.0 ([FIND-3](#find-3), [FIND-4](#find-4), [FILE-8](#file-8)), PowerShell
+([INST-19](#inst-19)), tmux ([SCRUB-12](#scrub-12)) and an older git ([STORE-1](#store-1)). `smoke` runs 12 cases on one
+variant each, `nightly` every row with one seed, and `full` the same with chaos and three seeds. Inside each container
+the ordinary runner works: `server/sidecar-e2e.sh` and `sidecare2e/run.py`, which a dedicated Linux worker with a
+private fixture can also run by itself ([README](../server/sidecare2e/README.md)). Their walls are 1 hour for smoke, 90
+minutes for nightly and 4 hours for full, a shard. They write `plan.json`, `results.jsonl` (seed, tips, leg, variant,
+and a qualification receipt for each user test) and `runner.log`. `--leg live` reports every live leg `not run`. Systemd
+user timers for nightly at 02:00 UTC and full at 05:00 UTC on Sundays are written (`systemd/`) and still have to be
+given a worker.
 
 **What has passed** is not in this document yet. The counts come from the qualifying campaign, which is run from
 `tests/RUN-ALL.md` (10.7), and are filled in here at its end. Until then a row in the schedule says that a test runs,
@@ -3323,8 +3327,6 @@ missing stands at the end.
 - **The live runner and its accounts** (item 8): every live leg, and [ENC-5](#enc-5)'s, [ENC-6](#enc-6)'s and
   [BW-2](#bw-2)'s live tests.
 - **A Mac and a Windows computer** with a signed test release of each: [UPD-6](#upd-6)'s devices.
-- **PowerShell in the worker's image**, with stand-ins for what `uninstall.ps1` calls: [INST-19](#inst-19).
-- **promtool in the worker's image**: [OVR-7](#ovr-7)'s step 3.
 - **A block device and root for dm-crypt**, with the `ur_enclave` build: [ENC-6](#enc-6)'s store on its own disk.
 - **A bench release's measurement** and **Harness2's pinned release**: [TMPL-16](#tmpl-16) and [HIMP-13](#himp-13).
 
@@ -22896,8 +22898,8 @@ passed on every row it has, but not all on one build: that is for the campaign o
   it leaves out), or for a further test by its name. Where the reason says that another test holds the rest, that test
   is among the further ones. Every live leg stands here too, since no live runner exists (10.8, item 8).
 - **Running one**: `sidecare2e/container/worker.py nightly <log-dir> --leg stack --test TEAM-1 --variant hosted --seed
-  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 37 of the scheduled
-  tests, 40 with their variants, read an input that `container/make-inputs.py` builds first and `--inputs` hands over.
+  42` runs a case with its further tests. `--test` also takes the exact name of one Go test (5.2). 40 of the scheduled
+  tests, 43 with their variants, need an input that `container/make-inputs.py` makes first and `--inputs` hands over.
 
 ### 11.2 The counts
 
@@ -22931,9 +22933,9 @@ passed on every row it has, but not all on one build: that is for the campaign o
 | PAR | 17 | 3 | 13 | 1 | 18 | 18 | 21 | 0 | 0 |
 | DUE | 30 | 7 | 21 | 2 | 30 | 30 | 29 | 0 | 0 |
 | THR | 17 | 8 | 9 | 0 | 17 | 17 | 5 | 0 | 0 |
-| SCRUB | 18 | 7 | 11 | 0 | 18 | 17 | 11 | 1 | 0 |
+| SCRUB | 18 | 7 | 11 | 0 | 18 | 17 | 12 | 1 | 0 |
 | HUMAN | 10 | 4 | 6 | 0 | 10 | 6 | 20 | 4 | 0 |
-| INST | 27 | 10 | 16 | 1 | 30 | 29 | 3 | 2 | 0 |
+| INST | 27 | 10 | 16 | 1 | 30 | 30 | 3 | 1 | 0 |
 | FILE | 11 | 5 | 6 | 0 | 11 | 11 | 6 | 0 | 0 |
 | OPEN | 11 | 6 | 5 | 0 | 11 | 11 | 10 | 0 | 0 |
 | MAILDNS | 23 | 11 | 12 | 0 | 34 | 34 | 5 | 1 | 3 |
@@ -22941,11 +22943,11 @@ passed on every row it has, but not all on one build: that is for the campaign o
 | TMPL | 19 | 7 | 12 | 0 | 19 | 18 | 31 | 1 | 0 |
 | HSTR | 19 | 10 | 9 | 0 | 20 | 20 | 8 | 0 | 0 |
 | IMP | 23 | 12 | 11 | 0 | 23 | 22 | 14 | 1 | 0 |
-| OVR | 10 | 7 | 3 | 0 | 10 | 9 | 7 | 1 | 0 |
+| OVR | 10 | 7 | 3 | 0 | 10 | 10 | 7 | 0 | 0 |
 | UPD | 13 | 8 | 5 | 0 | 13 | 13 | 0 | 1 | 0 |
 | GPLAN | 10 | 4 | 6 | 0 | 10 | 0 | 5 | 10 | 1 |
 | BW | 16 | 8 | 7 | 1 | 32 | 32 | 8 | 2 | 1 |
-| FL | 10 | 5 | 4 | 1 | 13 | 13 | 0 | 0 | 0 |
+| FL | 10 | 5 | 4 | 1 | 13 | 13 | 1 | 0 | 0 |
 | TEE | 14 | 10 | 4 | 0 | 14 | 14 | 10 | 14 | 0 |
 | HIMP | 14 | 7 | 6 | 1 | 14 | 13 | 4 | 1 | 0 |
 | TIER | 30 | 19 | 10 | 1 | 30 | 28 | 16 | 2 | 3 |
@@ -22956,7 +22958,7 @@ passed on every row it has, but not all on one build: that is for the campaign o
 | SCOPE | 15 | 10 | 5 | 0 | 15 | 14 | 10 | 1 | 0 |
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
-| **All** | **623** | **293** | **309** | **21** | **713** | **686** | **622** | **57** | **52** |
+| **All** | **623** | **293** | **309** | **21** | **713** | **688** | **624** | **55** | **52** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -23404,7 +23406,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [SCRUB-9](#scrub-9) | P0 | default | — | — |
 | [SCRUB-10](#scrub-10) | P1 | none | `Phone` (default) | every variant: ur.io has no run view that redacts yet (DESIGN-COMPUTE.md 37.11 and 37.12) |
 | [SCRUB-11](#scrub-11) | P1 | default | — | — |
-| [SCRUB-12](#scrub-12) | P1 | default | `Laptop` (default) | — |
+| [SCRUB-12](#scrub-12) | P1 | default | `Laptop`, `Tmux` (default) | — |
 | [SCRUB-13](#scrub-13) | P1 | default | — | — |
 | [SCRUB-14](#scrub-14) | P1 | default | `Lists` (default) | — |
 | [SCRUB-15](#scrub-15) | P1 | default | `Program`, `Reasoning` (default) | — |
@@ -23453,7 +23455,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [INST-16](#inst-16) | P1 | default | — | — |
 | [INST-17](#inst-17) | P0 | store, island | — | — |
 | [INST-18](#inst-18) | P1 | default | — | — |
-| [INST-19](#inst-19) | P1 | none | — | every variant: the worker has no PowerShell and no stand-ins for what uninstall.ps1 calls |
+| [INST-19](#inst-19) | P1 | default | — | — |
 | [INST-20](#inst-20) | P2 | node, headless | — | — |
 | [INST-21](#inst-21) | P1 | default | — | — |
 | [INST-22](#inst-22) | P0 | default | `Team` (default) | — |
@@ -23666,7 +23668,7 @@ all its rows have, those of its further tests among them. One that cannot pass h
 | [OVR-4](#ovr-4) | P0 | default | `Community` (default) | — |
 | [OVR-5](#ovr-5) | P0 | default | `Window` (default) | — |
 | [OVR-6](#ovr-6) | P1 | default | — | — |
-| [OVR-7](#ovr-7) | P0 | none | `Counters` (default) | every variant: its step 3 needs promtool 3.5.0, which the test image has not. The test below holds the rest |
+| [OVR-7](#ovr-7) | P0 | default | `Counters` (default) | — |
 | [OVR-8](#ovr-8) | P0 | default | — | — |
 | [OVR-9](#ovr-9) | P1 | default | — | — |
 | [OVR-10](#ovr-10) | P1 | default | — | — |
@@ -23750,7 +23752,7 @@ Entries 18 to 30 of [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md).
 | [FL-7](#fl-7) | P0 | default | — | — |
 | [FL-8](#fl-8) | P1 | default | — | — |
 | [FL-9](#fl-9) | P0 | hosted | — | — |
-| [FL-10](#fl-10) | P2 | node, headless | — | — |
+| [FL-10](#fl-10) | P2 | node, headless | `Plans` (default) | — |
 <!-- /schedule -->
 
 #### 11.4.4 Entry 21, TEE: Where TEE work runs: verified sellers compete, and the device shows who holds the machine
