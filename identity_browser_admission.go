@@ -15,12 +15,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-const (
-	BrowserAdmissionPage       = "page"
-	BrowserAdmissionMemberPage = "member_page"
-	BrowserAdmissionBurner     = "burner"
-)
-
 var ErrBrowserAdmissionConfirmation = errors.New("compare the browser safety number and confirm the displayed admission on the consented device")
 
 // The terms and safety number shown on the consenting device, scoped to its network and member.

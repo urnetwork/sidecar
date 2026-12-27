@@ -150,6 +150,14 @@ type SidecarApprovalInvite struct {
 	MemberStands bool
 }
 
+// The modes a browser is let in by: a read_only page Worker, a full device that runs in a browser, and one mailbox for a
+// while.
+const (
+	BrowserAdmissionPage       = "page"
+	BrowserAdmissionMemberPage = "member_page"
+	BrowserAdmissionBurner     = "burner"
+)
+
 // The browser mode and mailbox grant carried in a sealed admission approval.
 type BrowserAdmissionTerms struct {
 	Mode       string `json:"mode"`
