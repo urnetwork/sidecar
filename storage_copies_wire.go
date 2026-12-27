@@ -48,6 +48,14 @@ type StorageCopy struct {
 	RepoCount     int64 `json:"repo_count"`
 	// what it may not read, which it doesn't hold
 	UnreadCount int64 `json:"unread_count"`
+	// every repository of the network's that the copy doesn't hold whole, those it may not read and those it hasn't copied to
+	// their end: they are lost where it takes the holder's place. MissingNames are the names this device knows of them, at most
+	// StorageCopyMissingNameMaxCount. Without MissingKnown nobody can say it now, and the copy takes no place
+	MissingKnown bool     `json:"missing_known"`
+	MissingCount int64    `json:"missing_count"`
+	MissingNames []string `json:"missing_names,omitempty"`
+	// names what is missing and CurrentAtMs together (StorageCopiesAct.MissingMark)
+	MissingMark string `json:"missing_mark,omitempty"`
 	// when it last held everything, when it last checked it whole, and when it was last heard; 0 for never
 	CurrentAtMs int64 `json:"current_at_ms"`
 	CheckedAtMs int64 `json:"checked_at_ms"`
@@ -96,4 +104,10 @@ const (
 type StorageCopiesAct struct {
 	Act       string `json:"act"`
 	SidecarId *Id    `json:"sidecar_id"`
+	// take_over: the StorageCopy.MissingMark of what the person was shown and said yes to. With any other than the copy has
+	// now, nothing is taken over
+	MissingMark string `json:"missing_mark,omitempty"`
 }
+
+// How many names of missing repositories a copy's row carries. MissingCount counts them all.
+const StorageCopyMissingNameMaxCount = 100

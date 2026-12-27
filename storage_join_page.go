@@ -16,8 +16,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The join, its merge and the person's word, read together from memory.
@@ -141,7 +144,7 @@ func (self *Sidecar) fillStorageBringStatus(state *SidecarStorageState) {
 	state.JoinStage = view.stage
 	state.JoinHolder, state.JoinHolderKind = self.storageJoinHolderName(view), view.holderKind
 	state.JoinOpens = (view.stage == StorageJoinPageCompare || view.stage == StorageJoinPageAsk) && !bytes.Equal(view.record.Opened, view.genesisSha256)
-	state.JoinStays = view.stage == StorageJoinPageDone && slices.ContainsFunc(view.merge.Repos, storageBringStayed)
+	state.JoinStays = view.someStays()
 }
 
 // The holder's name as this device knows it: the network's settings', else the one the merge was recorded with.
@@ -158,10 +161,17 @@ func (self *Sidecar) storageJoinHolderName(view *storageJoinView) string {
 	return ""
 }
 
-// Whether a merge left the repo where it was, one a person knows of.
+// Whether an ended merge didn't bring the repo: the source is freed by the proof that the network's storage has all of it, so
+// any other step is one that stayed.
 func storageBringStayed(repo *SidecarMigrationRepo) bool {
 	// what each device listens on is written anew by the devices, and nobody misses it
-	return repo.Step == SidecarMigrationStepSkipped && storageBroughtKind(repo.Kind) != ""
+	return repo.Step != SidecarMigrationStepFreed && repo.Kind != protocol.RepoKind_REPO_KIND_LISTENERS
+}
+
+// Whether something of this device's stayed as its merge ended: the page and the row of Account > Storage both say
+// "everything" by this alone.
+func (self *storageJoinView) someStays() bool {
+	return self.stage == StorageJoinPageDone && 0 < len(self.record.stayed(self.merge))
 }
 
 // The join of this device's own storage to its network's, now.
@@ -203,7 +213,7 @@ func (self *Sidecar) StorageJoinPage(ctx context.Context) (*StorageJoinPage, err
 	}
 	page.Parts, page.ByteCount = storageBroughtParts(view.merge.Repos)
 	page.Names, page.Readers = storageBroughtNames(view.merge), storageBroughtReaders(view.merge)
-	page.Stays = view.record.stayed(view.merge)
+	page.Stays, page.SomeStays = view.record.stayed(view.merge), view.someStays()
 	page.Progress = self.storageBringProgress(view.merge)
 	page.DoneAtMs = view.record.DoneMs[view.merge.MigrationId.String()]
 	return page, nil
@@ -259,6 +269,7 @@ func storageBroughtReaders(migration *SidecarMigration) []*StorageBroughtReader 
 		if clash.ClashId == nil && clash.Reason == SidecarMigrationClashReaders {
 			readers = append(readers, &StorageBroughtReader{
 				RepoId: clash.RepoId, Name: clash.Name, People: slices.Clone(clash.ReaderNames), PeopleCount: int64(len(clash.ReaderNames)),
+				Mark: storageBringReadersMark(clash.ReaderIds),
 			})
 		}
 	}
@@ -268,15 +279,28 @@ func storageBroughtReaders(migration *SidecarMigration) []*StorageBroughtReader 
 	return readers
 }
 
-// What migration left in this device's own storage, and why.
+// Names a repo's readers in any order.
+func storageBringReadersMark(readerIds []Id) string {
+	sorted := slices.Clone(readerIds)
+	slices.SortFunc(sorted, Id.Cmp)
+	hash := sha256.New()
+	for _, readerId := range slices.Compact(sorted) {
+		hash.Write(readerId.Bytes())
+	}
+	return hex.EncodeToString(hash.Sum(nil)[:16])
+}
+
+// What migration left in this device's own storage, and why. While it runs, what was left out so far.
 func (self *storageBringRecord) stayed(migration *SidecarMigration) []*StorageStayed {
 	stays := []*StorageStayed{}
 	for _, repo := range migration.Repos {
-		if storageBringStayed(repo) {
-			stays = append(stays, &StorageStayed{
-				Kind: storageBroughtKind(repo.Kind), Name: repo.Name, Reason: cmp.Or(self.Stays[repo.RepoId.String()], StorageStaysLeftOut),
-			})
+		if !storageBringStayed(repo) || migration.State != SidecarMigrationDone && repo.Step != SidecarMigrationStepSkipped {
+			continue
 		}
+		stays = append(stays, &StorageStayed{
+			Kind: cmp.Or(storageBroughtKind(repo.Kind), StorageBroughtSettings), Name: repo.Name,
+			Reason: cmp.Or(self.Stays[repo.RepoId.String()], StorageStaysLeftOut),
+		})
 	}
 	slices.SortFunc(stays, func(a, b *StorageStayed) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
 	for _, line := range self.Settings {
@@ -343,7 +367,8 @@ func (self *Sidecar) ActOnStorageJoin(ctx context.Context, act *StorageJoinAct, 
 		index := slices.IndexFunc(view.merge.Clashes, func(clash *SidecarMigrationClash) bool {
 			return clash.ClashId == nil && clash.Reason == SidecarMigrationClashReaders && clash.RepoId == *act.RepoId
 		})
-		if index < 0 {
+		// somebody may have come to those the page showed: a yes is for the people it showed alone
+		if index < 0 || act.Allow && act.ReadersMark != storageBringReadersMark(view.merge.Clashes[index].ReaderIds) {
 			return ErrStorageJoinUnknown
 		}
 		answer := &storageBringReaderAnswer{Allow: act.Allow, ReaderIds: slices.Clone(view.merge.Clashes[index].ReaderIds)}

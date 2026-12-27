@@ -33,7 +33,7 @@ const (
 	StorageJoinPageLetIn StorageJoinPageStage = "let_in"
 	// everything follows
 	StorageJoinPageBringing StorageJoinPageStage = "bringing"
-	// it is all there but for Stays
+	// it is all there, or with SomeStays all but Stays
 	StorageJoinPageDone StorageJoinPageStage = "done"
 	// the person said no
 	StorageJoinPageDeclined StorageJoinPageStage = "declined"
@@ -62,6 +62,9 @@ type StorageJoinPage struct {
 	Names   []*StorageBroughtName   `json:"names"`
 	Readers []*StorageBroughtReader `json:"readers"`
 	Stays   []*StorageStayed        `json:"stays"`
+	// with StorageJoinPageDone: something of this device's isn't in the network's storage. SidecarStorageState.JoinStays is the
+	// same answer, and nothing else says whether everything came
+	SomeStays bool `json:"some_stays"`
 
 	Progress StorageBringProgress `json:"progress"`
 	// when everything had come, 0 before
@@ -93,4 +96,6 @@ type StorageJoinAct struct {
 	Answer *StorageJoinAnswer `json:"answer,omitempty"`
 	RepoId *Id                `json:"repo_id,omitempty"`
 	Allow  bool               `json:"allow,omitempty"`
+	// readers: the StorageBroughtReader.Mark that the page showed. With other people by now, nothing is allowed
+	ReadersMark string `json:"readers_mark,omitempty"`
 }

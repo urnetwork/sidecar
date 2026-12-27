@@ -85,6 +85,8 @@ type StorageBroughtReader struct {
 	// the people's names, and how many there are
 	People      []string `json:"people"`
 	PeopleCount int64    `json:"people_count"`
+	// names those people, and no others: the yes carries it (StorageJoinAct.ReadersMark)
+	Mark string `json:"mark"`
 }
 
 // How far the bringing is.
