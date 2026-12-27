@@ -783,7 +783,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 - **Why.** Team ships at M6 and format 2 at M10 (owner decisions 55, 163, 169).
 - **Launch instead.** Format 1 (v0a) with the local tier (v0b), both at M2. Format 1 reserves format 2's numbers and refuses data that uses them as FORMAT_UNSUPPORTED.
 - **Lost.** Until M6: retention and the directory. Until M10: versionless files, search and drops.
-- **Dark in code.** Built in the same run on the `sidecar` branches. §19.11's `format2` gate, with its purge and drop modes, holds format 2 to internal networks and design partners first.
+- **Dark in code.** Built in the same run on the `sidecar` branches. Format 2 has no gate: every repo starts in it, and purge and drop delete from the first day (owner decisions 1583, 1585).
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
 
@@ -1466,11 +1466,11 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 *v1 (M6, M10). DESIGN.md: §19.18.*
 
-- **Deferred.** §19.18's v1 rows. At M6: migration group MG6, then `escrow_draw_order` on (§20.9); the team directory's load; 24/7 review. At M10 (owner decision 169): §19.11's `format2` gate with its purge and drop modes, each observe first and then on; the sweep and D-OPS-21's bounds; the search index's load in §19.9's projection (owner decision 174).
+- **Deferred.** §19.18's v1 rows. At M6: migration group MG6, then `escrow_draw_order` on (§20.9); the team directory's load; 24/7 review. At M10 (owner decision 169): §19.11's purge and drop modes, on from the first day (owner decision 1585), and their live switch; the sweep and D-OPS-21's bounds; the search index's load in §19.9's projection (owner decision 174).
 - **Why.** Team ships at M6 and format 2 at M10.
 - **Launch instead.** v0: §19.11's rollout order, dark first; one metadata set and the HDD cluster; the sidecar dump with its restore and re-seed drills; infrastructure paging from M3 and business-hours abuse review.
 - **Lost.** Until M6: Team billing's draw order and round-the-clock review. Until M10: format 2 in production.
-- **Dark in code.** Built in the same run. MG6's migrations stay pending until M6's Gn-out, and the `format2` gate admits internal networks and design partners first.
+- **Dark in code.** Built in the same run. MG6's migrations stay pending until M6's Gn-out, and format 2 needs no gate (owner decision 1583).
 - **Held.** Nothing.
 - **To bring back.** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
 

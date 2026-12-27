@@ -5,7 +5,6 @@ package sidecar
 
 import (
 	"context"
-	"time"
 )
 
 // Use the current acknowledgment in the test world's personal scope.
@@ -35,14 +34,13 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	return signin, end
 }
 
-// Whether the device's network takes the versionless files a login is kept in.
-func (self *ConnectDeviceForTest) AdmitVersionlessForTest(admitted bool) {
-	self.repos.versionless = admitted
-}
-
-// What the device's wait for that answer gives.
-func (self *ConnectDeviceForTest) AwaitVersionlessForTest(await func(ctx context.Context, timeout time.Duration) (bool, error)) {
-	self.repos.awaitVersionless = await
+// Fails every read of the member's repos on this device with err, nil to read them again.
+func (self *ConnectDeviceForTest) FailVaultForTest(err error) {
+	if err == nil {
+		self.repos.failReads(nil)
+		return
+	}
+	self.repos.failReads(func(repoId Id) error { return err })
 }
 
 // Another device of the person's is making a repo of theirs: this device's first count reads of it find its key still on

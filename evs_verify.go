@@ -136,8 +136,7 @@ type evsReservedRefIds struct {
 	lfsRefId   Id
 }
 
-// Format 2's reader as a client holds it once its composition installs it (EvsClient.EnableFormat2Reader,
-// evs_verify_format2.go): the rules format 2 adds to a read, behind a seam so that a leg which reads format 1 alone,
+// Format 2's reader as a client holds it from its construction (evs_verify_format2.go): the rules format 2 adds to a read, behind a seam so that a leg which reads format 1 alone,
 // the network extensions', links none of them.
 type evsFormat2Reader interface {
 	// §11.7's rows over one version a statement wrote at names, where it sits: nil, a refusal, or
@@ -158,15 +157,16 @@ type evsFormat2Reader interface {
 	heldDrops(client *EvsClient, repoId Id, refId Id) []uint64
 }
 
-// The client's format-2 reader, nil for one that reads format 1 alone: a client whose composition installed none, as
-// every client is made, or one its settings hold to format 1 (EvsSettings.MaxFormat). Such a client answers each
-// format-2 construct FORMAT_UNSUPPORTED (D-EVS-39).
+// Makes a client's format-2 reader (evs_verify_format2.go), nil on the ios_extension leg, which links none.
+var evsNewFormat2Reader func() evsFormat2Reader
+
+// The client's format-2 reader, nil for one that reads format 1 alone: a client of the ios_extension leg, or one its
+// settings hold to format 1 (EvsSettings.MaxFormat). Such a client answers each format-2 construct FORMAT_UNSUPPORTED
+// (D-EVS-39).
 func (self *EvsClient) format2Reader() evsFormat2Reader {
 	if self.settings.MaxFormat < 2 {
 		return nil
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	return self.format2Reads
 }
 

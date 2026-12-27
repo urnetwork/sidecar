@@ -246,9 +246,6 @@ func (self *StorageProgramStore) addStoreCalls() {
 	calls["set_cap"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return nil, service.SetCap(args.ByteCount)
 	})
-	calls["set_format2"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
-		return nil, service.SetFormat2(ctx, args.Format2)
-	})
 	calls["set_app_open"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		service.SetAppOpen(args.On)
 		return nil, nil

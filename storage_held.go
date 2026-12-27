@@ -40,9 +40,6 @@ type StorageHeld interface {
 
 	Status() (*StorageServiceStatus, error)
 	SetCap(capByteCount int64) error
-	// See StorageService.Format2 and SetFormat2.
-	Format2() StorageFormat2
-	SetFormat2(ctx context.Context, format2 StorageFormat2) error
 	SetAppOpen(open bool)
 	// The limits or this device's identity may have changed, for a store that keeps its host's last word.
 	HostChanged()

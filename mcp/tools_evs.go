@@ -37,7 +37,7 @@
 //	           which a call that names none is taken to have read
 //	format 2   (MCP-M10-01) evs_write's versioning is on or off, the path's own when omitted, a new path's from its
 //	           rules (EvsWriteOptions, which each plan follows on its own read of the path), never retried by
-//	           rebasing; off is refused FAILED_PRECONDITION outside §19.11's format2 gate, in a locked repo and on a
+//	           rebasing; off is refused FAILED_PRECONDITION in a locked repo and on a
 //	           git-mode ref (§11.7's refused row), and an outward write that names one carries it as field 37 at
 //	           version 2. evs_list, evs_history and evs_read name each version's setting, on, off or index, and a
 //	           replaced versionless version reads collected. evs_history and evs_read mark a version a checked DROP
@@ -229,7 +229,7 @@ var (
 	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
 	errMcpEvsGitRef      = NewMcpError(McpCodeFailedPrecondition, "EVS_GIT_REF: the repo's ref is git-mode, and this daemon has no local tier to commit through", false)
-	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept", false)
+	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: in a locked repo or on a git-mode ref every version is kept", false)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
 	errMcpEvsDropped     = NewMcpError(McpCodeFailedPrecondition, "EVS_DROPPED: this version's history was dropped, so nothing of it is read", false)
 	errMcpEvsNoRoom      = NewMcpError(McpCodeFailedPrecondition, "EVS_QUOTA_LIMIT: the store has no room for this write, so nothing of it was kept: a person may make room there, or raise its cap", false)
@@ -995,17 +995,10 @@ func (self *mcpLimitedBuffer) Write(p []byte) (int, error) {
 	return self.buffer.Write(p)
 }
 
-// What evs_write's versioning off reads of a network (§11.7's refused row): whether it is inside §19.11's format2
-// gate, and whether the installed state holds a repo locked. A network that cannot say refuses off.
+// What evs_write's versioning off reads of a network (§11.7's refused row): whether the installed state holds a repo
+// locked. A network that cannot say refuses off.
 type mcpEvsVersioningNetwork interface {
-	EvsFormat2Admitted() bool
 	EvsRepoLocked(repoId sidecar.Id) bool
-}
-
-// Whether the network's EVS client is inside §19.11's format2 gate.
-func (self *mcpSidecarNetwork) EvsFormat2Admitted() bool {
-	client := self.evsClient()
-	return client != nil && client.Format2Admitted()
 }
 
 // Whether the installed state holds repoId locked (§8.8's RepoVersioning lock); true while no state is installed.
@@ -1021,11 +1014,10 @@ func (self *mcpSidecarNetwork) EvsRepoLocked(repoId sidecar.Id) bool {
 	return state.RepoLocked(repoId)
 }
 
-// Refuses versioning off where §11.7 or the repo's lock refuses it: outside §19.11's format2 gate, in a locked repo,
-// or where the network cannot say (§16.5's evs_write row).
+// Refuses versioning off where the repo's lock refuses it, or where the network cannot say (§16.5's evs_write row).
 func mcpEvsVersioningOffAllowed(network McpEvsNetwork, repoId sidecar.Id) error {
 	versioning, ok := network.(mcpEvsVersioningNetwork)
-	if !ok || !versioning.EvsFormat2Admitted() || versioning.EvsRepoLocked(repoId) {
+	if !ok || versioning.EvsRepoLocked(repoId) {
 		return errMcpEvsVersioning
 	}
 	return nil

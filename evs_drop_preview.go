@@ -34,8 +34,8 @@
 //	           verified on its own (dropStatement); the statement must be the table's DROP, and its body a drop of
 //	           the table's drop id. Else the body comes from the bodies this device checked and keeps
 //	           (evs_drop_state.go); a drop whose body this device cannot read is listed with no names. Each state evs
-//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing, done (a held or
-//	           observed drop reads done) and refused. A drop or cancel this device committed is listed at once,
+//	           reports raises history_drop once (EVS2-M10-22): pending, cancelled, executing (an observed drop
+//	           too, which is checked and not deleted yet), done (a held drop too) and refused. A drop or cancel this device committed is listed at once,
 //	           before the table has it (evs_drop_word.go)
 //
 // On every leg but ios_extension. Safe for concurrent use.
@@ -524,9 +524,13 @@ type EvsDrop struct {
 	Paths  []string
 }
 
-// Why a pending drop past its time has not started, for a person; "" for a drop with nothing to explain. evs came to
-// this DROP late, and what it keeps does not show whether the drop already ran, so it deletes nothing until it does.
+// Why a drop past its time has not ended, for a person; "" for a drop with nothing to explain. One that is checked waits
+// for the server to delete again (§19.11's format2.drop: observe). Of a pending one evs came to the DROP late, and what
+// it keeps does not show whether the drop already ran, so it deletes nothing until it does.
 func (self *EvsDrop) WaitText() string {
+	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_OBSERVED {
+		return "checked, not deleted yet: the server deletes nothing for now, and this goes on when it does"
+	}
 	if self.Status.GetState() == protocol.EvsDropState_EVS_DROP_PENDING && self.Status.GetReason() == protocol.EvsDropRefusal_EVS_DROP_REFUSAL_UNPROVEN {
 		return "it waits: the server can't tell whether this drop already ran, so it deletes nothing for now"
 	}

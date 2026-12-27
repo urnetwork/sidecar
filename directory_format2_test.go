@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
-// RECORD-M10-03's move to format 2 on sidecartest's fakes: a daemon the format2 gate admits writes its run onto its card
+// RECORD-M10-03's move to format 2 on sidecartest's fakes: a daemon that writes format 2 puts its run onto its card
 // and its repo's item onto the r/ file in place of entries; announce entries and files of one announcement fold to one
-// state, counted once (FS-84); a reader across the switch shows the item throughout, a daemon outside the gate follows
+// state, counted once (FS-84); a reader across the switch shows the item throughout, a daemon held to format 1 follows
 // once the repo reads format 2 and moves a repo item off its entry, whose expiry then ends reading both; a
 // versionless notice's replaced content purged a minute on still brings the requester its decision (FS-100); and the
 // carrier seeding no item an erasure took after a return whose put failed (QD-1144).
@@ -34,7 +34,6 @@ func TestDirectoryFormat2CarriesItemsOnFiles(t *testing.T) {
 	owner, repoId := world.announcedRepo("design notes")
 	owner.mustSync(t)
 	entriesBefore := len(owner.entriesAtEvs(t, sidecar.RecordKindAnnounce))
-	owner.client.BindFormat2Gate(func() bool { return true })
 
 	if _, err := owner.client.AnnounceRepo(t.Context(), &sidecar.DirectoryRepoAnnounceArgs{RepoId: repoId, DisplayName: "design notes", Description: "now on its file", Confirmed: true}); err != nil {
 		t.Fatal(err)
@@ -184,7 +183,7 @@ func TestDirectoryFormat2FirstCardWithdrawsOneRetainedRun(t *testing.T) {
 	}
 }
 
-// A reader across the switch shows a repo's item throughout; a daemon outside the gate follows once the repo reads
+// A reader across the switch shows a repo's item throughout; a daemon held to format 1 follows once the repo reads
 // format 2, moving the item off its entry onto the r/ file at a higher version; 30 days on the entry is due for expiry,
 // which the runner erases, and the item still shows from its file.
 func TestDirectoryFormat2ReaderAcrossTheSwitch(t *testing.T) {

@@ -224,8 +224,8 @@ func (self *epochWorld) waitStepEights() {
 // ref's head through the cache and again fresh, and commits after the second. Before the fix its build was served the
 // first ERASE's head and based on it, as file mode's base window lets commit: no request went fresh.
 func TestEvsEraseAfterOwnEraseOnAStaleHeadCacheWorld(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	w := world.device("w", nil)
 	paths := []string{"notes/a.bin", "notes/b.bin", "notes/c.bin"}
 	keys := [][]*sidecar.EvsErasedKey{}
 	for i, path := range paths {
@@ -270,7 +270,7 @@ func TestEvsEraseAfterOwnEraseOnAStaleHeadCacheWorld(t *testing.T) {
 	if fresh := reads.take(); !staleCacheReadAgainFresh(fresh) {
 		t.Errorf("the third ERASE's build's requests, fresh: %v", fresh)
 	}
-	if erasures, err := world.format2Device("v").repo.Erasures(world.ctx); err != nil || len(erasures) != 3 {
+	if erasures, err := world.device("v", nil).repo.Erasures(world.ctx); err != nil || len(erasures) != 3 {
 		t.Fatalf("the erasures read back: %v %v", erasures, err)
 	}
 }

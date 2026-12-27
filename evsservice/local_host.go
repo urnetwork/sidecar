@@ -85,8 +85,8 @@ var _ sidecar.HttpEngine = (*LocalEvs)(nil)
 
 // Starts the holder's engine and registers its maintenance jobs. The caller owns the shared host and task queue.
 func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsHostSettings, deps LocalEvsDeps) (*LocalEvs, error) {
-	if host == nil || host.Blobs == nil || host.Redis == nil || host.Quota == nil || host.Budget == nil || host.Tasks == nil || host.Metrics == nil {
-		return nil, errors.New("local evs needs a store, soft state, quota, write order, tasks, and metrics")
+	if host == nil || host.Blobs == nil || host.Redis == nil || host.Quota == nil || host.Budget == nil || host.Tasks == nil || host.Metrics == nil || host.Gates == nil {
+		return nil, errors.New("local evs needs a store, soft state, quota, write order, tasks, metrics, and gates")
 	}
 	if settings == nil {
 		settings = LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)

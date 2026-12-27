@@ -63,7 +63,7 @@ func TestRaiseBarriersStandAroundTheWholeRaise(t *testing.T) {
 // sends the attempt back to steps 4 and 5, which find format 2, raise nothing more and commit.
 func TestSlowRaiseRerunsStepsFourAndFive(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	plan := fixture.plan()
 	fixture.createVersionless(plan, "a")
 	body := fixture.bodyFormat2(plan)

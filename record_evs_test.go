@@ -357,7 +357,7 @@ func (self *recordEvsWorld) NewRepo(ctx context.Context) (sidecar.Id, error) {
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(), OwnerMemberId: memberId.Bytes(),
 	})
 	if err != nil {
 		return sidecar.Id{}, err

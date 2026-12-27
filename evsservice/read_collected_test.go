@@ -61,7 +61,7 @@ func (self *pushFixture) clockTo(at time.Time) {
 // the head read is unchanged throughout.
 func TestReadAnswersCollectedFromTheMinuteRule(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("big")
 	fixture.commitStaged(path, 0, 1, "one", 1)
 	// 20 s into a minute, so the replacement's minute ends 40 s later and T is 100 s after the commit
@@ -121,7 +121,7 @@ func TestReadAnswersCollectedFromTheMinuteRule(t *testing.T) {
 // replaced is not either: the rule reads the replaced version's own versioning.
 func TestReadNeverCollectsAKeptVersion(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("kept")
 	fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, "kept")
 	write := fixture.plan()
@@ -142,7 +142,7 @@ func TestReadNeverCollectsAKeptVersion(t *testing.T) {
 // removing record's T.
 func TestReadAnswersCollectedAfterARemoval(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 	path := checkTestPath("gone")
 	fixture.commitStaged(path, 0, 1, "one", 1)
@@ -171,7 +171,7 @@ func TestReadAnswersCollectedAfterARemoval(t *testing.T) {
 // version after it, still inside its allowance, reads as served.
 func TestReadCollectsEachVersionByItsOwnReplacement(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	path := checkTestPath("busy")
 	fixture.commitStaged(path, 0, 1, "one", 1)
 	fixture.commitStaged(path, 1, 2, "two", 2)
@@ -194,7 +194,7 @@ func TestReadCollectsEachVersionByItsOwnReplacement(t *testing.T) {
 // 503, and reads the rule does not touch are served as before.
 func TestReadCollectedNeedsASureClock(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 	path := checkTestPath("big")
 	fixture.commitStaged(path, 0, 1, "one", 1)

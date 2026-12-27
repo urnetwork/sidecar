@@ -148,7 +148,7 @@ func (self *epochDevice) indexErasureCount() int {
 func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.replaceAdmin()
-	admin := world.format2Device("w")
+	admin := world.device("w", nil)
 	if states := admin.erasureStates(path); states != "[rewriting]" || admin.fileEraseRecordCount() != 0 {
 		t.Errorf("while its own device may be at it: %s, %d records", states, admin.fileEraseRecordCount())
 	}
@@ -177,7 +177,7 @@ func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 
 	// a later erasure of the path is complete, so the path cannot be erased again, and the device that ran it is gone too
 	world = newFileEraseWorld(t)
-	w, v = world.format2Device("w"), world.format2Device("v")
+	w, v = world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +185,11 @@ func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 	if _, err := v.write(path, []byte("newer")); err != nil {
 		t.Fatal(err)
 	}
-	if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+	if erased, err := world.device("w", nil).eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
 		t.Fatalf("the new file's erasure: %+v, %v", erased, err)
 	}
 	world.clock.Advance(sidecar.DefaultEvsSettings().ErasureStallAfter + time.Minute)
-	third := world.format2Device("w")
+	third := world.device("w", nil)
 	if _, err := third.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
 		t.Fatalf("a path whose newest erasure is complete: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestEvsFileEraseStalledIsTakenUpWhereItIsListedEndToEnd(t *testing.T) {
 func TestEvsFileEraseTakenUpIsNoLongerThanWhatItErasedEndToEnd(t *testing.T) {
 	path := "team/secret.bin"
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -222,8 +222,6 @@ func TestEvsFileEraseTakenUpIsNoLongerThanWhatItErasedEndToEnd(t *testing.T) {
 		// 2 KiB that may give 8 chunks of text, of which an erasure takes 6
 		settings.FileEraseTextGrowthFactor, settings.FileEraseDocumentMaxCount, settings.FileErasePartMaxCount = 4*1024, 2, 3
 	})
-	admin.client.SetFormat2Source(func() bool { return true })
-	admin.client.EnableFormat2Reader()
 	world.clock.Advance(sidecar.DefaultEvsSettings().ErasureStallAfter + time.Minute)
 	admin.erasureStates(path)
 	if next, err := admin.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
@@ -238,7 +236,7 @@ func TestEvsFileEraseTakenUpIsNoLongerThanWhatItErasedEndToEnd(t *testing.T) {
 func TestEvsFileEraseIsTakenUpUnderADirectoryEndToEnd(t *testing.T) {
 	path := "team/secret"
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -251,8 +249,6 @@ func TestEvsFileEraseIsTakenUpUnderADirectoryEndToEnd(t *testing.T) {
 		// a few documents, all of which are cut
 		settings.FileEraseDocumentMaxCount, settings.FileErasePartMaxCount = 2, 3
 	})
-	admin.client.SetFormat2Source(func() bool { return true })
-	admin.client.EnableFormat2Reader()
 	world.clock.Advance(sidecar.DefaultEvsSettings().ErasureStallAfter + time.Minute)
 	if states := admin.erasureStates(path); states != "[stalled]" && states != "[waiting]" {
 		t.Errorf("before it is taken up: %s", states)
@@ -269,7 +265,7 @@ func TestEvsFileEraseIsTakenUpUnderADirectoryEndToEnd(t *testing.T) {
 func TestEvsFileEraseTakesUpTheEarlierOfTwoLeftEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -277,8 +273,8 @@ func TestEvsFileEraseTakesUpTheEarlierOfTwoLeftEndToEnd(t *testing.T) {
 	if _, err := v.write(path, []byte("newer")); err != nil {
 		t.Fatal(err)
 	}
-	world.format2Device("w").eraseFileCutOff(path)
-	third := world.format2Device("w")
+	world.device("w", nil).eraseFileCutOff(path)
+	third := world.device("w", nil)
 	if erased, err := third.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
 		t.Fatalf("the path erased again: %+v, %v", erased, err)
 	}
@@ -294,7 +290,7 @@ func TestEvsFileEraseTakesUpTheEarlierOfTwoLeftEndToEnd(t *testing.T) {
 // it: nobody takes it up, and the removed file it names keeps its versions.
 func TestEvsFileEraseTakesUpNoNoteOfAnotherIdEndToEnd(t *testing.T) {
 	world := newFileEraseWorld(t)
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	path, other := "team/kept.txt", "team/other.txt"
 	if _, err := w.write(path, []byte("kept")); err != nil {
 		t.Fatal(err)
@@ -343,7 +339,7 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 	}{{}, {complete: true}, {part: true}, {part: true, complete: true}} {
 		t.Logf("Case the last ERASE %+v", c)
 		world := newFileEraseWorld(t)
-		w, v := world.format2Device("w"), world.format2Device("v")
+		w, v := world.device("w", nil), world.device("v", nil)
 		if _, err := w.write(path, []byte("secret")); err != nil {
 			t.Fatal(err)
 		}
@@ -383,7 +379,7 @@ func TestEvsFileEraseFinishesEachEraseItCommittedEndToEnd(t *testing.T) {
 func TestEvsFileEraseNamesTheKeysOfItsErasesTogetherEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +424,7 @@ func TestEvsFileEraseEndsThoughItsContentWasPurgedEndToEnd(t *testing.T) {
 	path := "team/secret.bin"
 	world := newFileEraseWorld(t)
 	purger := world.startPurger()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	before := world.slotKeys()
 	if _, err := w.writeSetting(path, versionlessContent("secret", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
@@ -477,7 +473,7 @@ func TestEvsFileEraseOfPurgedContentIsListedByItsPathEndToEnd(t *testing.T) {
 	path := "team/secret.bin"
 	world := newFileEraseWorld(t)
 	purger := world.startPurger()
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.writeSetting(path, versionlessContent("secret", 40*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +519,7 @@ func TestEvsFileEraseLeavesTheIndexOnceALaterOneTookItsVersionsEndToEnd(t *testi
 	}{{held: true}, {}, {self: true}} {
 		t.Logf("Case %+v", c)
 		world := newFileEraseWorld(t)
-		w, v := world.format2Device("w"), world.format2Device("v")
+		w, v := world.device("w", nil), world.device("v", nil)
 		if _, err := w.write(path, []byte("secret")); err != nil {
 			t.Fatal(err)
 		}
@@ -551,7 +547,7 @@ func TestEvsFileEraseLeavesTheIndexOnceALaterOneTookItsVersionsEndToEnd(t *testi
 		}
 		later := w
 		if !c.self {
-			later = world.format2Device("w")
+			later = world.device("w", nil)
 		}
 		if erased, err := later.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
 			t.Fatalf("the later erasure: %+v, %v", erased, err)
@@ -571,9 +567,9 @@ func TestEvsFileEraseLeavesTheIndexOnceALaterOneTookItsVersionsEndToEnd(t *testi
 // at its next try, which only has to read that the versions are gone.
 func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T) {
 	path := "secret.txt"
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	runDryRuns := world.allowDrops()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +590,7 @@ func TestEvsFileEraseOfALostRightEndsOnceItsVersionsAreGoneEndToEnd(t *testing.T
 	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || w.fileEraseRecordCount() != 1 {
 		t.Fatalf("with no right, its versions standing: due %s, %v, %d records", next, err, w.fileEraseRecordCount())
 	}
-	if _, err := world.format2Device("w").eraseFile(path); err != nil {
+	if _, err := world.device("w", nil).eraseFile(path); err != nil {
 		t.Fatal(err)
 	}
 	world.clock.Advance(time.Minute)
@@ -647,7 +643,7 @@ func (self *epochDevice) eraseDroppedFile(path string, slotId sidecar.Id, listed
 		world.t.Fatalf("the slot holds %d keys after the erasure", count)
 	}
 	world.requireNoVersionOpens("erased", path, 2)
-	if states := world.format2Device("v").erasureStates(path); states != listed {
+	if states := world.device("v", nil).erasureStates(path); states != listed {
 		world.t.Fatalf("another device lists the erasure as %s, not %s", states, listed)
 	}
 }
@@ -658,7 +654,7 @@ func TestEvsFileEraseOfADroppedInboxFileDestroysItsKeyEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	world := newFileEraseWorld(t)
 	world.allowDrops()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	w.eraseDroppedFile(path, w.dropInboxFile(path), "[done]")
 	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) {
 		t.Fatalf("erased again: %v", err)
@@ -671,7 +667,7 @@ func TestEvsFileEraseOfADroppedInboxFileEndsEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
 	world := newFileEraseWorld(t)
 	world.allowDrops()
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	slotId := w.dropInboxFile(path)
 	if err := world.cluster.Delete(world.ctx, evsservice.SlotKey(world.repoId, slotId)); err != nil {
 		t.Fatal(err)
@@ -690,7 +686,7 @@ func TestEvsFileEraseOfALockedRepoLeavesTheIndexOnceTheLockEndsEndToEnd(t *testi
 	path := "team/secret.txt"
 	readers := []string{"w", "v", "m", "r", "d"}
 	world := newFileEraseWorld(t)
-	w, v := world.format2Device("w"), world.format2Device("v")
+	w, v := world.device("w", nil), world.device("v", nil)
 	if _, err := w.write(path, []byte("secret")); err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +707,7 @@ func TestEvsFileEraseOfALockedRepoLeavesTheIndexOnceTheLockEndsEndToEnd(t *testi
 	if _, err := w.client.ResumeFileErasures(world.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+	if erased, err := world.device("w", nil).eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
 		t.Fatalf("the later erasure: %+v, %v", erased, err)
 	}
 
@@ -739,7 +735,7 @@ func TestEvsFileEraseKeepsItsRecordWhereALockEndsAsItLooksEndToEnd(t *testing.T)
 	readers := []string{"w", "v", "m", "r", "d"}
 	for _, held := range []bool{true, false} {
 		world := newFileEraseWorld(t)
-		w, v := world.format2Device("w"), world.format2Device("v")
+		w, v := world.device("w", nil), world.device("v", nil)
 		if _, err := w.write(path, []byte("secret")); err != nil {
 			t.Fatal(err)
 		}
@@ -762,7 +758,7 @@ func TestEvsFileEraseKeepsItsRecordWhereALockEndsAsItLooksEndToEnd(t *testing.T)
 				t.Fatal(err)
 			}
 		}
-		if erased, err := world.format2Device("w").eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
+		if erased, err := world.device("w", nil).eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone {
 			t.Fatalf("held %t: the later erasure: %+v, %v", held, erased, err)
 		}
 

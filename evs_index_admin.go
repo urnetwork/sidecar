@@ -891,8 +891,6 @@ func (self *EvsRepo) IndexRebuilds(args *EvsIndexRebuildArgs) error {
 		return nil
 	case !repoIndexed(row):
 		return ErrEvsIndexNoText
-	case !self.client.Format2Admitted():
-		return fmt.Errorf("%w: a repo's index needs storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
 	}
 	return nil
 }

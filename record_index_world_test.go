@@ -11,12 +11,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -72,18 +69,8 @@ func newRecordIndexWorld(t *testing.T) *recordIndexWorld {
 			},
 		}),
 	}
-	self.gate(true)
 	self.open()
 	return self
-}
-
-// Opens or closes evs's format2 gate for the network.
-func (self *recordIndexWorld) gate(open bool) {
-	self.t.Helper()
-	network := connect.Id(self.world.networkId).String()
-	if err := self.world.host.Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: %t, networks: [%q]}\n", network, open, network)); err != nil {
-		self.t.Fatal(err)
-	}
 }
 
 // Starts the device's next process on what the last one stored.
@@ -91,8 +78,6 @@ func (self *recordIndexWorld) open() {
 	self.t.Helper()
 	writerId, signer := self.world.ownerId, self.world.signer(self.world.ownerId)
 	self.client = self.world.newClient(writerId, self.evsStore)
-	self.client.EnableFormat2Reader()
-	self.client.SetFormat2Source(func() bool { return true })
 	record, err := sidecar.NewSidecarRecord(&sidecar.SidecarRecordArgs{
 		SidecarId: writerId, IdentityPublicKey: signer.PublicKey(), Sign: signer.Sign,
 		Store: self.recordStore, Spool: newTestRecordSpool(), Clock: self.world.clock,
@@ -211,8 +196,8 @@ func TestRecordIndexRidesTheRunsPushes(t *testing.T) {
 	}
 }
 
-// Nothing is pushed while the person's redactions keep the vault's search on the device, nor outside the format2 gate;
-// a process that starts later owes what they held back, and pushes it once it has run for an interval.
+// Nothing is pushed while the person's redactions keep the vault's search on the device; a
+// process that starts later owes what they held back, and pushes it once it has run for an interval.
 func TestRecordIndexWaitsForWhatHoldsItBack(t *testing.T) {
 	world := newRecordIndexWorld(t)
 	runId := sidecar.NewId()
@@ -232,13 +217,6 @@ func TestRecordIndexWaitsForWhatHoldsItBack(t *testing.T) {
 	if next := world.step(); next.Sub(world.world.clock.Now()) != 5*time.Minute {
 		t.Fatalf("a start owes the vault a look at %s", next)
 	}
-	world.world.clock.Advance(5 * time.Minute)
-	world.client.SetFormat2Source(func() bool { return false })
-	world.step()
-	if version, _ := world.index(); version != 0 {
-		t.Fatalf("outside the gate the index was pushed at %d", version)
-	}
-	world.client.SetFormat2Source(func() bool { return true })
 	world.world.clock.Advance(5 * time.Minute)
 	if next := world.step(); !next.IsZero() {
 		t.Fatalf("the vault's index is due again at %s", next)

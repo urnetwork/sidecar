@@ -21,7 +21,7 @@ import (
 // held, rather than leaving the stream out as unbuilt; once the read ends it scans the settled reader and answers whole
 // on its first try: the shared query's documents and the note the held read brought.
 func TestUrSearchFiltersWaitOutAVaultSyncHeldMidRead(t *testing.T) {
-	fixture := newSignedVaultSearchFixture(t, false)
+	fixture := newSignedVaultSearchFixture(t)
 	barriers := fixture.world.net.Barriers()
 	key := fmt.Sprintf("%x", fixture.vault.Bytes())
 	read := sidecartest.BarrierSite("record.read.before", key)

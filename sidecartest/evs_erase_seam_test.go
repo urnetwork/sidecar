@@ -21,8 +21,8 @@ import (
 )
 
 func TestEvsSlotKeysOfAPathBornPastVersionOneEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	w := world.device("w", nil)
 	if _, err := w.writeSetting("index/first.bin", versionlessContent("first", 2*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +68,8 @@ func TestEvsSlotKeysOfAPathBornPastVersionOneEndToEnd(t *testing.T) {
 }
 
 func TestEvsSlotKeysOfAPathBornPastVersionOneCreatedAgainEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
-	w := world.format2Device("w")
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	w := world.device("w", nil)
 	if _, err := w.writeSetting("index/first.bin", versionlessContent("first", 2*1024), sidecar.EvsVersioningOff); err != nil {
 		t.Fatal(err)
 	}

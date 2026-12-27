@@ -958,21 +958,6 @@ func EvsCheckListenersRepoRef(push *protocol.EvsPush) error {
 	return nil
 }
 
-// The one versioning a listeners repo's file is written with: versionless inside §19.11's format2 gate, so only the
-// newest list exists, and outside it 0, every version kept, since format 1 has no other (DESIGN-COMPUTE §26.6).
-// EvsVersioningFor gives a write it, and evs refuses any other.
-func EvsListenersVersioning(format2Admitted bool) uint32 {
-	if format2Admitted {
-		return uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
-	}
-	return uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
-}
-
-// Whether versioning is one a list may stand with: either side of the gate, which a network passes once.
-func evsListenersVersioned(versioning uint32) bool {
-	return versioning == EvsListenersVersioning(true) || versioning == EvsListenersVersioning(false)
-}
-
 // Generic views have not been made safe for signed listener slots. Read named slots with ReadHead or ReadVersion.
 var ErrListenersRepoViewNotBuilt = errors.New("evs: this generic view is not supported for the listeners repo")
 
@@ -1030,8 +1015,7 @@ func listenersRepoReadStatement(version *EvsVerifiedPath) *EvsStatement {
 }
 
 // Checks signed attribution before reconstruction releases any bytes. Cleanup needs a proved config writer and
-// revoked target at its own pin. A removal of a parent directory cannot stand for a slot cleanup. A list written
-// outside §19.11's format2 gate is of versioning 0 and one inside it versionless; either may be a slot's newest.
+// revoked target at its own pin. A removal of a parent directory cannot stand for a slot cleanup.
 func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, version *EvsVerifiedPath, now time.Time) error {
 	if version.Absent && version.WalkedRemoval == nil {
 		return nil
@@ -1058,7 +1042,7 @@ func checkListenersRepoReadVersion(view GkmAuthView, repoId Id, path string, ver
 		return nil
 	}
 	if targetId != signerId || version.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) ||
-		!evsListenersVersioned(version.Entry.GetVersioning()) {
+		version.Entry.GetVersioning() != uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS) {
 		return ErrEvsVersionIgnored
 	}
 	return nil

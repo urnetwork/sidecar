@@ -13,9 +13,8 @@
 //	           session, a hook or an unconfirmed control call, so never an agent; on their own approval-capable device
 //	           that is not read_only, never a tagged sidecar, another member's device or an agents' enclave (the plan
 //	           store's member)
-//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a network
-//	           that can keep its login, waited for while the device hears whether it can (ErrPlanSigninUnkept
-//	           otherwise, ErrPlanSigninUnheard where no answer came); for Grok, the notice first
+//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, by a vault
+//	           that answers now, since it keeps the login (ErrPlanVaultUnanswered); for Grok, the notice first
 //	           (plan_signin_grok.go);
 //	           then plan:<id> acknowledged at its current version (PlanDisclosureCheck); only then the network, by the
 //	           exit the person chose for the plan (§30.8), device unless they chose another
@@ -89,12 +88,6 @@ var (
 	ErrPlanTierRefused = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
 	// The company could not be reached, or its answer never came. Nothing was kept.
 	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
-	// The network is not in the rollout a login's record needs (EvsFormat2GateName). It is asked before the company is,
-	// since a login that cannot be kept would be granted and thrown away.
-	ErrPlanSigninUnkept = errors.New("plans: your network cannot keep a plan's login yet, so the company was not asked for one")
-	// This device has not heard whether the network is in it, as one that is offline or just started: ErrPlanSigninUnkept
-	// would say no for a network that may well keep the login.
-	ErrPlanSigninUnheard = errors.New("plans: this device has not heard yet whether your network can keep a plan's login: check its connection and try again")
 	// The login's record kept moving under the act, or another device holds its renewal: nothing about who asked.
 	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed by another of your devices: try again")
 	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
@@ -245,7 +238,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if !capable {
 		return nil, ErrPlanSigninRefused
 	}
-	me, _, err := self.store.member(true)
+	me, memberId, err := self.store.member(true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
@@ -257,8 +250,11 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if definition.SignIn.Kind != kind {
 		return nil, fmt.Errorf("%w: the plan signs in another way", ErrPlanSigninPlatform)
 	}
-	if err := self.store.awaitKept(ctx); err != nil {
-		return nil, err
+	// before the company is asked: a login the vault cannot keep would be granted and thrown away
+	if _, err := self.store.listSettled(ctx, memberId); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPlanVaultUnanswered, err)
 	}
 	if kind == PlanSignInDeviceCode && !args.NoticeAccepted {
 		// before the disclosure and before anything leaves (§30.5's step 3)

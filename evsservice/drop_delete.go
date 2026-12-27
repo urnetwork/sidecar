@@ -57,7 +57,7 @@ const (
 
 // What the deletes run on beyond their host.
 type DropDeleteDeps struct {
-	// §19.11's drop mode. nil reads observe, under which nothing is deleted.
+	// §19.11's drop mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The holds each id rereads. nil reads hold/ through a HoldCache of its own.
 	Holds *HoldCache
@@ -112,9 +112,9 @@ func NewDropDelete(host *sidecar.ServiceHost, deps *DropDeleteDeps) (*DropDelete
 	if holds == nil {
 		holds = NewHoldCache(host.Blobs, clock, nil)
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	priceTable, err := DefaultPriceTable(evsSettings.PriceBlockByteCount)
 	if err != nil {

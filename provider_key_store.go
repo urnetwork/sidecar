@@ -77,8 +77,6 @@ var (
 	ErrProviderKeyRefused = errors.New("key_refused: the provider doesn't take this key")
 	// A store that knows neither the policy nor the person's yes.
 	ErrProviderKeyUnadmitted = errors.New("whether a provider key may be used here isn't known")
-	// A network outside format 2's gate, where the files cannot be versionless.
-	errProviderKeyVersionless = errors.New("a provider key is versionless, which this network's evs does not take yet")
 )
 
 // What builds a ProviderKeyStore.
@@ -587,9 +585,6 @@ func (self *ProviderKeyStore) Save(ctx context.Context, args *ProviderKeySaveArg
 	memberId, err := self.member(true)
 	if err != nil {
 		return nil, err
-	}
-	if !self.repos.versionlessAdmitted() {
-		return nil, errProviderKeyVersionless
 	}
 	switch args.Check {
 	case ProviderKeyCheckPassed, ProviderKeyCheckUnchecked, ProviderKeyCheckOpen:
