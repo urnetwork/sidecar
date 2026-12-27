@@ -120,7 +120,8 @@ type SweepDeps struct {
 	// Alarms. nil discards.
 	Log sidecar.Logger
 	// D-TEST-12's checker (purge_observe.go), which under purge: observe reads every retained version that could name a
-	// kept list's candidate. nil checks nothing.
+	// kept list's candidate, and under purge: on a sample before the DELETEs, keeping a list whose candidate a retained
+	// version names. nil checks nothing.
 	Observe *PurgeObserveCheck
 	// a test's: called at each barrier, an error stopping the sweep there as a kill would
 	atStep func(name string, key string) error
@@ -394,6 +395,17 @@ func (self *Sweep) sweepList(ctx context.Context, cluster sidecar.BlobCluster, t
 		result.RecomputedCount += 1
 		result.CandidateCount = purgeListIdCount(recomputed)
 		candidates = recomputed.GetCandidates()
+	}
+	if self.deps.Observe != nil {
+		pass, err := self.deps.Observe.Sample(ctx, cluster, target, candidates)
+		if err != nil {
+			return result, err
+		}
+		if !pass {
+			// a version that stays names one, or the sample could not be read: nothing of the list goes
+			result.KeptCount += result.CandidateCount
+			return result, nil
+		}
 	}
 	err = self.sweepCandidates(ctx, cluster, segmentCluster, target, networkId, candidates, rank, funded, due, passLabel, result)
 	return result, err

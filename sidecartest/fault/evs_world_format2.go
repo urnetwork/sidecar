@@ -400,9 +400,13 @@ func (self *EvsWorld) EvacuateAt(format uint32, check func(result *evsservice.Ev
 				evsSettings = tierSettings
 			}
 			log := &evsWorldAlarmLog{}
+			observe, err := evsservice.NewPurgeObserveCheck(net.Host(), &evsservice.PurgeObserveDeps{EvsSettings: evsSettings, Log: log})
+			if err != nil {
+				return nil, nil, err
+			}
 			evacuator, err := evsservice.NewEvacuator(net.Host(), &evsservice.EvacuatorDeps{
 				Settings: evsservice.DefaultEvacuatorSettings(), EvsSettings: evsSettings, Log: log,
-				Format2: evsservice.NewFormat2Gate(net.Host()), Usage: &evsWorldStoredDeltas{},
+				Format2: evsservice.NewFormat2Gate(net.Host()), Usage: &evsWorldStoredDeltas{}, Observe: observe,
 			})
 			if err != nil {
 				return nil, nil, err

@@ -364,6 +364,9 @@ func TestLocalEvsDropsAPassOnceThePurgeIsOff(t *testing.T) {
 	}
 	purge(sidecar.Format2On)
 	opened.Close()
+	tasks = sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	watched = &localTestTaskErrors{Tasks: tasks, name: EvsSweepTaskName}
+	host.Tasks = watched
 	reopened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
 	if err != nil {
 		t.Fatal(err)

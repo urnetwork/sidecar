@@ -54,6 +54,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -96,8 +97,8 @@ type EvsTierDeps struct {
 	// What a block's versionless purge (EVSB-M10-01's Purger) runs on: the instance's own context, marked as its
 	// background work EvsInstanceWorkPurge, so the store histories name the purge's requests apart from the
 	// instance's answers and FI-2's answer clause counts only the answers (QD-1889). It ends with the instance, as the
-	// context NewHost takes does. server's block runs its Purger on it (evshost.HostDeps.PurgeContext); T2's block
-	// runs none.
+	// context NewHost takes does. server's block runs its Purger on it (evshost.HostDeps.PurgeContext), and T2's block
+	// does where EvsWorldSettings.Purge asks for one.
 	PurgeContext context.Context
 }
 
@@ -231,6 +232,10 @@ type EvsWorldSettings struct {
 	// own (sidecar.ConfigPlatformVersioningRules, off above 64 MiB). A schedule sets a rule of the same shape at a
 	// smaller size, since a step that moves 64 MiB does not end within the driver's wait on a loaded machine.
 	PlatformVersioning *protocol.VersioningRules
+	// T2's blocks run the versionless purge (§11.13) as evs's do: a Purger on the engine's certain commits, which a
+	// schedule waits for with AwaitPurge. False leaves replaced content to evacuation's sweep, so a schedule that says
+	// nothing of the purge meets no DELETE of its goroutine. T3's blocks run one always.
+	Purge bool
 	// The local tier (evs_world_local.go; owner decision 816): the one instance that is the holder H, whose store is
 	// the Net's FakeBlobs on the local backend, opened from its directory alone at each start of H's. Empty for the
 	// hosted tier.
@@ -942,7 +947,7 @@ func (self *EvsWorld) buildInstance(ctx context.Context, host *sidecar.ServiceHo
 		if self.settings.Capture {
 			deps.Log = self.net.Capture().Logger("evs " + instance)
 		}
-		worldHost, err := newEvsWorldHost(ctx, host, settings, deps)
+		worldHost, err := newEvsWorldHost(ctx, host, settings, deps, self.settings.Purge)
 		if err != nil {
 			return nil, err
 		}
@@ -984,10 +989,11 @@ func evsWorldUsageSettings(settings *EvsWorldSettings) *sidecar.QuotaUsageBatche
 // T2's block: evsservice's engine with the segment route's parts as server/cli/evs builds them (evshost.NewHost).
 type evsWorldHost struct {
 	engine  *evsservice.EvsEngine
+	purger  *evsservice.Purger
 	closers []func()
 }
 
-func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *evsservice.EvsSettings, deps *EvsTierDeps) (*evsWorldHost, error) {
+func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *evsservice.EvsSettings, deps *EvsTierDeps, purge bool) (*evsWorldHost, error) {
 	self := &evsWorldHost{}
 	fail := func(err error) (*evsWorldHost, error) {
 		self.Close()
@@ -1020,21 +1026,55 @@ func newEvsWorldHost(ctx context.Context, host *sidecar.ServiceHost, settings *e
 	}
 	self.closers = append(self.closers, hdd.Close)
 	uploads.Hdd = hdd
-	engine, err := evsservice.NewEvsEngine(ctx, host, settings, &evsservice.EvsEngineDeps{
+	engineDeps := &evsservice.EvsEngineDeps{
 		AuthState: deps.AuthState,
 		Log:       deps.Log,
 		Uploads:   uploads,
 		GateViews: deps.GateViews,
-	})
+	}
+	var purgeSink *evsWorldPurgeSink
+	if purge {
+		// one read of hold/ serves the engine's slot takeovers and the purge's DELETEs, as in server's block
+		purgeSink = &evsWorldPurgeSink{}
+		engineDeps.Purge = purgeSink
+		engineDeps.Holds = evsservice.NewHoldCache(host.Blobs, host.ClockOrReal(), nil)
+	}
+	engine, err := evsservice.NewEvsEngine(ctx, host, settings, engineDeps)
 	if err != nil {
 		return fail(err)
 	}
 	self.engine = engine
+	if purge {
+		purger, err := evsservice.NewPurger(deps.PurgeContext, host, &evsservice.PurgerDeps{
+			Newest: engine.PurgeNewest(), Holds: engineDeps.Holds, Usage: usage, Log: deps.Log,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		self.purger = purger
+		purgeSink.purger.Store(purger)
+	}
 	return self, nil
 }
 
 func (self *evsWorldHost) Engine() *evsservice.EvsEngine {
 	return self.engine
+}
+
+// The block's versionless purge, nil where the world asks for none (EvsWorldSettings.Purge).
+func (self *evsWorldHost) Purger() *evsservice.Purger {
+	return self.purger
+}
+
+// The engine's PurgeSink, filled once the engine its purge reads from stands, as server's hostPurgeSink is.
+type evsWorldPurgeSink struct {
+	purger atomic.Pointer[evsservice.Purger]
+}
+
+func (self *evsWorldPurgeSink) Certain(commit *evsservice.PurgeCommit) {
+	if purger := self.purger.Load(); purger != nil {
+		purger.Certain(commit)
+	}
 }
 
 func (self *evsWorldHost) Handler() http.Handler {
@@ -1049,11 +1089,17 @@ func (self *evsWorldHost) Drain() {
 	if self.engine != nil {
 		self.engine.Drain()
 	}
+	if self.purger != nil {
+		self.purger.Drain()
+	}
 }
 
 func (self *evsWorldHost) Close() {
 	if self.engine != nil {
 		self.engine.Close()
+	}
+	if self.purger != nil {
+		self.purger.Close()
 	}
 	for _, close := range self.closers {
 		close()

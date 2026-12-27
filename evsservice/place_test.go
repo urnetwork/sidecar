@@ -91,7 +91,7 @@ func TestPlaceCreatesPlaceThenRepoOnTheNewRepoCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING || object.GetFormat() != 1 ||
+	if object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING || object.GetFormat() != sidecar.EvsRepoFormat2 ||
 		object.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || sidecar.Id(object.GetNetworkId()) != sidecar.Id(fixture.networkId) {
 		t.Errorf("repo/ %v", object)
 	}

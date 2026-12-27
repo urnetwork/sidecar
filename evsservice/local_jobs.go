@@ -78,7 +78,14 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 	walkRetry := settings.ReconcileRetryInterval
 	jobs := []localEvsJob{
 		{name: EvsEvacuateTaskName, first: EvsEvacuateStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
-			_, err := RunEvacuation(ctx, host, evacuator, args)
+			// the sample before the sweep's DELETEs is one a repo for each check, so each run has its own
+			observe, err := NewPurgeObserveCheck(host, &PurgeObserveDeps{EvsSettings: self.settings, Log: deps.Log})
+			if err != nil {
+				return err
+			}
+			run := *evacuator
+			run.Observe = observe
+			_, err = RunEvacuation(ctx, host, &run, args)
 			return err
 		}},
 		{name: EvsNightlyTaskName, first: EvsNightlyStartTaskRequest(now), run: func(ctx context.Context, args []byte) error {
