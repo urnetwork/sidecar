@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -51,7 +52,11 @@ func (self *ProgramImportUserSettings) exec() string { return fmt.Sprintf("%d:%d
 // or runs. A folder is sealed whole, by one digest over its names, modes and contents.
 func programImportSealedPaths(workspace string) []string {
 	workspace = strings.TrimPrefix(workspace, "/")
-	paths := []string{programImportManagedFolder, "etc/codex", programImportStateFolder}
+	paths := []string{programImportManagedFolder, "etc/codex", programImportStateFolder, programImportProgramFolder}
+	// the names the harness is started under
+	for _, folder := range []string{programImportFirstCommands, programImportCommands} {
+		paths = append(paths, path.Join(folder, "claude"), path.Join(folder, "codex"))
+	}
 	for _, name := range []string{
 		".agents", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/rules", ".claude/plugins",
 		".claude/skills", ".claude/commands", ".claude/agents", ".claude/hooks", ".claude/output-styles", ".codex/config.toml",
@@ -153,6 +158,11 @@ func (self *programImportRoomFiles) remake(folder string) error {
 
 // Writes name whole, and the folders above it, in place of whatever was there.
 func (self *programImportRoomFiles) write(name string, data []byte, mode fs.FileMode, harness bool) error {
+	return self.writeFrom(name, bytes.NewReader(data), mode, harness)
+}
+
+// Writes name from in, as write does.
+func (self *programImportRoomFiles) writeFrom(name string, in io.Reader, mode fs.FileMode, harness bool) error {
 	if !fs.ValidPath(name) {
 		return ErrProgramImportTree
 	}
@@ -166,7 +176,7 @@ func (self *programImportRoomFiles) write(name string, data []byte, mode fs.File
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(data)
+	_, err = io.Copy(file, in)
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}

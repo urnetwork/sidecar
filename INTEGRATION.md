@@ -16359,10 +16359,11 @@ gateway token, and adds a hook of its own, its setup and that hook turned on in 
 `stackpack`, whose repo also holds a `./setup` that leaves a marker if it is ever run; an intercepting HTTPS proxy on
 the stack's network; the stack's gateway.
 
-1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log.
-2. Setup installs from the fixture registry, and the log records each host reached and its bytes; its probe of the
-   unnamed host gets no address, and the log names the host it tried; the socket's path holds nothing, and no gateway
-   token is in its environment.
+1. After Get, the import's page (T57) shows Fetch, Setup, Install and Snapshot in turn, each with its log. The review
+   named the download of the harness, with its version, host and size.
+2. Setup downloads the harness from its publisher's registry before `./setup` runs, which installs from the fixture
+   registry, and the log records each host reached and its bytes; its probe of the unnamed host gets no address, and the
+   log names the host it tried; the socket's path holds nothing, and no gateway token is in its environment.
 3. Install: the enclave's egress is the network's default, `auto` on Dana's network; `ur install claude --gateway`
    writes the gateway's models, sidecar's MCP entry, the `ur hook` entries and the permission relay, with Claude
    Code's attribution off, its auto-update off and the values' env, `hasTrustDialogAccepted` for the import's
