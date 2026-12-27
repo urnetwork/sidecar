@@ -36,6 +36,9 @@ const (
 	EvsQueueWaitsLocked EvsQueueWaits = "locked"
 )
 
+// Where a join stands (StorageJoinPage.Stage).
+type StorageJoinPageStage string
+
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {

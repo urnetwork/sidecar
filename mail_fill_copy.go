@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The sealed copy of the logins that Apple's AutoFill extension fills from (§15.8, §18.15; fill/copy.go has the format).
 // Secrets leave the vault here, in one way only: sealed to a P-256 key of the device that asked, whose private half stays
@@ -58,12 +58,6 @@ type MailFillCopy struct {
 	SpareCount int
 	// The vault has more logins than a copy holds.
 	More bool
-}
-
-// The key of this process's marks, made at the first use.
-type mailFillMark struct {
-	once sync.Once
-	key  [sha256.Size]byte
 }
 
 func (self *mailFillMark) of(contents *fill.Copy, keys *fill.Keys) ([]byte, error) {

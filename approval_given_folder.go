@@ -25,9 +25,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An agent's change of a file in a folder that the person gave (§16.3).
-const SidecarActionGivenFolderChange SidecarActionKind = 36
-
 const (
 	givenFolderChangeTool = "given_folder_change"
 
