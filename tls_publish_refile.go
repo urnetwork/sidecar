@@ -55,6 +55,9 @@ import (
 // (the file header's step 1), or a requests rule that no longer takes the re-file as it stands.
 var ErrTlsRefileRefused = errors.New("tls re-file refused")
 
+// With ErrTlsRefileRefused: the publication ended or was made anew once the re-file's grant stood, which may stand on.
+var ErrTlsRefileChanged = errors.New("the publication changed while the re-file ran")
+
 // One re-file as SetSignIn asks it: the name, by host and port, and the sign-in fields it asks.
 type TlsRefileSettings struct {
 	// <host> and --port as the publish named them; 0 takes 443.
@@ -295,7 +298,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.publishes[name] != publish || !bytes.Equal(publish.result.GrantId, current.GrantId) {
-			return nil, fmt.Errorf("%w: the publication changed while the re-file ran", ErrTlsRefileRefused)
+			return nil, fmt.Errorf("%w: %w", ErrTlsRefileRefused, ErrTlsRefileChanged)
 		}
 		publish.result.GrantId = successor
 		publish.result.Audience = tlsPublishAudienceWord(audience)
