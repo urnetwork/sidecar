@@ -4393,8 +4393,8 @@ Pending(S):
   deliver   = {d ∈ H : a statement this device signed or gkm hinted names d, and d has no delivery of g*}
   rotate    = ¬covers(g*, n, now) ∨ gen/<g*>.time + ScheduleInterval < now ∨ a request is pending
 
-may(c)      c delivers iff it holds g* and is not read_only; c rotates iff it is a writer; in the config and
-            directory groups the admission's or revocation's signer may do either (owner decisions 128, 182);
+may(c)      c delivers iff it holds g* and is not read_only; c rotates iff it is a writer; an agents' enclave
+            does neither (DESIGN-COMPUTE.md §16.6); in the config and directory groups the admission's or revocation's signer may do either (owner decisions 128, 182);
             the granting device first, others after PendingCommitDelay
 
 Run(c):     while Pending ≠ ∅ and may(c):
@@ -4657,7 +4657,7 @@ The schedules are §22.8's: FS-15 has "a claim at a stale tip refused"; FS-20 "a
 
 **A browser's last use** (KEYS-M4-01) is its newest ReaderKey's age (`GkmGroupClient.WorkerUses`, `identity_worker_use.go`): a browser that is open signs one every 6 days, gkm keeps the last one for 400 days, and §7.10's stale row counts from it.
 
-**Which device keys an agent's repo** (QD-638): the agent that creates a repo runs KF1 itself and wraps generation 1 to every reader.
+**Which device keys an agent's repo:** a tagged agent that creates a repo runs KF1 itself and delivers generation 1 to every reader (owner decision 610). The group of a repo that an agents' enclave creates is formed by a device of its sponsor, which gkm's pending hint reaches (QD-638; DESIGN-COMPUTE.md §16.6).
 
 ### 6.8 Its text in DESIGN.md
 

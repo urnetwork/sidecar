@@ -1531,7 +1531,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1595"></a>1595 | 2026-12-27 | What holds for rights to single folders where nobody said otherwise? | Everyone whom no rule names writes everywhere. A rule for a role is kept as its people with the role’s id, and a managing device files it again when the role changes. An agents’ cloud computer counts as its sponsor. A push of merged files outside one’s folders is refused with the ways that work. Taken by the lead. | §8, §11 |
 | <a id="od-1596"></a>1596 | 2026-12-27 | Who lets an outside assistant use the private tools? | The device or the enclave that serves them gives the assistant its token, only after the person’s approval; our servers never do. The public tools’ address stays as it is, and a private tool answers there with the person’s own address. Taken by the lead. | §13 |
 | <a id="od-1597"></a>1597 | 2026-12-27 | May a person’s own computer serve the private tools to an outside assistant? | “Yes, own computer too (Recommended)”: on every plan, off until the person turns it on, each assistant approved singly with its rights and an end, and removable in every app. Encryption ends on that computer. Phones approve and don’t serve. | §12, §13 |
-| <a id="od-1598"></a>1598 | 2026-12-27 | Does MLS come back for group keys? | “We decided against mls for a simpler approach. I want to just standardize the simpler approach”: key deliveries are the one way, and MLS leaves the design and the code. Settles what [owner decision 610](#od-610) left open. | §1, §2, §3, §5, §7, §8, §10, §16, §19, §22 |
+| <a id="od-1598"></a>1598 | 2026-12-27 | Does MLS come back for group keys? | “We decided against mls for a simpler approach. I want to just standardize the simpler approach”: key deliveries are the one way, and MLS leaves the design and the code. Settles what [owner decision 610](#od-610) left open. | §1, §2, §3, §5, §6, §7, §8, §10, §16, §19, §22 |
 | <a id="od-1599"></a>1599 | 2026-12-27 | May somebody use their own Grok subscription in Sidecar? | “On at launch without asking”: with the same limits as a ChatGPT plan, and the page says plainly that xAI decides whether other apps may use it. | §2 |
 | <a id="od-1601"></a>1601 | 2026-12-27 | What if two devices open a first payment page at the same time? | A network has one open page for a first plan, a compute plan’s or a Team’s: the second device gets the same page, or ends the earlier one first. Where somebody pays twice all the same, the second payment doesn’t renew and goes to support’s list. Taken by the lead. | §2, §20 |
 | <a id="od-1603"></a>1603 | 2026-12-27 | What does a refund of a Team’s card payment end? | “Yes, end it at once (Recommended)”: a full refund or a bank’s chargeback ends what that payment paid for at once, as with Apple and Google. A partial refund changes nothing. Stored files are kept as after any end of a plan. | §20 |
@@ -7235,6 +7235,7 @@ enum MessageType {
 // maps each value to its parser and purpose.
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
+  reserved 0x1306;                        // an MLS credential, which owner decision 1598 took out
   reserved 0x1A02;                        // AgentCert has no signature (§5.5, owner decision 821)
   // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002; and what a paired device states of
   //   itself (§7.9's pair row): SIGNED_PAIRED_REACH 0x1003 (purpose paired-reach), SIGNED_PAIRED_SSH_KEY 0x1004
@@ -12587,7 +12588,7 @@ A repo re-seeded as deleted (§11.13) takes only that GroupForm, with its ladder
 
 Members verify each generation and each delivery against its header, the authorization state at its auth pin (§7.9) and the repo's access log (§8.8). On a mismatch a member alarms and never adopts or seals to the generation. GKM originates nothing (I-4).
 
-**Who may (owner decisions [113](#od-113), [114](#od-114), [128](#od-128), [144](#od-144), [182](#od-182)).** The signed input, not the device that acts on it, carries the authority, so no change of a repo's readers waits for an admin, and members refuse a delivery or generation without it.
+**Who may (owner decisions [113](#od-113), [114](#od-114), [128](#od-128), [144](#od-144), [182](#od-182)).** The signed input, not the device that acts on it, carries the authority, so no change of a repo's readers waits for an admin, and members refuse a delivery or generation without it. An agents' enclave neither delivers nor rotates: it reads and seals, and a device of its sponsor does both for it (DESIGN-COMPUTE.md §16.6).
 
 ```text
 First          signer     any holder but a read_only one, by the delivery checks' late row, the device that let

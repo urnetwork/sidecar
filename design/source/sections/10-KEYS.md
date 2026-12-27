@@ -736,7 +736,7 @@ A repo re-seeded as deleted (§11.13) takes only that GroupForm, with its ladder
 
 Members verify each generation and each delivery against its header, the authorization state at its auth pin (§7.9) and the repo's access log (§8.8). On a mismatch a member alarms and never adopts or seals to the generation. GKM originates nothing (I-4).
 
-**Who may (owner decisions 113, 114, 128, 144, 182).** The signed input, not the device that acts on it, carries the authority, so no change of a repo's readers waits for an admin, and members refuse a delivery or generation without it.
+**Who may (owner decisions 113, 114, 128, 144, 182).** The signed input, not the device that acts on it, carries the authority, so no change of a repo's readers waits for an admin, and members refuse a delivery or generation without it. An agents' enclave neither delivers nor rotates: it reads and seals, and a device of its sponsor does both for it (DESIGN-COMPUTE.md §16.6).
 
 ```text
 First          signer     any holder but a read_only one, by the delivery checks' late row, the device that let

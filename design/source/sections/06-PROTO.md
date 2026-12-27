@@ -636,6 +636,7 @@ enum MessageType {
 // maps each value to its parser and purpose.
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
+  reserved 0x1306;                        // an MLS credential, which owner decision 1598 took out
   reserved 0x1A02;                        // AgentCert has no signature (§5.5, owner decision 821)
   // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002; and what a paired device states of
   //   itself (§7.9's pair row): SIGNED_PAIRED_REACH 0x1003 (purpose paired-reach), SIGNED_PAIRED_SSH_KEY 0x1004

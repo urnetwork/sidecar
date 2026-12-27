@@ -1538,6 +1538,8 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 		name   string
 		list   string
 		fields []string
+		// the fields' numbers where they don't count from 1 without a gap
+		numbers []protoreflect.FieldNumber
 	}{
 		{
 			name:   "ReaderKey",
@@ -1546,8 +1548,10 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 		},
 		{
 			name:   "GkmHint",
-			list:   "GkmHint{group_id, epoch, kind, recipient}",
-			fields: []string{"group_id", "epoch", "kind", "recipient"},
+			list:   "GkmHint{group_id, kind, recipient}",
+			fields: []string{"group_id", "kind", "recipient"},
+			// 2 was an MLS group's epoch (owner decision 1598)
+			numbers: []protoreflect.FieldNumber{1, 3, 4},
 		},
 		{
 			name:   "EvsHeadChanged",
@@ -1565,8 +1569,12 @@ func TestWrittenFieldListsMatchTheirMessages(t *testing.T) {
 			continue
 		}
 		for i, want := range c.fields {
-			if field := fields.ByNumber(protoreflect.FieldNumber(i + 1)); field == nil || string(field.Name()) != want {
-				t.Errorf("%s's field %d should be %s, the order the design writes", c.name, i+1, want)
+			number := protoreflect.FieldNumber(i + 1)
+			if c.numbers != nil {
+				number = c.numbers[i]
+			}
+			if field := fields.ByNumber(number); field == nil || string(field.Name()) != want {
+				t.Errorf("%s's field %d should be %s, the order the design writes", c.name, number, want)
 			}
 		}
 	}
