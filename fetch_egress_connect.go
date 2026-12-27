@@ -14,7 +14,8 @@
 //	choose   ProviderSpec{BestAvailable} less the excluded exits and the sidecar's own client, or the one exit a caller
 //	         pins by its provider client id (ProviderSpec.ClientId); no identity is parked for reuse, so each window
 //	         client is a fresh child. The search carries no token: §7.4 keeps a sidecar's off every provider route, and
-//	         without one the public route answers with the exits that are for everybody
+//	         without one the public route answers with the exits that are for everybody, as a speed search: a plan's
+//	         quality pool is for a caller the route knows
 //	window   a fixed window of one, post-quantum Required sessions (I-3), direct mode off, and a local NAT whose dials
 //	         all fail, so no packet of the window ever leaves from the device's own stack, whatever route a policy
 //	         override or port 25's rule would give it (IC-7)
@@ -162,6 +163,22 @@ func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.Provider
 	return []*connect.ProviderSpec{{BestAvailable: true}}
 }
 
+// The clients that a link's search leaves out: those args names, and the sidecar's own, which the server leaves out by
+// itself only for a caller it knows. None for a pinned exit.
+func sidecarEgressExcludes(args *SidecarEgressLinkArgs, sourceClientId connect.Id) []connect.Id {
+	if args == nil {
+		return []connect.Id{sourceClientId}
+	}
+	if args.ClientId != nil {
+		return []connect.Id{}
+	}
+	excludes := []connect.Id{sourceClientId}
+	for _, clientId := range args.Exclude {
+		excludes = append(excludes, connect.Id(clientId))
+	}
+	return excludes
+}
+
 // The generator settings a link mints under: connect's defaults with the egress credentials, no identity parked for
 // reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
 // (ServicePlatformTransportSettingsGenerator).
@@ -257,21 +274,11 @@ func (self *sidecarEgressConnectLinks) OpenLink(ctx context.Context, args *Sidec
 	linkCtx, cancel := context.WithCancel(ctx)
 	stopWithGeneration := context.AfterFunc(generation.ctx, cancel)
 	sourceClientId := connect.Id(generation.clientId)
-	excludes := []connect.Id{}
-	if args == nil || args.ClientId == nil {
-		// the server leaves a caller out of its own answer only where it knows the caller
-		excludes = append(excludes, sourceClientId)
-	}
-	if args != nil && args.ClientId == nil {
-		for _, clientId := range args.Exclude {
-			excludes = append(excludes, connect.Id(clientId))
-		}
-	}
 	generator := connect.NewApiMultiClientGenerator(
 		linkCtx,
 		sidecarEgressProviderSpecs(args),
 		generation.strategy,
-		excludes,
+		sidecarEgressExcludes(args, sourceClientId),
 		generation.apiUrl,
 		generation.byJwt,
 		generation.platformUrl,

@@ -70,6 +70,26 @@ func TestEgressConnectLinkTakesNoLocalRoute(t *testing.T) {
 	}
 }
 
+// A search leaves out the sidecar's own client, whatever else it is told to; a pinned exit is searched for by nobody.
+func TestEgressLinkSearchLeavesOutItsOwnClient(t *testing.T) {
+	own, other, pinned := connect.NewId(), NewId(), NewId()
+	for name, test := range map[string]struct {
+		args *SidecarEgressLinkArgs
+		want []connect.Id
+	}{
+		"no args":            {nil, []connect.Id{own}},
+		"the best exit":      {&SidecarEgressLinkArgs{}, []connect.Id{own}},
+		"another exit":       {&SidecarEgressLinkArgs{Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
+		"a country's":        {&SidecarEgressLinkArgs{Country: "de", Exclude: []Id{other}}, []connect.Id{own, connect.Id(other)}},
+		"a pinned exit":      {&SidecarEgressLinkArgs{ClientId: &pinned}, []connect.Id{}},
+		"pinned and another": {&SidecarEgressLinkArgs{ClientId: &pinned, Exclude: []Id{other}}, []connect.Id{}},
+	} {
+		if excludes := sidecarEgressExcludes(test.args, own); !slices.Equal(excludes, test.want) {
+			t.Errorf("%s: the search leaves out %v, not %v", name, excludes, test.want)
+		}
+	}
+}
+
 // A link searches for its exit without the sidecar's token, which api refuses on every provider route.
 func TestEgressLinkSearchCarriesNoToken(t *testing.T) {
 	settings := sidecarEgressLinkGeneratorSettings(&sidecarEgressGeneration{
