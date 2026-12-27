@@ -206,11 +206,14 @@ func (self *harnessGuestAnswers) takeBack(task *harnessGuestTask, before *harnes
 // What the session came to in a turn for guest: its last message, "" where the turn ended without an answer, and why it
 // did nothing more. A turn for nobody's kept task is told to nobody.
 func (self *harnessGuestAnswers) ended(guest harnessGuest, text string, held string) error {
-	// cleaned first: what hides between a secret's letters would keep it from being found, and its cleaning would then
-	// put the secret together again
-	text = strings.TrimSpace(harnessShownText(text))
+	text = strings.TrimSpace(text)
 	if text != "" {
+		// secrets are looked for on both sides of the cleaning: a secret may hold a character that the cleaning takes
+		// out, and something hidden between its letters keeps it from being found until then
 		clean, err := self.redact(text)
+		if err == nil {
+			clean, err = self.redact(harnessShownText(clean))
+		}
 		if err != nil {
 			// without this device's secrets nothing can be cut out, so there is no answer
 			self.log.Warningf("[harness]an answer to a teammate wasn't kept: %v", err)
