@@ -154,8 +154,8 @@ func NewFakeHome(args *FakeHomeArgs) (*FakeHome, error) {
 	self.path = append([]string{self.seen(self.Bin)}, args.Path...)
 	self.env = map[string]string{"HOME": self.seen(self.Home), "USER": person, "LOGNAME": person}
 	if args.Layout == FakeHomeWindows {
-		self.env = map[string]string{"USERPROFILE": self.Home, "USERNAME": person,
-			"APPDATA": filepath.Join(self.Home, "AppData", "Roaming"), "LOCALAPPDATA": filepath.Join(self.Home, "AppData", "Local")}
+		self.env = map[string]string{"USERPROFILE": self.seen(self.Home), "USERNAME": person,
+			"APPDATA": self.seen(filepath.Join(self.Home, "AppData", "Roaming")), "LOCALAPPDATA": self.seen(filepath.Join(self.Home, "AppData", "Local"))}
 	}
 	for _, folder := range []string{self.Home, self.Bin} {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -276,7 +276,7 @@ func (self *FakeHome) Install(harness *FakeHomeHarness) error {
 		prefix := at("npm-prefix")
 		modules, bin := filepath.Join(prefix, "lib", "node_modules"), filepath.Join(prefix, "bin")
 		if self.Layout == FakeHomeWindows {
-			prefix = filepath.Join(self.env["APPDATA"], "npm")
+			prefix = at("AppData", "Roaming", "npm")
 			modules, bin = filepath.Join(prefix, "node_modules"), prefix
 		} else if err := self.write(at(".npmrc"), []byte("prefix=${HOME}/npm-prefix\n"), 0o600); err != nil {
 			return err
