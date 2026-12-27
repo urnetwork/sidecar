@@ -363,6 +363,9 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
 	Stage StorageMoveStage `json:"stage,omitempty"`
+	// A move of the storage that the person chose, home from our servers or to another device, nil for every other
+	// migration (storage_home.go).
+	Home *SidecarMigrationHome `json:"home,omitempty"`
 	// Such a move's own (storage_upgrade.go), nil for every other migration.
 	Upgrade *SidecarMigrationToHosted `json:"upgrade,omitempty"`
 	// What stays on this device because it couldn't be read or compared.
@@ -422,6 +425,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	copied.Upgrade = self.Upgrade.clone()
+	copied.Home = self.Home.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	copied.DepositingNames = slices.Clone(self.DepositingNames)
 	copied.ReaderNames = slices.Clone(self.ReaderNames)

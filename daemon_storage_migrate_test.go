@@ -98,6 +98,8 @@ func TestDaemonStorageMigrateMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 		DaemonMethodStoragePause:      true,
 		DaemonMethodStorageResume:     true,
 
+		DaemonMethodStorageLookHome:      false,
+		DaemonMethodStorageCancelMove:    true,
 		DaemonMethodStorageLookForTeam:   false,
 		DaemonMethodStorageGoOnWithout:   true,
 		DaemonMethodStorageAnswerRemoved: true,
