@@ -344,6 +344,10 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 			next, err = self.ask(ctx, "Try again?", sidecar.DaemonMethodStorageMigrate,
 				&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String()})
 		case string(sidecar.SidecarMigrationPending):
+			if urStorageHomeProposed(migration) {
+				next, err = self.startHome(ctx, true, "")
+				break
+			}
 			next, err = self.start(ctx, migration)
 		case string(sidecar.SidecarMigrationClashed):
 			next, err = self.answerNext(ctx, migration)
