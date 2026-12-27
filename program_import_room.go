@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An import's room: the enclave's half of §43.7 to §43.11, in the enclave's daemon and outside its container. The
 // person's own device calls it over program_import_room_wire.go; nothing in the container and no other device can.

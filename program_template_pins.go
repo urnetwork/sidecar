@@ -37,6 +37,11 @@ type ProgramTemplateTool struct {
 	// Each command by name, with its path in the archive. A single executable has one
 	// command and no path.
 	Commands map[string]string `json:"commands"`
+
+	// The enclave's own tool, with what it needs, in place of an address (program_template_native_image.go). No archive
+	// can say so: these cross no encoding.
+	image *templateTool
+	needs []*ProgramTemplateTool
 }
 
 // A tool and its version as a check, a preview and the pins name it.
@@ -137,14 +142,17 @@ func templateTools(platform string, templates ...*ProgramTemplate) map[string]*P
 	return tools
 }
 
-// The pins this build's release carries for one platform. A template's run also takes
-// the CI gate's suite, so the pins of every template in the release count.
+// The pins this build's release carries for one platform: what its enclaves hold, and
+// before that what an archive pins itself. A template's run also takes the CI gate's
+// suite, so the pins of every template in the release count.
 func releaseTemplateTools(platform string) map[string]*ProgramTemplateTool {
 	templates := []*ProgramTemplate{}
 	for _, program := range readTemplateRelease(templateReleaseFiles()) {
 		templates = append(templates, program.Template)
 	}
-	return templateTools(platform, templates...)
+	tools := imageTemplateTools(platform)
+	maps.Copy(tools, templateTools(platform, templates...))
+	return tools
 }
 
 // The digests a check's preview and its runner compare.

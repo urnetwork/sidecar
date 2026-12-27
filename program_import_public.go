@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Read-only personal detection. These requests use no Git client,
 // credential store, environment proxy, cookie jar or working directory.

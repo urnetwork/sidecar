@@ -219,20 +219,33 @@ func (self *computePolicyValueFaults) provider(provider *ComputePolicyProvider, 
 
 // Cathedral's host, chip and images, where the policy pins them.
 func (self *computePolicyValueFaults) enclaves(policy *ComputePolicy, at time.Time) {
-	pinned := policy.enclaves[EnclaveProviderCathedral]
-	if pinned == nil {
+	if len(policy.Enclaves) == 0 {
 		return
 	}
-	line := "optional." + EnclavePolicyLineName + "." + EnclaveProviderCathedral
-	self.measured(line+".amd_chip_id", pinned.AmdChipId, "the id of the chip of our host, which Cathedral gives")
-	if len(pinned.Images) == 0 {
-		self.add("%s.images is empty, so no cloud computer could start: put in the version, SHA-256 and end of our image", line)
+	read, err := ParseEnclavePolicyLine(policy.Enclaves, nil)
+	if err != nil {
+		// a line that doesn't read is the format's to refuse (checkEnclaves)
+		self.add("enclaves is no line a device can read: %s", err)
+		return
 	}
-	for _, image := range pinned.Images {
-		self.measured(line+".images, version "+image.Version, image.Sha256, "the SHA-256 of our published image")
-		if !at.Before(time.UnixMilli(image.ExpiresMs)) {
-			self.add("%s.images, version %s, ended on %s: take it out, or put in the image that follows it", line, image.Version, computePolicyDate(image.ExpiresMs))
+	pinned, line := read.Cathedral, "enclaves."+EnclaveProviderCathedral
+	self.measured(line+".amd_chip_id", pinned.AmdChipId, "the id of the chip of our host, which Cathedral gives")
+	rooms := false
+	for _, image := range pinned.RoomImages {
+		name := line + ".room_images, version " + image.Version
+		self.measured(name+", sha256", image.Sha256, "the SHA-256 of our published image")
+		if image.PayloadRootSha256 == "" {
+			// it reads, and no device makes a room of it
+			continue
 		}
+		rooms = true
+		self.measured(name+", payload_root_sha256", image.PayloadRootSha256, "the payload root that the image's build printed")
+		if !at.Before(time.UnixMilli(image.ExpiresMs)) {
+			self.add("%s, ended on %s: take it out, or put in the image that follows it", name, computePolicyDate(image.ExpiresMs))
+		}
+	}
+	if !rooms {
+		self.add("%s.room_images names no payload_root_sha256, so no cloud computer could start: put in the version, SHA-256, payload root and end of our image", line)
 	}
 }
 

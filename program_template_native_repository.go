@@ -33,6 +33,8 @@ type programTemplateRefusal struct {
 	// Passes with time: a way out, a restart or a busy branch. The first run tries again within its limit.
 	passing bool
 	cause   error
+	// What an app says of it, nil where the reason is no choice of the person's (program_template_refusal.go).
+	refused *ProgramTemplateRefusedError
 }
 
 // The reason in the product's words.
@@ -42,10 +44,14 @@ func (self *programTemplateRefusal) Error() string {
 
 // Every refusal is the unavailable provider's, so a caller that tests for that one needs no other case.
 func (self *programTemplateRefusal) Unwrap() []error {
-	if self.cause == nil {
-		return []error{ErrProgramTemplateUnavailable}
+	errs := []error{ErrProgramTemplateUnavailable}
+	if self.refused != nil {
+		errs = append(errs, self.refused)
 	}
-	return []error{ErrProgramTemplateUnavailable, self.cause}
+	if self.cause != nil {
+		errs = append(errs, self.cause)
+	}
+	return errs
 }
 
 // A refusal that stays until a person changes something.
@@ -361,7 +367,7 @@ func (self *programTemplateRepository) read(ctx context.Context, commit EvsGitOi
 				return templateRefusal(nil, "The repository has a file name that a template's checks can't take.")
 			}
 			if self.settings.TemplateTreeFileMaxCount <= len(tree.entries) {
-				return templateRefusal(nil, "The repository has more than %d files, the most a template reads.", self.settings.TemplateTreeFileMaxCount)
+				return templateRepositoryRefusal(nil, ProgramTemplateRefusedLarge, nil, "The repository has more than %d files, the most a template reads.", self.settings.TemplateTreeFileMaxCount)
 			}
 			tree.entries[name] = entry
 		}
@@ -389,7 +395,7 @@ func (self *programTemplateRepositories) tree(ctx context.Context, place program
 		return nil, err
 	}
 	if tip == nil {
-		return nil, templateRefusal(nil, "The repository has no main branch yet.")
+		return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedEmpty, nil, "The repository has no main branch yet.")
 	}
 	commit := *tip
 	if at != "" {
@@ -440,7 +446,7 @@ func (self *programTemplateRepositories) texts(ctx context.Context, place progra
 		var text strings.Builder
 		size, err := repository.git.objects.CopyBlob(ctx, oids[i], &templateBoundedWriter{writer: &text, remaining: remaining})
 		if errors.Is(err, errTemplateBound) {
-			return nil, templateRefusal(nil, "The repository is larger than %d MB, the most a template reads.", self.settings.TemplateTreeMaxByteCount/1024/1024)
+			return nil, templateRepositoryRefusal(nil, ProgramTemplateRefusedLarge, nil, "The repository is larger than %d MB, the most a template reads.", self.settings.TemplateTreeMaxByteCount/1024/1024)
 		}
 		if err != nil {
 			return nil, err

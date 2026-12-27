@@ -14,11 +14,11 @@ import (
 // device follows a config too (TestEnclaveDeviceEgressObservesOnlyWhatItCanProve has the rest).
 func TestEnclaveRoomEgressExit(t *testing.T) {
 	world := newTestBridgeFileWorld(t, false)
-	filer, err := NewBridgeFiler(&BridgeFilerArgs{Sidecar: &Sidecar{}, Config: &enclaveRoomConfig{device: &Sidecar{}}})
+	filer, err := NewBridgeFiler(&BridgeFilerArgs{Sidecar: &Sidecar{}, Config: &enclaveDeviceConfig{device: &Sidecar{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := &enclaveRoomHost{device: world.sidecar}
+	host := &enclaveBrokerSource{device: world.sidecar, clock: world.sidecar.clock, state: world.sidecar.verifiedConfigState}
 	if host.EnclaveDeviceEgress, err = newEnclaveDeviceEgress(&EnclaveDeviceEgressArgs{
 		Device: world.sidecar, Peer: host.egressPeer,
 		View: func(context.Context, Id) (*protocol.EnclaveView, error) { return &protocol.EnclaveView{}, nil },
@@ -53,7 +53,7 @@ func TestEnclaveRoomEgressExit(t *testing.T) {
 // TestEnclaveDeviceEgressAsksTheRunningIncarnation's.
 func TestEnclaveInputReport(t *testing.T) {
 	world := newTestBridgeFileWorld(t, false)
-	host := &enclaveRoomHost{device: world.sidecar}
+	host := &enclaveBrokerSource{device: world.sidecar, clock: world.sidecar.clock, state: world.sidecar.verifiedConfigState}
 	target := EnclaveLifecycleTarget{EnclaveId: NewEnclaveId(), SidecarId: world.hostId, Incarnation: 1}
 	if host.admits(target) {
 		t.Fatal("a device that is no enclave is admitted as one")

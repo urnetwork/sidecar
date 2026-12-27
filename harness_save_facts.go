@@ -471,19 +471,23 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return facts.made()
 }
 
-// The lines of what the act does, for the sheet that asks for the person's key.
+// The lines of what the act does, for the sheet that asks for the person's key: nil, so that nobody is asked, where its
+// statements can't be said.
 func (self *sidecarAct) facts() []*ApprovalLine {
 	lines := self.sidecar.signedActFacts(self.statements)
-	if len(lines) == 0 {
-		return lines
+	if lines == nil {
+		return nil
 	}
-	lost := &harnessSaveFacts{}
-	// of the last thing that the act does
-	lost.entry = lines[len(lines)-1].Entry
-	for _, loss := range self.losses {
-		lost.inboxKeys(loss)
+	if 0 < len(lines) {
+		lost := &harnessSaveFacts{}
+		// of the last thing that the act does
+		lost.entry = lines[len(lines)-1].Entry
+		for _, loss := range self.losses {
+			lost.inboxKeys(loss)
+		}
+		lines = append(lines, lost.lines...)
 	}
-	return append(lines, lost.lines...)
+	return append(lines, self.adds...)
 }
 
 // Whether a browser's sheet names all that the act loses for good. Nobody is asked to confirm a loss that it doesn't, since
@@ -568,6 +572,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	if view == nil {
 		return unknown()
+	}
+	if delegation, ok := message.(*protocol.Delegation); ok {
+		return self.keyLetsIn(view, delegation) || unknown()
 	}
 	state := view.source.State
 	statement, needed, needsOwner := &configStatement{signedType: signedType, purpose: purpose, body: message}, 1, false
@@ -741,6 +748,26 @@ func (self *harnessSaveFacts) named(view *TeamAccessView, names map[Id]string, m
 		self.undoneFrom(sidecarId, revoke.GetSinceN())
 		self.filesLost(revoke)
 	}
+	return true
+}
+
+// Adds an auth key whose devices are let in without a question: their role, how many, and until when. False for any other
+// Delegation, and for a role that the policy doesn't name.
+func (self *harnessSaveFacts) keyLetsIn(view *TeamAccessView, delegation *protocol.Delegation) bool {
+	tags := []string{}
+	for _, tagBytes := range delegation.GetTagIds() {
+		key := view.tagKey(tagBytes)
+		if key == "" {
+			return false
+		}
+		tags = append(tags, key)
+	}
+	if len(tags) == 0 || delegation.GetForward() != nil || len(delegation.GetGoApp()) != 0 {
+		return false
+	}
+	self.part(HarnessSaveWordKeyLetsIn, "devices that show a new auth key are let in without a question").names(ApprovalLineTag, tags)
+	self.number(HarnessSaveFactKeyDevices, HarnessSaveFactKeyDevices, int64(delegation.GetMaxAdmits()))
+	self.until(delegation.GetNotAfter())
 	return true
 }
 

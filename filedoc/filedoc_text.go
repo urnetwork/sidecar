@@ -122,6 +122,10 @@ func (self *Workbook) textLines() []string {
 			letters.WriteString("\t" + ColumnName(i))
 		}
 		lines = append(lines, "# "+name.Name, letters.String())
+		if size += letters.Len(); size > textByteLimit {
+			// Text refuses these
+			return lines
+		}
 		at := -1
 		line := strings.Builder{}
 		column := 0

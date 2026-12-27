@@ -66,7 +66,7 @@ func (self *Daemon) addEnclaveKeeperLocked(network Id, device *Sidecar) error {
 		return nil
 	}
 	settings := device.settings.Enclave
-	if settings.Client == nil || settings.Client.Provision == nil && !settings.Client.Rooms {
+	if settings.Client == nil || settings.Client.Provision == nil {
 		return nil
 	}
 	if _, ok := device.leg.(*sidecarConnectLeg); !ok {

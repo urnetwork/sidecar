@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // How an installed pack's items reach its harness (§43.6's table), in the container and as the harness's own user. A
 // plugin goes in through the harness's own installer, from a copy of the pack without the items that are off; whatever

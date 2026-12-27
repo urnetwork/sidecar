@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The daily offline review of a release's featured list (DESIGN-COMPUTE §43.14's pinned gate, CO-102; IMP-13, IMP-23),
 // which `sidecarctl compute policy review-skills` runs. The release job supplies today's default-branch inventory of each

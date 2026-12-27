@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A single Get receives only a setup capability for its newly verified
 // guest. Reads, the approved script and installation all happen there.

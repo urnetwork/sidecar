@@ -9309,6 +9309,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: The tests before the release have to prove that nothing readable is ever deleted, also with crashes, races, moves, old devices and restores. The delay before the bytes go stays. One switch stops deletion within a minute, without a release, and an alarm says when more is deleted than was replaced. Under owner decision 1585.
     - Taken by the lead, 2026-12-27.
 
+1588. **What may the first launch hold back?**
+    - Answer: “I want to turn on the real final features on the first launch acorss the board”: no gate, share of accounts, observing mode, older form or interim rule goes into the first launch unseen by the owner. So the waiting list and the beta are gone, and Burner and Bot are there from the first sign-in.
+    - Statement: the owner's own answer, 2026-12-27.
+
 1590. **Does a sign-in alone still end, suspend or restore a member's access, or remove other people's devices?**
     - Answer: No. Our server takes these acts only with a statement signed by a device of the Owner or Admin, on ur.io by the passkey, the same act that the log gets. A limited sign-in is refused. The company's provider and a person who leaves by themselves have their own ways. Under owner decision 1316.
     - Taken by the lead, 2026-12-27.
@@ -9365,10 +9369,34 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: No, by owner decision 1593. The follower of drops goes in, and the four missing parts are built before any full mirror runs.
     - Taken by the lead, 2026-12-27.
 
+1613. **May a person's cloud computer serve their private tools to assistants outside URnetwork?**
+    - Answer: Yes, as their own computer may (owner decision 1597): on every plan, after the person approved its address, with the sentence who else can run commands there.
+    - Taken by the lead, 2026-12-27.
+
+1614. **Where can a person erase from their record?**
+    - Answer: In every app, beside `ur record erase`: a page that counts what goes, names what stays and asks once.
+    - Taken by the lead, 2026-12-27.
+
 1616. **May `ur tun ip auto` claim an address that web pages may see?**
     - Answer: “Yes, after asking (Recommended)”: `ur` asks first, “Web pages that you open on this computer may see this address. Claim one?”, and claims nothing without that yes.
     - Statement: the owner's own answer, 2026-12-27.
 
 1617. **How does ur.io show a person's PDF?**
     - Answer: “Yes, show PDFs (Recommended)”: the browser's own viewer shows it from bytes that the page holds. The app pages may frame `blob:`; scripts stay ur.io's own.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1619. **What does a network of several people do when its storage moves home?**
+    - Answer: The device that takes the storage gets no new right. The person reads before the yes whose folders stay, and each person's own device moves them.
+    - Taken by the lead, 2026-12-27.
+
+1621. **Where stands the rule that a key which lets devices in asks for an unlock?**
+    - Answer: In the core's own rule (completes owner decision 1611), so that the server and every device judge alike, not the apps alone. A device without an approval key is treated as for every other act of that rule.
+    - Taken by the lead, 2026-12-27.
+
+1624. **Does Burner keep approval keys of ur.io on a phone?**
+    - Answer: No, on no device: it neither makes, lists nor uses one. They stay with the device's own unlock.
+    - Taken by the lead, 2026-12-27.
+
+1625. **How many of the network's other devices may an iPhone's or iPad's VPN reach at the same moment?**
+    - Answer: “Yes, four at once (Recommended)”: at most four, since iOS ends its process past about 50 MB. A fifth takes the place of the one that has been quiet longest. No other platform has the limit.
     - Statement: the owner's own answer, 2026-12-27.

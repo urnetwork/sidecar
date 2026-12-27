@@ -14,25 +14,30 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The person's key confirms the role, the count, the days and the name before the server is asked for anything, and what
-// this device signs says exactly that, whatever the page answers. A no asks nobody and signs nothing, and a key whose
-// statement can't be signed is ended at the server.
+// The person's key signs what lets the devices in, once and before the server is asked for anything, and the statement says
+// what they chose, whatever the page answers. A no asks nobody and signs nothing. Where no key comes of it, the statement is
+// taken back and the server's key is ended.
 func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	world := newTestPreApprovalWorld(t, true)
 	key := newTestPresenceKey(t, "a browser's key", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	if verdict := world.net.registerPresenceKey(world.laptop, key); !verdict.Accepted() {
-		t.Fatal(verdict.Refusal)
-	}
+	authority := &testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: world.net}
+	authority.liveKeys = append(authority.liveKeys, key.row())
+	authority.covered[bridge.SignedType_SIGNED_DELEGATION] = true
+	t.Cleanup(world.sidecar.InstallAuthority(authority))
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.sidecar)
+	check := (*world.sidecar.savePresence.Load())(t.Context(), &HarnessSaveStep{Save: HarnessSaveTeamAuthKey})
 	now := world.clock.Now()
 	ask := &AuthKeyAsk{Name: "CI runners", TagId: world.ci, Role: "tag:ci", MaxUses: 3, ExpireDays: 2}
-	requests, ended := 0, []Id{}
+	requests, ended, errPage := 0, []Id{}, errors.New("the page has no answer")
 	mint := func(minted *AuthKeyMinted) func(ctx context.Context) (*AuthKeyMinted, error) {
 		return func(ctx context.Context) (*AuthKeyMinted, error) {
 			requests += 1
-			if len(saver.asked) == 0 {
-				t.Error("the server is asked before the person")
+			if len(saver.asked) == 0 || world.api.postCount() == 0 {
+				t.Error("the server is asked before the statement is signed")
+			}
+			if minted == nil {
+				return nil, errPage
 			}
 			return minted, nil
 		}
@@ -43,23 +48,20 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	}
 
 	saver.answer = func(message []byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("the person said no") }
-	if made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(nil), end, nil); made != nil || !errors.Is(err, ErrSidecarActPresence) || requests != 0 {
+	if made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(nil), end, check); made != nil || !errors.Is(err, ErrSidecarActPresence) || requests != 0 || world.api.postCount() != 0 {
 		t.Fatalf("after a no: %v, %v, %d requests", made, err, requests)
 	}
-	saver.answer = nil
+	if made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(nil), end, nil); made != nil || !errors.Is(err, ErrSidecarActPresence) || requests != 0 || world.api.postCount() != 0 {
+		t.Fatalf("with nobody to ask: %v, %v, %d requests", made, err, requests)
+	}
+	saver.answer, saver.asked = nil, nil
 
 	bearer := testAuthKeyBearer()
-	made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(&AuthKeyMinted{AuthKeyId: Id{4}, AuthKey: bearer, NotAfter: now.Add(80 * 24 * time.Hour)}), end, nil)
+	made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(&AuthKeyMinted{AuthKeyId: Id{4}, AuthKey: bearer, NotAfter: now.Add(80 * 24 * time.Hour)}), end, check)
 	if err != nil {
 		t.Fatal(err)
 	}
-	facts := testFactTexts(saver.facts[len(saver.facts)-1])
-	for _, want := range []string{"act: auth_key_lets_in", "tag: tag:ci", "key_devices: 3", "days_valid: 2", "key_name: CI runners"} {
-		if !slices.Contains(facts, want) {
-			t.Errorf("the person confirms %q, without %q", facts, want)
-		}
-	}
-	if saver.asked[len(saver.asked)-1] != HarnessSaveTeamAuthKey {
+	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveTeamAuthKey}) {
 		t.Errorf("asked for %v", saver.asked)
 	}
 	authKey, err := ParseAuthKey(made.AuthKey, nil)
@@ -71,11 +73,27 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 		t.Errorf("the statement says %v, and the person confirmed until %d", row, latest)
 	}
 
-	// what the page answers is no key: nothing is signed, and the server's is ended
-	position := world.net.n
-	if made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(&AuthKeyMinted{AuthKeyId: Id{5}, AuthKey: made.AuthKey}), end, nil); made != nil || !errors.Is(err, ErrPreApprovalRefused) ||
-		!slices.Equal(ended, []Id{{5}}) || world.net.n != position {
-		t.Errorf("a key that has a bundle already: %v, %v, ended %v", made, err, ended)
+	// what the page answers is no key, or it answers nothing: no statement that was signed for it lets anybody in
+	live := func() int {
+		count := 0
+		for _, row := range world.net.log.State().DelegationStates() {
+			if row.EndedAt == 0 {
+				count += 1
+			}
+		}
+		return count
+	}
+	if made, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), ask, mint(&AuthKeyMinted{AuthKeyId: Id{5}, AuthKey: made.AuthKey}), end, check); made != nil || !errors.Is(err, ErrPreApprovalRefused) ||
+		!slices.Equal(ended, []Id{{5}}) || live() != 1 {
+		t.Errorf("a key that has a bundle already: %v, %v, ended %v, %d let devices in", made, err, ended, live())
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	left := func(ctx context.Context) (*AuthKeyMinted, error) {
+		leave()
+		return nil, errPage
+	}
+	if made, err := world.sidecar.MakePreApprovedAuthKey(ctx, ask, left, end, check); made != nil || !errors.Is(err, errPage) || len(ended) != 1 || live() != 1 {
+		t.Errorf("a page that left: %v, %v, ended %v, %d let devices in", made, err, ended, live())
 	}
 
 	for name, edit := range map[string]func(ask *AuthKeyAsk){
@@ -89,7 +107,7 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 		if err := world.sidecar.CheckAuthKeyAsk(&asked); !errors.Is(err, ErrPreApprovalRefused) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if _, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), &asked, mint(nil), end, nil); err == nil || len(saver.asked) != before {
+		if _, err := world.sidecar.MakePreApprovedAuthKey(t.Context(), &asked, mint(nil), end, check); err == nil || len(saver.asked) != before {
 			t.Errorf("%s: the person is asked for it: %v", name, err)
 		}
 	}

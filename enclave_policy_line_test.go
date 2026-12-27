@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -17,6 +18,18 @@ import (
 // A whole enclaves line of synthetic pins.
 const testEnclavePolicyLine = `{"cathedral":{"dedicated_host":"hotel-synthetic-1","amd_chip_id":"00c41b0000000001",` +
 	`"room_images":[{"version":"2026.12.2-test","sha256":"4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a"}]}}`
+
+// A line of measured values, as the pipeline signs one, its one image ending at expiresMs.
+func testEnclavePolicyLineUntil(expiresMs int64) string {
+	return `{"cathedral": {"dedicated_host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "room_images": [{"version": "1.4.0", "sha256": "` +
+		testAttestMeasured("image", 32) + `", "payload_root_sha256": "` + testAttestMeasured("payload root", 32) + `", "expires_ms": ` + strconv.FormatInt(expiresMs, 10) + `}]}}`
+}
+
+// The vector policy with an enclaves line.
+func testAttestPolicyEnclaves(t *testing.T, line string) []byte {
+	t.Helper()
+	return testAttestPolicyEdit(t, "  \"custody\": [", "  \"enclaves\": "+line+",\n  \"custody\": [")
+}
 
 // QD-1698: the enclaves line reads strictly, one unknown, missing, repeated or malformed member refusing the line and
 // never the rest of the policy, and an image version the policy does not pin has no digest.
@@ -54,6 +67,47 @@ func TestEnclavePolicyLineReadsStrictly(t *testing.T) {
 	if _, err := (*ComputePolicy)(nil).CathedralPins(nil); !errors.Is(err, ErrEnclavePolicyPins) {
 		t.Errorf("no policy: %v", err)
 	}
+}
+
+// A verified policy's line pins the host, the chip and the first image that hasn't ended, by its payload root and never by
+// its digest. A line that doesn't read pins nothing while the policy's other lines stand, and none is taken from where a
+// device may skip a line.
+func TestEnclavePolicyLineOfAVerifiedPolicy(t *testing.T) {
+	line := testEnclavePolicyLineUntil(testAttestNow.Add(time.Hour).UnixMilli())
+	policy, err := testAttestVerifyDocument(t, testAttestPolicyEnclaves(t, line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins, err := policy.CathedralPins(nil)
+	if err != nil || pins.DedicatedHost != "host-test-1" || pins.AmdChipId != testAttestMeasured("chip", 32) {
+		t.Fatalf("%+v, %v", pins, err)
+	}
+	image, err := pins.RoomImage(testAttestNow.UnixMilli())
+	if err != nil || image.Version != "1.4.0" || hex.EncodeToString(image.PayloadRootSha256[:]) != testAttestMeasured("payload root", 32) {
+		t.Fatalf("the image: %+v, %v", image, err)
+	}
+	if _, err := pins.RoomImage(testAttestNow.Add(time.Hour).UnixMilli()); !errors.Is(err, ErrEnclavePolicyPins) {
+		t.Errorf("an image that ended: %v", err)
+	}
+	if !policy.pinsRoomsAt(EnclaveProviderCathedral) || policy.pinsRoomsAt("hippius") || policy.pinsRoomsAt("") {
+		t.Error("the line names another provider")
+	}
+	for name, broken := range map[string]string{
+		"the image's digest alone": strings.Replace(line, `, "payload_root_sha256": "`+testAttestMeasured("payload root", 32)+`"`, "", 1),
+		"no version":               strings.Replace(line, `"1.4.0"`, `""`, 1),
+		"no end":                   testEnclavePolicyLineUntil(0),
+		"the draft's names":        strings.Replace(line, `"dedicated_host"`, `"host"`, 1),
+	} {
+		policy, err := testAttestVerifyDocument(t, testAttestPolicyEnclaves(t, broken))
+		if err != nil {
+			t.Errorf("%s: the policy is refused: %v", name, err)
+			continue
+		}
+		if _, err := policy.CathedralPins(nil); !errors.Is(err, ErrEnclavePolicyPins) || policy.pinsRoomsAt(EnclaveProviderCathedral) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	testAttestWantFormatRefusal(t, "an optional enclaves line", testAttestPolicyOptional(t, `{"enclaves": `+line+`}`))
 }
 
 // A policy that revokes the chip it pins pins nothing; another chip's revocation, or the same id as another kind of
@@ -191,11 +245,12 @@ func TestEnclavePolicyLineBuilder(t *testing.T) {
 		compatible := NewComputePolicyBuilder(args)
 		changes := testAttestFirstChanges()
 		request := &ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}
-		changes.Enclaves = json.RawMessage(strings.Replace(testEnclavePolicyLine, "dedicated_host", "host", 1))
+		line := testEnclavePolicyLineUntil(testAttestNow.Add(48 * time.Hour).UnixMilli())
+		changes.Enclaves = json.RawMessage(strings.Replace(line, "dedicated_host", "host", 1))
 		if _, err := compatible.Build(request); !errors.Is(err, errComputePolicyBuildFormat) {
 			t.Fatalf("a line the enclave component refuses: %v", err)
 		}
-		changes.Enclaves = json.RawMessage(testEnclavePolicyLine)
+		changes.Enclaves = json.RawMessage(line)
 		if _, err := guarded.Build(request); !errors.Is(err, errComputePolicyBuildEnclaves) {
 			t.Fatalf("the signing hold: %v", err)
 		}
@@ -203,7 +258,7 @@ func TestEnclavePolicyLineBuilder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if pins, err := first.Policy.CathedralPins(nil); err != nil || pins.DedicatedHost != "hotel-synthetic-1" {
+		if pins, err := first.Policy.CathedralPins(nil); err != nil || pins.DedicatedHost != "host-test-1" {
 			t.Fatalf("the built policy's pins: %+v, %v", pins, err)
 		}
 		if _, err := guarded.CheckSignable(first.Document); !errors.Is(err, errComputePolicyBuildEnclaves) {

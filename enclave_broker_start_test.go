@@ -1,112 +1,18 @@
 //go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// The room host's own readings: what the server offers, what the member's record says of an end, and what an attempt
-// that was never admitted leaves behind. No broker is contacted.
+// Starts of a cloud computer: the number a next incarnation takes, what an attempt that was never admitted leaves behind,
+// and the revocation of one that ended. No broker is contacted.
+
 package sidecar
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"errors"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar/protocol"
 )
-
-// Nothing is offered by a build on its own: a price list without the line, with an empty one or with a seller this build
-// doesn't know offers nothing, and one bad row refuses the whole answer.
-func TestEnclaveRoomOffers(t *testing.T) {
-	cases := []struct {
-		name  string
-		list  string
-		count int
-		bad   bool
-	}{
-		{name: "no line", list: `{"tiers":[]}`},
-		{name: "nothing on sale", list: `{"enclave_offers":[]}`},
-		{name: "another seller", list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"later","hour_nano_usd":5}]}`},
-		{name: "one room", count: 1, list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"cathedral","hour_nano_usd":120000000,"reserve_nano_usd":7}]}`},
-		{name: "two shapes", count: 2, list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"cathedral","hour_nano_usd":1},{"shape_id":"cpu-4","provider":"cathedral","hour_nano_usd":2}]}`},
-		{name: "no price", bad: true, list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"cathedral"}]}`},
-		{name: "a negative price", bad: true, list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"cathedral","hour_nano_usd":-1}]}`},
-		{name: "a null row", bad: true, list: `{"enclave_offers":[null]}`},
-		{name: "no shape", bad: true, list: `{"enclave_offers":[{"provider":"cathedral","hour_nano_usd":1}]}`},
-		{name: "twice the same", bad: true, list: `{"enclave_offers":[{"shape_id":"cpu-2","provider":"cathedral","hour_nano_usd":1},{"shape_id":"cpu-2","provider":"cathedral","hour_nano_usd":2}]}`},
-		{name: "no price list", bad: true, list: `[]`},
-	}
-	for _, testCase := range cases {
-		offers, err := readEnclaveRoomOffers(json.RawMessage(testCase.list))
-		if testCase.bad != errors.Is(err, ErrComputeServiceAnswer) || len(offers) != testCase.count {
-			t.Errorf("%s: %d offers, %v", testCase.name, len(offers), err)
-		}
-	}
-	offers, err := readEnclaveRoomOffers(json.RawMessage(cases[3].list))
-	if err != nil || *offers[0] != (enclaveRoomOffer{ShapeId: "cpu-2", Provider: EnclaveProviderCathedral, HourNanoUsd: 120_000_000, ReserveNanoUsd: 7}) {
-		t.Fatalf("the offer reads as %+v, %v", offers, err)
-	}
-}
-
-// One enclave entry as a reader holds it.
-func testEnclaveRecordEntry(t *testing.T, writer Id, body *protocol.EnclaveEntryBody) *RecordReadEntry {
-	t.Helper()
-	if err := RecordBodyValidate(RecordKindEnclave, body); err != nil {
-		t.Fatal(err)
-	}
-	data, err := proto.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &RecordReadEntry{
-		EntryId: NewId(), State: RecordEntryLive, Body: data,
-		Header: &StoredRecordHeader{Header: &protocol.RecordHeader{Kind: uint32(RecordKindEnclave), WriterSidecarId: writer.Bytes()}},
-	}
-}
-
-// The person's stop stands however the broker words the end, only the member's own devices are believed, and a room's
-// word about itself counts for nothing.
-func TestEnclaveRecordedStop(t *testing.T) {
-	device, room := testConfigId("the sponsor's desktop"), testConfigId("the room")
-	target := EnclaveLifecycleTarget{EnclaveId: testConfigId("an enclave"), SidecarId: room, Incarnation: 2}
-	body := func(event uint32, cause uint32) *protocol.EnclaveEntryBody {
-		return &protocol.EnclaveEntryBody{
-			EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation, SidecarId: target.SidecarId.Bytes(),
-			Role: uint32(protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS), Provider: EnclaveProviderCathedral, Event: event, Cause: cause,
-		}
-	}
-	other := body(enclaveRecordStop, enclaveRecordPerson)
-	other.Incarnation = 1
-	person := testEnclaveRecordEntry(t, device, body(enclaveRecordStop, enclaveRecordPerson))
-	balance := testEnclaveRecordEntry(t, device, body(enclaveRecordStop, enclaveRecordBalance))
-	lost := testEnclaveRecordEntry(t, device, body(enclaveRecordLost, enclaveRecordLoss))
-	flagged := lost.clone()
-	flagged.Flagged = true
-	invalid := person.clone()
-	invalid.BodyInvalid = true
-	cases := []struct {
-		name    string
-		entries []*RecordReadEntry
-		want    EnclaveStopCause
-	}{
-		{name: "nothing recorded"},
-		{name: "the person", entries: []*RecordReadEntry{person}, want: EnclaveStopPerson},
-		{name: "the balance", entries: []*RecordReadEntry{balance}, want: EnclaveStopBalance},
-		{name: "the newest stands", entries: []*RecordReadEntry{balance, person}, want: EnclaveStopPerson},
-		{name: "a loss", entries: []*RecordReadEntry{lost}, want: EnclaveStopLoss},
-		{name: "a tainted loss", entries: []*RecordReadEntry{flagged}},
-		{name: "an earlier incarnation's", entries: []*RecordReadEntry{testEnclaveRecordEntry(t, device, other)}},
-		{name: "the room's own word", entries: []*RecordReadEntry{testEnclaveRecordEntry(t, room, body(enclaveRecordStop, enclaveRecordBalance))}},
-		{name: "a stranger's word", entries: []*RecordReadEntry{testEnclaveRecordEntry(t, NewId(), body(enclaveRecordStop, enclaveRecordBalance))}},
-		{name: "an invalid body", entries: []*RecordReadEntry{invalid}},
-	}
-	for _, testCase := range cases {
-		stop := enclaveStopOfTarget(testCase.entries, target, func(writer Id) bool { return writer == device || writer == room })
-		if stop.Cause != testCase.want {
-			t.Errorf("%s: %+v", testCase.name, stop)
-		}
-	}
-}
 
 // A source that answers only what the broker's newest incarnation is.
 type testEnclaveIncarnations struct {
@@ -238,5 +144,84 @@ func TestSshRoomWithoutReports(t *testing.T) {
 	verifier := &EnclaveVerifier{}
 	if err := verifier.verifySshSession(t.Context(), room, make([]byte, 32), []byte{1}, nil); !errors.Is(err, ErrEnclaveEvidenceInvalid) {
 		t.Fatalf("a room's session verified: %v", err)
+	}
+}
+
+// §11.11, owner decision 1505: a start with no approval of its own is a person's press on a device that may approve for
+// them, or the keeper's that the settings file names, and that one only for the network's mail indexer. Anything else
+// about the start that isn't the reviewed one refuses it.
+func TestEnclaveStartWithNoApprovalOfItsOwn(t *testing.T) {
+	type attempt struct {
+		device Id
+		target EnclaveLifecycleTarget
+		review EnclaveLaunchReview
+		mode   uint32
+		key    [sha256.Size]byte
+	}
+	world := newTestEnclaveStoreWorld()
+	world.vault.writer = world.phone
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	file.Keeper = &world.phone
+	store := world.storeOf(t, world.phone)
+	read, err := store.Read(t.Context(), file.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Write(t.Context(), read, file); err != nil {
+		t.Fatal(err)
+	}
+	incarnation := file.Incarnations[0].Incarnation
+	for name, each := range map[string]struct {
+		change  func(*attempt)
+		allowed bool
+	}{
+		"the person":                       {allowed: true},
+		"the person, on another of theirs": {allowed: true, change: func(a *attempt) { a.device, a.review.DeviceId = world.laptop, world.laptop }},
+		"the indexer's keeper":             {allowed: true, change: func(a *attempt) { a.mode, a.review.Role = EnclaveStartKeeper, "indexer" }},
+		"a start past one that never ran":  {allowed: true, change: func(a *attempt) { a.review.Incarnation += 1 }},
+		"the keeper of an agents' enclave": {change: func(a *attempt) { a.mode = EnclaveStartKeeper }},
+		"a device that is not the keeper": {change: func(a *attempt) {
+			a.mode, a.review.Role, a.device, a.review.DeviceId = EnclaveStartKeeper, "indexer", world.laptop, world.laptop
+		}},
+		"the enclave itself":              {change: func(a *attempt) { a.device, a.review.DeviceId = world.enclave, world.enclave }},
+		"another member's device":         {change: func(a *attempt) { a.device, a.review.DeviceId = world.other, world.other }},
+		"a review made on another device": {change: func(a *attempt) { a.review.DeviceId = world.laptop }},
+		"another member's review":         {change: func(a *attempt) { a.review.MemberId = NewId() }},
+		"no kind of start":                {change: func(a *attempt) { a.mode = 0 }},
+		"an unknown kind of start":        {change: func(a *attempt) { a.mode = 7 }},
+		"no bootstrap":                    {change: func(a *attempt) { a.key = [sha256.Size]byte{} }},
+		"another enclave's review":        {change: func(a *attempt) { a.review.EnclaveId = NewEnclaveId() }},
+		"the incarnation that runs":       {change: func(a *attempt) { a.review.Incarnation -= 1 }},
+		"no enclave":                      {change: func(a *attempt) { a.target.EnclaveId, a.review.EnclaveId = Id{}, Id{} }},
+		"an enclave that was never saved": {change: func(a *attempt) {
+			a.target.EnclaveId = testConfigId("unsaved")
+			a.review.EnclaveId = a.target.EnclaveId
+		}},
+		"a machine of the person's own":     {change: func(a *attempt) { a.review.Provider = EnclaveProviderGcp }},
+		"a label that no machine there has": {change: func(a *attempt) { a.review.Label = "AP" }},
+	} {
+		start := &attempt{device: world.phone, mode: EnclaveStartPerson, key: sha256.Sum256([]byte("the bootstrap")),
+			target: EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: world.enclave, Incarnation: incarnation},
+			review: EnclaveLaunchReview{EnclaveId: file.EnclaveId, Incarnation: incarnation + 1, Role: "agents", Provider: EnclaveProviderCathedral,
+				MemberId: world.member, DeviceId: world.phone}}
+		if each.change != nil {
+			each.change(start)
+		}
+		source := &enclaveBrokerSource{store: world.storeOf(t, start.device)}
+		err := source.AuthorizeEnclaveStart(t.Context(), start.target, start.review, start.mode, start.key)
+		if each.allowed != (err == nil) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// a file that another member's device wrote above the member's own names no keeper
+	world.vault.writer = world.other
+	path := EnclaveSettingsPath(file.EnclaveId)
+	versions := world.vault.paths[path]
+	world.vault.put(path, world.other, versions[len(versions)-1].data)
+	source := &enclaveBrokerSource{store: world.storeOf(t, world.phone)}
+	if err := source.AuthorizeEnclaveStart(t.Context(), EnclaveLifecycleTarget{EnclaveId: file.EnclaveId, SidecarId: world.enclave, Incarnation: incarnation},
+		EnclaveLaunchReview{EnclaveId: file.EnclaveId, Incarnation: incarnation + 1, Role: "agents", Provider: EnclaveProviderCathedral, MemberId: world.member, DeviceId: world.phone},
+		EnclaveStartPerson, sha256.Sum256([]byte("the bootstrap"))); !errors.Is(err, ErrSidecarGateDenied) {
+		t.Errorf("a file with a stranger's version above it: %v", err)
 	}
 }

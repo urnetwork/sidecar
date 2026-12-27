@@ -82,6 +82,11 @@ const (
 	ApprovalNoteDoesAssistantChange = "does_assistant_change"
 	// Whoever has the address can ask at the same time, under the same name and site: the code alone tells them apart.
 	ApprovalNoteDoesAssistantCode = "does_assistant_code"
+
+	// Of the request for a cloud computer's address (acl_assistant_publish.go), which that computer files itself: the
+	// approver's own device says them, by the address alone, and so also where it doesn't know who runs the computer.
+	ApprovalNoteDoesAssistantsOpen = "does_assistants_open"
+	ApprovalNoteDoesAssistantsWho  = "does_assistants_provider"
 )
 
 // Each area's choice on the card.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The personal daemon retains the vault and the approvals gate. The
 // provider installs only a scoped dispatcher in the measured guest.

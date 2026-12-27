@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A template's repository, read and written through the bundled git over EVS (DESIGN-COMPUTE §41.6). The fetch leaves
 // every file on EVS until it is asked for, and all of it stays in memory: nothing of the repository reaches this

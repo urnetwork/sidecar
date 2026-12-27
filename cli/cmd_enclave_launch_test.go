@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -25,33 +24,12 @@ type testUrEnclaveLaunch struct {
 	badAmount bool
 	// How long a launched machine takes to prove itself.
 	bootTime time.Duration
-	// Whether a launch needs a signed-in program's key, the bounds of the relay it comes through, nil for the defaults,
-	// and the relay.
-	needsKey    bool
-	keySettings *sidecar.EnclaveKeyRelaySettings
-	keyRelay    *sidecar.EnclaveKeyRelay
-	quotes      atomic.Int32
-	lists       atomic.Int32
+	quotes   atomic.Int32
+	lists    atomic.Int32
 
 	stateLock    sync.Mutex
 	acknowledged bool
 	launched     *sidecar.EnclaveLaunchReview
-	key          string
-}
-
-// The caller is the person at the synthetic terminal.
-func (self *testUrEnclaveLaunch) enclaveKeyRelay(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.EnclaveKeyRelay, error) {
-	if network != "work" {
-		return nil, sidecar.ErrEnclaveSettingsUnavailable
-	}
-	return self.keyRelay, nil
-}
-
-// The key the last indexer enrolled with, empty for none.
-func (self *testUrEnclaveLaunch) indexerKey() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.key
 }
 
 // Only the selected network accepts the request.
@@ -112,7 +90,6 @@ func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveL
 	if review.ReserveMonth {
 		review.ReserveNanoUsd = 4_320_000_000
 	}
-	review.NeedsKey = self.needsKey
 	if self.badAmount {
 		review.ReserveNanoUsd++
 	}
@@ -126,29 +103,12 @@ func (self *testUrEnclaveLaunch) Launch(ctx context.Context, spec sidecar.Enclav
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	key := &struct {
-		AuthKey string `json:"auth_key"`
-	}{}
-	if review.NeedsKey {
-		// step 7: the admitted incarnation's key, as the provisioner asks for it
-		command, err := sidecar.EnclaveIndexerKeyCommand(review.EnclaveId, nil)
-		if err != nil {
-			return err
-		}
-		body, err := self.keyRelay.RunAdminCommand(ctx, command)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(body, key); err != nil {
-			return err
-		}
-	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if origin != sidecar.SidecarActConfirmed || (self.ask && !self.acknowledged) || review.EnclaveId != self.id || self.launched != nil {
 		return errors.New("unexpected launch")
 	}
-	self.launched, self.key = &review, key.AuthKey
+	self.launched = &review
 	return nil
 }
 
@@ -164,10 +124,8 @@ func (self *testUrEnclaveLaunch) result() (*sidecar.EnclaveLaunchReview, bool) {
 func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
 	t.Helper()
 	self.id, self.networkId = sidecar.NewId(), sidecar.NewId()
-	self.keyRelay = sidecar.NewEnclaveKeyRelay(sidecar.DefaultSidecarSettings().Clock, self.keySettings)
 	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := append(urEnclaveLaunchMethods(self), urEnclaveResolveMethods(self)...)
-		methods = append(methods, urEnclaveKeyMethods(self)...)
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: sidecar.DaemonMethodComputeDisclosureList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -429,5 +387,20 @@ func TestUrEnclaveCreateOutlastsTheCallTimeout(t *testing.T) {
 	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--network=work"})
 	if launch, _ := target.result(); code != urExitOk || launch == nil || !strings.Contains(stdout.String(), "incarnation 1 started") {
 		t.Fatalf("a slow create: %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// The network's mail indexer starts on the person's yes alone: `ur` opens no sign-in and hands over no key, since the
+// device asks for that one by its own proof (DESIGN-COMPUTE §11.7 step 7, owner decision 1499).
+func TestUrEnclaveIndexerNeedsNoSignIn(t *testing.T) {
+	fake := installTestUrSignIn(t)
+	target := &testUrEnclaveLaunch{}
+	daemon := target.daemon(t)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	code := cli.main(t.Context(), []string{"ur", "enclave", "create", "mail", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"})
+	commands, signIns := fake.next("")
+	if launch, _ := target.result(); code != urExitOk || launch == nil || launch.Role != "indexer" || signIns != 0 || len(commands) != 0 {
+		t.Fatalf("exit %d after %d sign-ins, the api was sent %q, launched %+v: %s", code, signIns, commands, launch, stderr)
 	}
 }

@@ -128,7 +128,11 @@ func (self *Sidecar) sshRoomCurrent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = policy.EnclavePins(EnclaveProviderCathedral, gate.Now())
+	pins, err := policy.CathedralPins(self.settings.Attest)
+	if err != nil {
+		return err
+	}
+	_, err = pins.RoomImage(gate.Now().UnixMilli())
 	return err
 }
 

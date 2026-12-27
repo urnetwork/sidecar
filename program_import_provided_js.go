@@ -1,6 +1,6 @@
-//go:build !ios_extension && !sidecar_http && js
+//go:build !ios_extension && !sidecar_http && js && !sidecar_page
 
 package sidecar
 
-// A page starts no enclave of its own, so it imports nothing.
+// The website's small core starts no enclave, so it imports nothing.
 func (self *Sidecar) ImportsProvided() bool { return false }

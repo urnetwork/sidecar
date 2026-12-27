@@ -4308,6 +4308,7 @@ INDEX += [
     (1584, 'May a device whose approval our servers can’t see read a Community network’s charges and spending?', 'Yes, where the owner’s own sign-in brought it: whoever has that sign-in reads them on ur.io anyway. Removing the device, or ending its sign-in, ends the reading at once. Taken by the lead.'),
     (1585, 'Is deleting storage only watched at first?', '“Delete for real at once”: purge and drop are on from release day, with us and on own devices’ stores. No time of watching is a condition any more.'),
     (1586, 'What takes the place of that watching?', 'The tests before the release have to prove that nothing readable is ever deleted, also with crashes, races, moves, old devices and restores. The delay before the bytes go stays. One switch stops deletion within a minute, without a release, and an alarm says when more is deleted than was replaced. Under @@OD:1585@@. Taken by the lead.'),
+    (1588, 'What may the first launch hold back?', '“I want to turn on the real final features on the first launch acorss the board”: no gate, share of accounts, observing mode, older form or interim rule goes into the first launch unseen by the owner. So the waiting list and the beta are gone, and Burner and Bot are there from the first sign-in.'),
     (1590, 'Does a sign-in alone still end, suspend or restore a member’s access, or remove other people’s devices?', 'No. Our server takes these acts only with a statement signed by a device of the Owner or Admin, on ur.io by the passkey, the same act that the log gets. A limited sign-in is refused. The company’s provider and a person who leaves by themselves have their own ways. Under @@OD:1316@@. Taken by the lead.'),
     (1592, 'Does a removed device’s app stay signed in to URnetwork?', 'No, on every plan, also where its Sidecar hadn’t run for 30 days and where our servers hold the log. The apps say so at the removal. Taken by the lead.'),
     (1593, 'Do the finished parts that waited for a later release come now?', '“fully finish 1-4. write all the code now so that it can be tested in one batch”: passwords in other apps, automatic approvals that really check, claiming a name, direct connections between one’s own devices, private tools for outside assistants, rights folder by folder, sharing wherever the storage is, the storage’s move home and full copies, and changing files that are more than text are in the first release. It replaces whatever put them off.'),
@@ -4322,12 +4323,67 @@ INDEX += [
     (1610, 'How does our server judge a member’s removal where the Team’s log is at home?', 'A device gives our server the public half of its presence key with the log’s statement by which a device that the server already counts let it in, and the server judges the signed acts by it. Only a person without such a device for 7 days waits 7 days. Completes @@OD:1590@@. Taken by the lead.'),
     (1611, 'What does a key that lets devices in without a question ask for?', 'The computer’s or phone’s own unlock, before the key is made. Taken by the lead.'),
     (1612, 'Do full mirrors run before a re-seed can carry a drop?', 'No, by @@OD:1593@@. The follower of drops goes in, and the four missing parts are built before any full mirror runs. Taken by the lead.'),
+    (1613, 'May a person’s cloud computer serve their private tools to assistants outside URnetwork?', 'Yes, as their own computer may (@@OD:1597@@): on every plan, after the person approved its address, with the sentence who else can run commands there. Taken by the lead.'),
+    (1614, 'Where can a person erase from their record?', 'In every app, beside `ur record erase`: a page that counts what goes, names what stays and asks once. Taken by the lead.'),
     (1616, 'May `ur tun ip auto` claim an address that web pages may see?', '“Yes, after asking (Recommended)”: `ur` asks first, “Web pages that you open on this computer may see this address. Claim one?”, and claims nothing without that yes.'),
     (1617, 'How does ur.io show a person’s PDF?', '“Yes, show PDFs (Recommended)”: the browser’s own viewer shows it from bytes that the page holds. The app pages may frame `blob:`; scripts stay ur.io’s own.'),
+    (1619, 'What does a network of several people do when its storage moves home?', 'The device that takes the storage gets no new right. The person reads before the yes whose folders stay, and each person’s own device moves them. Taken by the lead.'),
+    (1621, 'Where stands the rule that a key which lets devices in asks for an unlock?', 'In the core’s own rule (completes @@OD:1611@@), so that the server and every device judge alike, not the apps alone. A device without an approval key is treated as for every other act of that rule. Taken by the lead.'),
+    (1624, 'Does Burner keep approval keys of ur.io on a phone?', 'No, on no device: it neither makes, lists nor uses one. They stay with the device’s own unlock. Taken by the lead.'),
+    (1625, 'How many of the network’s other devices may an iPhone’s or iPad’s VPN reach at the same moment?', '“Yes, four at once (Recommended)”: at most four, since iOS ends its process past about 50 MB. A fifth takes the place of the one that has been quiet longest. No other platform has the limit.'),
 ]
-for _n, _note in ((345, ' In force again by @@OD:1593@@, with at most 1,024 sets.'), (415, ' In force again by @@OD:1593@@.'), (416, ' In force again by @@OD:1593@@.'), (559, ' In force again by @@OD:1593@@; a role may name an empty group.'), (586, ' Replaced by @@OD:1593@@: the rules are in the first launch.'), (4, ' *(Changed by @@OD:1515@@: a top-level sidecar is a device and counts in `concurrent_clients` like any other; `sidecar_clients` limits nothing.)*'), (786, ' *(Changed by @@OD:1515@@: the count stays for URnetwork’s own numbers and refuses nobody.)*'), (1151, ' What lasts passes too where the person started it (@@OD:1472@@).'), (1230, ' The network’s first recovery code needs none (@@OD:1475@@).'), (253, ' Changed by @@OD:1214@@: smtp-7 goes with the key sets.'), (266, ' Ended by @@OD:1214@@: the new proof has no key set.'), (433, ' Changed by @@OD:1214@@: the commitments become SHA-256’s.'), (435, ' Ended by @@OD:1214@@: the new proof has no ceremony.'), (821, ' Its answer on mail’s proofs is replaced by @@OD:1214@@.'), (53, ' Changed by @@OD:1593@@: the member’s own addresses can go on whole too.'), (280, ' Changed by @@OD:1593@@: a yes to one report to a sender’s provider approves the address for no other mail.'), (816, ' Its limit of what may hold the store is ended by @@OD:1593@@: any device of the network’s that runs `ur` or the desktop app can hold it, it can move between devices, and full copies take a lost holder’s place.'), (1188, ' The move home is built (@@OD:1593@@).'), (1203, ' The move home is built (@@OD:1593@@).'), (1265, ' Replaced by @@OD:1593@@: the compiler comes as a checked download.'), (1294, ' Changed by @@OD:1593@@: a third act, the start on another device.'), (1331, ' Changed by @@OD:1593@@: the Linux app has the page for using a passkey.'), (1385, ' Ended by @@OD:1585@@.'), (1443, ' Changed by @@OD:1593@@: a device of the person’s signs for a cloud computer.'), (1448, ' Changed by @@OD:1593@@: an enclave in the person’s own AWS account is named too, and the list signs Google’s endorsement once it is given and checked.'), (1473, ' Replaced by @@OD:1593@@: a storage takes in what another one holds.'), (1251, ' Changed by @@OD:1593@@: Windows on arm64 and Macs with Intel have an engine too.')):
+for _n, _note in ((345, ' In force again by @@OD:1593@@, with at most 1,024 sets.'), (100, ' Measured there, the iOS tunnel holds at most 4 links at once (§17.5; @@OD:1625@@).'), (224, ' Measured: 50 of 351 frames were lost at 50 ms each way, so the gate closes at the peer’s first sealed frame.'), (296, ' On since @@OD:1593@@; the network’s `direct_links` turns it off.'), (1429, ' Since @@OD:1588@@ that is from the first sign-in: there is no beta.'), (1597, ' A cloud computer serves them too (@@OD:1613@@).'), (415, ' In force again by @@OD:1593@@.'), (416, ' In force again by @@OD:1593@@.'), (559, ' In force again by @@OD:1593@@; a role may name an empty group.'), (586, ' Replaced by @@OD:1593@@: the rules are in the first launch.'), (4, ' *(Changed by @@OD:1515@@: a top-level sidecar is a device and counts in `concurrent_clients` like any other; `sidecar_clients` limits nothing.)*'), (786, ' *(Changed by @@OD:1515@@: the count stays for URnetwork’s own numbers and refuses nobody.)*'), (1151, ' What lasts passes too where the person started it (@@OD:1472@@).'), (1230, ' The network’s first recovery code needs none (@@OD:1475@@).'), (253, ' Changed by @@OD:1214@@: smtp-7 goes with the key sets.'), (266, ' Ended by @@OD:1214@@: the new proof has no key set.'), (433, ' Changed by @@OD:1214@@: the commitments become SHA-256’s.'), (435, ' Ended by @@OD:1214@@: the new proof has no ceremony.'), (821, ' Its answer on mail’s proofs is replaced by @@OD:1214@@.'), (53, ' Changed by @@OD:1593@@: the member’s own addresses can go on whole too.'), (280, ' Changed by @@OD:1593@@: a yes to one report to a sender’s provider approves the address for no other mail.'), (816, ' Its limit of what may hold the store is ended by @@OD:1593@@: any device of the network’s that runs `ur` or the desktop app can hold it, it can move between devices, and full copies take a lost holder’s place.'), (1188, ' The move home is built (@@OD:1593@@).'), (1203, ' The move home is built (@@OD:1593@@).'), (1265, ' Replaced by @@OD:1593@@: the compiler comes as a checked download.'), (1294, ' Changed by @@OD:1593@@: a third act, the start on another device.'), (1331, ' Changed by @@OD:1593@@: the Linux app has the page for using a passkey.'), (1385, ' Ended by @@OD:1585@@.'), (1443, ' Changed by @@OD:1593@@: a device of the person’s signs for a cloud computer.'), (1448, ' Changed by @@OD:1593@@: an enclave in the person’s own AWS account is named too, and the list signs Google’s endorsement once it is given and checked.'), (1473, ' Replaced by @@OD:1593@@: a storage takes in what another one holds.'), (1251, ' Changed by @@OD:1593@@: Windows on arm64 and Macs with Intel have an engine too.')):
     _i = [r[0] for r in INDEX].index(_n)
     INDEX[_i] = (_n, INDEX[_i][1], INDEX[_i][2] + _note)
+# Key deliveries alone (owner decision 1598): what earlier rows say of MLS ends there.
+_MOOT = {
+    1: (' Reversed by @@OD:610@@: v0 distributes keys by wraps alone, and MLS is Later.', ' Ended by @@OD:1598@@: every group key goes by deliveries, and there is no MLS.'),
+    43: ('', ' Ended by @@OD:1598@@.'),
+    44: ('', ' X-Wing stays, for every delivery; the suite’s number ended with MLS (@@OD:1598@@).'),
+    60: (' Reversed by @@OD:610@@ for v0: every reader holds wraps until MLS returns.', ' Ended by @@OD:1598@@ as far as it speaks of MLS: a repo has one group, and every reader holds deliveries.'),
+    113: ('', ' Since @@OD:1598@@ any holder delivers what a signed statement requires, and any writer rotates for it.'),
+    114: ('', ' Since @@OD:1598@@ member devices read the same way.'),
+    128: ('', ' Since @@OD:1598@@ that device delivers or rotates, and a recovery-admitted one reads by its recovery wrap.'),
+    144: (' Moot in v0 by @@OD:610@@: every member device reads by wraps.', ' Its “no cap” holds for every reader (@@OD:1598@@).'),
+    182: (' Moot in v0 by @@OD:610@@: the directory is read by wraps.', ' It is a group of its own, read by deliveries (@@OD:1598@@).'),
+    263: ('', ' Ended by @@OD:1598@@: the files left with MLS.'),
+    359: ('', ' It holds for the deliveries’ evidence (@@OD:1598@@).'),
+    361: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    362: ('', ' Ended by @@OD:1598@@: there are no epochs.'),
+    363: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    366: (' Moot by @@OD:610@@ until MLS returns.', ' Ended by @@OD:1598@@.'),
+    369: ('', ' It holds for a poisoned generation (@@OD:1598@@).'),
+    372: ('', ' Ended by @@OD:1598@@.'),
+    375: ('', ' Ended by @@OD:1598@@: there are no commits; a lost claim is drawn again.'),
+    542: ('', ' Ended by @@OD:1598@@.'),
+    610: ('', ' Made final by @@OD:1598@@: MLS does not come back.'),
+    627: ('', ' The rework is done: the four run on deliveries.'),
+}
+for _n, (_old, _note) in _MOOT.items():
+    _i = [r[0] for r in INDEX].index(_n)
+    _t = INDEX[_i][2]
+    assert _t.count(_old) == 1 or not _old, _n
+    INDEX[_i] = (_n, INDEX[_i][1], (_t.replace(_old, '') if _old else _t) + _note)
+for _a, _b in [('gkm sees only encrypted MLS handshake data plus small headers', 'gkm sees only wrapped keys plus small headers')]:
+    assert DIRECTIVE.count(_a) == 1
+    DIRECTIVE = DIRECTIVE.replace(_a, _b)
+assert RULES.count('New pieces, the MLS implementation included, live') == 1
+RULES = RULES.replace('New pieces, the MLS implementation included, live', 'New pieces live')
+assert DECISIONS_INTRO.count('and MLS set aside for Later, every group key going by wraps in v0 (610), ') == 1
+DECISIONS_INTRO = DECISIONS_INTRO.replace('and MLS set aside for Later, every group key going by wraps in v0 (610), ',
+    'and MLS set aside, every group key going by wraps (610, final since 1598), ')
+assert HOW.count('KF1-KF7 (MLS flows, §10.7)') == 1
+HOW = HOW.replace('KF1-KF7 (MLS flows, §10.7)', 'KF1-KF7 (key flows, §10.7)')
+_ix = [r[0] for r in X_ROWS].index('X12')
+_x = X_ROWS[_ix]
+X_ROWS[_ix] = ('X12', 'How do a repo’s keys reach its readers, does v0 ship MLS, what do "GKM" and "one session key stored in GKM" mean, and what does gkm see?',
+               'Every group key goes by §10.5’s deliveries, and there is no MLS (@@OD:1598@@, after @@OD:610@@ and @@OD:1@@): one group per '
+               'evs repo, each generation’s key wrapped with X-Wing (@@OD:44@@) to every reader, member device or agent (@@OD:114@@), '
+               'by statements that carry both signatures (@@OD:821@@), unaudited and disclosed (@@OD:99@@, @@OD:119@@). GKM is the store '
+               'of wrapped, laddered generations in the file cluster (@@OD:59@@), and gkm sees 10.6’s rows: ciphertext, group id, '
+               'generation, sizes and sidecar ids, never a key (@@OD:115@@).') + tuple(_x[3:])
+_ix = [r[0] for r in PEER].index('Q-KEYS-11')
+PEER[_ix] = ('Q-KEYS-11', PEER[_ix][1], '(a): 30 days, then until every device had read them; since @@OD:1598@@ there are none') + tuple(PEER[_ix][3:])
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
 _i = [r[0] for r in INDEX].index(816)

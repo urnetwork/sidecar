@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -127,6 +128,107 @@ func TestUrAssistantsLists(t *testing.T) {
 	for _, number := range []string{"0", "2", "x"} {
 		if code := cli.main(t.Context(), []string{"ur", "assistants", "remove", number}); code == urExitOk || len(assistants.acts) != 0 {
 			t.Errorf("assistant %s is removed: exit %d, %q", number, code, assistants.acts)
+		}
+	}
+}
+
+// The person's cloud computer, which another device of theirs asks over a link: what each method answers, and what was sent.
+type testUrAssistantsCloud struct {
+	provider string
+	reply    sidecar.DaemonAssistantsReply
+	refusal  string
+	sent     []string
+}
+
+func startTestUrAssistantsCloud(t *testing.T, cloud *testUrAssistantsCloud) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		methods := []*sidecar.DaemonMethod{
+			{Name: urEnclaveSummaryMethod, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &urEnclaveSummaryReply{Cards: []*sidecar.EnclaveSummary{
+					{EnclaveId: sidecar.NewId(), Name: "workshop", State: "running", Role: "agents", Provider: cloud.provider},
+					{EnclaveId: sidecar.NewId(), Name: "asleep", State: "stopped", Role: "agents"},
+					{EnclaveId: sidecar.NewId(), Name: "search", State: "running", Role: "indexer"},
+				}}, nil
+			}},
+			{Name: sidecar.HarnessDaemonMethodRemote, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.HarnessRemoteParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Harness != "enclave:workshop" {
+					t.Errorf("%s is asked", params.Harness)
+				}
+				if params.Operation != sidecar.HarnessRemoteNames {
+					return &sidecar.HarnessRemoteReply{View: sidecar.NewId().String()}, nil
+				}
+				names := &sidecar.HarnessNamesCall{}
+				if err := json.Unmarshal(params.Body, names); err != nil {
+					return nil, err
+				}
+				cloud.sent = append(cloud.sent, names.Method)
+				answer, err := json.Marshal(&cloud.reply)
+				if cloud.refusal != "" {
+					answer = nil
+				}
+				return &sidecar.HarnessRemoteReply{Names: &sidecar.HarnessNamesReply{Answer: answer, Refusal: cloud.refusal}}, err
+			}},
+		}
+		for _, method := range methods {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// A cloud computer is asked over the link alone, after a yes on the terminal, which says who could read there. It is on once
+// the person approved its request, and not before.
+func TestUrAssistantsTurnsACloudComputer(t *testing.T) {
+	on := sidecar.AssistantServerStatus{On: true, Reachable: true, Address: "https://assistant-a.net.example/mcp"}
+	asked := sidecar.AssistantServerStatus{Asked: true}
+	for _, test := range []struct {
+		name     string
+		args     []string
+		here     sidecar.AssistantServerStatus
+		refused  string
+		refusal  string
+		provider string
+		answer   string
+		code     int
+		says     string
+		asks     string
+		sent     string
+	}{
+		{name: "yes", args: []string{"on", "--enclave=workshop"}, here: asked, answer: "yes", says: "waits for approval", asks: "through this cloud computer", sent: sidecar.DaemonMethodAssistantsTurnOn},
+		{name: "on Cathedral", args: []string{"on", "--enclave=workshop"}, here: asked, provider: sidecar.EnclaveProviderCathedral, answer: "yes", says: "ur approve", asks: "Cathedral's staff", sent: sidecar.DaemonMethodAssistantsTurnOn},
+		{name: "no", args: []string{"on", "--enclave=workshop"}, answer: "no", says: "nothing changed\n", asks: "through this cloud computer"},
+		{name: "no terminal", args: []string{"on", "--enclave=workshop"}, code: urExitFailed, says: "terminal"},
+		{name: "without internet access", args: []string{"on", "--enclave=workshop"}, here: sidecar.AssistantServerStatus{Refusal: sidecar.AssistantServeRefusedInternet}, refused: sidecar.AssistantsRefusedDevice, answer: "yes", code: urExitFailed, says: "no internet access", asks: "cloud computer", sent: sidecar.DaemonMethodAssistantsTurnOn},
+		{name: "off", args: []string{"off", "--enclave=workshop"}, answer: "yes", says: "Every assistant of this cloud computer was removed.\n", asks: "removed at once", sent: sidecar.DaemonMethodAssistantsTurnOff},
+		{name: "how it stands", args: []string{"--enclave=workshop"}, here: on, says: "Address: https://assistant-a.net.example/mcp\n", sent: sidecar.DaemonMethodAssistantsStatus},
+		{name: "off, how it stands", args: []string{"--enclave=workshop"}, says: "To turn it on: ur assistants on --enclave=workshop\n", sent: sidecar.DaemonMethodAssistantsStatus},
+		{name: "connect while off", args: []string{"connect", "--enclave=workshop"}, refused: sidecar.AssistantsRefusedOff, code: urExitFailed, says: "turn it on first", sent: sidecar.DaemonMethodAssistantsConnect},
+		{name: "one that doesn't answer", args: []string{"--enclave=workshop"}, refusal: sidecar.HarnessNamesRefusalNone, code: urExitFailed, says: "didn't answer", sent: sidecar.DaemonMethodAssistantsStatus},
+		{name: "one that is stopped", args: []string{"on", "--enclave=asleep"}, answer: "yes", code: urExitFailed, says: "no cloud computer with this name runs now"},
+		{name: "an indexer", args: []string{"on", "--enclave=search"}, answer: "yes", code: urExitFailed, says: "no cloud computer with this name runs now"},
+	} {
+		cloud := &testUrAssistantsCloud{provider: test.provider, refusal: test.refusal,
+			reply: sidecar.DaemonAssistantsReply{View: &sidecar.AssistantsView{Here: &test.here}, Refused: test.refused}}
+		cli, stdout, stderr := newTestUrCli(startTestUrAssistantsCloud(t, cloud).socketPath)
+		tty := &testTty{lines: []string{test.answer}}
+		if test.answer != "" {
+			cli.openTty = func() (urTty, error) { return tty, nil }
+		}
+		code := cli.main(t.Context(), append([]string{"ur", "assistants"}, test.args...))
+		if printed := stdout.String() + stderr.String(); code != test.code || !strings.Contains(printed, test.says) {
+			t.Errorf("%s: exit %d, printed %q", test.name, code, printed)
+		}
+		if sent := strings.Join(cloud.sent, " "); sent != test.sent {
+			t.Errorf("%s: sent %q", test.name, sent)
+		}
+		if shown := tty.written.String(); test.asks == "" && shown != "" || !strings.Contains(shown, test.asks) {
+			t.Errorf("%s: the terminal showed %q", test.name, shown)
 		}
 	}
 }

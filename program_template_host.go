@@ -118,7 +118,8 @@ type programTemplateSession struct {
 	provisioner *EnclaveProvisioner
 	record      *SidecarRecord
 	owner       ProgramTemplateOwner
-	provider    ProgramTemplateProvider
+	// The device's. Each repository is served by at's (program_template_host_place.go).
+	provider ProgramTemplateProvider
 }
 
 // The host factory performs no provider operation. On a missing or held
@@ -149,8 +150,8 @@ func (self *programTemplateHost) session(ctx context.Context) (*programTemplateS
 	return &programTemplateSession{host: self, enrollment: enrollment, provisioner: p, provider: provider, record: record, owner: owner}, nil
 }
 
-// The verified source of this device's provisioner where it is a provider of its own, else the product's. An enclave has
-// no provisioner, and works through the product's own. A registration that is not this device's own serves nothing.
+// The verified source of this device's provisioner where it is a provider of its own, as on every device that makes cloud
+// computers and in the enclave itself, else the product's. A registration that is not this device's own serves nothing.
 func (self *programTemplateHost) source() (ProgramTemplateProvider, *EnclaveProvisioner, error) {
 	launch, err := self.device.EnclaveLauncher()
 	if err == nil && launch != nil && launch.device == self.device {

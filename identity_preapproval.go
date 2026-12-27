@@ -94,6 +94,8 @@ type PreApprovalStatement struct {
 	NotAfter time.Time
 	// Nil is the defaults.
 	Settings *PreApprovalSettings
+	// What a browser's sheet says of the key beside the statement's own lines.
+	facts []*ApprovalLine
 }
 
 // A Delegation that landed: what its key's bundle says beside the seeds.
@@ -115,11 +117,32 @@ type PreApproval struct {
 
 // Fresh seeds for the key api minted. The caller erases it whatever comes of it.
 func NewPreApproval(args *PreApprovalArgs) (*PreApproval, error) {
-	if args == nil || strings.Contains(args.AuthKey, authKeyBundleSeparator) || args.MaxUses < 1 || int64(math.MaxUint32) < int64(args.MaxUses) {
-		return nil, fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	if args == nil {
+		return nil, errPreApprovalNoKey
 	}
-	if _, err := parseAuthKeyBearer(args.AuthKey); err != nil {
-		return nil, fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	if err := checkMintedAuthKey(args.AuthKey); err != nil {
+		return nil, err
+	}
+	return newPreApproval(args)
+}
+
+var errPreApprovalNoKey = fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+
+// Refuses what is no key as api mints one.
+func checkMintedAuthKey(authKey string) error {
+	if strings.Contains(authKey, authKeyBundleSeparator) {
+		return errPreApprovalNoKey
+	}
+	if _, err := parseAuthKeyBearer(authKey); err != nil {
+		return errPreApprovalNoKey
+	}
+	return nil
+}
+
+// Fresh seeds for a key that api may still have to mint (authKeyFor).
+func newPreApproval(args *PreApprovalArgs) (*PreApproval, error) {
+	if args.MaxUses < 1 || int64(math.MaxUint32) < int64(args.MaxUses) {
+		return nil, errPreApprovalNoKey
 	}
 	approval := &PreApproval{args: args, bundle: &AuthKeyBundle{
 		DelegationSigningSeed: make([]byte, authKeySeedByteCount),
@@ -167,13 +190,21 @@ func (self *PreApproval) Statement() *PreApprovalStatement { return self.signs }
 
 // The key with its #<bundle>, a secret for the person alone.
 func (self *PreApproval) AuthKey(signed *PreApprovalSigned) (string, error) {
+	return self.authKeyFor(self.args.AuthKey, signed)
+}
+
+// AuthKey for a key that api minted once the statement was signed.
+func (self *PreApproval) authKeyFor(authKey string, signed *PreApprovalSigned) (string, error) {
+	if err := checkMintedAuthKey(authKey); err != nil {
+		return "", err
+	}
 	if signed == nil {
 		return "", fmt.Errorf("%w: nothing was signed", ErrPreApprovalUnavailable)
 	}
 	self.bundle.GenesisSha256 = bytes.Clone(signed.GenesisSha256)
 	self.bundle.HeadVersion, self.bundle.HeadChain = signed.HeadVersion, bytes.Clone(signed.HeadChain)
 	self.bundle.DelegationId, self.bundle.HolderSidecarId = bytes.Clone(signed.DelegationId), bytes.Clone(signed.HolderSidecarId)
-	return formatAuthKey(self.args.AuthKey, self.bundle)
+	return formatAuthKey(authKey, self.bundle)
 }
 
 // Clears the seeds.
@@ -257,6 +288,11 @@ func (self *Sidecar) PreApproveAuthKey(ctx context.Context, args *PreApprovalArg
 
 // Signs and files a key's Delegation for whoever made its seeds, and answers what the key's bundle takes from it, which
 // is no secret. Refused without the person's confirmation, as PreApproveAuthKey is.
+//
+// Whoever has the key brings devices in for as long as it lasts, so the person's unlock comes before it (owner decision
+// 1611). Where this device has an approval key the log asks for that key's countersignature (configPresenceCovers), and api
+// and every device refuse the statement without it. A computer without one asks by what ctx carries, as for a device that
+// is let in (letsInDevice). A browser signs nothing without the person's passkey.
 func (self *Sidecar) SignPreApproval(ctx context.Context, statement *PreApprovalStatement, origin SidecarActOrigin, check SidecarPresenceCheck) (*PreApprovalSigned, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -293,7 +329,7 @@ func (self *Sidecar) SignPreApproval(ctx context.Context, statement *PreApproval
 	for _, tagId := range statement.TagIds {
 		delegation.TagIds = append(delegation.TagIds, tagId.Bytes())
 	}
-	delegationId, at, err := self.filePreApproval(ctx, delegation, settings, check)
+	delegationId, at, err := self.filePreApproval(ctx, statement, delegation, settings, check)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +363,19 @@ func (self *Sidecar) SignPreApproval(ctx context.Context, statement *PreApproval
 	return signed, nil
 }
 
-// Files the Delegation and answers its id and its entry: a refusal at a tip that moved past its pin signs anew.
-func (self *Sidecar) filePreApproval(ctx context.Context, delegation *protocol.Delegation, settings *PreApprovalSettings, check SidecarPresenceCheck) ([]byte, *bridge.AuthPin, error) {
+// Files the Delegation of statement and answers its id and its entry: a refusal at a tip that moved past its pin signs anew.
+func (self *Sidecar) filePreApproval(ctx context.Context, statement *PreApprovalStatement, delegation *protocol.Delegation, settings *PreApprovalSettings, check SidecarPresenceCheck) ([]byte, *bridge.AuthPin, error) {
+	// a computer's person is asked once, however often it is signed
+	ctx = self.letsInDevice(ctx, sidecarLetIn{authKeyCount: statement.MaxUses}, nil)
 	for attempt := 1; ; attempt += 1 {
 		act, err := self.newAct(SidecarActConfirmed)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrPreApprovalUnavailable, err)
+		}
+		act.keyed, act.adds = self.asksInBrowser(), statement.facts
+		act.ready = func() error {
+			// their role can move while they are asked
+			return self.PreApprovalRefusal(statement.TagIds)
 		}
 		if err := act.Add(bridge.SignedType_SIGNED_DELEGATION, delegation); err != nil {
 			return nil, nil, err

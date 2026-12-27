@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The runtime link of an import's room: the owner's device keeps one stream open to the enclave's daemon, over which
 // the daemon asks what only the owner can answer (§43.11, §43.12, K-126): which run is the import's now, whether a

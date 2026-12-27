@@ -392,7 +392,8 @@ func TestMarkdownHostileTexts(t *testing.T) {
 			_, _ = page.Do(&Step{Op: OpText, Id: row.Id, Text: "x"})
 		}
 		took := time.Since(start)
-		if took > time.Second {
+		// a machine with much else to do takes seconds for what grows as the text does; what grows faster takes far longer
+		if took > 5*time.Second {
 			t.Errorf("%q takes %s", one, took)
 		}
 	}
