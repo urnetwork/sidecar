@@ -200,7 +200,7 @@ func TestUrAssistantsTurnsACloudComputer(t *testing.T) {
 		asks     string
 		sent     string
 	}{
-		{name: "yes", args: []string{"on", "--enclave=workshop"}, here: asked, answer: "yes", says: "waits for your approval", asks: "through this cloud computer", sent: sidecar.DaemonMethodAssistantsTurnOn},
+		{name: "yes", args: []string{"on", "--enclave=workshop"}, here: asked, answer: "yes", says: "waits for approval", asks: "through this cloud computer", sent: sidecar.DaemonMethodAssistantsTurnOn},
 		{name: "on Cathedral", args: []string{"on", "--enclave=workshop"}, here: asked, provider: sidecar.EnclaveProviderCathedral, answer: "yes", says: "ur approve", asks: "Cathedral's staff", sent: sidecar.DaemonMethodAssistantsTurnOn},
 		{name: "no", args: []string{"on", "--enclave=workshop"}, answer: "no", says: "nothing changed\n", asks: "through this cloud computer"},
 		{name: "no terminal", args: []string{"on", "--enclave=workshop"}, code: urExitFailed, says: "terminal"},
