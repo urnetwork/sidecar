@@ -45,7 +45,7 @@
 //	         The W call goes to the sink as a tool_call entry naming every recipient, Bcc included
 //	aliases  mail_aliases(): the addresses mailcfg's records hold, each with its kind, its mailbox and whether policy
 //	         still grants its creator; members wrote them
-//	alias    mail_alias_create(alias, group?) and mail_alias_delete(alias), alias a local part under the network's
+//	alias    mail_alias_create(alias, group?, agent?) and mail_alias_delete(alias), alias a local part under the network's
 //	         zone: each an outward action whose mailcfg record is written, or removed, only once the gate passes it,
 //	         created only if absent under the use's effect_key, which MAIL's Lookup finds (mail_config_write.go), so a
 //	         retry or a restart's reconcile writes nothing twice; pending answers approval_pending
@@ -141,6 +141,8 @@ var (
 		"the sent copy could not be kept, so nothing was sent: send the same call again", true)
 	errMcpMailAliasArguments = NewMcpError(McpCodeInvalidArguments,
 		"alias is a local part this network may take, not a reserved one, and group a group alias's local part", false)
+	errMcpMailAliasAgent = NewMcpError(McpCodeInvalidArguments,
+		"agent is for your own address alone: alias is the name you registered with agent_register, with no group", false)
 	errMcpMailAliasTaken = NewMcpError(McpCodeFailedPrecondition,
 		"the alias is taken", false)
 	errMcpMailAliasAbsent = NewMcpError(McpCodeFailedPrecondition,
@@ -413,6 +415,8 @@ type mcpMailAliasCreateIn struct {
 	Alias string `json:"alias"`
 	// A group alias's local part, whose repo the new alias delivers to; omitted, the member's mailbox.
 	Group string `json:"group,omitempty"`
+	// The address is the calling agent's own, whose registered name alias then is.
+	Agent bool `json:"agent,omitempty"`
 }
 
 // mail_alias_delete's arguments.
@@ -432,7 +436,7 @@ type mcpMailAliasWriteOut struct {
 
 func init() {
 	registerMcpTools(func(catalog *McpCatalog, server *McpServer) {
-		addMailTools(catalog)
+		addMailTools(catalog, server.agentsSessions())
 	})
 }
 
@@ -905,7 +909,7 @@ func mcpMailLocalPart(address string) string {
 }
 
 // Registers the six mail tools on catalog.
-func addMailTools(catalog *McpCatalog) {
+func addMailTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 	AddTool(catalog, &McpToolSpec[mcpMailListIn]{
 		Name:        "mail_list",
 		Tier:        McpTierRead,
@@ -1049,18 +1053,21 @@ func addMailTools(catalog *McpCatalog) {
 	AddTool(catalog, &McpToolSpec[mcpMailAliasCreateIn]{
 		Name:        "mail_alias_create",
 		Tier:        McpTierOutward,
-		Description: "Takes a new address of this network, delivering to the member's mailbox or to a group's; outward, so it may answer approval_pending until a person decides.",
+		Description: "Takes a new address of this network, delivering to the member's mailbox or to a group's, or with agent true your own address, alias then being your registered name; outward, so it may answer approval_pending until a person decides.",
 		Access:      func(call *McpCall, in *mcpMailAliasCreateIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpMailAliasCreateIn, result *McpResult) (*mcpMailAliasWriteOut, error) {
 		if in.Alias == "" || strings.Contains(in.Alias, "@") || strings.Contains(in.Group, "@") {
 			return nil, errMcpMailAliasArguments
+		}
+		if in.Agent && (in.Group != "" || in.Alias != sessions.agentName(call)) {
+			return nil, errMcpMailAliasAgent
 		}
 		client, err := mcpMailClientOf(call)
 		if err != nil {
 			return nil, err
 		}
 		result.SetSource("mail:aliases")
-		lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: in.Alias, Group: in.Group, Action: mcpMailAction(call)})
+		lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: in.Alias, Group: in.Group, Agent: in.Agent, Action: mcpMailAction(call)})
 		if err != nil {
 			var pending *sidecar.ApprovalPendingError
 			if errors.As(err, &pending) {
