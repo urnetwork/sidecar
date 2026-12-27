@@ -9,6 +9,8 @@
 //	rounds  after takeoutRoundCount of them a sweep only settles: what is gone or was erased goes, and what changed or came
 //	        meanwhile stays as it was copied, since a network that people work in never stands still. One round alone where
 //	        the place can't remove a file, as a browser's downloads
+//	tables  what says something of many things never settles: an older table of logins or messages has those that were
+//	        removed since. A last pass writes the ones that changed, and nothing else
 //	unread  a thing that answers with an error is tried a few times and then said in the index. The copy goes on. One that
 //	        was erased is left out without a word, as everywhere
 //	unknown what lies in a part, a repository or a folder that can't be read is neither gone nor there: what was copied of
@@ -373,7 +375,7 @@ func (self *Takeout) copyAll(ctx context.Context, running *takeoutRunning, place
 		return err
 	}
 	for round := 1; ; round += 1 {
-		missing, err := copying.sweep(ctx, takeoutRoundCount < round)
+		missing, tables, err := copying.sweep(ctx, takeoutRoundCount < round)
 		if err != nil {
 			return err
 		}
@@ -388,12 +390,17 @@ func (self *Takeout) copyAll(ctx context.Context, running *takeoutRunning, place
 			}
 		}
 		if missing == 0 {
+			if 0 < tables {
+				if err := copying.pass(ctx, true); err != nil {
+					return err
+				}
+			}
 			break
 		}
 		if takeoutMostRoundCount < round {
 			return &TakeoutError{Problem: TakeoutProblemFailed, Err: errors.New("things are erased faster than they can be copied")}
 		}
-		if err := copying.pass(ctx); err != nil {
+		if err := copying.pass(ctx, false); err != nil {
 			return err
 		}
 		if !folder.removes() {
@@ -421,23 +428,30 @@ func (self *takeoutCopying) checkRoom() error {
 }
 
 // Compares the journal with the network: see the file header. missing is how many things are to be copied, where it settles
-// those alone that the copy had.
-func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing int64, err error) {
+// those alone that the copy had and without the tables, of which tables is the number.
+func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing int64, tables int64, err error) {
 	state, err := self.takeout.kept()
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	archives := 0 < state.ArchiveByteCount
 	held, err := self.journal.read(0)
 	if err != nil {
-		return 0, takeoutStoreError(err)
+		return 0, 0, takeoutStoreError(err)
 	}
 	writer, err := self.journal.begin(state.From)
 	if err != nil {
-		return 0, takeoutStoreError(err)
+		return 0, 0, takeoutStoreError(err)
 	}
 	if err := self.takeout.change(func(state *takeoutState) { state.Sweep = writer.run }); err != nil {
-		return 0, err
+		return 0, 0, err
+	}
+	miss := func(table bool) {
+		if settles && table {
+			tables += 1
+		} else {
+			missing += 1
+		}
 	}
 	// whether each archive is there, and those that go
 	standing, dirty := map[int]bool{}, map[int]bool{}
@@ -480,14 +494,15 @@ func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing in
 			return ok && (settles || entry.is(item) && tried == item.stamp)
 		}
 		// where it settles, one that only changed is a copy of how it was
-		return (entry.is(item) || settles && entry.Erased == item.erased) && there(entry)
+		return (entry.is(item) || settles && !item.table && entry.Erased == item.erased) && there(entry)
 	}
 	counted := newTakeoutCount()
-	keptByteCount, keptCount := int64(0), int64(0)
+	keptByteCount := int64(0)
 	// one that the walk is past, or came to and found another
 	leave := func(entry *takeoutEntry, passed bool) error {
 		if passed && counted.unknown(entry.Key) && there(entry) {
-			keptByteCount, keptCount = keptByteCount+entry.WantByteCount, keptCount+1
+			keptByteCount += entry.WantByteCount
+			counted.keptCount += 1
 			return takeoutStoreError(writer.keep(entry))
 		}
 		return drop(entry)
@@ -501,8 +516,8 @@ func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing in
 			}
 			if entry == nil {
 				// what came since the last pass is left to the next copy where this one settles
-				if !settles {
-					missing += 1
+				if !settles || item.table {
+					miss(item.table)
 				}
 				return nil
 			}
@@ -510,7 +525,7 @@ func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing in
 				if stands(entry, item) {
 					return takeoutStoreError(writer.keep(entry))
 				}
-				missing += 1
+				miss(item.table)
 				return leave(entry, false)
 			}
 			if err := leave(entry, true); err != nil {
@@ -518,65 +533,63 @@ func (self *takeoutCopying) sweep(ctx context.Context, settles bool) (missing in
 			}
 		}
 	}); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	for {
 		entry, err := held.next()
 		if err != nil {
-			return 0, takeoutStoreError(err)
+			return 0, 0, takeoutStoreError(err)
 		}
 		if entry == nil {
 			break
 		}
 		if err := leave(entry, true); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	if err := takeoutStoreError(writer.flush()); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if 0 < len(dirty) {
-		var beside int64
-		if writer, beside, err = self.dropArchives(state, writer.run, dirty); err != nil {
-			return 0, err
+		if writer, err = self.dropArchives(state, writer.run, dirty, miss); err != nil {
+			return 0, 0, err
 		}
-		missing += beside
 	}
-	counted.fileCount += keptCount
-	return missing, self.swept(writer.run, counted, keptByteCount, handed, archives)
+	counted.fileCount += counted.keptCount
+	return missing, tables, self.swept(writer.run, counted, keptByteCount, handed, archives)
 }
 
-// Takes the archives of dirty away, and what stands in run without them into a run of its own. beside is how many things
-// that still stood went with them.
-func (self *takeoutCopying) dropArchives(state *takeoutState, run int, dirty map[int]bool) (writer *takeoutJournalWriter, beside int64, err error) {
+// Takes the archives of dirty away, and what stands in run without them into a run of its own. miss is told of each thing
+// that still stood and went with them.
+func (self *takeoutCopying) dropArchives(state *takeoutState, run int, dirty map[int]bool, miss func(table bool)) (writer *takeoutJournalWriter, err error) {
 	for number := range dirty {
 		if 0 < number {
 			if err := takeoutRemoveFile(self.folder, takeoutArchiveName(state.Copy.FolderName, number)); err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 		}
 	}
 	whole, err := self.journal.read(run)
 	if err != nil {
-		return nil, 0, takeoutStoreError(err)
+		return nil, takeoutStoreError(err)
 	}
 	if writer, err = self.journal.begin(run); err != nil {
-		return nil, 0, takeoutStoreError(err)
+		return nil, takeoutStoreError(err)
 	}
 	for {
 		entry, err := whole.next()
 		if err != nil {
-			return nil, 0, takeoutStoreError(err)
+			return nil, takeoutStoreError(err)
 		}
 		if entry == nil {
-			return writer, beside, takeoutStoreError(writer.flush())
+			return writer, takeoutStoreError(writer.flush())
 		}
 		if entry.Unread == "" && dirty[entry.Archive] {
-			beside += 1
+			miss(entry.Table)
 			continue
 		}
 		if err := writer.keep(entry); err != nil {
-			return nil, 0, takeoutStoreError(err)
+			return nil, takeoutStoreError(err)
 		}
 	}
 }
@@ -646,8 +659,9 @@ type takeoutWork struct {
 	item  *takeoutItem
 }
 
-// Copies what the last sweep missed.
-func (self *takeoutCopying) pass(ctx context.Context) error {
+// Copies what the last sweep missed. ends: this is the last pass, after which nothing is looked at again. It copies the
+// tables, and what lost something to an erasure since the sweep.
+func (self *takeoutCopying) pass(ctx context.Context, ends bool) error {
 	state, err := self.takeout.kept()
 	if err != nil {
 		return err
@@ -661,7 +675,7 @@ func (self *takeoutCopying) pass(ctx context.Context) error {
 		return takeoutStoreError(err)
 	}
 	archives := 0 < state.ArchiveByteCount
-	batch, batchByteCount := []*takeoutWork{}, int64(0)
+	batch, batchByteCount, batchTables := []*takeoutWork{}, int64(0), false
 	mostCount, mostByteCount := takeoutBatchCount, int64(takeoutBatchByteCount)
 	if archives {
 		mostCount, mostByteCount = takeoutArchiveCount, state.ArchiveByteCount
@@ -682,6 +696,9 @@ func (self *takeoutCopying) pass(ctx context.Context) error {
 		case entry.Unread != "":
 			return false, nil
 		case archives || passed && counted.unknown(entry.Key):
+			if passed && counted.unknown(entry.Key) {
+				counted.keptCount += 1
+			}
 			batch = append(batch, &takeoutWork{entry: entry})
 			if mostCount <= len(batch) {
 				return true, flush()
@@ -710,37 +727,50 @@ func (self *takeoutCopying) pass(ctx context.Context) error {
 		if err := inPart(section.partKind()); err != nil {
 			return err
 		}
-		counted.add(section.partKind(), item)
-		work := &takeoutWork{item: item}
+		work, dropped := &takeoutWork{item: item}, false
 		for work.entry == nil {
 			entry, err := held.nextUpTo(item.key)
 			if err != nil {
 				return takeoutStoreError(err)
 			}
 			switch {
+			case entry == nil && ends && !item.table && !dropped:
+				// it came since the last sweep, and is left to the next copy
+				return nil
 			case entry == nil:
 				work.entry = &takeoutEntry{
 					Key: item.key, Name: item.name, Original: item.original, Stamp: item.stamp, Erased: item.erased, WantByteCount: item.byteCount,
-					Aside: item.aside, Holds: item.holds,
+					Aside: item.aside, Holds: item.holds, Table: item.table,
 				}
 				if !item.time.IsZero() {
 					work.entry.TimeMillis = item.time.UnixMilli()
 				}
-			case entry.Key == item.key && entry.is(item):
+			case entry.Key == item.key && (entry.is(item) || ends && !item.table && entry.Erased == item.erased):
 				work.entry, work.item = entry, nil
 			default:
-				if stays, err := drop(entry, entry.Key != item.key); err != nil || stays && entry.Key == item.key {
+				stays, err := drop(entry, entry.Key != item.key)
+				if err != nil {
 					return err
+				}
+				if entry.Key == item.key {
+					if stays {
+						counted.add(section.partKind(), item)
+						return nil
+					}
+					dropped = true
 				}
 			}
 		}
+		counted.add(section.partKind(), item)
 		alone := work.item != nil && archives && takeoutAloneByteCount < item.byteCount
-		if alone || mostCount <= len(batch) || 0 < batchByteCount && mostByteCount < batchByteCount+item.byteCount {
+		// tables have an archive to themselves, so that one which changes takes nothing else away with it
+		apart := archives && self.folder.removes() && batchTables != item.table
+		if alone || apart || mostCount <= len(batch) || 0 < batchByteCount && mostByteCount < batchByteCount+item.byteCount {
 			if err := flush(); err != nil {
 				return err
 			}
 		}
-		batch = append(batch, work)
+		batch, batchTables = append(batch, work), item.table
 		if work.item != nil {
 			batchByteCount += item.byteCount
 		}
