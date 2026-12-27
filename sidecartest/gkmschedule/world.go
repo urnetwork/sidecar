@@ -1,20 +1,21 @@
 package gkmschedule
 
 // The world KEYS-M2-27's and KEYS-M2-28's schedules run in (§22.8's rules; C-18: one builder, a T2 and a T3 test):
-// gkm's group client on the real MLS subset, never FakeMls, every device its own engine, identity key, keychain and
-// store, against gkmservice's engine on a host whose stores the caller gives, the fake host's on T2, both reading one
-// log of fixture states at its tip as a gate's state reads §8.9's cache. The repo, its group formed by KF1, and once
-// ConfigWriters names some, the network's config repo, whose group CreateConfig forms the same way.
+// gkm's group client, every device its own identity key, ReaderKeys and keychain, against gkmservice's engine on a
+// host whose stores the caller gives, the fake host's on T2, both reading one log of fixture states at its tip as a
+// gate's state reads §8.9's cache. The repo, its group formed by KF1, and once ConfigWriters names some, the
+// network's config repo, whose group CreateConfig forms the same way. Every group key RK_g reaches its holders by key
+// deliveries: a creation and a rotation stage a wrap to each holder's ReaderKey, a new holder takes a LATE delivery,
+// and a removal is the REMOVE rotation to every remaining holder.
 //
 // What it models of §7.9 and §8.6: member devices of one member and tagged agents; each device's reading, writing and
 // repo admin right, as the next position's rows hold them; a revocation as a tombstone that reads and writes nothing,
-// with each repo it read shrinking there; read_only leaves; the member's recovery bindings, a RecoveryBind and each
+// with each repo it read shrinking there; read_only devices; the member's recovery bindings, a RecoveryBind and each
 // RecoveryRebind, newest first, a compromise one shrinking every repo the member reads, and a device the member's
 // recovery key admits, unadmitted until AdmitRecovered; Delegations, with the agents they admit and cover, a Suspend
 // dropping the Delegation's key, an Unsuspend, a DelegationRevoke ending it and a reap; and an owner-bound repo, a
 // mailbox, say, once Consent names its owner's consented devices: the world's member owns it (§8.5). What it leaves
-// out: an owner-bound repo's OwnerConfirm, parks and EvsShares, cascades (CascadeVoids answers false) and the config
-// and directory groups' leaves rule past their first 1,000 member devices.
+// out: an owner-bound repo's OwnerConfirm, parks and EvsShares, and cascades (CascadeVoids answers false).
 //
 // Interleavings are made at each device's transport, which holds a request while another device runs, loses an
 // answer gkm gave, or fails a request before gkm takes it, and at gkm's store, whose writes BlobWrite may fail or lose
@@ -120,12 +121,6 @@ func FsKeysGenerationClaim(path string, generation uint64) bool {
 	return len(parts) == 6 && parts[1] == "gkm" && parts[2] == "groups" && parts[4] == "gen" && parts[5] == strconv.FormatUint(generation, 10)
 }
 
-// Whether a request commits an epoch, POST /gkm/groups/<id>/epochs/<n>.
-func FsKeysEpochCommit(request *http.Request) bool {
-	parts := strings.Split(request.URL.Path, "/")
-	return request.Method == http.MethodPost && len(parts) == 6 && parts[2] == "groups" && parts[4] == "epochs"
-}
-
 // One device of the world.
 type FsKeysDevice struct {
 	Label  string
@@ -138,11 +133,8 @@ type FsKeysDevice struct {
 	readerPrivateKeys map[string]hpke.PrivateKey
 	readerKeySha256   []byte
 	ReaderKey         *bridge.Signed
-	// its keychain and its MLS engine's store, which survive a restart
-	secrets *fsKeysKeychain
-	store   *sidecartest.FakeStore
-	// nil for an agent, which holds no leaf
-	Mls       sidecar.MlsEngine
+	// its keychain, which survives a restart
+	secrets   *fsKeysKeychain
 	Api       *sidecar.GkmApi
 	Client    *sidecar.GkmGroupClient
 	Transport *FsKeysTransport
@@ -159,7 +151,7 @@ type FsKeysDevice struct {
 	published bool
 	// a device the member's recovery key admits stands in no state until AdmitRecovered
 	unadmitted bool
-	// the newest state it took, which its engine's credential check reads
+	// the newest state it took
 	state  sidecar.GkmAuthView
 	Alarms []*sidecar.GkmAlarm
 	// its ReaderKey upkeep once StartUpkeep started one, which then keeps its ReaderKeys in place of PublishReaderKey's
@@ -177,7 +169,7 @@ func (self *FsKeysDevice) Signer() *sidecartest.FakeGkmSigner {
 	return self.signer
 }
 
-// Whether the device holds a leaf: a member device.
+// Whether the device is a member's own and no tagged sidecar.
 func (self *FsKeysDevice) member() bool {
 	return len(self.row.GetTagIds()) == 0
 }
@@ -263,7 +255,7 @@ func FsKeysT2(t FsKeysT) FsKeysNewWorld {
 }
 
 // A world with one repo of kind and no device, its engine on a fresh fake host. Its engine reads place/, repo/, the
-// forms and group-info from the store each time, with no cache, so a schedule sees each write at once.
+// forms from the store each time, with no cache, so a schedule sees each write at once.
 func NewFsKeysWorld(t FsKeysT, kind protocol.RepoKind) *FsKeysWorld {
 	ctx := t.Context()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
@@ -273,8 +265,8 @@ func NewFsKeysWorld(t FsKeysT, kind protocol.RepoKind) *FsKeysWorld {
 
 // A world with one repo of kind on host, the services' host adjusted by adjust, which a T3 test gives its real
 // clusters and Redis, and fault's driver its Net's; nil keeps the fake host's own. The world reads and writes its
-// objects through the adjusted host's stores too. Its engine reads place/, repo/, the forms and group-info from the
-// store each time.
+// objects through the adjusted host's stores too. Its engine reads place/, repo/ and the forms from the store
+// each time.
 func NewFsKeysWorldOn(t FsKeysT, kind protocol.RepoKind, clock *sidecartest.FakeClock, host *sidecartest.FakeHost, adjust func(host *sidecar.ServiceHost)) *FsKeysWorld {
 	world := &FsKeysWorld{
 		t:         t,
@@ -294,10 +286,8 @@ func NewFsKeysWorldOn(t FsKeysT, kind protocol.RepoKind, clock *sidecartest.Fake
 	}
 	host.Gates.OpenService(sidecar.ServiceGateGkm, world.NetworkId)
 	engineSettings := gkmservice.DefaultGkmServiceSettings()
-	engineSettings.DraftMls = true
 	engineSettings.RepoCacheTtl = 0
 	engineSettings.FormCacheTtl = 0
-	engineSettings.GroupInfoCacheTtl = 0
 	// a placement is read again each time, its 404 kept for nothing, so a repo placed after a read is found
 	place := *engineSettings.Place
 	place.NotFoundTtl = 0
@@ -322,8 +312,8 @@ func (self *FsKeysWorld) RestartEngine() {
 	self.Engine = engine
 }
 
-// gkm's settings changed by change, on a new instance over the same stores: a schedule that pages epochs at a smaller
-// bound, say. change edits a copy, its nested settings copied too, which the new instance takes, so the standing
+// gkm's settings changed by change, on a new instance over the same stores: a schedule that caches as
+// production does, say. change edits a copy, its nested settings copied too, which the new instance takes, so the standing
 // instance, whose probe loop reads its settings until it has closed, sees no write, and a change need not wait for
 // its probe.
 func (self *FsKeysWorld) Reconfigure(change func(settings *gkmservice.GkmServiceSettings)) {
@@ -354,20 +344,12 @@ func (self *FsKeysWorld) serviceHost() *sidecar.ServiceHost {
 	return serviceHost
 }
 
-// gkm's soft state of the world's groups in Redis is lost (owner decisions 2, 136): the fake host's whole Redis, or on
-// real stores each group's {gka_} family, the one family gkm keeps there.
+// Redis loses everything (owner decisions 2, 136). Real stores' Redis is shared and holds nothing of gkm's, whose state
+// is its objects alone, so there is nothing of the world's to lose there.
 func (self *FsKeysWorld) LoseRedis() {
 	self.t.Helper()
 	if self.adjust == nil {
 		self.Host.Redis.LoseEverything()
-		return
-	}
-	keys := []string{gkmservice.GkmAckRedisKey(self.GroupId)}
-	if self.ConfigGroupId != (sidecar.Id{}) {
-		keys = append(keys, gkmservice.GkmAckRedisKey(self.ConfigGroupId))
-	}
-	if err := self.serviceHost().Redis.Delete(self.Ctx, keys); err != nil {
-		self.t.Fatalf("the loss of {gka_}: %v", err)
 	}
 }
 
@@ -518,13 +500,12 @@ func (self *FsKeysWorld) AwaitHint(device *FsKeysDevice, match func(hint *FsKeys
 }
 
 // gkm's reconciler on the world's host, its state the world's log, told of each position Advance appends. nil
-// settings take the defaults with the engine's own service settings, which cache no place/, repo/, form or
-// group-info read, so a repo placed after a pass is found at the next.
+// settings take the defaults with the engine's own service settings, which cache no place/, repo/ or form read, so a
+// repo placed after a pass is found at the next.
 func (self *FsKeysWorld) StartReconciler(settings *gkmservice.GkmReconcilerSettings) *gkmservice.GkmReconciler {
 	self.t.Helper()
 	if settings == nil {
 		settings = gkmservice.DefaultGkmReconcilerSettings()
-		settings.Service.DraftMls = self.engineSettings.DraftMls
 		settings.Service = self.engineSettings
 	}
 	reconciler, err := gkmservice.NewGkmReconciler(self.Ctx, self.serviceHost(), settings, &gkmservice.GkmReconcilerDeps{State: &fsKeysReconcilerState{world: self}})
@@ -603,8 +584,8 @@ func (self *FsKeysWorld) repoIds() []sidecar.Id {
 	return repoIds
 }
 
-// Admits a member device of the world's member, read_only with readOnly, with its real MLS engine. It reads and
-// writes nothing until Grant says so.
+// Admits a member device of the world's member, read_only with readOnly. It reads and writes nothing until
+// Grant says so.
 func (self *FsKeysWorld) AddMember(label string, readOnly bool) *FsKeysDevice {
 	self.t.Helper()
 	device := self.admit(label)
@@ -623,7 +604,7 @@ func (self *FsKeysWorld) NewMember() sidecar.Id {
 	return memberId
 }
 
-// Admits a member device of memberId, the world's member or one NewMember made, with its real MLS engine.
+// Admits a member device of memberId, the world's member or one NewMember made.
 func (self *FsKeysWorld) AddMemberOf(memberId sidecar.Id, label string) *FsKeysDevice {
 	self.t.Helper()
 	device := self.admit(label)
@@ -643,7 +624,7 @@ func (self *FsKeysWorld) RevokeMember(memberId sidecar.Id) {
 	}
 }
 
-// Admits a tagged agent, which holds no leaf: it reads by its ReaderWraps and rotates by wraps.
+// Admits a tagged agent, a holder like any other: it reads by its ReaderWraps and rotates by wraps.
 func (self *FsKeysWorld) AddAgent(label string) *FsKeysDevice {
 	self.t.Helper()
 	device := self.admit(label)
@@ -653,7 +634,7 @@ func (self *FsKeysWorld) AddAgent(label string) *FsKeysDevice {
 }
 
 // Admits an incarnation of an agents' enclave of the world's member (DESIGN-COMPUTE §16.6): the member and its tags in
-// one row, capability bit 3 and an hour's admission, and no leaf.
+// one row, capability bit 3 and an hour's admission.
 func (self *FsKeysWorld) AddEnclave(label string) *FsKeysDevice {
 	self.t.Helper()
 	device := self.admit(label)
@@ -687,7 +668,6 @@ func (self *FsKeysWorld) admit(label string) *FsKeysDevice {
 		admissionSha256:   admission[:],
 		readerPrivateKeys: map[string]hpke.PrivateKey{},
 		secrets:           &fsKeysKeychain{nameValues: map[string][]byte{}},
-		store:             sidecartest.NewFakeStore(),
 	}
 	device.Transport = &FsKeysTransport{world: self}
 	// the client the host's push resolves the sidecar to (§5.8)
@@ -697,8 +677,8 @@ func (self *FsKeysWorld) admit(label string) *FsKeysDevice {
 	return device
 }
 
-// A new process of the device over the keychain and store it had: its MLS engine and group client built again, and
-// given the newest state it took. Its transport and its hooks are kept.
+// A new process of the device over the keychain it had: its group client built again, and given the newest state it
+// took. Its transport and its hooks are kept.
 func (self *FsKeysDevice) Restart() {
 	world := self.world
 	world.t.Helper()
@@ -728,21 +708,6 @@ func (self *FsKeysDevice) Restart() {
 	}
 	self.Api = api
 	self.rescope()
-	self.Mls = nil
-	if self.member() && world.engineSettings.DraftMls {
-		self.Mls, err = sidecar.NewMlsEngine(&sidecar.MlsEngineArgs{
-			SidecarId:         self.signer.SidecarId,
-			IdentityPublicKey: self.signer.PublicKey(),
-			AdmissionSha256:   self.admissionSha256,
-			Sign:              self.signer.Sign,
-			Store:             self.store.Root(),
-			CheckCredential:   sidecar.NewGkmCredentialCheck(func() sidecar.GkmAuthView { return self.state }),
-			Clock:             world.Clock,
-		})
-		if err != nil {
-			world.t.Fatal(err)
-		}
-	}
 	settings := sidecar.DefaultGkmSettings()
 	args := &sidecar.GkmGroupClientArgs{
 		SidecarId: self.signer.SidecarId,
@@ -750,7 +715,6 @@ func (self *FsKeysDevice) Restart() {
 		Api:       api,
 		Sign:      self.signer.Sign,
 		Secrets:   self.secrets,
-		Mls:       self.Mls,
 		ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) {
 			privateKey, ok := self.readerPrivateKeys[string(keySha256)]
 			if !ok {
@@ -760,14 +724,7 @@ func (self *FsKeysDevice) Restart() {
 		},
 		ReaderKeySha256: func() []byte { return bytes.Clone(self.readerKeySha256) },
 		RecoveryKey:     world.recoveryKey,
-		ReaderRepoIds:   world.repoIds,
-		Alarm:           func(alarm *sidecar.GkmAlarm) { self.Alarms = append(self.Alarms, alarm) },
-		Jitter:          self.jitter,
-		Settings:        settings,
-		Clock:           deviceClock,
-	}
-	if !world.engineSettings.DraftMls {
-		args.RecoveryKeyAt = func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
+		RecoveryKeyAt: func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			digest := state.Member(memberId).GetRecoveryKeySha256()
 			for _, binding := range world.bindings {
 				if memberId == world.MemberId && bytes.Equal(digest, binding.KeySha256) {
@@ -775,7 +732,12 @@ func (self *FsKeysDevice) Restart() {
 				}
 			}
 			return nil, sidecar.ErrGkmKeyMissing
-		}
+		},
+		ReaderRepoIds: world.repoIds,
+		Alarm:         func(alarm *sidecar.GkmAlarm) { self.Alarms = append(self.Alarms, alarm) },
+		Jitter:        self.jitter,
+		Settings:      settings,
+		Clock:         deviceClock,
 	}
 	if self.upkeep != nil {
 		// the device's ReaderKeys are its upkeep's, as ur daemon's composition takes them
@@ -828,7 +790,7 @@ func (self *FsKeysDevice) jitter(max time.Duration) time.Duration {
 
 // An active clone of device (§2.10's copied keychain row): another process holding its identity key, and copies of
 // its keychain and its ReaderKeys' private halves as they stand now, under its sidecar's row, as one who copied the
-// device runs it. Its MLS store starts empty. It takes the states device takes and stands in no row of its own.
+// device runs it. It takes the states device takes and stands in no row of its own.
 func (self *FsKeysWorld) Clone(device *FsKeysDevice, label string) *FsKeysDevice {
 	self.t.Helper()
 	clone := &FsKeysDevice{
@@ -841,7 +803,6 @@ func (self *FsKeysWorld) Clone(device *FsKeysDevice, label string) *FsKeysDevice
 		readerKeySha256:   bytes.Clone(device.readerKeySha256),
 		ReaderKey:         device.ReaderKey,
 		secrets:           &fsKeysKeychain{nameValues: map[string][]byte{}},
-		store:             sidecartest.NewFakeStore(),
 		ClientId:          connect.NewId(),
 		published:         true,
 		state:             device.state,
@@ -864,13 +825,6 @@ func (self *FsKeysWorld) Clone(device *FsKeysDevice, label string) *FsKeysDevice
 	clone.Restart()
 	self.clones = append(self.clones, clone)
 	return clone
-}
-
-// The device's MLS state is lost, its keychain kept: a new process over a new, empty store, as a device whose
-// group state did not survive is.
-func (self *FsKeysDevice) LoseMlsState() {
-	self.store = sidecartest.NewFakeStore()
-	self.Restart()
 }
 
 // Lets devices read the repo, and write it too with write. Their tokens' scopes follow at their next restart, and at
@@ -1023,7 +977,7 @@ func (self *FsKeysWorld) EnclaveCreator(enclave *FsKeysDevice, admins ...*FsKeys
 // Makes devices the network's config writers and its config repo's admins: the network has a config repo, which every
 // standing device reads and these write, and gkm's pending hint about a repo with no group goes to them (QD-638). Its
 // row is the view's, as ACL's state adds it, until its first shrink puts it in the rows (QD-719, QD-762). Member devices
-// also hold gkm's rw in the config group (§7.8), so they claim KeyPackages and write its Welcomes.
+// also hold gkm's rw in the config group (§7.8), so an admission's signer writes its device's first wrap there.
 func (self *FsKeysWorld) ConfigWriters(devices ...*FsKeysDevice) {
 	if self.ConfigRepoId == (sidecar.Id{}) {
 		self.ConfigRepoId = sidecar.NewId()
@@ -1266,8 +1220,8 @@ func (self *FsKeysDevice) Take(view sidecar.GkmAuthView) {
 	self.Client.AuthAdvanced(view)
 }
 
-// Each device's first ReaderKey, valid 6 days, and each member device's first KeyPackages, three one-time ones and
-// its last-resort one, as upkeep uploads them, for every standing device that has published none yet.
+// Each device's first ReaderKey, valid 6 days, as upkeep uploads it, for every standing device that has published none
+// yet.
 func (self *FsKeysWorld) Publish() {
 	self.t.Helper()
 	for _, device := range self.Devices {
@@ -1280,26 +1234,7 @@ func (self *FsKeysWorld) Publish() {
 			continue
 		}
 		device.PublishReaderKey()
-		if device.Mls == nil {
-			continue
-		}
-		device.PublishKeyPackages()
 	}
-}
-
-// Three one-time KeyPackages and a last-resort one, uploaded, as upkeep refills them.
-func (self *FsKeysDevice) PublishKeyPackages() {
-	world := self.world
-	world.t.Helper()
-	keyPackages := [][]byte{}
-	for i := range 4 {
-		keyPackage, err := self.Mls.CreateKeyPackage(i == 3)
-		if err != nil {
-			world.t.Fatal(err)
-		}
-		keyPackages = append(keyPackages, keyPackage.Encoded)
-	}
-	world.Again(self.Label+"'s KeyPackages", func() error { return self.Api.UploadKeyPackages(world.Ctx, keyPackages) })
 }
 
 // A fresh ReaderKey of the device, valid 6 days, uploaded and its private key kept.
@@ -1383,8 +1318,7 @@ func (self *FsKeysWorld) Activate() {
 	self.putRepoState(protocol.EvsRepoState_EVS_REPO_ACTIVE)
 }
 
-// KF1 by creator: the repo placed keying, its group, epoch 0 and generation 1 with their deliveries, then the repo
-// active.
+// KF1 by creator: the repo placed keying, its group and generation 1 with its deliveries, then the repo active.
 func (self *FsKeysWorld) Create(creator *FsKeysDevice) *sidecar.EvsRepoKey {
 	self.t.Helper()
 	self.Place(creator)
@@ -1400,8 +1334,8 @@ func (self *FsKeysWorld) Create(creator *FsKeysDevice) *sidecar.EvsRepoKey {
 	return key
 }
 
-// KF1 of the config repo by creator, a config writer, as §7.9's genesis forms it: created keying, its group,
-// epoch 0 and generation 1 with every holder's delivery, then active (KEYS plan reading 6).
+// KF1 of the config repo by creator, a config writer, as §7.9's genesis forms it: created keying, its group
+// and generation 1 with every holder's delivery, then active (KEYS plan reading 6).
 func (self *FsKeysWorld) CreateConfig(creator *FsKeysDevice) *sidecar.EvsRepoKey {
 	self.t.Helper()
 	if self.ConfigRepoId == (sidecar.Id{}) {
@@ -1420,24 +1354,26 @@ func (self *FsKeysWorld) CreateConfig(creator *FsKeysDevice) *sidecar.EvsRepoKey
 	return key
 }
 
-// KF2 for every member device with a KeyPackage: committer's pending run commits the Adds, and every other member
-// device that is not Offline joins by its Welcome.
-func (self *FsKeysWorld) AddPending(committer *FsKeysDevice) {
-	self.AddPendingIn(committer, self.RepoId)
+// KF2 for every holder that joined since the newest generation: writer's sync writes each a LATE delivery, its pending
+// run follows, and every other member device that is not Offline takes the generations by its wraps.
+func (self *FsKeysWorld) DeliverPending(writer *FsKeysDevice) {
+	self.t.Helper()
+	self.DeliverPendingIn(writer, self.RepoId)
 }
 
-// AddPending in the repo repoId names, the world's repo or its config repo.
-func (self *FsKeysWorld) AddPendingIn(committer *FsKeysDevice, repoId sidecar.Id) {
+// DeliverPending in the repo repoId names, the world's repo or its config repo.
+func (self *FsKeysWorld) DeliverPendingIn(writer *FsKeysDevice, repoId sidecar.Id) {
 	self.t.Helper()
-	self.Again(committer.Label+"'s pending run", func() error { return committer.Client.RunPending(self.Ctx, repoId) })
+	self.Again(writer.Label+"'s late deliveries", func() error { return writer.Client.SyncRepo(self.Ctx, repoId) })
+	self.Again(writer.Label+"'s pending run", func() error { return writer.Client.RunPending(self.Ctx, repoId) })
 	for _, device := range self.Devices {
-		if device == committer || device.Mls == nil || device.Offline || !self.standing(device) {
+		if device == writer || !device.member() || device.Offline || !self.standing(device) {
 			continue
 		}
-		self.Again(device.Label+"'s join", func() error {
-			_, err := device.Client.JoinWelcomes(self.Ctx)
-			return err
-		})
+		if repoId == self.RepoId && !slices.Contains(self.readers, device.SidecarId()) {
+			continue
+		}
+		self.Again(device.Label+"'s generations", func() error { return device.Client.SyncRepo(self.Ctx, repoId) })
 	}
 }
 
@@ -1602,223 +1538,106 @@ func (self *FsKeysWorld) DelegationRecipients(generation uint64) map[string]bool
 	return recipients
 }
 
-// The newest epoch gkm holds of the group.
-func (self *FsKeysWorld) NewestEpoch() uint64 {
-	return self.NewestEpochIn(self.GroupId)
-}
-
-// The newest epoch gkm holds of groupId.
-func (self *FsKeysWorld) NewestEpochIn(groupId sidecar.Id) uint64 {
+// Whether device opens generation of the world's repo by its client, and the key it opens is gen/<generation>'s.
+func (self *FsKeysWorld) holdsGeneration(device *FsKeysDevice, generation uint64) error {
 	self.t.Helper()
-	newest := uint64(0)
-	for key := range self.objects(gkmservice.GkmEpochPrefix(groupId)) {
-		epoch, err := strconv.ParseUint(key[strings.LastIndex(key, "/")+1:], 10, 64)
-		if err != nil {
-			self.t.Fatalf("an epoch key %s: %v", key, err)
-		}
-		newest = max(newest, epoch)
-	}
-	return newest
-}
-
-// epoch/<epoch> as gkm holds it, nil for none.
-func (self *FsKeysWorld) EpochObject(epoch uint64) *protocol.GkmEpochObject {
-	return self.EpochObjectIn(self.GroupId, epoch)
-}
-
-// epoch/<epoch> of groupId as gkm holds it, nil for none.
-func (self *FsKeysWorld) EpochObjectIn(groupId sidecar.Id, epoch uint64) *protocol.GkmEpochObject {
-	self.t.Helper()
-	cluster := self.cluster()
-	object, err := cluster.Get(self.Ctx, gkmservice.GkmEpochKey(groupId, epoch))
-	if errors.Is(err, sidecar.ErrBlobNotFound) {
-		return nil
-	}
+	key, err := device.Client.RepoKey(self.Ctx, self.RepoId, generation)
 	if err != nil {
-		self.t.Fatal(err)
+		return err
 	}
-	body, err := io.ReadAll(object.Body)
-	object.Body.Close()
+	if !bytes.Equal(key.Commitment(), self.Generation(generation).Rotate.GetCommitment()) {
+		return errors.New("the key it opens is not gen/'s")
+	}
+	return nil
+}
+
+// A device's sync and its read of the repo's current generation, which must be generation.
+func (self *FsKeysWorld) convergesOn(device *FsKeysDevice, generation uint64) {
+	self.t.Helper()
+	self.Again(device.Label+"'s sync", func() error { return device.Client.SyncRepo(self.Ctx, self.RepoId) })
+	key, err := device.Client.CurrentRepoKey(self.Ctx, self.RepoId)
 	if err != nil {
-		self.t.Fatal(err)
+		self.Fail("%s reads no current generation: %v", device.Label, err)
+		return
 	}
-	epochObject := &protocol.GkmEpochObject{}
-	if err := proto.Unmarshal(body, epochObject); err != nil {
-		self.t.Fatal(err)
+	if key.Generation() != generation || !bytes.Equal(key.Commitment(), self.Generation(generation).Rotate.GetCommitment()) {
+		self.Fail("%s reads generation %d, not gen/%d", device.Label, key.Generation(), generation)
 	}
-	return epochObject
 }
 
-// The labels of the leaves of the epoch device holds, sorted and joined.
-func (self *FsKeysWorld) Roster(device *FsKeysDevice) string {
-	return self.RosterIn(device, self.GroupId)
-}
-
-// The labels of the leaves of groupId's epoch device holds, sorted and joined.
-func (self *FsKeysWorld) RosterIn(device *FsKeysDevice, groupId sidecar.Id) string {
+// The world's repo/ state as gkm reads it.
+func (self *FsKeysWorld) RepoState() protocol.EvsRepoState {
 	self.t.Helper()
-	group, err := device.Mls.LoadGroup(groupId)
-	if err != nil {
-		self.t.Fatalf("%s's group: %v", device.Label, err)
-	}
-	labels := []string{}
-	for _, member := range group.Roster() {
-		for _, other := range self.Devices {
-			if other.SidecarId() == member.SidecarId {
-				labels = append(labels, other.Label)
-			}
-		}
-	}
-	slices.Sort(labels)
-	return strings.Join(labels, "")
-}
-
-// The devices hold one epoch and one epoch_authenticator.
-func (self *FsKeysWorld) AgreeOnEpoch(devices ...*FsKeysDevice) {
-	self.t.Helper()
-	self.AgreeOnEpochIn(self.GroupId, devices...)
-}
-
-// The devices hold one epoch of groupId and one epoch_authenticator.
-func (self *FsKeysWorld) AgreeOnEpochIn(groupId sidecar.Id, devices ...*FsKeysDevice) {
-	self.t.Helper()
-	var first sidecar.MlsGroup
-	for _, device := range devices {
-		group, err := device.Mls.LoadGroup(groupId)
-		if err != nil {
-			self.t.Fatalf("%s's group: %v", device.Label, err)
-		}
-		if first == nil {
-			first = group
+	for key, body := range self.objects(gkmservice.GkmEvsRepoKey(self.RepoId)) {
+		if key != gkmservice.GkmEvsRepoKey(self.RepoId) {
 			continue
 		}
-		if group.Epoch() != first.Epoch() || !bytes.Equal(group.EpochAuthenticator(), first.EpochAuthenticator()) {
-			self.t.Errorf("%s holds epoch %d, another epoch %d", device.Label, group.Epoch(), first.Epoch())
+		object := &protocol.EvsRepoObject{}
+		if err := proto.Unmarshal(body, object); err != nil {
+			self.t.Fatal(err)
 		}
+		return object.GetState()
 	}
+	return protocol.EvsRepoState(0)
 }
 
-// The newest generation a removed device opens from everything gkm stores, as the model's Reach computes it (6.3):
-// every epoch its own MLS state can follow from the one it last held, each GenWrap and each generation's leaf_wrap
-// under that epoch's KEK, and every delivery gkm holds to it under each key it kept. The ladder opens only downward,
-// so this bounds what it reads.
-func (self *FsKeysWorld) RemovedReach(device *FsKeysDevice) uint64 {
-	return self.RemovedReachIn(device, self.RepoId, self.GroupId)
+// How many forms gkm holds of the world's repo.
+func (self *FsKeysWorld) FormCount() int {
+	return len(self.objects(gkmservice.GkmFormPrefix(self.RepoId)))
 }
 
-// RemovedReach in repoId's group, groupId.
-func (self *FsKeysWorld) RemovedReachIn(device *FsKeysDevice, repoId sidecar.Id, groupId sidecar.Id) uint64 {
+// The group the world's repo's one form names.
+func (self *FsKeysWorld) onlyGroup() sidecar.Id {
 	self.t.Helper()
-	reach := uint64(0)
-	// the KEK of each epoch the device's MLS state reaches, which a GenWrap or a leaf_wrap of that epoch opens under
-	epochKeks := map[uint64][]byte{}
-	open := func(epoch uint64, exporter sidecar.MlsExporter, object *protocol.GkmEpochObject) {
-		kek, err := sidecar.MlsKek(exporter, repoId)
+	for _, body := range self.objects(gkmservice.GkmFormPrefix(self.RepoId)) {
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(body, signed); err != nil {
+			self.t.Fatal(err)
+		}
+		form := &protocol.GroupForm{}
+		if err := proto.Unmarshal(signed.GetBody(), form); err != nil {
+			self.t.Fatal(err)
+		}
+		groupId, err := sidecar.IdFromBytes(form.GetGroupId())
 		if err != nil {
-			return
+			self.t.Fatal(err)
 		}
-		epochKeks[epoch] = kek
-		generation := object.GetHeader().GetGeneration()
-		if generation == 0 || len(object.GetGenWrap()) == 0 {
-			return
-		}
-		if _, err := sidecar.OpenGkmGenWrap(self.GenerationIn(groupId, generation), groupId, epoch, kek, object.GetGenWrap()); err == nil && reach < generation {
-			reach = generation
-		}
+		return groupId
 	}
-	if device.Mls != nil {
-		if group, err := device.Mls.LoadGroup(groupId); err == nil {
-			epoch := group.Epoch()
-			if object := self.EpochObjectIn(groupId, epoch); object != nil {
-				open(epoch, group, object)
-			}
-			for next := epoch + 1; ; next += 1 {
-				object := self.EpochObjectIn(groupId, next)
-				if object == nil {
-					break
-				}
-				staged, err := group.Process(object.GetCommit())
-				if err != nil {
-					break
-				}
-				open(next, staged, object)
-				adopted, err := staged.Adopt()
-				if err != nil {
-					break
-				}
-				group = adopted
-			}
-		}
-	}
+	self.t.Fatal("no form")
+	return sidecar.Id{}
+}
+
+// Whether a request is KF1's POST /gkm/groups.
+func fsKeysGroupCreate(request *http.Request) bool {
+	return request.Method == http.MethodPost && request.URL.Path == "/gkm/groups"
+}
+
+// Whether a request stages generation 1's deliveries, POST /gkm/groups/<id>/wraps/1/<c8>.
+func fsKeysFirstWraps(request *http.Request) bool {
+	parts := strings.Split(request.URL.Path, "/")
+	return request.Method == http.MethodPost && len(parts) == 7 && parts[4] == "wraps" && parts[5] == "1"
+}
+
+// The newest generation of the repo a removed device opens from everything gkm stores, as the model's Reach computes it
+// (6.3): every delivery gkm holds to it under each ReaderKey it kept. The ladder opens only downward, so this bounds
+// what it reads. A generation's own signer holds no delivery of it, so a schedule removes a device that made none.
+func (self *FsKeysWorld) RemovedReach(device *FsKeysDevice) uint64 {
+	self.t.Helper()
+	return self.RemovedReachIn(device, self.GroupId)
+}
+
+// RemovedReach in groupId.
+func (self *FsKeysWorld) RemovedReachIn(device *FsKeysDevice, groupId sidecar.Id) uint64 {
+	self.t.Helper()
 	keys := device.CopyReaderKeys()
+	reach := uint64(0)
 	for generation := uint64(1); generation <= uint64(self.GenerationCountIn(groupId)); generation += 1 {
-		if reach < generation && self.opensDelivery(groupId, generation, sidecar.GkmWrapTypeReader, device.SidecarId().Bytes(), keys) {
+		if self.opensDelivery(groupId, generation, sidecar.GkmWrapTypeReader, device.SidecarId().Bytes(), keys) {
 			reach = generation
-		}
-		parsed := self.GenerationIn(groupId, generation)
-		if leafWrap := parsed.Rotate.GetLeafWrap(); leafWrap != nil && reach < generation {
-			if kek, ok := epochKeks[leafWrap.GetEpoch()]; ok {
-				if _, err := sidecar.OpenGkmLeafWrap(parsed, kek); err == nil {
-					reach = generation
-				}
-			}
 		}
 	}
 	return reach
-}
-
-// Stages a path-only commit on the epoch device holds whose header names generation at the device's state, seals
-// that generation's GenWrap under the new epoch's KEK where the device holds the key, and posts it past every check
-// the client makes: gkm's answer.
-func (self *FsKeysWorld) InjectPathCommit(device *FsKeysDevice, generation uint64) int {
-	self.t.Helper()
-	return self.InjectCommit(device, generation, nil)
-}
-
-// InjectPathCommit with adds, KeyPackages the commit adds, as a hostile leaf would make it: no Welcome is written.
-func (self *FsKeysWorld) InjectCommit(device *FsKeysDevice, generation uint64, adds [][]byte) int {
-	self.t.Helper()
-	group, err := device.Mls.LoadGroup(self.GroupId)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	header := self.marshal(&protocol.GkmCommitHeader{Generation: generation, Auth: device.state.Pin()})
-	staged, err := group.Commit(&sidecar.MlsCommitArgs{Adds: adds, Path: true, AuthenticatedData: header})
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	defer staged.Discard()
-	key, err := device.Client.RepoKey(self.Ctx, self.RepoId, generation)
-	if err != nil {
-		self.t.Fatalf("%s's generation %d: %v", device.Label, generation, err)
-	}
-	kek, err := sidecar.MlsKek(staged, self.RepoId)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	genWrap, err := sidecar.SealGkmGenWrap(key, self.GroupId, staged.Epoch(), kek)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	groupInfo, err := staged.GroupInfo()
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	sealedGroupInfo, err := sidecar.SealGkmGroupInfo(key, self.GroupId, staged.Epoch(), groupInfo)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	err = device.Api.CommitEpoch(self.Ctx, self.RepoId, self.GroupId, staged.Epoch(), &protocol.GkmEpochRequest{
-		Commit: staged.Message(), GenWrap: genWrap, SealedGroupInfo: sealedGroupInfo, GroupInfoGeneration: generation,
-	})
-	if err == nil {
-		return http.StatusOK
-	}
-	if gkmError, ok := sidecar.GkmErrorOf(err); ok {
-		return gkmError.Status
-	}
-	self.t.Fatalf("the injected commit: %v", err)
-	return 0
 }
 
 // gkm's newest verified state as the world's log holds it at its tip, read through the root's own rules, as a gate's
@@ -1858,8 +1677,6 @@ func (self *fsKeysWorldState) Sidecar(principal *sidecar.Principal, sidecarId si
 		Parked:            row.GetParkedAt() != 0,
 		Suspended:         self.world.suspended[sidecarId],
 		ReadOnly:          row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0,
-		MemberDevice:      len(row.GetTagIds()) == 0 && len(row.GetMemberId()) != 0 && !row.GetEphemeral(),
-		RecoveryAdmitted:  fsKeysRecoveryAdmitted(view, row),
 	}
 	if memberId, err := sidecar.IdFromBytes(row.GetMemberId()); err == nil && len(row.GetMemberId()) != 0 {
 		facts.MemberId = &memberId
@@ -1872,23 +1689,6 @@ func (self *fsKeysWorldState) Sidecar(principal *sidecar.Principal, sidecarId si
 		}
 	}
 	return facts, gkmservice.GkmAuthAllowed
-}
-
-// Whether a member device's admission was signed by one of its member's recovery bindings (§10.8).
-func fsKeysRecoveryAdmitted(view sidecar.GkmAuthView, row *bridge.SidecarRow) bool {
-	memberId, err := sidecar.IdFromBytes(row.GetMemberId())
-	if err != nil || len(row.GetTagIds()) != 0 || row.GetEphemeral() {
-		return false
-	}
-	member := view.Member(memberId)
-	for _, signer := range row.GetAdmissionSigners() {
-		for _, binding := range member.GetBindings() {
-			if bytes.Equal(signer, binding.GetKeySha256()) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // The answer of a test of membership.
@@ -1950,18 +1750,6 @@ func (self *fsKeysWorldState) HonorScope(principal *sidecar.Principal, repoId si
 
 func (self *fsKeysWorldState) Reads(principal *sidecar.Principal, repoId sidecar.Id, sidecarId sidecar.Id, now time.Time) gkmservice.GkmAuthAnswer {
 	return fsKeysAnswer(slices.Contains(self.tip().RepoReadersAt(repoId, now), sidecarId))
-}
-
-func (self *fsKeysWorldState) PendingTargets(principal *sidecar.Principal, sidecarId sidecar.Id, now time.Time) ([]*gkmservice.GkmPendingTarget, gkmservice.GkmAuthAnswer) {
-	view := self.tip()
-	targets := []*gkmservice.GkmPendingTarget{}
-	for _, repoId := range self.world.repoIds() {
-		if slices.Contains(view.RepoReadersAt(repoId, now), sidecarId) {
-			sidecarIds := gkmservice.GkmFirstUploadAudience(view, repoId, sidecarId, self.hintWriters(view, repoId), now)
-			targets = append(targets, &gkmservice.GkmPendingTarget{RepoId: repoId, SidecarIds: sidecarIds})
-		}
-	}
-	return targets, gkmservice.GkmAuthAllowed
 }
 
 func (self *fsKeysWorldState) RepoReaders(principal *sidecar.Principal, repoId sidecar.Id, now time.Time) ([]sidecar.Id, gkmservice.GkmAuthAnswer) {

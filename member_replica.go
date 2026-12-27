@@ -401,7 +401,7 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
-	groupArgs, err := running.GkmGroupClientArgs(api, nil)
+	groupArgs, err := running.GkmGroupClientArgs(api)
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,6 @@ func (self *MemberReplica) open() error {
 	if err != nil {
 		return err
 	}
-	args.GroupHead = group.GroupHead
 	args.Identity = self.activeIdentity
 	self.setStatementPoster(args)
 	self.evs, err = NewEvsClient(args)

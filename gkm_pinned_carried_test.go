@@ -17,10 +17,6 @@ import (
 func TestACarriedGenerationThatLandsUnderTheReadIsNoFork(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
 	driver, reader, depositor := world.flows[world.a], world.flows[world.b], world.flows[world.c]
-	for _, device := range []*gkmFlowDevice{reader, depositor} {
-		device.mls = nil
-		device.restart()
-	}
 	stageMovedGkmGroup(t, world, world.stateFor(), driver, false, reader, depositor)
 	driver.stateless = true
 	for _, device := range []*gkmFlowDevice{reader, depositor} {

@@ -55,7 +55,7 @@ func TestDropKeyFollowsTheDepositorRule(t *testing.T) {
 		!bytes.Equal(dropKey.PublicKey, gen2.GetDropPublicKey()) || dropKey.NotAfter.UnixMilli() != gen2.GetDropNotAfterMs() {
 		t.Fatalf("the drop key answered: generation %d", dropKey.Generation)
 	}
-	if _, _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
+	if _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
 		t.Errorf("the depositor's pin: %d %v", pinned, err)
 	}
 	if held, _, found, err := depositor.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || held != nil {
@@ -75,7 +75,7 @@ func TestDropKeyFollowsTheDepositorRule(t *testing.T) {
 	if err != nil || dropKey.Generation != 3 {
 		t.Fatalf("the drop key after the writer's rotation: %v", err)
 	}
-	if _, _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 3 {
+	if _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 3 {
 		t.Errorf("the pin did not rise: %d %v", pinned, err)
 	}
 
@@ -116,7 +116,7 @@ func TestAReaderWhoseShareEndedStillDeposits(t *testing.T) {
 	if calls := world.store.callsOf(world.c.label)[asked:]; !slices.Equal(slices.Compact(calls), []string{"DropKeys"}) {
 		t.Errorf("the depositor asked gkm for %q", calls)
 	}
-	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 3 {
+	if _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 3 {
 		t.Errorf("the pin did not rise: %d %v", pinned, err)
 	}
 	if held, _, found, err := receiver.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || held != nil {
@@ -141,7 +141,7 @@ func TestADepositorsPinNeverFalls(t *testing.T) {
 	if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 		t.Fatalf("a rolled back generation chain: %v", err)
 	}
-	if _, _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
+	if _, pinned, err := depositor.client.TestPins(world.repoId); err != nil || pinned != 2 {
 		t.Errorf("the pin fell: %d %v", pinned, err)
 	}
 	if len(depositor.alarms) != 1 || depositor.alarms[0].Kind != sidecar.GkmAlarmHead || len(depositor.forks) != 1 || depositor.forks[0].Kind != sidecar.HeadForkGen ||
@@ -209,7 +209,7 @@ func TestADepositorSealsToNothingItCannotVerify(t *testing.T) {
 	if len(depositor.alarms) != 1 || depositor.alarms[0].Kind != sidecar.GkmAlarmRefused || depositor.alarms[0].SidecarId != world.c.id || depositor.alarms[0].Generation != 3 {
 		t.Errorf("the alarm: %+v", depositor.alarms)
 	}
-	if _, _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
+	if _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
 		t.Errorf("a refused generation moved the pin to %d", pinned)
 	}
 
@@ -295,7 +295,7 @@ func TestAPendingHintRenewsADropKeyWithUnderSevenDaysLeft(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
 	settings := sidecar.DefaultGkmSettings()
 	settings.DropKeyLifetime = 20 * 24 * time.Hour
-	// the hint's run commits at once, so nothing in it waits on the clock
+	// the hint's run rotates at once, so nothing in it waits on the clock
 	settings.PendingCommitDelay = 0
 	settings.PendingCommitJitter = 0
 	world.settings = settings
@@ -423,7 +423,7 @@ func TestADepositorOfAMergedRepoBeginsAtItsOwnLogsFirstGeneration(t *testing.T) 
 			t.Fatalf("a ladder of another log alone: %v", err)
 		}
 	}
-	if _, _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 || len(depositor.alarms) != 0 || len(depositor.forks) != 0 {
+	if _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 || len(depositor.alarms) != 0 || len(depositor.forks) != 0 {
 		t.Fatalf("a carried generation left a pin at %d or an alarm: %+v", pinned, depositor.alarms)
 	}
 	own := world.dropGeneration(world.a, carried[64], sidecar.GkmCauseRequest)
@@ -578,7 +578,7 @@ func TestADepositorRefusesALadderTheRouteChanged(t *testing.T) {
 			if _, err := depositor.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmReplyInvalid) && !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
 				t.Errorf("a changed ladder: %v", err)
 			}
-			if _, _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
+			if _, pinned, _ := depositor.client.TestPins(world.repoId); pinned != 0 {
 				t.Errorf("it moved the pin to %d", pinned)
 			}
 		}

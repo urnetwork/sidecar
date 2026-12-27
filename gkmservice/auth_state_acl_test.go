@@ -69,7 +69,6 @@ func coldGkmAclAnswers(state *AclGkmAuthState, principal *sidecar.Principal) map
 	_, answers["Sidecar"] = state.Sidecar(principal, sidecarId)
 	answers["HonorScope"] = state.HonorScope(principal, repoId, sidecar.AclEvsRead, now)
 	answers["Reads"] = state.Reads(principal, repoId, sidecarId, now)
-	_, answers["PendingTargets"] = state.PendingTargets(principal, sidecarId, now)
 	_, answers["RepoReaders"] = state.RepoReaders(principal, repoId, now)
 	_, answers["RepoWriters"] = state.RepoWriters(principal, repoId, now)
 	answers["CheckPin"] = state.CheckPin(principal, pin)

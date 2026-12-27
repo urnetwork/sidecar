@@ -2,7 +2,7 @@
 
 // A Community holder's soft state in process (§11.13.1's memory row, D-EVS-72; owner decision 816): the
 // ServiceHost.Redis of a held store, wherever hosted evs and gkm use Redis: leases, the push sequence, hints'
-// versions, the verified head cache, drop hints, the {acl_}e window, gkm's acks and the counts behind §11.10's caps,
+// versions, the verified head cache, drop hints, the {acl_}e window and the counts behind §11.10's caps,
 // §11.12's read receipts and §7.9's {acl_}q. It keeps host_redis.go's contract as production's cluster does, so the
 // engines run one code path over both (owner decision 816's answer 2) and sidecartest's redissuite passes on it
 // unchanged:
@@ -296,7 +296,6 @@ func NewStorageMemory(ctx context.Context, clock Clock, ceiling StorageSequenceC
 		streamAdded:     make(chan struct{}),
 	}
 	self.subscriber = newStorageMemorySubscriber(cancelCtx, settings.KeyEventQueueCount)
-	self.twins[GkmAckExistsScriptName] = GkmAckExistsTwin
 	RegisterEvsRedisTwins(func(name string, twin RedisTwin) {
 		self.twins[name] = twin
 	})

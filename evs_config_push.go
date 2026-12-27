@@ -165,11 +165,6 @@ func (self *EvsClient) PrepareConfigHead(ctx context.Context, key *EvsRepoKey, g
 		return nil, err
 	}
 	metadata := &protocol.EvsSealedMetadata{Provenance: &protocol.EvsProvenance{}}
-	if self.args.GroupHead != nil {
-		if groupHead, ok := self.args.GroupHead(key.GroupId()); ok {
-			metadata.Group = groupHead
-		}
-	}
 	pushId := NewEvsPushId()
 	timeMs := self.clock.Now().UnixMilli()
 	pushPlan := &EvsPushPlan{

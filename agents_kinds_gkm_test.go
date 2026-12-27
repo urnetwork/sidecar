@@ -40,7 +40,7 @@ func TestAgentReposGroupsRotateWhenADeviceLeaves(t *testing.T) {
 		if len(gen2.Rotate.GetDropPublicKey()) == 0 || gen2.Rotate.GetDropNotAfterMs() != gen2.Rotate.GetTimeMs()+lifetime.Milliseconds() {
 			t.Errorf("%s: drop key of %d bytes until %d", kind, len(gen2.Rotate.GetDropPublicKey()), gen2.Rotate.GetDropNotAfterMs())
 		}
-		if verdict := world.memberAccepts(second, 2, world.b); !verdict.Passed() {
+		if verdict := world.memberAccepts(second, 2); !verdict.Passed() {
 			t.Errorf("%s: a member's check: %+v", kind, verdict)
 		}
 	}

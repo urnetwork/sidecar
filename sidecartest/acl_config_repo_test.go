@@ -249,7 +249,7 @@ func (self *aclConfigRepoWorld) groupForm(signer *AdmissionDevice, groupId sidec
 	return signed
 }
 
-// Wraps-only KF1 signs the config group's first generation over its holders at the current pin and time.
+// KF1's request for the config group by signer, its first generation over the group's holders at the current pin and time.
 func (self *aclConfigRepoWorld) groupCreate(signer *AdmissionDevice, groupId sidecar.Id) *protocol.GkmGroupCreateRequest {
 	self.t.Helper()
 	state := self.admission.State()
@@ -447,9 +447,6 @@ func TestAclConfigRepoRowAtTheRealGates(t *testing.T) {
 	}
 	if status := world.serveGkm("/gkm/groups", create, owner, configAdmin); status != http.StatusOK {
 		t.Fatalf("the bootstrap sidecar's creation of the config group: %d", status)
-	}
-	if world.configClusterObject(gkmservice.GkmEpochKey(groupId, 0)) != nil {
-		t.Error("creating the config group wrote an MLS epoch")
 	}
 	rotate1 := world.configClusterObject(gkmservice.GkmGenerationKey(groupId, 1))
 	if len(rotate1) == 0 {
@@ -652,9 +649,6 @@ func TestAclConfigRepoRowAtTheRealGates(t *testing.T) {
 	}
 	if status := world.serveGkm(formsPath, world.groupReform(ownerPhone, reformedGroupId, groupId), ownerPhone, configAdmin); status != http.StatusOK {
 		t.Fatalf("the config writer's re-form of the config group: %d", status)
-	}
-	if world.configClusterObject(gkmservice.GkmEpochKey(reformedGroupId, 0)) != nil {
-		t.Error("re-forming the config group wrote an MLS epoch")
 	}
 	for name, device := range map[string]*AdmissionDevice{"the revoked bootstrap sidecar": owner, "a member's device": laptop, "a read_only device": readOnly} {
 		if status := world.serveGkm(ladderPath, ladder, device, configAdmin); status != http.StatusForbidden {

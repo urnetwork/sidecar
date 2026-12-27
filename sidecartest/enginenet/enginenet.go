@@ -144,10 +144,9 @@ func NewEngines(t testing.TB, net *sidecartest.Net, settings *EnginesSettings) *
 	}, revocationSettings)
 
 	gkmSettings := gkmservice.DefaultGkmServiceSettings()
-	// every read of place/, repo/, the forms and group-info goes to the store, so a write is seen at once
+	// every read of place/, repo/ and the forms goes to the store, so a write is seen at once
 	gkmSettings.RepoCacheTtl = 0
 	gkmSettings.FormCacheTtl = 0
-	gkmSettings.GroupInfoCacheTtl = 0
 	place := *gkmSettings.Place
 	place.NotFoundTtl = 0
 	gkmSettings.Place = &place

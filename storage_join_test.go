@@ -1015,7 +1015,7 @@ func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) 
 	witness.ReportFork(HeadFork{Kind: HeadForkGen, GroupId: stopped})
 	buildGroup := func() *GkmGroupClientArgs {
 		t.Helper()
-		args, err := sidecar.GkmGroupClientArgs(nil, nil)
+		args, err := sidecar.GkmGroupClientArgs(nil)
 		if err != nil {
 			t.Fatal(err)
 		}

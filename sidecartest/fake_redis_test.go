@@ -521,12 +521,12 @@ func TestLoseKeysLosesOneFamily(t *testing.T) {
 	fixture := newRedisFixture(t, nil)
 	ctx := t.Context()
 	fixture.redis.Set(ctx, "{evsq_a}1", []byte("v"), 0)
-	fixture.redis.Set(ctx, "{gka_a}1", []byte("v"), 0)
+	fixture.redis.Set(ctx, "{evsl_a}1", []byte("v"), 0)
 	fixture.redis.LoseKeys("{evsq_")
 	if _, found, _ := fixture.redis.Get(ctx, "{evsq_a}1"); found {
 		t.Error("kept")
 	}
-	if _, found, _ := fixture.redis.Get(ctx, "{gka_a}1"); !found {
+	if _, found, _ := fixture.redis.Get(ctx, "{evsl_a}1"); !found {
 		t.Error("lost too much")
 	}
 }

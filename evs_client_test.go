@@ -1262,7 +1262,7 @@ func TestEvsUnbuiltMethodsRefuse(t *testing.T) {
 	}
 }
 
-// A state that answers an agent's own row, a tagged one, as its verified state shows it; it answers nothing else.
+// A state that answers a sidecar's own row, as its verified state shows it; it answers nothing else.
 type evsTestAgentView struct {
 	GkmAuthView
 	row *bridge.SidecarRow
@@ -1272,8 +1272,8 @@ func (self *evsTestAgentView) SidecarRow(sidecarId Id) *bridge.SidecarRow {
 	return self.row
 }
 
-// An agent's gkm client: no generation of the repo until a member device has formed its group, which formedAt asks
-// in shows, or never with a negative one.
+// An agents' enclave's gkm client: no generation of the repo until a member device has formed its group, which formedAt
+// asks in shows, or never with a negative one.
 type evsTestAgentGkm struct {
 	evsTestGkm
 	asks     int
@@ -1290,11 +1290,11 @@ func (self *evsTestAgentGkm) CurrentRepoKey(ctx context.Context, repoId Id) (*Ev
 	return nil, ErrGkmUnavailable
 }
 
-// QD-638 (KEYS-M2-32): a tagged sidecar's CreateRepo files the RepoCreate and places the repo, creates no group of its
-// own, and waits for generation 1, which a member device's group gives it: asked again after GroupFormWait until it
+// QD-638 (KEYS-M2-32): an agents' enclave's CreateRepo files the RepoCreate and places the repo, creates no group of
+// its own, and waits for generation 1, which a member device's group gives it: asked again after GroupFormWait until it
 // holds it, then activated; with no member device acting it answers ErrEvsRepoKeying after GroupFormWaitCount waits,
 // the repo made and not activated, and a CreateRepo resuming it activates once the group stands.
-func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
+func TestEvsCreateRepoByAnEnclaveWaitsForAMemberDevicesGroup(t *testing.T) {
 	routes := []string{}
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		routes = append(routes, request.Method+" "+request.URL.Path)
@@ -1302,23 +1302,25 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 	})
 	test := newEvsTestClient(t, handler, newEvsTestStore(t))
 	identity := test.client.args.Identity()
-	view := &evsTestAgentView{row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}}
+	view := &evsTestAgentView{row: &bridge.SidecarRow{
+		SidecarId: identity.SidecarId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+	}}
 	test.client.args.Config = func() GkmAuthView { return view }
 	agentGkm := &evsTestAgentGkm{formedAt: 3}
 	test.client.args.Gkm = agentGkm
 	repo, err := test.client.CreateRepo(context.Background(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {
-		t.Fatalf("the agent's CreateRepo: %v", err)
+		t.Fatalf("the enclave's CreateRepo: %v", err)
 	}
 	repoPath := "/evs/v1/repos/" + evsUrlId(repo.RepoId())
 	if want := []string{"PUT " + repoPath, "POST " + repoPath + "/activate"}; strings.Join(routes, ",") != strings.Join(want, ",") {
 		t.Errorf("routes %v", routes)
 	}
 	if len(agentGkm.created) != 0 {
-		t.Errorf("an agent created a group of its own: %v", agentGkm.created)
+		t.Errorf("an enclave created a group of its own: %v", agentGkm.created)
 	}
 	if waited := test.clock.waited(); len(waited) != 2 || waited[0] != test.client.settings.GroupFormWait {
-		t.Errorf("the agent's waits: %v", waited)
+		t.Errorf("the enclave's waits: %v", waited)
 	}
 
 	// no member device acts: the repo is made, keying, and the error says so
@@ -1327,7 +1329,7 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 	test.client.args.Gkm = never
 	keying, err := test.client.CreateRepo(context.Background(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if !errors.Is(err, ErrEvsRepoKeying) || keying == nil {
-		t.Fatalf("an agent's CreateRepo with no member device acting: %v", err)
+		t.Fatalf("an enclave's CreateRepo with no member device acting: %v", err)
 	}
 	if never.asks != test.client.settings.GroupFormWaitCount+1 {
 		t.Errorf("%d asks, want %d", never.asks, test.client.settings.GroupFormWaitCount+1)
@@ -1361,9 +1363,9 @@ func (self *evsTestUntoldClock) After(timeout time.Duration) <-chan time.Time {
 	return nil
 }
 
-// A sidecar with no leaf activates the repo it creates as it takes generation 1, which gkm's hint brings, and not at the
-// next time it would have asked: no wait of its clock ends here. An enclave's first agent stood 2 s for nothing (HIMP-7).
-func TestEvsCreateRepoByAnAgentActivatesAsItTakesTheKey(t *testing.T) {
+// An agents' enclave activates the repo it creates as it takes generation 1, which gkm's hint brings, and not at the
+// next time it would have asked: no wait of its clock ends here. Its first agent stood 2 s for nothing (HIMP-7).
+func TestEvsCreateRepoByAnEnclaveActivatesAsItTakesTheKey(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	routes := []string{}
@@ -1373,7 +1375,9 @@ func TestEvsCreateRepoByAnAgentActivatesAsItTakesTheKey(t *testing.T) {
 	})
 	test := newEvsTestClient(t, handler, newEvsTestStore(t))
 	identity := test.client.args.Identity()
-	view := &evsTestAgentView{row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}}
+	view := &evsTestAgentView{row: &bridge.SidecarRow{
+		SidecarId: identity.SidecarId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+	}}
 	test.client.args.Config = func() GkmAuthView { return view }
 	keys := newEvsTestFirstKeyGkm()
 	test.client.args.Gkm, test.client.clock = keys, &evsTestUntoldClock{evsTestClock: test.clock}
@@ -1396,14 +1400,6 @@ func TestEvsCreateRepoByAnAgentActivatesAsItTakesTheKey(t *testing.T) {
 	}
 }
 
-// An agents' enclave's gkm client in KeyDelivery mode, in which a tagged sidecar forms its own repos' groups.
-type evsTestDeliveryGkm struct {
-	evsTestAgentGkm
-}
-
-// Always, as in an agents' enclave.
-func (self *evsTestDeliveryGkm) KeyDeliveryOnly() bool { return true }
-
 // evsTestAgentView on a network whose agent_repos feature is on.
 type evsTestAgentReposView struct {
 	evsTestAgentView
@@ -1413,8 +1409,8 @@ type evsTestAgentReposView struct {
 func (self *evsTestAgentReposView) AuthFeatureOn(feature AuthFeature) bool { return true }
 
 // An agents' enclave creates its agent's repo with its write right alone (DESIGN-COMPUTE §16.6): no call of it asks
-// admin, it forms no group even in KeyDelivery mode, and it waits for its sponsor's device as many times as the create
-// says, then leaves the repo keying for a create that resumes it. A tagged sidecar in that mode forms its own.
+// admin, it forms no group, and it waits for its sponsor's device as many times as the create says, then leaves the
+// repo keying for a create that resumes it. A tagged sidecar forms its own.
 func TestEvsCreateRepoByAnEnclave(t *testing.T) {
 	routes := []string{}
 	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -1430,7 +1426,7 @@ func TestEvsCreateRepoByAnEnclave(t *testing.T) {
 	}
 	view := &evsTestAgentReposView{evsTestAgentView: evsTestAgentView{row: row}}
 	test.client.args.Config = func() GkmAuthView { return view }
-	asleep := &evsTestDeliveryGkm{evsTestAgentGkm: evsTestAgentGkm{formedAt: -1}}
+	asleep := &evsTestAgentGkm{formedAt: -1}
 	test.client.args.Gkm = asleep
 	waitCount, sponsorId := 1, evsTestId("sponsor")
 	args := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &sponsorId, LabelMac: bytes.Repeat([]byte{7}, AgentRepoLabelMacByteCount), FormWaitCount: &waitCount, FormWait: time.Second}
@@ -1442,7 +1438,7 @@ func TestEvsCreateRepoByAnEnclave(t *testing.T) {
 		t.Errorf("the enclave waited %v", waited)
 	}
 	repoId, noWait := keying.RepoId(), 0
-	awake := &evsTestDeliveryGkm{evsTestAgentGkm: evsTestAgentGkm{formedAt: 1}}
+	awake := &evsTestAgentGkm{formedAt: 1}
 	test.client.args.Gkm = awake
 	args.ResumeRepoId, args.FormWaitCount = &repoId, &noWait
 	if _, err := test.client.CreateRepo(t.Context(), args); err != nil || awake.asks != 1 || len(awake.created) != 0 {
@@ -1460,7 +1456,7 @@ func TestEvsCreateRepoByAnEnclave(t *testing.T) {
 	if len(test.poster.filed) != 1 {
 		t.Errorf("%d RepoCreates for one repo", len(test.poster.filed))
 	}
-	// a tagged sidecar of the network's in the same mode is its repo's admin and forms the group
+	// a tagged sidecar of the network's is its repo's admin and forms the group
 	view.row = &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}
 	test.tokens.scopes = nil
 	if _, err := test.client.CreateRepo(t.Context(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL}); err != nil || len(awake.created) != 1 {

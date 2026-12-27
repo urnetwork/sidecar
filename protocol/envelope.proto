@@ -84,7 +84,7 @@ message SessionProof {
 message HeadCheck {                // any admitted sidecar answers
   bytes   network_id = 1;
   AuthPin auth = 2;                // §7.9's (n, A_n), from protocol/bridge (§4.4)
-  repeated GroupHead groups = 3;   // MLS groups both peers are leaves of, <= 16, rotating
+  reserved 3;
   repeated GenHead gens = 4;       // repos both read, <= 16, rotating
   repeated RefHead refs = 5;       // refs both read, <= 16, rotating
   repeated bytes vetoes = 6;       // Signed RecoveryVetoes pending or recently activated in the sender's
@@ -99,7 +99,7 @@ message HeadCheck {                // any admitted sidecar answers
 message HeadCheckResult {
   bytes   network_id = 1;
   AuthPin auth = 2;
-  repeated GroupHead groups = 3;
+  reserved 3;
   repeated GenHead gens = 4;
   repeated RefHead refs = 5;
   repeated bytes vetoes = 6;
@@ -110,12 +110,6 @@ message HeadCheckResult {
 message UnverifiedPin {
   AuthPin pin = 1;
   repeated bytes path = 2;         // sidecar_ids: the claimant, then each relayer before the sender
-}
-
-message GroupHead {
-  bytes group_id = 1;
-  uint64 epoch = 2;
-  bytes epoch_authenticator = 3;
 }
 
 message GenHead {

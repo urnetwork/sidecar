@@ -1,4 +1,4 @@
-// pinned=1 on §10.14's gen, epochs and drop-key reads (§10.6's reads of a repo on the move; owner decision 816): the
+// pinned=1 on §10.14's gen and drop-key reads (§10.6's reads of a repo on the move; owner decision 816): the
 // asker holds a pin the plain read answered without, and judges by this answer whether the store rolled back. A move
 // shows the same absence from two honest stores: the source frees the group's objects while its GroupForms still
 // resolve the group, and the destination resolves it from the first forms on, before the generations land. So a

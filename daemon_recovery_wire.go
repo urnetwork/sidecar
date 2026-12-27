@@ -135,8 +135,6 @@ func (self *DaemonRecoverParams) daemonSecret() {}
 type DaemonRecoverRepo struct {
 	RepoId     Id     `json:"repo_id"`
 	Generation uint64 `json:"generation,omitempty"`
-	Leaf       bool   `json:"leaf,omitempty"`
-	SelfJoined bool   `json:"self_joined,omitempty"`
 	Waiting    string `json:"waiting,omitempty"`
 }
 
@@ -181,7 +179,7 @@ func newDaemonRecoverReply(recovery *SidecarRecovery, stopped error) *DaemonReco
 		reply.AgainMs = recovery.Again.UnixMilli()
 	}
 	for _, repo := range recovery.Repos {
-		replyRepo := &DaemonRecoverRepo{RepoId: repo.RepoId, Generation: repo.Generation, Leaf: repo.Leaf, SelfJoined: repo.SelfJoined}
+		replyRepo := &DaemonRecoverRepo{RepoId: repo.RepoId, Generation: repo.Generation}
 		if repo.Waiting != nil {
 			replyRepo.Waiting = repo.Waiting.Error()
 		}

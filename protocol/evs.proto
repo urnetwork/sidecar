@@ -26,7 +26,6 @@ package urnetwork.sidecar;
 
 import "protocol/acl.proto";
 import "protocol/bridge/auth.proto";
-import "protocol/envelope.proto";
 
 option go_package = "github.com/urnetwork/sidecar/protocol";
 
@@ -620,7 +619,7 @@ message EvsSealedFields {               // what EvsEntryVersion.sealed_fields op
 }
 message EvsSealedMetadata {             // what a push's sealed metadata opens to (11.6, 11.7); sealed_metadata_sha256
                                         // hashes the sealed bytes
-  GroupHead group = 1;                  // §10's (group_id, epoch, epoch_authenticator) the writer pins
+  reserved 1;
   EvsProvenance provenance = 2;
   repeated EvsSealedCommit commits = 3; // git mode: the carried commits, parents before children (DESIGN-DETAILS 8.2.3)
   bytes signed_import = 4;              // a Signed EvsImport, as signed, over this push's own commits (8.2.6)

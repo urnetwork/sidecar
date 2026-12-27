@@ -41,17 +41,15 @@ const fileClusterControlPlaneBytesMetricName = "urnetwork_filecluster_control_pl
 
 // The control-plane families the first metadata cluster holds for every cluster (§19.9's first row), by the key
 // prefix their owners write them under: place/ (evs_repo_place.go), proj/ and projrows/ (config_rows_only.go), rev/
-// (config_rev.go), hold/ (host_hold.go), and gkm's per-sidecar KeyPackages, ReaderKeys, Welcomes and delegation keys
-// (gkmservice/objects.go). A group's gkm/ objects follow its repo's cluster, so they are its cohort's.
+// (config_rev.go), hold/ (host_hold.go), and gkm's ReaderKeys and delegation keys (gkmservice/objects.go). A group's
+// gkm/ objects follow its repo's cluster, so they are its cohort's.
 var fileClusterControlPlanePrefixes = []string{
 	"place/",
 	"proj/",
 	"projrows/",
 	"rev/",
 	"hold/",
-	"gkm/kp/",
 	"gkm/rk/",
-	"gkm/welcome/",
 	"gkm/dkey/",
 }
 

@@ -779,7 +779,7 @@ func (self *EvsRepo) restoreNewest(ctx context.Context) (bool, error) {
 	})
 }
 
-// §11.12's shred: Delete with now, never restorable, then the repo's keys, MLS state and pins here go (§10.8:
+// §11.12's shred: Delete with now, never restorable, then the repo's keys and pins here go (§10.8:
 // members drop its keys). Keys of the repo in another log than the deletion went to stay.
 func (self *EvsRepo) Shred(ctx context.Context) error {
 	// read first: this device may follow another log by the time evs has taken the deletion

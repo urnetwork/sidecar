@@ -171,7 +171,6 @@ func NewFakeRedis(ctx context.Context, clock Clock, faults *FaultQueue, barriers
 		opCounts:    map[string]int{},
 		streamAdded: make(chan struct{}),
 	}
-	self.twins[sidecar.GkmAckExistsScriptName] = sidecar.GkmAckExistsTwin
 	self.subscriber = newFakeKeyEventSubscriber(cancelCtx, settings, self.violate)
 	return self
 }

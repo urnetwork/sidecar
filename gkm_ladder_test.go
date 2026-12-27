@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A write's error from a GkmApi whose token keeper answers refusal in place of every token, asking it again for nothing
@@ -37,7 +37,7 @@ func gkmTestTokenError(t *testing.T, refusal error) error {
 	}
 	scopes := gkmTestScopes(1, GkmScopeRoleWrite)
 	api.SetRepoScopes(scopes)
-	err = api.CommitEpoch(context.Background(), scopes[0].RepoId, NewId(), 3, &protocol.GkmEpochRequest{})
+	err = api.ClaimGeneration(context.Background(), scopes[0].RepoId, NewId(), 3, &bridge.Signed{})
 	if err == nil {
 		t.Fatal("a write with no token was answered a success")
 	}
@@ -122,7 +122,7 @@ func gkmTestWriteError(t *testing.T, serve func(request *gkmTestRequest) (int, h
 	api := newGkmTestApi(t, transport, newGkmTestTokens(), newGkmTestClock())
 	scopes := gkmTestScopes(1, GkmScopeRoleWrite)
 	api.SetRepoScopes(scopes)
-	err := api.CommitEpoch(context.Background(), scopes[0].RepoId, NewId(), 3, &protocol.GkmEpochRequest{})
+	err := api.ClaimGeneration(context.Background(), scopes[0].RepoId, NewId(), 3, &bridge.Signed{})
 	if err == nil {
 		t.Fatal("the write was answered a success")
 	}

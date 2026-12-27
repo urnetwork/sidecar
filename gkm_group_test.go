@@ -1,8 +1,8 @@
 //go:build !sidecar_http
 
-// KF1 on the fake gkm (KEYS-M2-21, §22.5): a repo's group, epoch 0 and generation 1, then generation 1's deliveries
-// before anything activates the repo; a kill at each step resumed from the keychain; a group id another repo owns
-// drawn again; then the engine's first Add commit and its joiners' Welcome joins.
+// KF1 on the fake gkm (KEYS-M2-21, §22.5): a repo's group and generation 1, then generation 1's deliveries to every
+// holder before anything activates the repo; a kill at each step resumed from the keychain; and a group id another repo
+// owns drawn again.
 
 package sidecar_test
 
@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"slices"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ import (
 )
 
 // A bare world whose member holds a recovery identity and which an uncovered agent reads, so generation 1 owes a
-// RecoveryWrap and a ReaderWrap.
+// RecoveryWrap and a ReaderWrap to b, c, p, x and the agent.
 func newGkmCreateWorld(t *testing.T, kind protocol.RepoKind) (*gkmFlowWorld, *gkmWorldDevice) {
 	world := newGkmBareFlowWorld(t, kind)
 	recoveryKeySha256 := sha256.Sum256([]byte("the member's recovery key"))
@@ -86,29 +85,29 @@ func (self *gkmFlowWorld) createThenActivate(creator *gkmFlowDevice) (bool, erro
 	return true, nil
 }
 
-// KF1: the owner marker, the form, epoch 0 and gen/1 at gkm, generation 1's deliveries staged before the repo could
-// activate, and the keychain holding the group's pins and RK_1 with no draft left; then the engine's first run adds
-// every pending member device in one Add commit, and each joins by its Welcome.
-func TestCreateGroupThenTheFirstAddCommit(t *testing.T) {
-	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+// KF1: the owner marker, the form and gen/1 at gkm, generation 1's deliveries to every holder staged before the repo
+// could activate, and the keychain holding the group's pins and RK_1 with no draft left; then each reader opens its
+// first wrap, and nothing is pending.
+func TestCreateGroupDeliversGenerationOneToEveryHolder(t *testing.T) {
+	world, agent := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
 	if activated, err := world.createThenActivate(a); err != nil || !activated {
 		t.Fatal(err)
 	}
 	tip := world.log.Tip()
-	groupId, epoch, generation, err := a.client.TestPins(world.repoId)
-	if err != nil || groupId != world.groupId || epoch != 0 || generation != 1 {
-		t.Fatalf("the creator's pins: epoch %d, generation %d, %v", epoch, generation, err)
+	groupId, generation, err := a.client.TestPins(world.repoId)
+	if err != nil || groupId != world.groupId || generation != 1 {
+		t.Fatalf("the creator's pins: generation %d, %v", generation, err)
 	}
 	if world.store.groupOwnerRepoIds[world.groupId] != world.repoId || len(world.store.repoForms[world.repoId]) != 1 {
 		t.Errorf("no owner marker or form at gkm")
 	}
 	first := world.storedGeneration(tip, 1)
-	if sidecar.GkmCause(first.Rotate.GetCause()) != sidecar.GkmCauseRequest || first.Rotate.GetWrapCount() != 2 || first.SignerId != world.a.id ||
+	if sidecar.GkmCause(first.Rotate.GetCause()) != sidecar.GkmCauseRequest || first.Rotate.GetWrapCount() != 6 || first.SignerId != world.a.id ||
 		first.Rotate.GetAuth().GetVersion() != tip.Pin().GetVersion() || !bytes.Equal(first.Rotate.GetHoldersSha256(), world.holdersSha256(tip, world.clock.Now())) {
 		t.Errorf("gen/1: cause %d, wrap_count %d", first.Rotate.GetCause(), first.Rotate.GetWrapCount())
 	}
-	if verdict := world.memberAccepts(tip, 1, nil); !verdict.Passed() {
+	if verdict := world.memberAccepts(tip, 1); !verdict.Passed() {
 		t.Errorf("a member's check of gen/1: %+v", verdict)
 	}
 	// a second call finds the group standing and answers the same key
@@ -117,43 +116,15 @@ func TestCreateGroupThenTheFirstAddCommit(t *testing.T) {
 		t.Errorf("a second CreateGroup of the repo: %v", err)
 	}
 
-	// KF2: every pending member device in one Add commit
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		world.store.publishKeyPackages(device, 1, true)
-	}
-	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
-		t.Fatal(err)
-	}
-	if newest, _ := world.store.newestEpoch(world.groupId); newest != 1 || world.store.callCount("CommitEpoch") != 1 {
-		t.Fatalf("the first Add commit: gkm at epoch %d after %d commits", newest, world.store.callCount("CommitEpoch"))
-	}
-	if labels := world.rosterLabels(world.engineGroup(world.a)); !slices.Equal(labels, []string{"a", "b", "c", "p", "x"}) {
-		t.Errorf("the tree after the first Add commit: %v", labels)
-	}
-	if world.store.newestGeneration(world.groupId) != 1 {
-		t.Errorf("a commit raised the generation")
-	}
-	for _, device := range []*gkmWorldDevice{world.b, world.c, world.p, world.x} {
-		flow := world.flows[device]
-		joined, err := flow.client.JoinWelcomes(world.ctx)
-		if err != nil || !slices.Equal(joined, []sidecar.Id{world.repoId}) {
-			t.Fatalf("%s joins: %v %v", device.label, joined, err)
-		}
-		_, epoch, generation, err := flow.client.TestPins(world.repoId)
-		if err != nil || epoch != 1 || generation != 1 {
-			t.Errorf("%s's pins after its join: epoch %d, generation %d, %v", device.label, epoch, generation, err)
-		}
-		if key, poisoned, found, err := flow.client.TestHeldGeneration(world.repoId, 1); err != nil || !found || key == nil || poisoned || !bytes.Equal(key.Commitment(), first.Rotate.GetCommitment()) {
-			t.Errorf("%s's generation 1 after its join: %v %v", device.label, found, err)
-		}
-		// a second look takes nothing: the pointer is at the epoch it reached
-		if joined, err := flow.client.JoinWelcomes(world.ctx); err != nil || len(joined) != 0 {
-			t.Errorf("%s joins again: %v %v", device.label, joined, err)
+	readers := []*gkmWorldDevice{world.b, world.c, world.p, world.x, agent}
+	for _, device := range readers {
+		if err := world.flows[device].client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Fatalf("%s's first sync: %v", device.label, err)
 		}
 	}
-	// nothing is pending now
-	if pending, _, err := a.client.Pending(world.ctx, world.repoId); err != nil || !pending.Empty() {
-		t.Errorf("pending after the first Add commit: %+v %v", pending, err)
+	world.requireHeld(tip, 1, readers...)
+	if pending, _, err := a.client.KeyDeliveryPending(world.ctx, world.repoId); err != nil || pending || world.store.callCount("ClaimGeneration") != 0 {
+		t.Errorf("pending after the creation: %t %v", pending, err)
 	}
 }
 
@@ -192,10 +163,10 @@ func TestCreateGroupResumesAfterAKillAtEachStep(t *testing.T) {
 		if len(world.store.groupOwnerRepoIds) != 1 || len(world.store.repoForms[world.repoId]) != 1 || world.store.newestGeneration(world.groupId) != 1 {
 			t.Errorf("%s: a second group or generation after the resumed creation", c.name)
 		}
-		if groupId, _, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != world.groupId || generation != 1 {
+		if groupId, generation, err := a.client.TestPins(world.repoId); err != nil || groupId != world.groupId || generation != 1 {
 			t.Errorf("%s: the creator's pins after the resumed creation: %v", c.name, err)
 		}
-		if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
+		if verdict := world.memberAccepts(world.log.Tip(), 1); !verdict.Passed() {
 			t.Errorf("%s: a member's check of gen/1: %+v", c.name, verdict)
 		}
 	}
@@ -265,7 +236,7 @@ func TestAKeptCreationOutlivesTheTimeGkmTakes(t *testing.T) {
 		if isFirst := first.Rotate.GetTimeMs() == signedAt; isFirst != c.isFirst || !bytes.Equal(first.Rotate.GetCommitment(), key.TestCommitmentOfKey()) {
 			t.Errorf("%s: gen/1 is the first request's: %t", c.name, isFirst)
 		}
-		if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
+		if verdict := world.memberAccepts(world.log.Tip(), 1); !verdict.Passed() {
 			t.Errorf("%s: a member's check of gen/1: %+v", c.name, verdict)
 		}
 		if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
@@ -317,7 +288,7 @@ func TestACreationThatLandsLateIsTakenAsItStands(t *testing.T) {
 	if len(world.store.groupOwnerRepoIds) != 1 || !proto.Equal(world.store.groupGenerations[world.groupId][0], late.GetGenRotate()) {
 		t.Fatalf("%d groups, and gen/1 isn't the late request's", len(world.store.groupOwnerRepoIds))
 	}
-	if verdict := world.memberAccepts(world.log.Tip(), 1, nil); !verdict.Passed() {
+	if verdict := world.memberAccepts(world.log.Tip(), 1); !verdict.Passed() {
 		t.Errorf("a member's check of gen/1: %+v", verdict)
 	}
 }
@@ -348,8 +319,6 @@ func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
 					world.stateFor()
 				}
 				a := world.flows[world.a]
-				a.mls = nil
-				a.restart()
 				var drafted *sidecar.EvsRepoKey
 				if kind == protocol.RepoKind_REPO_KIND_CONFIG {
 					var err error
@@ -390,7 +359,7 @@ func TestCreateGroupResumesAfterItsDeviceWasAwayForHours(t *testing.T) {
 				if kept, _, err := a.client.TestCreateDraft(world.repoId); err != nil || kept {
 					t.Errorf("%s: the draft outlived the group's deliveries: %v", label, err)
 				}
-				if verdict := world.memberAccepts(world.log.Tip(), 1, nil); verdict.Refused {
+				if verdict := world.memberAccepts(world.log.Tip(), 1); verdict.Refused {
 					t.Errorf("%s: a member's check of gen/1: %+v", label, verdict)
 				}
 			}
@@ -410,7 +379,7 @@ func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 	if world.store.callCount("CreateGroup") != 2 || len(world.store.groupOwnerRepoIds) != 1 {
 		t.Errorf("%d creations sent, %d groups formed", world.store.callCount("CreateGroup"), len(world.store.groupOwnerRepoIds))
 	}
-	if groupId, _, _, err := a.client.TestPins(world.repoId); err != nil || world.store.groupOwnerRepoIds[groupId] != world.repoId {
+	if groupId, _, err := a.client.TestPins(world.repoId); err != nil || world.store.groupOwnerRepoIds[groupId] != world.repoId {
 		t.Errorf("the creator's group is not the one gkm formed")
 	}
 	if _, err := world.flows[world.b].client.CreateGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmGroupFormed) {
@@ -437,6 +406,8 @@ func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 func TestCreateGroupFormedByAnyTakesAnothersGroupOnceItsKeyIsHeld(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a, b := world.flows[world.a], world.flows[world.b]
+	// b's ReaderKey is not at gkm as the group is formed, so nothing is delivered to it
+	delete(world.store.readerKeys, world.b.id)
 	if activated, err := world.createThenActivate(a); err != nil || !activated {
 		t.Fatal(err)
 	}
@@ -445,12 +416,9 @@ func TestCreateGroupFormedByAnyTakesAnothersGroupOnceItsKeyIsHeld(t *testing.T) 
 	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || !errors.Is(err, sidecar.ErrGkmGroupFormed) {
 		t.Fatalf("a group whose key this device does not hold: %v, %v", key, err)
 	}
-	world.store.publishKeyPackages(world.b, 1, true)
-	if err := a.client.RunPending(world.ctx, world.repoId); err != nil {
+	b.publishReaderKey()
+	if err := a.client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(world.b)); err != nil {
 		t.Fatal(err)
-	}
-	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || len(joined) != 1 {
-		t.Fatalf("b joins: %v, %v", joined, err)
 	}
 	for _, flow := range []*gkmFlowDevice{b, a} {
 		key, err := flow.client.CreateGroup(world.ctx, args)
@@ -511,9 +479,9 @@ func TestCreateGroupByAgentRequiresFormationAuthority(t *testing.T) {
 	}
 }
 
-// A depositor kind's gen/1 carries its drop key from the start, and the config group's creation wraps to each
-// member device among the holders, which the tree does not hold yet.
-func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
+// A depositor kind's gen/1 carries its drop key from the start and the config's none, and the creation of either wraps
+// to every reader.
+func TestCreateGroupWrapsToEveryReaderAndCarriesADropKey(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	a := world.flows[world.a]
 	key, err := a.client.CreateGroup(world.ctx, world.createArgs())
@@ -521,11 +489,12 @@ func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.groupId = key.GroupId()
-	recipients := world.deliveryRecipients(1)
-	for _, label := range []string{"s:agent", "s:b", "s:c", "s:p", "s:x"} {
-		if recipients[label] != sidecar.GkmDeliveryStaged {
-			t.Errorf("the config group's generation 1 has no wrap for %s: %v", label, recipients)
-		}
+	want := map[string]sidecar.GkmDeliveryKind{
+		"s:agent": sidecar.GkmDeliveryStaged, "s:b": sidecar.GkmDeliveryStaged, "s:c": sidecar.GkmDeliveryStaged,
+		"s:p": sidecar.GkmDeliveryStaged, "s:x": sidecar.GkmDeliveryStaged,
+	}
+	if recipients := world.deliveryRecipients(1); !maps.Equal(recipients, want) {
+		t.Errorf("the deliveries of the config's generation 1: %v", recipients)
 	}
 	if rotate := world.storedGeneration(world.log.Tip(), 1).Rotate; 0 < len(rotate.GetDropPublicKey()) {
 		t.Errorf("the config's gen/1 carries a drop key")
@@ -541,9 +510,8 @@ func TestCreateGroupWrapsToWrappedMembersAndCarriesADropKey(t *testing.T) {
 	if len(rotate.GetDropPublicKey()) == 0 || rotate.GetDropNotAfterMs() != rotate.GetTimeMs()+sidecar.DefaultGkmSettings().DropKeyLifetime.Milliseconds() {
 		t.Errorf("a mailbox's gen/1 carries no drop key")
 	}
-	// only the agent reads a data repo by a wrap at creation: its member devices wait for their Add
-	if recipients := mailbox.deliveryRecipients(1); len(recipients) != 1 || recipients["s:agent"] != sidecar.GkmDeliveryStaged {
-		t.Errorf("a data repo's generation 1 deliveries: %v", recipients)
+	if recipients := mailbox.deliveryRecipients(1); !maps.Equal(recipients, want) {
+		t.Errorf("the deliveries of a mailbox's generation 1: %v", recipients)
 	}
 	encoded, _ := proto.Marshal(mailbox.store.repoForms[mailbox.repoId][0])
 	if len(encoded) == 0 {

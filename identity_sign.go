@@ -67,8 +67,6 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 		return "reader-wrap", true
 	case bridge.SignedType_SIGNED_GROUP_FORM:
 		return "group-form", true
-	case bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL:
-		return "mls-credential", true
 
 	case bridge.SignedType_SIGNED_EVS_PUSH:
 		return "evs-push", true

@@ -17,19 +17,19 @@ var testFeatureRepoKinds = []protocol.RepoKind{
 	protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT, protocol.RepoKind_REPO_KIND_LISTENERS,
 }
 
-// The ACL, EVS and MLS readers know the same repo kinds. Only general repos take the Team marker.
+// The ACL and EVS readers know the same repo kinds. Only general repos take the Team marker.
 func TestFeatureRepoKindsUnknownToReaders(t *testing.T) {
 	known := append([]protocol.RepoKind{}, testFeatureRepoKinds...)
 	for kind := protocol.RepoKind_REPO_KIND_GENERAL; kind <= protocol.RepoKind_REPO_KIND_SECRET; kind++ {
 		known = append(known, kind)
 	}
 	for _, kind := range known {
-		if !aclRepoKindKnown(kind) || !EvsRepoKindKnown(kind) || mlsCheckUrGroup(&MlsUrGroup{Kind: kind}) != nil {
+		if !aclRepoKindKnown(kind) || !EvsRepoKindKnown(kind) {
 			t.Errorf("%s is unknown", kind)
 		}
 	}
 	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_UNSPECIFIED, 99} {
-		if aclRepoKindKnown(kind) || EvsRepoKindKnown(kind) || mlsCheckUrGroup(&MlsUrGroup{Kind: kind}) == nil {
+		if aclRepoKindKnown(kind) || EvsRepoKindKnown(kind) {
 			t.Errorf("%s is known", kind)
 		}
 	}

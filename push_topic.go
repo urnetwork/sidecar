@@ -11,7 +11,7 @@
 //	tls             §13   as mail
 //	dns             §12   the zone serial, which a restore raises above every serial issued: durable
 //	gkm             §10   gkm's clock in µs, raised past the stored value
-//	gkm:<group_id>  §10   epoch x 2^24 + generation: durable
+//	gkm:<group_id>  §10   the group's newest generation: durable
 //	evs:<repo_id>   §11   the repo's push sequence, a clock created at its master's TIME
 //	compute         DESIGN-COMPUTE §9.9   the network's compute state changed: the writer's clock in ms, raised past
 //	                      the stored value; the device reads the balance route on it (compute-plan-compute-low-delivery,
@@ -30,10 +30,7 @@
 
 package sidecar
 
-import (
-	"errors"
-	"strings"
-)
+import "strings"
 
 // §6.8's topics with a fixed name.
 const (
@@ -43,7 +40,7 @@ const (
 	PushTopicMail = "mail"
 	PushTopicTls  = "tls"
 	PushTopicDns  = "dns"
-	// gkm's per-client topic: pending, wrap-pending, welcome and key-packages-low work (§10).
+	// gkm's per-client topic: pending and wrap-pending work (§10).
 	PushTopicGkm = "gkm"
 	// The network's compute state changed (DESIGN-COMPUTE §9.9; QD-1238): a hint carries no state, and each member
 	// device reads the balance route on it (compute_events.go).
@@ -65,15 +62,7 @@ const (
 	PushTopicEvsPrefix      = "evs:"
 )
 
-// The bits of a gkm:<group_id> version that hold the generation: epoch x 2^24 + generation (§6.8).
-const gkmGroupGenerationBitCount = 24
-
-var (
-	// A generation past 2^24, or an epoch that would carry the version past uint64.
-	ErrGkmGroupVersion = errors.New("gkm group version out of range")
-)
-
-// gkm:<group_id>, one MLS group's epoch and generation (§10).
+// gkm:<group_id>, one key group's newest generation, which is its version (§10).
 func PushTopicGkmGroup(groupId Id) string {
 	return PushTopicGkmGroupPrefix + groupId.String()
 }
@@ -81,16 +70,6 @@ func PushTopicGkmGroup(groupId Id) string {
 // evs:<repo_id>, one repo's push sequence (§11.10).
 func PushTopicEvs(repoId Id) string {
 	return PushTopicEvsPrefix + repoId.String()
-}
-
-// The version of gkm:<group_id> at an epoch and generation: epoch x 2^24 + generation, so a rotation
-// without a commit raises it too (§6.8). A generation from 2^24 on, or an epoch from 2^40 on, is out of
-// range, since the sum would no longer order the pairs.
-func GkmGroupVersion(epoch uint64, generation uint64) (uint64, error) {
-	if 1<<gkmGroupGenerationBitCount <= generation || 1<<(64-gkmGroupGenerationBitCount) <= epoch {
-		return 0, ErrGkmGroupVersion
-	}
-	return epoch<<gkmGroupGenerationBitCount | generation, nil
 }
 
 // How a topic's version moves.

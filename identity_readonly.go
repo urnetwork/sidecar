@@ -1,9 +1,9 @@
 // §7.9's read_only row on the signing side (D-TEAM-24, CORE-M4-01): a read_only sidecar's Sign refuses at once what
 // every verifier refuses from it, so a page Worker learns locally, before it builds or posts anything, that it may
-// not sign an admission, a wrap or a head. It may sign its own SidecarRevoke (sign-out), its own ReaderKeys, its
-// KeyPackages' MLS credentials, `read` record entries and their receipt deposits; HeadCheck replies and its leaf's
-// path-only commits, resyncs and acks are signed outside Sign. Each act is judged by ReadOnlyAllows, the one list every
-// verifier asks (config_read_only.go), so this side never allows what a verifier refuses.
+// not sign an admission, a wrap or a head. It may sign its own SidecarRevoke (sign-out), its own ReaderKeys,
+// `read` record entries and their receipt deposits; HeadCheck replies are signed outside Sign. Each act is judged by
+// ReadOnlyAllows, the one list every verifier asks (config_read_only.go), so this side never allows what a verifier
+// refuses.
 //
 // This is a courtesy, never the control: verifiers still check every statement (§7.9), so a modified Worker that
 // signs anyway gains nothing.
@@ -51,9 +51,6 @@ func sidecarReadOnlySignAct(sidecarId Id, signedType bridge.SignedType, body []b
 		return ReadOnlyActStatement
 	case bridge.SignedType_SIGNED_READER_KEY:
 		return ReadOnlyActReaderKey
-	case bridge.SignedType_SIGNED_UR_MLS_CREDENTIAL:
-		// the credentials of its own KeyPackages
-		return ReadOnlyActKeyPackage
 	case bridge.SignedType_SIGNED_RECORD_HEADER:
 		header := &protocol.RecordHeader{}
 		if proto.Unmarshal(body, header) == nil && RecordKind(header.GetKind()) == RecordKindRead &&
@@ -76,7 +73,7 @@ func sidecarReadOnlySignAct(sidecarId Id, signedType bridge.SignedType, body []b
 	case bridge.SignedType_SIGNED_READER_WRAP, bridge.SignedType_SIGNED_DELEGATION_WRAP:
 		return ReadOnlyActWrap
 	case bridge.SignedType_SIGNED_GROUP_FORM:
-		return ReadOnlyActGroupInfoWrite
+		return ReadOnlyActGroupForm
 	case bridge.SignedType_SIGNED_APPROVAL_DECISION, bridge.SignedType_SIGNED_APPROVAL_CANCEL, bridge.SignedType_SIGNED_HUMAN_INPUT:
 		return ReadOnlyActApprovalDecision
 	case bridge.SignedType_SIGNED_SOCKET_REGISTRATION:
