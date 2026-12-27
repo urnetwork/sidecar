@@ -11,10 +11,12 @@
 //	                                  cmd_agents_send.go
 //	ur agents revoke <name>           ends one agent of this device's for good (the root's agents_end.go), once the person
 //	                                  confirms it on /dev/tty; never from under a harness
+//	ur agents team|ask|asked|answer|answers|use|share|end
+//	                                  cmd_agents_team.go: the sessions that people show to their team
 //	ur agents <task>                  search_agents through the daemon's control method search.agents, its groups by
 //	                                  (network, sidecar, agent label) with their runs and claims, active groups first,
-//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox, reply and
-//	                                  revoke are subcommands, never a task
+//	                                  in ur search's formats (search_format.go); a subcommand's word is never
+//	                                  a task
 //
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
 // --since is given. Untrusted text is withheld off a terminal unless --untrusted include is given, and asking for it
@@ -28,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +42,7 @@ import (
 )
 
 func init() {
+	maps.Copy(urAgentsSubcommands, urAgentsTeamSubcommands)
 	registerUrCommand(&urCommand{
 		name: "agents",
 		usage: strings.Join([]string{
@@ -49,9 +53,10 @@ func init() {
 			"  ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents reply <thread> <text> [--to=<name>] [--json] [--network=<network>]",
 			"  ur agents revoke <name> [--json] [--network=<network>]",
+			strings.Join(urAgentsTeamUsage, "\n"),
 			"  ur agents [<task>] [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--since=<time>] [--until=<time>] [--more] [--untrusted=<untrusted>] [--limit=<n>] [--wait=<duration>] [--format=<format>]",
 		}, "\n"),
-		summary: "your agents: what they are doing, messages to them and their replies, which agents work on a task, or the end of one",
+		summary: "your agents: what they are doing, messages to them and their replies, which agents work on a task, or the end of one; and the sessions your team shares",
 		run:     runUrAgents,
 	})
 }
