@@ -110,6 +110,11 @@ type providerKeyStoreArgs struct {
 	Poke func()
 	// Nil reads crypto/rand.
 	Random io.Reader
+	// Who asks the person before a change that lets agents do more with a key (provider_key_presence.go); nil asks nobody,
+	// and in a browser refuses it.
+	Gate func(saving *harnessSaving) (*harnessSaveGate, error)
+	// The names of the network's devices, for the question; nil for none.
+	DeviceNames func() map[Id]string
 }
 
 // The person's provider keys on one device: see the file header.
@@ -127,6 +132,8 @@ type ProviderKeyStore struct {
 	log             Logger
 	poke            func()
 	random          io.Reader
+	gate            func(saving *harnessSaving) (*harnessSaveGate, error)
+	deviceNames     func() map[Id]string
 
 	// one change at a time on this device, held across its I/O
 	writeLock sync.Mutex
@@ -159,7 +166,12 @@ func newProviderKeyStore(args *providerKeyStoreArgs) (*ProviderKeyStore, error) 
 		log:             args.Log,
 		poke:            args.Poke,
 		random:          args.Random,
+		gate:            args.Gate,
+		deviceNames:     args.DeviceNames,
 		opened:          map[*ProviderKeyOpened]bool{},
+	}
+	if store.gate == nil {
+		store.gate = (*Sidecar)(nil).openHarnessSave
 	}
 	if store.settings == nil {
 		store.settings = DefaultProviderKeySettings()
@@ -602,6 +614,9 @@ func (self *ProviderKeyStore) Save(ctx context.Context, args *ProviderKeySaveArg
 			return nil, err
 		}
 	}
+	if err := self.confirmKey(ctx, source, choices, args.Check); err != nil {
+		return nil, err
+	}
 
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
@@ -787,6 +802,10 @@ func (self *ProviderKeyStore) changeChoices(ctx context.Context, slug string, co
 	if err != nil {
 		return nil, err
 	}
+	holds, err := self.confirmChoices(ctx, slug, change)
+	if err != nil {
+		return nil, err
+	}
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	entry, err := self.Get(ctx, slug)
@@ -799,6 +818,9 @@ func (self *ProviderKeyStore) changeChoices(ctx context.Context, slug string, co
 		}
 		draft := entry.Choices.Clone()
 		if err := change(entry, draft); err != nil {
+			return nil, err
+		}
+		if err := holds(entry, draft); err != nil {
 			return nil, err
 		}
 		choices, err := self.chosen(draft)
@@ -1117,10 +1139,12 @@ func newSidecarProviderKeyStore(sidecar *Sidecar) (*ProviderKeyStore, error) {
 		Defaults: func(source *ProviderKeySource) []*ProviderKeyModel {
 			return providerKeyDefaultModels(source.Provider, clockOrReal(sidecar.clock).Now(), DefaultProviderKeySettings())
 		},
-		Admit:  sidecar.providerKeyAdmit,
-		Egress: sidecar.providerKeyEgress,
-		Clock:  sidecar.clock,
-		Log:    sidecar.log,
+		Admit:       sidecar.providerKeyAdmit,
+		Egress:      sidecar.providerKeyEgress,
+		Clock:       sidecar.clock,
+		Log:         sidecar.log,
+		Gate:        sidecar.openHarnessSave,
+		DeviceNames: sidecar.deviceNames,
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()

@@ -46,10 +46,19 @@ func computeSearchSales(question *computeSalesQuestion) computeSalesVerdict {
 	if len(versions) == 0 {
 		return computeSalesClosed("no_catalog")
 	}
-	// the offer a device makes from that policy and that catalog at the gateway's price
+	// the offer a device makes from that policy and that catalog at an engine's price: one engine that takes it is
+	// enough, asked in the order the line names them
 	offer := &protocol.ComputeSearchAuthorizeRequest{Asset: line.Asset[:], Network: line.Network}
-	parsed := &computeSearchParsed{amount: admission.settings.GatewayAmount, catalogVersion: versions[0].Version}
-	if refusal := admission.checkOffer(question.ctx, offer, parsed); refusal != nil {
+	refusal = computeSearchEngineClosed()
+	for _, entry := range line.Engines {
+		refusal = admission.checkOffer(question.ctx, offer, &computeSearchParsed{
+			engine: entry.Engine, amount: admission.settings.GatewayAmounts[entry.Engine], catalogVersion: versions[0].Version,
+		})
+		if refusal == nil {
+			break
+		}
+	}
+	if refusal != nil {
 		return computeSalesRefused(refusal)
 	}
 	for caller := range question.callers {

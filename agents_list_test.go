@@ -190,6 +190,55 @@ func TestAgentListStubsUntrustedWriters(t *testing.T) {
 	}
 }
 
+// The list says of each agent whether it works on the device that is asked, for that device alone can end it: never of the
+// person's own, of another device's, or of one whose key is gone while its card still stands.
+func TestAgentListSaysWhichAgentsWorkHere(t *testing.T) {
+	env := newTestAgentToolsEnv(t)
+	ctx := env.world.ctx
+	here := func(client *AgentsClient) string {
+		t.Helper()
+		list, err := client.List(ctx, &AgentListArgs{IncludeRetired: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, entry := range list.Agents {
+			if entry.Here {
+				names = append(names, entry.Name)
+			}
+		}
+		return strings.Join(names, " ")
+	}
+	// the person's own card stands among them, written by the laptop
+	if _, err := env.laptop.SendAsPerson(ctx, &AgentPersonSendArgs{To: "docs", Body: "How far are you?"}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := env.laptop.List(ctx, nil); err != nil || testAgentListEntry(list, AgentNameMe) == nil {
+		t.Fatalf("the person isn't among their agents: %v", err)
+	}
+	for client, expected := range map[*AgentsClient]string{env.laptop: "fix helper", env.phone: "docs", env.cloud: "scraper"} {
+		if names := here(client); names != expected {
+			t.Errorf("%q work here, not %q", names, expected)
+		}
+	}
+	helper, err := env.laptop.Card(ctx, "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.world.stateLock.Lock()
+	env.world.revoked[helper.Card.AgentId] = true
+	env.world.stateLock.Unlock()
+	if names := here(env.laptop); names != "fix" {
+		t.Errorf("%q work here once helper's key is gone", names)
+	}
+	if _, err := env.laptop.Retire(ctx, "fix"); err != nil {
+		t.Fatal(err)
+	}
+	if names := here(env.laptop); names != "" {
+		t.Errorf("%q work here once fix has retired", names)
+	}
+}
+
 func TestAgentListIncludeTaintsFirst(t *testing.T) {
 	env := newTestAgentToolsEnv(t)
 	ctx := env.world.ctx

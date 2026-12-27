@@ -69,6 +69,8 @@ type cloudWizardNetwork interface {
 	cloudDesignate(ctx context.Context, record *CloudStackRecord) error
 	// The network store's holder, false where none is designated.
 	cloudStoreHolder() (Id, bool, error)
+	// Whether a computer in the person's own cloud may become the network's store (owner decision 1481).
+	cloudTakesStore() bool
 	// Whether this device asks the person itself before an act in their cloud, as a browser does, and the question: nil
 	// once they said yes, or where an app has asked them (cloud_confirm.go).
 	cloudConfirms() bool
@@ -195,7 +197,8 @@ func waitCloudDelay(ctx context.Context, clock Clock, delay time.Duration) error
 	}
 }
 
-// One cloud the wizard offers: its kinds, regions per kind and shapes.
+// One cloud the wizard offers: its kinds, regions per kind and shapes, and whether an indexer made there may hold the
+// network's store. Store is absent from a program that doesn't know the question, which is a no.
 type CloudOffer struct {
 	Cloud        string              `json:"cloud"`
 	Kinds        []string            `json:"kinds"`
@@ -203,6 +206,7 @@ type CloudOffer struct {
 	Shapes       []string            `json:"shapes"`
 	MachineTypes map[string]string   `json:"machine_types,omitempty"`
 	SignIn       bool                `json:"sign_in"`
+	Store        bool                `json:"store,omitempty"`
 }
 
 // Nil where this build can make kind in adapter's cloud and check what it made, else CLOUD_NOT_RELEASED. This is the one
@@ -224,6 +228,7 @@ func (self *CloudWizard) canMake(adapter CloudAdapter, kind string) error {
 // each with those kinds alone, sorted by name.
 func (self *CloudWizard) Clouds() []*CloudOffer {
 	offers := []*CloudOffer{}
+	takesStore := self.network.cloudTakesStore()
 	for cloud, adapter := range self.args.Adapters {
 		offer, ok := self.settings.Clouds[cloud]
 		if adapter == nil || !ok || offer == nil {
@@ -253,7 +258,7 @@ func (self *CloudWizard) Clouds() []*CloudOffer {
 			signIn = signIn && named.SignsIn()
 		}
 		current := &CloudOffer{Cloud: cloud, Kinds: kinds, KindRegions: kindRegions, Shapes: shapes,
-			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn}
+			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn, Store: takesStore}
 		current.OrderEnclaveShapes()
 		offers = append(offers, current)
 	}
@@ -366,6 +371,14 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 	"search": protocol.IndexerService_INDEXER_SERVICE_SEARCH,
 }
 
+// Nil unless store asks for what the network can't have yet, before a computer that nobody can use so is made and paid for.
+func (self *CloudWizard) checkStore(store bool) error {
+	if store && !self.network.cloudTakesStore() {
+		return cloudRefusal(CloudCodeNotOffered, "what this network's devices have saved can't move to a computer in your cloud yet, so it can't hold the network's storage")
+	}
+	return nil
+}
+
 // Runs create's steps from where the stack record stands (the file's comment).
 func (self *CloudWizard) Create(ctx context.Context, params *CloudCreateParams) (*CloudCreateResult, error) {
 	return self.create(ctx, params, nil)
@@ -409,6 +422,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 			return nil, err
 		}
 		if err := self.checkEnclaveMail(plan.Kind, services); err != nil {
+			return nil, err
+		}
+		if err := self.checkStore(params.Store); err != nil {
 			return nil, err
 		}
 		var stackId Id
@@ -457,6 +473,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 				return nil, err
 			}
 			if err := self.canMake(adapter, read.Record.Kind); err != nil {
+				return nil, err
+			}
+			if err := self.checkStore(read.Record.Store); err != nil {
 				return nil, err
 			}
 		}
@@ -961,7 +980,12 @@ func (self *CloudWizard) Start(ctx context.Context, stackId Id) error {
 	if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
 		return err
 	}
-	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudStarted, record: read.Record}); err != nil {
+	act := &cloudAct{word: HarnessSaveWordCloudStarted, record: read.Record, isPriced: true}
+	if self.network.cloudConfirms() {
+		// a start that nobody can price goes on, and says so
+		act.price = self.priceOf(ctx, read.Record)
+	}
+	if err := self.confirm(ctx, act); err != nil {
 		return err
 	}
 	return adapter.Start(ctx, read.Record.Resources)
@@ -1467,6 +1491,13 @@ func (self *Sidecar) cloudStoreHolder() (Id, bool, error) {
 		return Id{}, false, nil
 	}
 	return indexer.SidecarId, true, nil
+}
+
+// While nothing brings what a device holds into another one's store, no computer of the person's cloud becomes the network's
+// (owner decision 1481, as 1473 for their other devices). This device would never follow it: the computer's own record stands
+// in the member's vault, so its store holds something by then, and it stays with that (storage_join_keep.go).
+func (self *Sidecar) cloudTakesStore() bool {
+	return self.StorageMigrations().bringsIslands()
 }
 
 // Designates the VM's sidecar at network scope for the record's services, as the person confirmed the create.

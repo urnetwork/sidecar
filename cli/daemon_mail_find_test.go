@@ -18,7 +18,8 @@ func TestUrMailFind(t *testing.T) {
 	}, false, reply); err != nil {
 		t.Fatal(err)
 	}
-	if len(reply.Hits) != 1 || reply.Hits[0].Subject != "lease" || !reply.Limited || !reply.Kept {
+	if len(reply.Hits) != 1 || reply.Hits[0].Subject != "lease" || !reply.Limited || !reply.Kept ||
+		reply.LeftOut == nil || !reply.LeftOut.Text || reply.LeftOut.BeforeMillis != 7 {
 		t.Errorf("it answered %+v", reply)
 	}
 	if args := client.found[0]; len(client.found) != 1 || len(args.RepoIds) != 1 || args.RepoIds[0] != repoId || args.SinceMillis != 5 || !args.Older {

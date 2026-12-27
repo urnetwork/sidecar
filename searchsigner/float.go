@@ -20,7 +20,8 @@
 //	          transfer or nonce) nothing is asked at all
 //	page      the payer's balance in days of searches at the current daily rate, published as
 //	          urnetwork_compute_search_float_days, which the monitor's compute-search-float-low pages from below
-//	          FloatPageReach, a day; +Inf while no search runs
+//	          FloatPageReach, a day; +Inf while no search runs. A balance under FloatLowAmount alarms besides
+//	          (search_float_low), before the first search and with no funder too
 //	CheckDay  once a day from CheckDayTimeOfDay, 04:00 UTC, by the float's pass, for the day before: Base's settlements
 //	          of the payer's authorizations, read from every source agreeing, against the day's settled count and
 //	          value in search_signer_day, a difference paging (see CheckDay)
@@ -52,7 +53,9 @@ import (
 // whose settled totals differ. Identifiers.
 const (
 	SearchSignerAlarmFloatRefill = "search_float_refill"
-	SearchSignerAlarmDayCheck    = "search_signer_day_check"
+	// The payer holds less than FloatLowAmount.
+	SearchSignerAlarmFloatLow = "search_float_low"
+	SearchSignerAlarmDayCheck = "search_signer_day_check"
 )
 
 // The outcomes urnetwork_compute_signer_refills_total counts: a closed set.
@@ -129,6 +132,7 @@ type searchSignerFloat struct {
 	funder SearchFloatFunder
 
 	daysGauge     sidecar.MetricsGauge
+	balanceGauge  sidecar.MetricsGauge
 	refillCounter sidecar.MetricsCounter
 	dayUnbalanced sidecar.MetricsGauge
 
@@ -158,6 +162,7 @@ func newSearchSignerFloat(signer *SearchSigner, host *SearchSignerHost, metrics 
 		signer:        signer,
 		funder:        funder,
 		daysGauge:     metrics.Gauge("urnetwork_compute_search_float_days", "the search payer's USDC in days of searches at the current daily rate"),
+		balanceGauge:  metrics.Gauge("urnetwork_compute_search_float_nano_usd", "the search payer's USDC on Base, in nano-USD"),
 		refillCounter: metrics.Counter("urnetwork_compute_signer_refills_total", "the search float's withdrawals asked, by outcome", "outcome"),
 		dayUnbalanced: metrics.Gauge("urnetwork_compute_search_day_unbalanced", "whether the reconciled search day does not balance, 1 or 0"),
 	}
@@ -286,6 +291,13 @@ func (self *SearchSigner) Refill(ctx context.Context) (*SearchRefillResult, erro
 		result.Days = float64(result.Balance) / float64(result.DailyRate)
 	}
 	float.daysGauge.Set(result.Days)
+	float.balanceGauge.Set(float64(result.Balance) * float64(webSearch.AssetUnitNanoUsd))
+	if err := self.store.recordFloat(ctx, self.payerAddress, result.Balance, now); err != nil {
+		return result, err
+	}
+	if result.Balance < self.settings.FloatLowAmount {
+		self.alarm(SearchSignerAlarmFloatLow, "the payer holds less USDC than its low mark: send it more, or searches stop when it is spent")
+	}
 	if float.funder == nil {
 		return result, ErrSearchFloatNoFunder
 	}

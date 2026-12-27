@@ -287,7 +287,12 @@ type urRecoveryUnlockError struct {
 
 func (self *urRecoveryUnlockError) Error() string {
 	text := "no recovery code was bound: " + urKeyUnlockRefusalWords(self.reason)
-	if self.reason.Unavailable() {
+	switch {
+	case self.reason == sidecar.PersonUnlockNotInstalled:
+		text += ". Install it, then get your 12 words: ur keychain recovery-rotate"
+	case self.reason == sidecar.PersonUnlockNotSetUp:
+		text += ". Set one, then get your 12 words: ur keychain recovery-rotate"
+	case self.reason.Unavailable():
 		text += ". You can make one in the URnetwork app on another device of yours"
 	}
 	return text

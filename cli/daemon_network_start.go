@@ -53,6 +53,9 @@ func (self *urNetworkStatus) setNetworkStart(running *sidecar.Sidecar) {
 		self.RecoveryKeyHash = urRecoveryKeyNone
 		if len(keySha256) != 0 {
 			self.RecoveryKeyHash = hex.EncodeToString(keySha256)
+			if madeAt, ok := running.RecoveryCodeMade(); ok {
+				self.RecoveryKeyMadeMs = madeAt.UnixMilli()
+			}
 		}
 		self.RecoveryKeyWaiting = hex.EncodeToString(running.WaitingRecoveryKey())
 	}

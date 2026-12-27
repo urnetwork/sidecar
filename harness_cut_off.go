@@ -6,6 +6,10 @@
 //
 // The mark is in the run's registry record while a prompt runs, or waits paused for the app to come back. A prompt that
 // ended or that the person stopped takes it away. The end of the process leaves it, and the reopen reads it.
+//
+// Beside it stands that the agent was stopped, until its next prompt. A stop so holds over a restart: no message, result
+// or decision starts a turn of the agent that is opened again (harness_inbox.go, harness_child_delivery.go), and its
+// status says that it was stopped.
 
 package sidecar
 
@@ -13,14 +17,15 @@ import (
 	"fmt"
 )
 
-// The production registry keeps whether a run's prompt is under way.
+// The production registry keeps whether a run's prompt is under way, and whether its agent was stopped.
 type harnessWorkingStore interface {
-	// The rest of the run's record stays as it stands.
-	workingUpdate(runId Id, working bool) error
+	// change sets Working and Stopped, and the rest of the run's record stays as it stands. It is called under the
+	// registry's lock, so that of two updates the later one writes what holds.
+	workingUpdate(runId Id, change func(run *harnessOpenRun)) error
 }
 
 // See harnessWorkingStore.
-func (self *harnessStoreOpenRuns) workingUpdate(runId Id, working bool) error {
+func (self *harnessStoreOpenRuns) workingUpdate(runId Id, change func(run *harnessOpenRun)) error {
 	store, err := self.store()
 	if err != nil {
 		return err
@@ -34,10 +39,11 @@ func (self *harnessStoreOpenRuns) workingUpdate(runId Id, working bool) error {
 	if run.RunId != runId {
 		return fmt.Errorf("%w: the working run changed", ErrHarnessRunInvalid)
 	}
-	if run.Working == working {
+	working, stopped := run.Working, run.Stopped
+	change(run)
+	if run.Working == working && run.Stopped == stopped {
 		return nil
 	}
-	run.Working = working
 	_, err = self.putWithLock(store, run)
 	return err
 }
@@ -50,15 +56,25 @@ func (self *harnessAgent) leavesWork() bool {
 	return self.paused != nil || self.closed && !self.stopping && self.lastStopReason != HarnessStopEnded
 }
 
-// Records whether agent's prompt is under way, as it starts and as it ends. A record that does not write is logged: the
-// run goes on, and a cut would then go unsaid.
+// Records whether agent's prompt is under way, as it starts, which ends a stop, and as it ends.
 func (self *Harness) openRunWorking(agent *harnessAgent, working bool) {
+	self.openRunUpdate(agent, func(run *harnessOpenRun) { run.Working, run.Stopped = working, agent.wasStopped() })
+}
+
+// Records that agent was stopped. A run that is ending under it says itself when its prompt is over.
+func (self *Harness) openRunStopped(agent *harnessAgent) {
+	self.openRunUpdate(agent, func(run *harnessOpenRun) { run.Stopped = agent.wasStopped() })
+}
+
+// See harnessWorkingStore. A record that does not write is logged: the run goes on, and a cut or a stop would then go
+// unsaid at the next start.
+func (self *Harness) openRunUpdate(agent *harnessAgent, change func(run *harnessOpenRun)) {
 	store, ok := self.openRuns.(harnessWorkingStore)
 	if !ok || agent.run == nil || agent.spec == nil || agent.spec.attemptDir != "" {
 		return
 	}
-	if err := store.workingUpdate(agent.run.Id(), working); err != nil {
-		self.log.Warningf("[harness]an open run's work was not recorded: %v", err)
+	if err := store.workingUpdate(agent.run.Id(), change); err != nil {
+		self.log.Warningf("[harness]an open run's work or stop was not recorded: %v", err)
 	}
 }
 

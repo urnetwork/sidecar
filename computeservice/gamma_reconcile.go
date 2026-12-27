@@ -115,7 +115,7 @@ func NewGammaReconciler(reader ComputeReconcileReader, billing map[ComputeProvid
 	}
 	providers := make(map[ComputeProviderCode]ComputeProviderBilling, len(billing))
 	for provider, bill := range billing {
-		if provider <= ComputeProviderCodeNone || provider == ComputeProviderCodeParallel {
+		if provider <= ComputeProviderCodeNone || computeProviderCodeIsSearch(provider) {
 			return nil, fmt.Errorf("%w: provider %d is outside the treasury reports", ErrComputeReconcileData, provider)
 		}
 		providers[provider] = bill
@@ -184,7 +184,7 @@ func (self *GammaReconciler) Reconcile(ctx context.Context, day time.Time, asOf 
 			return fmt.Errorf("%w: unexpected or duplicate provider day", ErrComputeReconcileData)
 		}
 		seen[key] = true
-		if code == ComputeProviderCodeParallel {
+		if computeProviderCodeIsSearch(code) {
 			return nil
 		}
 		total := totals[code]

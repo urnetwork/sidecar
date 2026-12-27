@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -130,6 +132,75 @@ func TestHarnessEndedPromptWasNotCutOff(t *testing.T) {
 		next, _ := harnessTestNextStart(t, world, openRuns)
 		if harnessTestSaysCutOff(t, next) {
 			t.Errorf("a prompt that %s says that it was cut off", end)
+		}
+	}
+}
+
+// An agent that was stopped, at rest or at work, is so at the next start and at the one after it, until its next prompt,
+// and one whose record says nothing of it is not. The end of the process under a stop cuts nothing off.
+func TestHarnessStopHoldsUntilTheNextPrompt(t *testing.T) {
+	for _, stop := range []string{"at rest", "at work", "as the process ends"} {
+		t.Log(stop)
+		openRuns := newHarnessTestStoreOpenRuns(t)
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, &HarnessArgs{OpenRuns: openRuns})
+		world.harness.runReader = &harnessTestRunReader{journal: world.journal}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "keeper"}).(*harnessAgent)
+		call := harnessTextCall("an answer")
+		if stop != "at rest" {
+			call.release = make(chan struct{})
+		}
+		router.script(call)
+		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		harnessAwait(t, "the call of the model", router.called)
+		if stop == "at rest" {
+			harnessAwaitIdle(t, agent)
+			recorded, err := openRuns.List()
+			if err != nil || len(recorded) != 1 {
+				t.Fatalf("%d open runs: %v", len(recorded), err)
+			}
+			if encoded, err := json.Marshal(recorded[0]); err != nil || strings.Contains(string(encoded), `"stopped"`) {
+				t.Fatalf("the record of an agent that nobody stopped: %s, %v", encoded, err)
+			}
+			next, again := harnessTestNextStart(t, world, openRuns)
+			if again.wasStopped() {
+				t.Fatal("an agent that nobody stopped comes back stopped")
+			}
+			next.Close()
+		}
+		if stop == "as the process ends" {
+			// a stop that is written, by a process that ends before its run does: it writes nothing more
+			agent.stop(true)
+			harnessAwaitIdle(t, agent)
+			if err := openRuns.workingUpdate(agent.Run().Id(), func(run *harnessOpenRun) { run.Working, run.Stopped = true, true }); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			agent.AbortAs(HarnessPersonOrigin())
+			harnessAwaitIdle(t, agent)
+			world.harness.Close()
+		}
+
+		var again *harnessAgent
+		var next *Harness
+		for range 2 {
+			next, again = harnessTestNextStart(t, world, openRuns)
+			if !again.wasStopped() || again.Running() || harnessTestSaysCutOff(t, next) {
+				t.Fatalf("the next start: stopped %t, running %t, cut off %t", again.wasStopped(), again.Running(), harnessTestSaysCutOff(t, next))
+			}
+			next.Close()
+		}
+		next, again = harnessTestNextStart(t, world, openRuns)
+		router.script(harnessTextCall("done"))
+		if err := again.Prompt(t.Context(), "go on", nil); err != nil {
+			t.Fatal(err)
+		}
+		harnessAwaitIdle(t, again)
+		next.Close()
+		if _, again = harnessTestNextStart(t, world, openRuns); again.wasStopped() {
+			t.Fatal("the prompt did not end the stop")
 		}
 	}
 }

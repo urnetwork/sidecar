@@ -521,11 +521,16 @@ func (self *OldVersionActs) confirm(
 	if saving.facts, err = factsOf(&oldVersionsNamedPlace{repoId: repoId, name: self.names(ctx)[repoId]}); err != nil {
 		return err
 	}
-	if saving.content, err = json.Marshal([]any{repoId, content, saving.facts}); err != nil {
+	if saving.content, err = oldVersionsConfirmed(repoId, content, saving.facts); err != nil {
 		return err
 	}
 	// a place is the network's, which the question names, and in no vault
 	return gate.confirm(ctx, Id{})
+}
+
+// What the person's key confirms of an act: the place, what is asked for, and the lines that they read.
+func oldVersionsConfirmed(repoId Id, content any, facts []*ApprovalLine) ([]byte, error) {
+	return json.Marshal([]any{repoId, content, facts})
 }
 
 // Deletes what a check of this screen showed: see the file header. With an error the answer names the drops that stand.

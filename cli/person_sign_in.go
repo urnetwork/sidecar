@@ -34,6 +34,9 @@ const urPersonSignOutTimeout = 10 * time.Second
 // The words of a refusal of an act that asks for a more recent sign-in, as the server's code says it.
 const urSignInAgainCode = "sign_in_again"
 
+// The code of a sign-in that a Team refuses since it takes its identity provider's alone.
+const urTeamSsoRequiredCode = "team_sso_required"
+
 var (
 	errUrPersonStopped  = errors.New("nothing changed: nobody signed in")
 	errUrPersonHarness  = errors.New("this is yours alone: run it yourself at a terminal, never through an agent")
@@ -70,12 +73,25 @@ func urPersonApiUrl(cli *urCli) (string, error) {
 	return settings.ApiUrl, nil
 }
 
+// One that nobody signed in with yet: its calls carry no sign-in.
+func newUrPersonSignIn(cli *urCli) (*urPersonSignIn, error) {
+	apiUrl, err := urPersonApiUrl(cli)
+	if err != nil {
+		return nil, err
+	}
+	return &urPersonSignIn{apiUrl: apiUrl, client: &http.Client{
+		Timeout: cli.settings.CallTimeout,
+		// what is typed here goes to the api alone
+		CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
 // Asks the person to sign in on the terminal, after why, a sentence that says what for. The caller closes it.
 func signInUrPerson(ctx context.Context, cli *urCli, why string) (*urPersonSignIn, error) {
 	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return nil, errUrPersonHarness
 	}
-	apiUrl, err := urPersonApiUrl(cli)
+	person, err := newUrPersonSignIn(cli)
 	if err != nil {
 		return nil, err
 	}
@@ -84,11 +100,6 @@ func signInUrPerson(ctx context.Context, cli *urCli, why string) (*urPersonSignI
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	person := &urPersonSignIn{apiUrl: apiUrl, client: &http.Client{
-		Timeout: cli.settings.CallTimeout,
-		// what is typed here goes to the api alone
-		CheckRedirect: func(request *http.Request, via []*http.Request) error { return http.ErrUseLastResponse },
-	}}
 	fmt.Fprintf(tty, "%s\nur keeps none of what you type here, and signs out again when it is done.\n", why)
 	fmt.Fprint(tty, "Email address or phone number, or Enter for a sign-in code or a seed phrase: ")
 	userAuth, err := tty.readLine()
@@ -316,6 +327,11 @@ func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) e
 
 // Asks a yes or no on the terminal after lines, what the person has to know first. A no says that nothing changed.
 func (self *urPersonSignIn) confirm(cli *urCli, question string, lines ...string) (bool, error) {
+	return confirmUrAfter(cli, question, lines...)
+}
+
+// As confirm, for an act that asks for no sign-in on the terminal.
+func confirmUrAfter(cli *urCli, question string, lines ...string) (bool, error) {
 	tty, err := cli.openTty()
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -358,25 +374,36 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 		return nil
 	}
 	refused := &struct {
-		Code string `json:"code"`
+		Code   string        `json:"code"`
+		Repair *urTeamRepair `json:"repair"`
 	}{}
 	if json.Unmarshal(answer, refused) != nil {
-		refused.Code = ""
+		refused.Code, refused.Repair = "", nil
+	}
+	if refused.Code != urTeamSsoRequiredCode || refused.Repair != nil && refused.Repair.Token == "" {
+		refused.Repair = nil
 	}
 	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
 		return errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
 	}
-	return &urPersonApiError{status: status, code: refused.Code, err: urApiRefusal(path, status, answer)}
+	return &urPersonApiError{status: status, code: refused.Code, repair: refused.Repair, err: urApiRefusal(path, status, answer)}
 }
 
 // The server's no, with its status and its code, "" where it has none.
 type urPersonApiError struct {
 	status int
 	code   string
+	// what an Owner whom their Team's provider keeps out gets with the no, nil for anybody else
+	repair *urTeamRepair
 	err    error
 }
 
-func (self *urPersonApiError) Error() string { return sidecar.HarnessSanitizeLine(self.err.Error()) }
+func (self *urPersonApiError) Error() string {
+	if self.repair != nil {
+		return self.repair.name() + " takes only its provider's sign-in. As an Owner you can repair the provider: ur admin idp repair"
+	}
+	return sidecar.HarnessSanitizeLine(self.err.Error())
+}
 func (self *urPersonApiError) Unwrap() error { return self.err }
 
 // Ends the sign-in's session, whatever became of ctx. What can't be ended is said, since it is listed among the

@@ -71,6 +71,8 @@ type GoAppPermission struct {
 	// the grant that this device's publish runs under, which withdrawing it ends
 	GrantId  []byte `json:"grant_id,omitempty"`
 	AtMillis int64  `json:"at_millis"`
+	// a publish that the person allowed at the very device it is for, which then asks its unlock (person_start.go)
+	Started bool `json:"started,omitempty"`
 }
 
 // What one file may do, as the vault keeps it.

@@ -56,6 +56,8 @@ type testUrcliServer struct {
 	scope         string
 	commandHeader http.Header
 	answer        any
+	// checks the command in place of commandBody, for a body no test can know before
+	checkCommand func(r *http.Request, body []byte)
 }
 
 // A synthetic auth key in §7.8's form: a 16-byte id and a 32-byte secret, lowercase base32 with no padding.
@@ -166,7 +168,9 @@ func (self *testUrcliServer) serve(w http.ResponseWriter, r *http.Request) {
 		if err := self.checkProof(r.Header.Get("DPoP"), "POST", origin+self.commandPath, testUrcliAccessToken); err != nil {
 			self.t.Errorf("the command's proof: %v", err)
 		}
-		if canonical, err := sidecar.CanonicalJson(body); err != nil || string(canonical) != self.commandBody {
+		if self.checkCommand != nil {
+			self.checkCommand(r, body)
+		} else if canonical, err := sidecar.CanonicalJson(body); err != nil || string(canonical) != self.commandBody {
 			self.t.Errorf("the command's body %s", body)
 		}
 		if bearer := r.Header.Values("X-UR-Invite-Bearer"); !slices.Equal(bearer, self.commandHeader.Values("X-UR-Invite-Bearer")) {

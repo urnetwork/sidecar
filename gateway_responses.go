@@ -501,7 +501,7 @@ func (self *GatewayFronts) prepare(request *http.Request, caller *GatewayCaller,
 	prepared.binding = binding
 	runId, agentId := binding.RunId, caller.Grant.AgentId
 	inferRequest.RunId, inferRequest.AgentId = &runId, &agentId
-	inferRequest.Binding = binding.InferBinding()
+	inferRequest.Binding = self.server.inferBinding(binding)
 	// where the call's prefix is warm: its run handle's run, else its session, else its head (entry 25 §50.6)
 	inferRequest.affinity = gatewayCacheAffinity(self.settings, binding, sessionId, inferRequest)
 	inferRequest.Budget = &InferBudgetRef{Kind: InferBudgetGrant, Id: caller.Grant.GrantId}
