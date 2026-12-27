@@ -405,7 +405,7 @@ func mcpEvsDroppedError(drop *sidecar.EvsDropState) *McpError {
 }
 
 // EVS_PREFIX_RULE as a tool answers it (DESIGN-DETAILS 16.2.7, 16.2.5, 8.2.8; QD-801): the code and its detail, one of
-// refused, pending, update, depth, unavailable, base and tag, in constant text. The path the rules hold is the
+// refused, pending, update, depth, unavailable, base, tag and merge, in constant text. The path the rules hold is the
 // caller's own and is in no answer (I-13).
 func mcpEvsPrefixRuleError(err error) error {
 	detail := ""
@@ -434,6 +434,7 @@ var (
 		"unavailable": errors.New("EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy"),
 		"base":        errors.New("EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes"),
 		"tag":         errors.New("EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes"),
+		"merge":       errors.New("EVS_PREFIX_RULE (merge): the merge brings files into this shared branch that this device may not change there: push it as a new branch or to a branch of your own, or merge this branch into main"),
 	}
 )
 
