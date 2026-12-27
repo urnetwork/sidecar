@@ -5242,7 +5242,7 @@ A harness in the enclave container sends only under §7.12’s tainted request r
 
 **The network's indexer enclave** (CO-19, CO-20). A network's mail and search services run on its indexer, an always-on sidecar an Owner or Admin designates (DESIGN §3.6's `IndexerSet`), and a network may make one enclave that indexer, so a person without an always-on desktop still has one. CO-19 asks whether that is supported: the design supports it whole, from the mail setup's offer through each member's grant to every restart, and it reaches users once an enclave provider passes its gate in a form the Where row allows; until then the setup offers an always-on device, as DESIGN does:
 
-**Not open yet: the network's mail.** No enclave is given it until every app and `ur` show each member at once that it reads their new mail, and the member's own device checks the reader (`EnclaveSettings.IndexerMail`, off). Until then setup refuses it with that reason before a price, and an enclave in the person's own cloud runs the network's search and mirror, the mail staying with the devices that receive it.
+**Which enclave gets the network's mail.** One of ours, under its own `enclave_id` alone, by which every member is told at once and each member's device looks at the reader itself (`EnclaveSettings.IndexerMail`, on; "As it ships first", below). A device that can't look at a reader makes no such enclave: setup refuses it with that reason before a price. An enclave in the person's own cloud runs the network's search and mirror, the mail staying with the devices that receive it.
 
 | | |
 |---|---|
