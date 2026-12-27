@@ -91,12 +91,14 @@ bridge_forward_compile.go
 bridge_forward_follow.go
 bridge_forward_heads.go
 bridge_forward_keys.go
+bridge_forward_share.go
 bridge_forward_sign.go
 bridge_ledger.go
 bridge_ledger_fold.go
 bridge_rows.go
 bridge_share_open.go
 bridge_share_seal.go
+bridge_share_signer_use.go
 bridge_statement.go
 bridge_statement_rules.go
 client_key_listing.go

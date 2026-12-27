@@ -432,6 +432,7 @@ type ForwarderSink interface {
 	// pending until SetState brings another.
 	DropState(from uint64) error
 	Decision() BridgeSinkDecision
+	// A sink that also is a BridgeShareResigner signs a share's links again when a compile brings its new signer.
 }
 
 // One network's forwarding records, sealed, in the VPN component's own container (DESIGN-DETAILS 4.2.2's store):
@@ -642,6 +643,8 @@ type Forwarder struct {
 	keyFetcher *forwarderKeyFetcher
 	bindings   *BridgeBindingCache
 	lateAsks   *GkmLateAsks
+	// the signers of the shares the state in force links over (bridge_forward_share.go)
+	shares bridgeComponentShares
 
 	stateLock sync.Mutex
 	// what run owns, read by Status, LinkTargets and RepoKeyAt under stateLock
@@ -770,6 +773,7 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		return nil, err
 	}
 	self.signingKeys = signingKeys
+	self.openShares()
 	go self.run()
 	return self, nil
 }
@@ -1161,6 +1165,9 @@ func (self *Forwarder) start() {
 	case decision.State == BridgeSinkEnforcing && self.args.Binding != nil && compiled.BindingsUnanswered:
 		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
 		// the process, so one compile asks for it, and waits for the next read as any compile does
+		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && self.shareSignersUnread():
+		// the shares' signers went with the process
 		self.wantCompileAt(startedAt)
 	}
 }
