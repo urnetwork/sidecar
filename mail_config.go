@@ -364,6 +364,8 @@ type MailBurnerInfo struct {
 	Successor     string
 	RotatedMillis uint64
 	EndsMillis    uint64
+	// The device that may give the label out while no Sidecar runs there, zero once a site has it (mail_burner_spare.go).
+	SpareOf Id
 }
 
 // One path as the table holds it: evs's newest version of it, and the record a reader honors there, if any.

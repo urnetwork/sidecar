@@ -429,6 +429,7 @@ type MailClient struct {
 	blocks mailBlockCache
 	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
 	blockPublishTurn chan struct{}
+	fillMark         mailFillMark
 	listRules        mailListRuleParts
 	spam             mailSpamParts
 	networkId        Id
