@@ -10,10 +10,14 @@ import (
 	"time"
 )
 
-// testDeviceLimitPlatform with an api that answers how many devices the network has connected, of 4.
+// testDeviceLimitPlatform with an api that answers how many devices the network has connected, of 4. Lifted, it answers
+// no limit and no count, as while the limits are switched off or the count can't be read. An older api knows neither.
 type testDeviceRoomPlatform struct {
 	*testDeviceLimitPlatform
 	connectedCount atomic.Int64
+	lifted         atomic.Bool
+	older          atomic.Bool
+	askCount       atomic.Int64
 }
 
 // See SidecarApiPlatform.
@@ -21,6 +25,13 @@ func (self *testDeviceRoomPlatform) ApiTransport() http.RoundTripper {
 	return &scriptedApiTransport{answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
 		if request.URL.Path != "/sidecar/limits" {
 			return syntheticResponse(request, http.StatusNotFound, `{}`, nil), nil
+		}
+		self.askCount.Add(1)
+		if self.lifted.Load() {
+			return syntheticResponse(request, http.StatusOK, `{"tier":"free","enforced":false,"limits":{"concurrent_clients":-1}}`, nil), nil
+		}
+		if self.older.Load() {
+			return syntheticResponse(request, http.StatusOK, `{"tier":"free","enforced":true,"limits":{}}`, nil), nil
 		}
 		return syntheticResponse(request, http.StatusOK, fmt.Sprintf(
 			`{"tier":"free","enforced":true,"limits":{"concurrent_clients":4},"devices_connected":%d}`, self.connectedCount.Load()), nil), nil
@@ -90,5 +101,46 @@ func TestADeviceHeldOffReadsAsRefusedAtThePlatformsCount(t *testing.T) {
 	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.DeviceLimit != nil })
 	if status.DeviceLimit.Used != 4 || status.DeviceLimit.Limit != 4 || status.DeviceLimitRetryAt.IsZero() {
 		t.Fatalf("held off until %s by %+v", status.DeviceLimitRetryAt, status.DeviceLimit)
+	}
+}
+
+// Once the limit is lifted nobody is refused any more, so a device still held off tries at the next look, though api says
+// no count.
+func TestADeviceHeldOffTriesOnceTheLimitIsLifted(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestDeviceRoomPlatform(4)
+	settings := testSidecarSettings(platform)
+	settings.DeviceLimitRoomInterval = 20 * time.Millisecond
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	platform.awaitOpened(t, 1)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	platform.retryTime.Set(time.Now().Add(15 * time.Minute))
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.DeviceLimit != nil })
+	platform.lifted.Store(true)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool {
+		return status.DeviceLimit == nil && status.DeviceLimitRetryAt.IsZero()
+	})
+}
+
+// An api that knows no such limit says nothing of room: the hold ends by itself.
+func TestADeviceHeldOffWaitsWhereApiKnowsNoDeviceLimit(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestDeviceRoomPlatform(4)
+	platform.older.Store(true)
+	settings := testSidecarSettings(platform)
+	settings.DeviceLimitRoomInterval = 5 * time.Millisecond
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	platform.awaitOpened(t, 1)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	retryTime := time.Now().Add(15 * time.Minute)
+	platform.retryTime.Set(retryTime)
+	before := platform.askCount.Load()
+	for end := time.Now().Add(30 * time.Second); platform.askCount.Load() < before+5; time.Sleep(time.Millisecond) {
+		if !time.Now().Before(end) {
+			t.Fatal("the device doesn't look for room")
+		}
+	}
+	if status := sidecar.Status(); status.DeviceLimit != nil || !status.DeviceLimitRetryAt.Equal(retryTime) {
+		t.Fatalf("held off until %s by %+v, want until %s", status.DeviceLimitRetryAt, status.DeviceLimit, retryTime)
 	}
 }

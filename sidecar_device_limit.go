@@ -29,17 +29,24 @@ func (self *sidecarConnectGeneration) watchDeviceLimit() {
 			}
 			continue
 		}
-		if limits, err := core.sidecarApi.Limits(self.generation.ctx); err == nil && limits.DevicesConnected != nil {
+		if limits, err := core.sidecarApi.Limits(self.generation.ctx); err == nil {
+			limit, known := limits.Limits[QuotaLimitKeyConcurrentClients]
+			// below 0 is no limit, also where api could not count: it refuses nobody then, and says no count
+			lifted := known && limit < 0
 			full := QuotaDeviceRoom(limits, 1)
-			if full == nil && looked {
+			if looked && (lifted || full == nil && limits.DevicesConnected != nil) {
 				self.platformClient.EndDeviceLimitHold()
 				continue
 			}
-			if limit := limits.Limits[QuotaLimitKeyConcurrentClients]; full == nil && 0 < limit {
+			switch {
+			case lifted:
+				self.setDeviceLimit(nil)
+			case full != nil:
+				self.setDeviceLimit(full)
+			case limits.DevicesConnected != nil && 0 < limit:
 				// a device left since the platform counted
-				full = &QuotaRefusal{LimitKey: QuotaLimitKeyConcurrentClients, Limit: limit, Used: limit, Upgrade: limits.Tier == "free"}
+				self.setDeviceLimit(&QuotaRefusal{LimitKey: QuotaLimitKeyConcurrentClients, Limit: limit, Used: limit, Upgrade: limits.Tier == "free"})
 			}
-			self.setDeviceLimit(full)
 		}
 		looked = true
 		select {
