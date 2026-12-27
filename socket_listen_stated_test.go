@@ -9,7 +9,7 @@
 //   - a listener states the end of its own publish grant as this device's config reads it, the end of the listen grant
 //     it asked where that is sooner, SocketPublishNoEndMillis where neither ends, and none where the config gives
 //     no publish grant in the mode it registers;
-//   - a publish renewed, and then revoked, on this device reaches the service with the next call, at once.
+//   - a publish renewed, made endless, and then revoked, on this device reaches the service with the next call, at once.
 //
 // Synthetic values only.
 
@@ -159,7 +159,12 @@ func TestSocketListenStatesItsPublishGrantsEnd(t *testing.T) {
 	if stated := publish.awaitStated("tls/443/blog"); stated != renewedEnd {
 		t.Fatalf("the renewed publish stated %d, want %d", stated, renewedEnd)
 	}
-	// revoked on this device, it states none, which a Community service refuses
+	// made to last until it's ended, it says so
+	publish.change(func() { publish.rule.Expires = 0 })
+	if stated := publish.awaitStated("tls/443/blog"); stated != SocketPublishNoEndMillis {
+		t.Fatalf("the publish with no end stated %d, want %d", stated, int64(SocketPublishNoEndMillis))
+	}
+	// revoked on this device, it states none, never as one with no end: the service refuses none on every plan
 	publish.change(func() { publish.rule.Actions = []uint32{uint32(protocol.AclAction_ACL_ACTION_LISTEN)} })
 	if stated := publish.awaitStated("tls/443/blog"); stated != 0 {
 		t.Fatalf("the revoked publish stated %d, want none", stated)
