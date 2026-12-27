@@ -181,6 +181,10 @@ type GkmReconcilerSettings struct {
 	// gkm-5: a Welcome and its pointers at most this long, a pointer earlier once its recipient acked past its
 	// epoch: 90 days.
 	WelcomeLifetime time.Duration
+	// gkm-4: a ReaderKey goes this long after its not_after, and a removed sidecar's at its not_after: 400 days. No key is
+	// sealed to a lapsed one, but its age is how long its device has not run, by which a member's closed browsers leave the
+	// list (§7.10's stale row; sidecar's gkm_worker_use.go). It is past every stale_leaf_days a year and a month long.
+	ReaderKeyRetention time.Duration
 	// pending repeats this often while a gate is closed (§10.6's pending changes: 60 s).
 	PendingHintInterval time.Duration
 	// pending repeats this often while a holder dropped since the newest epoch's pin and time, the gate open or
@@ -257,6 +261,7 @@ func DefaultGkmReconcilerSettings() *GkmReconcilerSettings {
 		OlderKeyDeliveryAge: 30 * 24 * time.Hour,
 		KeyPackageLifetime:  90 * 24 * time.Hour,
 		WelcomeLifetime:     90 * 24 * time.Hour,
+		ReaderKeyRetention:  400 * 24 * time.Hour,
 		PendingHintInterval: 60 * time.Second,
 		ExpiryHorizon:       24 * time.Hour,
 
@@ -304,6 +309,7 @@ func (self *GkmReconcilerSettings) Validate() error {
 		{name: "OlderKeyDeliveryAge", value: int64(self.OlderKeyDeliveryAge)},
 		{name: "KeyPackageLifetime", value: int64(self.KeyPackageLifetime)},
 		{name: "WelcomeLifetime", value: int64(self.WelcomeLifetime)},
+		{name: "ReaderKeyRetention", value: int64(self.ReaderKeyRetention)},
 		{name: "PendingHintInterval", value: int64(self.PendingHintInterval)},
 		{name: "DroppedLeafHintInterval", value: int64(self.DroppedLeafHintInterval)},
 		{name: "ExpiryHorizon", value: int64(self.ExpiryHorizon)},

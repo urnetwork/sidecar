@@ -128,6 +128,9 @@ func (self *testUrMailClient) CreateAlias(ctx context.Context, args *sidecar.Mai
 	}
 	self.created = append(self.created, args.LocalPart)
 	lookup := &sidecar.MailAddressLookup{Known: true, Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, Address: args.LocalPart + "@acme.root.example"}
+	if args.Agent {
+		lookup.Kind = protocol.MailAddressKind_MAIL_ADDRESS_AGENT
+	}
 	self.addresses = append(self.addresses, lookup)
 	return lookup, nil
 }
@@ -193,6 +196,20 @@ func TestUrIdCreateListAndRemove(t *testing.T) {
 	}
 	if len(target.networks) != 3 || target.networks[0] != "acme" || target.networks[1] != "" {
 		t.Fatalf("networks %v", target.networks)
+	}
+}
+
+// With --agent the address is an agent's, and lists as one.
+func TestUrIdCreateAgentAddress(t *testing.T) {
+	target := &testUrMailTarget{client: &testUrMailClient{}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	if code := testUrRun(cli, "id", "create", "fixer", "--agent"); code != urExitOk || !strings.Contains(stdout.String(), "fixer@acme.root.example") {
+		t.Fatalf("create: exit %d: %s", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := testUrRun(cli, "id", "ls"); code != urExitOk || !strings.Contains(stdout.String(), "agent   fixer@acme.root.example") {
+		t.Fatalf("ls: exit %d: %q", code, stdout.String())
 	}
 }
 

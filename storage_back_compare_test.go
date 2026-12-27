@@ -1,0 +1,109 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+// What a comparison offers and who could read what it brings (storage_back_compare.go).
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A rule that lets a member read every repo of files, whose target is sixteen zero bytes.
+func (self *testConfigNet) readEveryRepo(memberId Id) {
+	self.t.Helper()
+	self.withAclRows(func(rows *protocol.AclRows) {
+		groupId := testConfigId("group of everybody who reads all")
+		rows.HasDocument = true
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: groupId.Bytes(), MemberIds: [][]byte{memberId.Bytes()}})
+		rows.Rules = append(rows.Rules, &protocol.AclRule{
+			RuleId: testConfigId("rule of everybody who reads all").Bytes(), SrcAtoms: [][]byte{groupId.Bytes()},
+			Targets: []*protocol.AclTarget{{RepoId: make([]byte, len(Id{}))}}, Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_READ)},
+		})
+	})
+}
+
+// What comes into a repo of its own is read by nobody who couldn't read it where it comes from: not by a member that a
+// rule since lets read every repo, by nobody else for a takeout, and the person's own devices are none of others.
+func TestNobodyNewReadsWhatComesBack(t *testing.T) {
+	net := newTestConfigNet(t)
+	repoId := net.createGeneralRepo("notes")
+	other := net.admitMemberDevice("ann")
+	net.admitDevice(net.owner, net.device("the owner's tablet", net.ownerMemberId), 0)
+	before := net.log.State()
+	now := time.UnixMilli(net.timeMs)
+	readers := func(from *ConfigState, to *ConfigState) []Id {
+		t.Helper()
+		readerIds, err := storageBackReaders(from, repoId, to, net.owner.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readerIds
+	}
+	if got := readers(before, before); len(got) != 0 {
+		t.Errorf("with no rule a new repo is read by %v", got)
+	}
+	net.readEveryRepo(other.memberId)
+	after := net.log.State()
+	if got := readers(nil, after); !slices.Equal(got, []Id{other.sidecarId}) {
+		t.Errorf("a takeout's files would be read by %v", got)
+	}
+	// the repo stands, and the member reads it there by the rule
+	if got := readers(before, after); len(got) != 0 {
+		t.Errorf("one who reads the repo that is here is new to its copy: %v", got)
+	}
+	// a repo that is gone here is held to its export's own rules
+	goneId := testConfigId("a repo that only the export has")
+	if got, err := storageBackReaders(before, goneId, after, net.owner.sidecarId, now); err != nil || !slices.Equal(got, []Id{other.sidecarId}) {
+		t.Errorf("a repo that is gone would be read by %v, %v", got, err)
+	}
+}
+
+// The lines a count makes: what is missing chosen for the person, what was erased on a line of its own that nobody chose,
+// what somebody else could read not to be chosen at all, and each under a name that nothing here has.
+func TestTheLinesOfAPart(t *testing.T) {
+	sourceId, takenId := NewId(), NewId()
+	record := &storageBackRecord{
+		SourceKind: StorageBringBackExport, SourceId: NewId(), MadeAtMs: 1795162500000, Made: map[string]Id{},
+	}
+	label := record.label()
+	compare := &storageBackCompare{record: record, canName: true, names: map[Id]string{
+		sourceId: "notes", takenId: storageMigrateKeptName("notes", label),
+	}}
+	part := func() *storageBackPart {
+		return &storageBackPart{
+			StorageBringBackPart: StorageBringBackPart{Key: sourceId.String(), Kind: StorageBroughtRepositories, Name: "notes"},
+			SourceId:             &sourceId, Way: storageBackWayFiles,
+		}
+	}
+	both := compare.countedParts(part(), &storageBackCount{all: 5, missing: 2, missingBytes: 20, erased: 1, erasedByteCount: 7}, false, false)
+	if len(both) != 2 {
+		t.Fatalf("%d lines", len(both))
+	}
+	missing, erased := both[0], both[1]
+	wantAs := storageMigrateKeptName("notes", label+" 2")
+	if missing.State != StorageBringBackDiffers || !missing.Chosen || !missing.CanChoose || missing.Count != 2 || missing.ByteCount != 20 || missing.As != wantAs {
+		t.Errorf("what is missing: %+v", missing)
+	}
+	if erased.State != StorageBringBackErased || erased.Chosen || !erased.CanChoose || erased.Count != 1 || erased.ByteCount != 7 || !erased.Erased || erased.Key == missing.Key {
+		t.Errorf("what was erased: %+v", erased)
+	}
+	if same := compare.countedParts(part(), &storageBackCount{all: 5}, false, false); len(same) != 1 || same[0].State != StorageBringBackSame || same[0].CanChoose || same[0].Chosen || same[0].As != "" {
+		t.Errorf("what is the same: %+v", same)
+	}
+	if closed := compare.countedParts(part(), &storageBackCount{all: 1, missing: 1}, false, true); closed[0].CanChoose || closed[0].Chosen || closed[0].Stayed != StorageStaysReaders {
+		t.Errorf("what somebody else could read: %+v", closed[0])
+	}
+	compare.canName = false
+	if closed := compare.countedParts(part(), &storageBackCount{all: 1, missing: 1}, false, false); closed[0].CanChoose || closed[0].Stayed != StorageStaysRules {
+		t.Errorf("a device that names no repo: %+v", closed[0])
+	}
+	// a repo that is gone here goes on under its own name
+	compare.canName, compare.names = true, map[Id]string{}
+	if gone := compare.countedParts(part(), &storageBackCount{all: 1, missing: 1}, true, false); gone[0].State != StorageBringBackMissing || gone[0].As != "" {
+		t.Errorf("a repo that is gone: %+v", gone[0])
+	}
+}

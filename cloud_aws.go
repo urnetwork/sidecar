@@ -156,6 +156,9 @@ type CloudAwsSettings struct {
 	StopPollInterval time.Duration
 	// The longest a VM may take to stop for new user data before the write is given up.
 	StopWaitTimeout time.Duration
+	// The pause between two looks at what a delete waits for, and the most looks at one thing (cloud_aws_erase.go).
+	ErasePollInterval time.Duration
+	ErasePollMaxCount int
 	// The release's dated price table (question storage-plan-cloud-prices, QD-1541), which each promoted release
 	// publishes and lists in its sums; the zero table, undated and empty, as in every build no release has set one in,
 	// shows no price.
@@ -180,7 +183,10 @@ func DefaultCloudAwsSettings() *CloudAwsSettings {
 		SessionRenewBefore:     time.Minute,
 		StopPollInterval:       5 * time.Second,
 		StopWaitTimeout:        5 * time.Minute,
+		ErasePollInterval:      5 * time.Second,
+		ErasePollMaxCount:      120,
 		SevSnpFeePercent:       10,
+		PriceTable:             *cloudAwsReleasePrices(),
 	}
 }
 
@@ -775,57 +781,13 @@ func cloudAwsOfferedMachineTypes(offer *CloudOfferSettings) []string {
 	return types
 }
 
-// Terminates the VM, deletes its data volume, and deletes each trust anchor the stack's resources name, this device's
-// last, which ends its access. What the role cannot delete stays: the stack's network, role and profile, which the
-// person deletes with the stack in the console. A volume still attached while the VM terminates is refused
-// CLOUD_CONFLICT, and a second delete goes on from there. A stack that is only planned is looked for first, which needs
-// the credential that Return to the app brings: the person may have approved it in the console without coming back.
+// Deletes the stack whole, both halves of cloud_erase.go at once.
 func (self *cloudAwsAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
-	if stack != nil && stack.Cloud == CloudAws && stack.Names[cloudAwsNameInstance] == "" {
-		credential, err := self.args.Credentials.Get(stack.StackId)
-		if err != nil {
-			return err
-		}
-		if credential == nil {
-			return cloudRefusal(CloudCodeSignIn, "this device can't see whether the stack was made: open Return to the app in its outputs, or delete it in the AWS console")
-		}
-		if stack, err = self.FindStack(ctx, stack.StackId); err != nil || stack == nil {
-			return err
-		}
-	}
-	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
-	if err != nil {
+	if err := self.ErasePaid(ctx, stack); err != nil {
 		return err
 	}
-	now := self.now()
-	if err := cloudAwsInstanceAct(ctx, self.client, self.config, session, stack.Region, "TerminateInstances", instanceId, now); err != nil &&
-		!cloudAwsIsNotFound(err) {
-		return cloudAwsRefusal(err)
-	}
-	if volumeId := stack.Names[cloudAwsNameVolume]; volumeId != "" {
-		if err := cloudAwsDeleteVolume(ctx, self.client, self.config, session, stack.Region, volumeId, now); err != nil && !cloudAwsIsNotFound(err) {
-			return cloudAwsRefusal(err)
-		}
-	}
-	anchors := []string{}
-	for role, arn := range stack.Names {
-		if strings.HasPrefix(role, cloudAwsNameTrustAnchor+"/") {
-			anchors = append(anchors, arn)
-		}
-	}
-	slices.Sort(anchors)
-	if arn := stack.Names[cloudAwsNameTrustAnchor]; arn != "" {
-		anchors = append(anchors, arn)
-	}
-	for _, arn := range anchors {
-		if _, err := cloudAwsDeleteTrustAnchor(ctx, self.client, self.config, session, stack.Region, arn, now); err != nil && !cloudAwsIsNotFound(err) {
-			return cloudAwsRefusal(err)
-		}
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.sessions, stack.StackId)
-	return nil
+	_, err := self.EraseRest(ctx, stack, nil)
+	return err
 }
 
 // Adds a trust anchor for identity's CA, tagged with the stack, and keeps its ARN in stack.Names under

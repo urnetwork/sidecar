@@ -39,7 +39,7 @@ func TestProgramScheduleReasons(t *testing.T) {
 		{err: ended(HarnessStopDisclosureRequired, nil), reason: ProgramScheduleReasonModel, lasts: true},
 		{err: ended(HarnessStopError, &InferError{Code: InferErrorPlanNotAllowed}), reason: ProgramScheduleReasonModel, lasts: true},
 		{err: ErrScheduledPlanEnded, reason: ProgramScheduleReasonModel, lasts: true},
-		{err: refused(ProgramRunRefusedBudget, nil), reason: ProgramScheduleReasonBudget, lasts: true},
+		{err: refused(ProgramRunRefusedCeilings, ErrComputePolicyUnread), reason: ProgramScheduleReasonUnfinished},
 		{err: quota(InferQuotaReasonBudget, ComputeBudgetNameRun), reason: ProgramScheduleReasonBudget, lasts: true},
 		{err: ended(HarnessStopCost, nil), reason: ProgramScheduleReasonBudget, lasts: true},
 		{err: quota(InferQuotaReasonBalance, ""), reason: ProgramScheduleReasonBalance, lasts: true},

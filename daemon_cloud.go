@@ -157,7 +157,7 @@ func daemonCloudMethod[P any](name string, confirm bool, backends *DaemonCloudBa
 			if err := decodeDaemonSocketParams(call, params); err != nil {
 				return nil, err
 			}
-			return run(ctx, wizard, params)
+			return run(daemonCloudPresence(ctx, call), wizard, params)
 		},
 	}
 }
@@ -299,10 +299,7 @@ func DaemonCloudMethods(backends *DaemonCloudBackends) []*DaemonMethod {
 		daemonCloudMethod(DaemonMethodCloudResize, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudResizeParams) (any, error) {
 			return wizard.Resize(ctx, params.StackId, params.Shape, params.DataDiskGiB)
 		}),
-		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudDeleteParams) (any, error) {
-			args := &CloudDeleteArgs{CloudFactsArgs: CloudFactsArgs{StackId: params.StackId, Cloud: params.Cloud}, DeleteStore: params.DeleteStore, FactsSha256: params.FactsSha256, Removed: params.Removed}
-			return &DaemonCloudDoneReply{Done: true}, wizard.DeleteConfirmed(ctx, args)
-		}),
+		daemonCloudMethod(DaemonMethodCloudDelete, true, backends, daemonCloudDelete),
 		daemonCloudMethod(DaemonMethodCloudForget, true, backends, func(ctx context.Context, wizard *CloudWizard, params *DaemonCloudStackParams) (any, error) {
 			return &DaemonCloudDoneReply{Done: true}, wizard.Forget(ctx, params.StackId)
 		}),

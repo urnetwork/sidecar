@@ -61,15 +61,17 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 		return !storageRefHosted(source) && source.HolderId != nil && *source.HolderId == identity.SidecarId &&
 			len(source.GenesisSha256) != 0
 	}
-	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return !ofIsland(migration) })
+	record, err := self.storageStateRecord()
+	if err != nil {
+		return StorageStoreRef{}, false, err
+	}
+	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool {
+		return !ofIsland(migration) || storageImportGone(migration, record)
+	})
 	for _, migration := range migrations {
 		if migration.State != SidecarMigrationDone {
 			return migration.Source.clone(), true, nil
 		}
-	}
-	record, err := self.storageStateRecord()
-	if err != nil {
-		return StorageStoreRef{}, false, err
 	}
 	left := record.storeLeftHeld()
 	if len(migrations) != 0 {

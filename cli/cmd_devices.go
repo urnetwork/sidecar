@@ -120,6 +120,9 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "list"):
 		return runUrDevicesList(ctx, cli, options)
 	}
+	if urOptionBool(options, "list") {
+		return runUrDevicesList(ctx, cli, options)
+	}
 	if urOptionBool(options, "refuse") {
 		return runUrDevicesRefuse(ctx, cli, options)
 	}

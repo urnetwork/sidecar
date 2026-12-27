@@ -1,6 +1,7 @@
 // ur id (§15.8, R-MAIL-3; MAIL-M7-17): a network's mail addresses, thin over the daemon's MailClient.
 //
-//	ur id create <name> [--network=<net>]                <name>@<net>.<root>, delivering to this member's mailbox
+//	ur id create <name> [--agent] [--network=<net>]      <name>@<net>.<root>, delivering to this member's mailbox;
+//	                                                     with --agent the address of this member's agent of that name
 //	ur id admin-create [--network=<net>]                 the network's admin@, postmaster@ and abuse@: made, finished, moved
 //	                                                     to its Team or repaired, confirmed on the terminal
 //	ur id group-create <name> [--private] [--network=<net>]
@@ -50,7 +51,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name: "id",
-		usage: "  ur id create <name> [--network=<net>]\n" +
+		usage: "  ur id create <name> [--agent] [--network=<net>]\n" +
 			"  ur id admin-create [--network=<net>]\n" +
 			"  ur id group-create <name> [--private] [--network=<net>]\n" +
 			"  ur id group-add <group> <member_id> [--network=<net>]\n" +
@@ -69,9 +70,11 @@ type urIdParams struct {
 	Name    string `json:"name,omitempty"`
 	// group_create's: the name a team network's directory announces the group's repo under, which an app's Burner
 	// names it by; the group's name where none is given, as ur id group-create gives none.
-	DisplayName string      `json:"display_name,omitempty"`
-	Private     bool        `json:"private,omitempty"`
-	MemberId    *sidecar.Id `json:"member_id,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	Private     bool   `json:"private,omitempty"`
+	// create's: the address is the agent's of that name.
+	Agent    bool        `json:"agent,omitempty"`
+	MemberId *sidecar.Id `json:"member_id,omitempty"`
 }
 
 // A group member write or address removal may identify the selected group.
@@ -253,7 +256,7 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: params.Name})
+				lookup, err := client.CreateAlias(ctx, &sidecar.MailAliasCreateArgs{LocalPart: params.Name, Agent: params.Agent})
 				if err != nil {
 					return urIdPending(err)
 				}
@@ -438,6 +441,7 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case options["create"] == true:
 		params.Name = urOptionString(options, "<name>")
+		params.Agent, _ = options.Bool("--agent")
 		reply, err := callUrIdApproved(ctx, cli, urMethodIdCreate, params, false)
 		if err != nil {
 			return err

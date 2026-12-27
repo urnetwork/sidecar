@@ -83,8 +83,8 @@ type BridgeSettings struct {
 	// The ShareCert format's limits a host holds a share link's certificate to (§17.9's admit row): 168 h and §8.6's
 	// 60 s (bridge.DefaultShareCertSettings), which the accepting network's keyring shares. Nil is the format's own.
 	ShareCert *bridge.ShareCertSettings
-	// Whether a link's window client may go direct, peer to peer: false until C3 (D-PROTO-10, D-BRIDGE-5), so
-	// BridgeLinkMultiClientSettings overrides direct mode off and a link relays.
+	// Whether this host's links may go direct, peer to peer, where the rules let one (D-PROTO-10, D-BRIDGE-5;
+	// bridge_link_direct.go): true. A link of a share, to a paired device or to a model exit relays whatever this says.
 	LinkAllowDirect bool
 	// How many links a bridge holds open before building another closes its least recently used idle one: §18.4's
 	// memory budget counted in links, since a window client carries a whole client graph (§17.5's memory row). It is
@@ -214,6 +214,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		LinkBindingMaxByteCount:         8 * 1024,
 		WindowDelegation:                bridge.DefaultWindowDelegationSettings(),
 		ShareCert:                       bridge.DefaultShareCertSettings(),
+		LinkAllowDirect:                 true,
 		LinkCountMax:                    64,
 		LinkRoomIdleTimeout:             60 * time.Second,
 		RejectPerSecond:                 20,

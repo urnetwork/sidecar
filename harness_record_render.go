@@ -91,7 +91,7 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, err := sessionHarnessContextEntry(live)
+	entry, err := sessionHarnessEntryOf(live.Item)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (self *harnessSessionNode) shapeOf() (*harnessNodeShape, error) {
 		if err != nil {
 			return nil, err
 		}
-		entry, err := sessionHarnessContextEntry(recorded)
+		entry, err := sessionHarnessEntryOf(recorded.Item)
 		if err != nil {
 			return nil, err
 		}

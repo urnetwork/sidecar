@@ -156,6 +156,9 @@ type storageStateOwnStore struct {
 	LeftSha256 []byte `json:"left_sha256,omitempty"`
 	// This device held that store before it went to another: it opens as a source, whose jobs free what went.
 	LeftHeld bool `json:"left_held,omitempty"`
+	// It is no island: this device's full copy of the network's store, which took the lost holder's place
+	// (storage_take_over.go).
+	Copied bool `json:"copied,omitempty"`
 }
 
 // The island of this device's own whose Genesis is still to be made, nil for none.
@@ -170,7 +173,7 @@ func (self *StorageStateRecord) ownStoreBegun() *storageStateOwnStore {
 // whichever name its person has it now.
 func (self *StorageStateRecord) beganOwnStore(genesisSha256 []byte) bool {
 	return self != nil && len(genesisSha256) == sha256.Size && slices.ContainsFunc(self.StoresOwn, func(own storageStateOwnStore) bool {
-		return bytes.Equal(own.GenesisSha256, genesisSha256)
+		return !own.Copied && bytes.Equal(own.GenesisSha256, genesisSha256)
 	})
 }
 
@@ -294,7 +297,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	for _, own := range self.StoresOwn {
 		record.StoresOwn = append(record.StoresOwn, storageStateOwnStore{
 			Directory: bytes.Clone(own.Directory), GenesisSha256: bytes.Clone(own.GenesisSha256), LeftSha256: bytes.Clone(own.LeftSha256),
-			LeftHeld: own.LeftHeld,
+			LeftHeld: own.LeftHeld, Copied: own.Copied,
 		})
 	}
 	if self.Format2 != nil {

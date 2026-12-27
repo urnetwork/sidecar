@@ -70,6 +70,9 @@ const (
 	MessageType_GIT_HOST           MessageType = 5131
 	MessageType_GIT_HOST_RESULT    MessageType = 5132 // DESIGN-COMPUTE §57.4; peer RPC on the control class too, an agents'
 	// enclave asking a device of its sponsor (owner decision 1593)
+	MessageType_STORAGE_COPY        MessageType = 5133
+	MessageType_STORAGE_COPY_RESULT MessageType = 5134 // §11.13; peer RPC between a network's own devices about the full
+	// copies of its storage; JSON bodies (storage_copy_peer.go)
 	MessageType_TLS_EDGE_OPEN          MessageType = 5377
 	MessageType_TLS_HINT               MessageType = 5378 // §13; StreamOpen metadata; push tls
 	MessageType_TLS_CHARGE_BIND        MessageType = 5379
@@ -137,6 +140,8 @@ var (
 		5130: "ENCLAVE_MODEL_OPEN",
 		5131: "GIT_HOST",
 		5132: "GIT_HOST_RESULT",
+		5133: "STORAGE_COPY",
+		5134: "STORAGE_COPY_RESULT",
 		5377: "TLS_EDGE_OPEN",
 		5378: "TLS_HINT",
 		5379: "TLS_CHARGE_BIND",
@@ -197,6 +202,8 @@ var (
 		"ENCLAVE_MODEL_OPEN":       5130,
 		"GIT_HOST":                 5131,
 		"GIT_HOST_RESULT":          5132,
+		"STORAGE_COPY":             5133,
+		"STORAGE_COPY_RESULT":      5134,
 		"TLS_EDGE_OPEN":            5377,
 		"TLS_HINT":                 5378,
 		"TLS_CHARGE_BIND":          5379,
@@ -254,7 +261,7 @@ var File_protocol_types_proto protoreflect.FileDescriptor
 
 const file_protocol_types_proto_rawDesc = "" +
 	"\n" +
-	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xc3\t\n" +
+	"\x14protocol/types.proto\x12\x11urnetwork.sidecar*\xf0\t\n" +
 	"\vMessageType\x12\x15\n" +
 	"\x11MESSAGE_TYPE_NONE\x10\x00\x12\t\n" +
 	"\x05HELLO\x10\x01\x12\x10\n" +
@@ -294,7 +301,9 @@ const file_protocol_types_proto_rawDesc = "" +
 	"\x17ENCLAVE_SETTINGS_RESULT\x10\x89(\x12\x17\n" +
 	"\x12ENCLAVE_MODEL_OPEN\x10\x8a(\x12\r\n" +
 	"\bGIT_HOST\x10\x8b(\x12\x14\n" +
-	"\x0fGIT_HOST_RESULT\x10\x8c(\x12\x12\n" +
+	"\x0fGIT_HOST_RESULT\x10\x8c(\x12\x11\n" +
+	"\fSTORAGE_COPY\x10\x8d(\x12\x18\n" +
+	"\x13STORAGE_COPY_RESULT\x10\x8e(\x12\x12\n" +
 	"\rTLS_EDGE_OPEN\x10\x81*\x12\r\n" +
 	"\bTLS_HINT\x10\x82*\x12\x14\n" +
 	"\x0fTLS_CHARGE_BIND\x10\x83*\x12\x1b\n" +

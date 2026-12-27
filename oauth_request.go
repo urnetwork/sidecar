@@ -314,7 +314,7 @@ func connectionRequestArgsOf(raw []byte, settings *OauthSettings) (*connectionRe
 }
 
 // The card args ask for, read against the policy, the definitions and the member's connections now, showing nothing.
-func (self *ServiceComponent) requestCard(ctx context.Context, args *connectionRequestArgs, tainted bool) (*ConnectionRequestCard, error) {
+func (self *ServiceComponent) requestCard(ctx context.Context, args *connectionRequestArgs, platform DeviceSealPlatform, tainted bool) (*ConnectionRequestCard, error) {
 	view, _, err := self.connectPolicy(ctx, false)
 	if err != nil {
 		return nil, err
@@ -333,6 +333,12 @@ func (self *ServiceComponent) requestCard(ctx context.Context, args *connectionR
 	}
 	if definition == nil || !view.AllowsService(definition.Id) {
 		return nil, serviceRefusal(ServiceCodeRefused, nil, "the network's policy lets its members connect no such service")
+	}
+	if platform == DeviceSealPlatformPage && !connectionStartsOn(definition, platform) {
+		return nil, &ServiceToolError{
+			Code:   ServiceCodeConnectOnDevice,
+			Reason: "Connect this service in the app or with ur connect on your own device. It can't be signed in to on ur.io.",
+		}
 	}
 	card := &ConnectionRequestCard{Kind: connectionRequestCardKind, RequestId: NewId().String(), Service: definition.Id, Name: definition.Name,
 		Features: []*ConnectionRequestFeature{}, Connection: args.Connection, Reason: args.Reason, Tainted: tainted}
@@ -379,13 +385,7 @@ func (self *ServiceComponent) Request(ctx context.Context, env *ConnectionReques
 	if err != nil {
 		return nil, err
 	}
-	if sidecarEnrolledPageLeg || platform == DeviceSealPlatformPage {
-		return nil, &ServiceToolError{
-			Code:   ServiceCodeConnectOnDevice,
-			Reason: "Connect this service in the app or with ur connect on your own device. The page cannot start a sign-in.",
-		}
-	}
-	card, err := self.requestCard(ctx, args, env.Tainted())
+	card, err := self.requestCard(ctx, args, platform, env.Tainted())
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

@@ -37,6 +37,8 @@ type LinkConditions struct {
 	Partition bool
 	// The carrier a frame reaches the receiver on, which it reads in connect.Peer. Empty: h1.
 	TransportType connect.TransportType
+	// How long each frame takes, in real time: 0, at once.
+	Delay time.Duration
 }
 
 type netLinkKey struct {
@@ -61,6 +63,8 @@ type netExchange struct {
 	// a client was ever added that ran on the platform fakes (runsOnPlatformFakes)
 	usedPlatformFakes bool
 	links             map[netLinkKey]*LinkConditions
+
+	delays netLinkDelays
 	// the class the issuer seals into a pair's contracts, data where none is set (subprotocol_net.go)
 	contractClasses map[netLinkKey]protocol.ContractClass
 	// the provide mode the issuer gives a pair's contracts, by source and destination, Network when unset
@@ -551,7 +555,11 @@ func (self *netExchange) forward(source *NetClient, frame []byte) {
 		connect.MessagePoolReturn(frame)
 		return
 	}
-	route := destination.receiveRoute(self.transportType(source.ClientId, destinationId), source.ClientId)
+	transportType := self.transportType(source.ClientId, destinationId)
+	route := destination.receiveRoute(transportType, source.ClientId)
+	if self.delay(source, destination, transportType, route, frame) {
+		return
+	}
 	select {
 	case route <- frame:
 	case <-destination.ctx.Done():
