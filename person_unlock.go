@@ -70,6 +70,8 @@ const (
 	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
 	// Another device let into the network that the prompt names (owner decision 1489; person_unlock_device.go).
 	PersonUnlockDeviceAdmit PersonUnlockPurpose = "device_admit"
+	// This device's first approval key in the network that the prompt names, which a program brings (person_unlock_device.go).
+	PersonUnlockKeyAdd PersonUnlockPurpose = "key_add"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
@@ -106,8 +108,8 @@ type PersonUnlockPrompt struct {
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's and PersonUnlockDeviceAdmit's: the
-	// network's name.
+	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's, PersonUnlockDeviceAdmit's and
+	// PersonUnlockKeyAdd's: the network's name.
 	Network string
 	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
 	// glance, and how many it leaves closed that are someone else's.
@@ -138,7 +140,8 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return promptLine(self.Act) != "" && self.Code != ""
 	case self.Purpose == PersonUnlockDeviceAdmit:
 		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
-	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
+	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove,
+		self.Purpose == PersonUnlockKeyAdd:
 		return mailSecretLine(self.Network) != ""
 	case self.Purpose == PersonUnlockStorageMoveWithout:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
@@ -271,6 +274,9 @@ func (self *PersonUnlockPrompt) Words() string {
 	case PersonUnlockDeviceAdmit:
 		return "let another device into the network " + self.network() + ", the one whose " + self.deviceMark() +
 			". Whoever has that device can then act there"
+	case PersonUnlockKeyAdd:
+		return "add an approval key on this computer for the network " + self.network() +
+			". Whoever has the key can approve as you here, and let in other devices"
 	case PersonUnlockRecoveryCode:
 		return "make a recovery code for the network " + self.network() +
 			", in the place of any older one. Whoever has the code can sign a device in as you"
