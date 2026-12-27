@@ -439,7 +439,7 @@ func (self *urStorageWizard) offerMove(ctx context.Context, reply *sidecar.Daemo
 	if !paid {
 		last = "Nothing goes to URnetwork until you say yes, and you pay nothing before your settings have arrived. If you stop there, they stay with URnetwork, and your mail, sessions and files stay on this computer."
 	}
-	lines = append(lines, "  It can't be moved back to your own devices yet.", last)
+	lines = append(lines, "  Once your plan has ended, you can move it back to a device of yours: ur storage home", last)
 	self.cli.printf("%s\n", strings.Join(lines, "\n"))
 
 	confirmed, err := confirmOnTty(self.cli, "Move and continue?")
