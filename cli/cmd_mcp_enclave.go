@@ -6,6 +6,9 @@
 //
 // The enclave's address, the record that its evidence is compared with and its tokens come through the daemon
 // (mcp_enclave_token.go).
+//
+// A person who runs it in a terminal has no session to carry: it signs them in at the enclave, for the harnesses that
+// start it later.
 
 package cli
 
@@ -13,6 +16,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/mcpbridge"
 )
 
@@ -26,6 +30,13 @@ func runUrMcpEnclave(ctx context.Context, cli *urCli, network string, requireEch
 	resolver, verifier, tokens, err := urMcpEnclaveParts(ctx, cli, network)
 	if err != nil {
 		return err
+	}
+	if cli.stdinIsTerminal() {
+		if _, err := tokens.Token(ctx, ""); err != nil {
+			return err
+		}
+		cli.printf("You are signed in at the MCP enclave of %s. A harness starts this command by itself: put it in the harness's settings as an MCP server.\n", sidecar.HarnessSanitizeLine(network))
+		return nil
 	}
 	bridge := &mcpbridge.Bridge{
 		Network:    network,

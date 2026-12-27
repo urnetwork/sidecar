@@ -1042,13 +1042,17 @@ paths:
         once. Any other caller is refused with 403.
 
         The sign-in is to the network that the person was signed in to, and
-        ends after `minutes` with no grace. It can't be renewed, and it is
-        refused a sign-in code, a client and the consent page itself, with
-        403 and the code `terminal_sign_in`.
+        ends after `minutes` with no grace. It is as old as the sign-in that
+        allowed it, so a password reset since then ends it too. It reaches
+        the routes that `ur`'s own commands call and no other, each of which
+        answers 403 with the code `terminal_sign_in`: it can't be renewed,
+        opens no other sign-in and changes no way to sign in.
 
         The answer holds `error` with a `code`: `used` where the token was
         spent before, since the answer is given once; `no_access` where the
-        person can't sign in to the network any more; and
+        person can't sign in to the network any more; `signed_out` where
+        their password was reset, or they signed out everywhere, after they
+        signed in to allow it; and
         `team_sso_required` where the team takes its identity provider alone
         and the person signed in another way.
       operationId: terminalSignIn
@@ -15894,7 +15898,7 @@ components:
               type: string
             code:
               type: string
-              enum: [used, no_access, team_sso_required]
+              enum: [used, no_access, signed_out, team_sso_required]
     SidecarWaitingRefuseArgs:
       type: object
       required: [sidecar_id]

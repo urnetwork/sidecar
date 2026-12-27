@@ -144,11 +144,11 @@ func testMcpEnclaveReturn(t *testing.T, reply *urMcpEnclaveTokenReply, with url.
 func TestUrMcpEnclaveSignsInAndRefreshes(t *testing.T) {
 	enclave := newTestMcpEnclave(t)
 	signIn := enclave.signIn(t)
-	opened, err := signIn.get(t.Context(), false)
+	opened, err := signIn.get(t.Context(), false, true)
 	if err != nil || opened.AuthorizeUrl == "" || opened.AccessToken != "" {
 		t.Fatalf("the first call: %+v %v", opened, err)
 	}
-	if again, err := signIn.get(t.Context(), false); err != nil || again.AuthorizeUrl != opened.AuthorizeUrl {
+	if again, err := signIn.get(t.Context(), false, true); err != nil || again.AuthorizeUrl != opened.AuthorizeUrl {
 		t.Fatalf("a second call opened another page: %+v %v", again, err)
 	}
 	if status := testMcpEnclaveReturn(t, opened, url.Values{"state": {"another"}, "code": {"theirs"}}); status != http.StatusNotFound {
@@ -157,27 +157,59 @@ func TestUrMcpEnclaveSignsInAndRefreshes(t *testing.T) {
 	if status := testMcpEnclaveReturn(t, opened, url.Values{"code": {"code-1"}}); status != http.StatusOK {
 		t.Fatalf("the return: %d", status)
 	}
-	token, err := signIn.get(t.Context(), true)
+	token, err := signIn.get(t.Context(), true, true)
 	if err != nil || token.AccessToken != "access of refresh+" || token.AuthorizeUrl != "" || enclave.held == nil || enclave.held.RefreshToken != "refresh+" {
 		t.Fatalf("the token: %+v %v, kept %v", token, err, enclave.kept)
 	}
-	if again, err := signIn.get(t.Context(), false); err != nil || again.AccessToken != token.AccessToken || len(enclave.kept) != 1 {
+	if again, err := signIn.get(t.Context(), false, true); err != nil || again.AccessToken != token.AccessToken || len(enclave.kept) != 1 {
 		t.Fatalf("a token that stands: %+v %v, kept %v", again, err, enclave.kept)
 	}
 	enclave.stateLock.Lock()
 	enclave.now = enclave.now.Add(time.Hour)
 	enclave.stateLock.Unlock()
-	if next, err := signIn.get(t.Context(), false); err != nil || next.AccessToken != "access of refresh++" || enclave.held.RefreshToken != "refresh++" {
+	if next, err := signIn.get(t.Context(), false, true); err != nil || next.AccessToken != "access of refresh++" || enclave.held.RefreshToken != "refresh++" {
 		t.Fatalf("an hour later: %+v %v, kept %v", next, err, enclave.kept)
 	}
-	if next, err := enclave.signIn(t).get(t.Context(), false); err != nil || next.AccessToken != "access of refresh+++" {
+	if next, err := enclave.signIn(t).get(t.Context(), false, true); err != nil || next.AccessToken != "access of refresh+++" {
 		t.Fatalf("after a new start: %+v %v", next, err)
 	}
 	enclave.stateLock.Lock()
 	enclave.refresh = "ended"
 	enclave.stateLock.Unlock()
-	if ended, err := enclave.signIn(t).get(t.Context(), false); err != nil || ended.AuthorizeUrl == "" || enclave.held != nil {
+	if ended, err := enclave.signIn(t).get(t.Context(), false, true); err != nil || ended.AuthorizeUrl == "" || enclave.held != nil {
 		t.Fatalf("after the person ended it: %+v %v, held %v", ended, err, enclave.held)
+	}
+}
+
+// After a no an agent is shown no other page, whichever of its processes asks. The person is, and an agent again after them.
+func TestUrMcpEnclaveAsksOnceForAnAgent(t *testing.T) {
+	enclave := newTestMcpEnclave(t)
+	signIn := enclave.signIn(t)
+	end := func(opened *urMcpEnclaveTokenReply) {
+		t.Helper()
+		_, open := signIn.standing()
+		testMcpEnclaveReturn(t, opened, url.Values{"error": {"access_denied"}})
+		if open != nil {
+			<-open.done
+		}
+	}
+	opened, err := signIn.get(t.Context(), false, true)
+	if err != nil || opened.AuthorizeUrl == "" {
+		t.Fatalf("the first page: %+v %v", opened, err)
+	}
+	end(opened)
+	for range 2 {
+		if again, err := signIn.get(t.Context(), false, true); !errors.Is(err, errUrMcpEnclaveAsked) {
+			t.Fatalf("an agent after the no: %+v %v", again, err)
+		}
+	}
+	own, err := signIn.get(t.Context(), false, false)
+	if err != nil || own.AuthorizeUrl == "" || own.AuthorizeUrl == opened.AuthorizeUrl {
+		t.Fatalf("the person: %+v %v", own, err)
+	}
+	end(own)
+	if again, err := signIn.get(t.Context(), false, true); !errors.Is(err, errUrMcpEnclaveAsked) {
+		t.Errorf("an agent after the person's own no: %+v %v", again, err)
 	}
 }
 
@@ -185,18 +217,18 @@ func TestUrMcpEnclaveSignsInAndRefreshes(t *testing.T) {
 func TestUrMcpEnclaveSignInRefused(t *testing.T) {
 	enclave := newTestMcpEnclave(t)
 	signIn := enclave.signIn(t)
-	opened, err := signIn.get(t.Context(), false)
+	opened, err := signIn.get(t.Context(), false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waited := make(chan error, 1)
 	go func() {
-		_, err := signIn.get(t.Context(), true)
+		_, err := signIn.get(t.Context(), true, true)
 		waited <- err
 	}()
-	// the sign-in may end before the other call waits for it: that call then answers a new page, which is no token either
+	// the sign-in may end before the other call waits for it: that call then hears that the person was asked already
 	testMcpEnclaveReturn(t, opened, url.Values{"error": {"access_denied"}})
-	if err := <-waited; err != nil && !errors.Is(err, mcpbridge.ErrSignInRefused) {
+	if err := <-waited; !errors.Is(err, mcpbridge.ErrSignInRefused) && !errors.Is(err, errUrMcpEnclaveAsked) {
 		t.Errorf("who waits: %v", err)
 	}
 	if enclave.held != nil || len(enclave.kept) != 0 {

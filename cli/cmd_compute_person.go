@@ -99,6 +99,7 @@ func runUrComputeSaleAsPerson(ctx context.Context, cli *urCli, sale *urComputeSa
 
 // See sidecar.ComputePersonSend.
 func (self *urPersonSignIn) computeSend(ctx context.Context, method string, path string, body []byte) (int, []byte, error) {
+	self.asks(method, path)
 	if method == http.MethodGet {
 		return urApiGet(ctx, self.client, self.apiUrl, path, self.byJwt, nil)
 	}

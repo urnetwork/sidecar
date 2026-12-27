@@ -366,6 +366,7 @@ func (self *urPersonSignIn) showOnce(cli *urCli, what string, secret string) err
 // One call of the api as the person, whose answer goes to out. An answer that says no is an error with the server's
 // words; one that needs a more recent sign-in says so.
 func (self *urPersonSignIn) send(ctx context.Context, method string, path string, body any, out any) error {
+	self.asks(method, path)
 	status, answer, err := 0, []byte(nil), error(nil)
 	if method == http.MethodPost {
 		status, answer, err = urApiPost(ctx, self.client, self.apiUrl, path, self.byJwt, body, out)

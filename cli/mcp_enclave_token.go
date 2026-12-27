@@ -11,6 +11,9 @@
 //
 // The person opens the enclave's page in a browser of this computer, since it comes back to 127.0.0.1, to a listener of the
 // daemon's that takes one return and ends with the sign-in. The page and the device that they approve on show one code.
+//
+// A harness asks the person once: after a no, or a page that nobody answered, the daemon opens no other page for an
+// agent, whatever process asks, until the person signs in with ur mcp --enclave in a terminal of their own.
 
 package cli
 
@@ -53,6 +56,8 @@ func defaultUrMcpEnclaveSettings() *urMcpEnclaveSettings {
 var (
 	errUrMcpEnclaveKeys = errors.New("URnetwork's record of this enclave has no keys to compare it with, so nothing is carried")
 	errUrMcpEnclaveLate = errors.New("nobody finished the sign-in at the enclave in time: run the command again")
+	// what an agent hears after its page got no yes
+	errUrMcpEnclaveAsked = errors.New("the person was asked to sign in at the enclave and didn't. They can do it themselves: ur mcp --enclave and the network's name, in a terminal")
 )
 
 type urMcpEnclaveParams struct {
@@ -117,6 +122,8 @@ type urMcpEnclaveSignIn struct {
 	stateLock sync.Mutex
 	token     *urMcpEnclaveTokenReply
 	open      *urMcpEnclaveOpen
+	// the last page got a no or no answer, so no agent opens another
+	asked bool
 }
 
 // A sign-in that waits for the person.
@@ -150,8 +157,19 @@ func (self *urMcpEnclaveSignIn) standing() (*urMcpEnclaveTokenReply, *urMcpEncla
 	return self.token, self.open
 }
 
+// Whether an agent may open no page now. The person themselves always may, and an agent again after them.
+func (self *urMcpEnclaveSignIn) refusesPage(byAgent bool) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !byAgent {
+		self.asked = false
+	}
+	return self.asked
+}
+
 // A token, or the page to sign in on. With wait it waits for a sign-in that stands open, until it ends or ctx does.
-func (self *urMcpEnclaveSignIn) get(ctx context.Context, wait bool) (*urMcpEnclaveTokenReply, error) {
+// byAgent says that a harness's process asks, or one that can't be told from it.
+func (self *urMcpEnclaveSignIn) get(ctx context.Context, wait bool, byAgent bool) (*urMcpEnclaveTokenReply, error) {
 	token, open := self.standing()
 	if token == nil && open != nil && wait {
 		select {
@@ -192,6 +210,9 @@ func (self *urMcpEnclaveSignIn) get(ctx context.Context, wait bool) (*urMcpEncla
 		if err := self.keep(nil); err != nil {
 			return nil, err
 		}
+	}
+	if self.refusesPage(byAgent) {
+		return nil, errUrMcpEnclaveAsked
 	}
 	return self.start(ctx, carrier)
 }
@@ -236,6 +257,7 @@ func (self *urMcpEnclaveSignIn) start(ctx context.Context, carrier *mcpbridge.Ca
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.open = nil
+		self.asked = errors.Is(open.err, mcpbridge.ErrSignInRefused) || errors.Is(open.err, errUrMcpEnclaveLate)
 	}()
 	return open.reply, nil
 }
@@ -337,7 +359,7 @@ func urMcpEnclaveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return signIns.of(running).get(ctx, params.Wait)
+			return signIns.of(running).get(ctx, params.Wait, call.UnderHarness(ctx))
 		}},
 	}
 }

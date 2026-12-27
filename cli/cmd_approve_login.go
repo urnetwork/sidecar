@@ -82,6 +82,9 @@ func answerUrDeviceConsent(ctx context.Context, cli *urCli, person *urPersonSign
 	for _, name := range names {
 		fmt.Fprintf(tty, "    %s\n", sidecar.HarnessSanitizeLine(name+": "+string(command.Body[name])))
 	}
+	if words := urCommandLetsIn(command.Method, command.Path, command.Body); words != "" {
+		fmt.Fprintf(tty, "\n%s\n", words)
+	}
 	fmt.Fprintf(tty, "\nThe other terminal shows this code:\n\n  %s\n\n"+
 		"Allow only if you ran this yourself and the code above matches the one on that terminal exactly. If it does not, or you did not just run ur there, say no: someone else is asking.\n",
 		sidecar.HarnessSanitizeLine(command.ConsentCode))
