@@ -12,7 +12,7 @@ import (
 )
 
 // In a browser a copy begins with the person's key alone, over lines that say what is copied and of which network, and each
-// asking is another one. Without a key it is their press in the same sheet, which brings no logins.
+// asking is another one. No press of theirs takes its place.
 func TestTakeoutConfirmAsksInTheSheet(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 	for i := range 2 {
@@ -34,26 +34,13 @@ func TestTakeoutConfirmAsksInTheSheet(t *testing.T) {
 	if consent, err := world.core.ConfirmTakeout(t.Context(), &TakeoutConfirmArgs{}); consent != "" || !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("nobody answered: %q %v", consent, err)
 	}
-	// nobody to press either
-	if consent, err := world.core.ConfirmTakeout(t.Context(), &TakeoutConfirmArgs{NoKey: true}); consent != "" || !errors.Is(err, ErrSidecarActPresence) {
-		t.Errorf("no sheet: %q %v", consent, err)
-	}
-	pressed, answer := []HarnessSave{}, error(nil)
+	pressed := false
 	world.core.SetHarnessSavePress(func(ctx context.Context, step *HarnessSaveStep) error {
-		if len(step.Facts) != 0 {
-			pressed = append(pressed, step.Save)
-		}
-		return answer
+		pressed = true
+		return nil
 	})
-	if consent, err := world.core.ConfirmTakeout(t.Context(), &TakeoutConfirmArgs{NoKey: true}); err != nil || consent != TakeoutConsentWord {
-		t.Errorf("pressed: %q %v", consent, err)
-	}
-	answer = errors.New("closed")
-	if consent, err := world.core.ConfirmTakeout(t.Context(), &TakeoutConfirmArgs{NoKey: true}); consent != "" || !errors.Is(err, ErrSidecarActPresence) {
-		t.Errorf("closed: %q %v", consent, err)
-	}
-	if want := []HarnessSave{HarnessSaveTakeout, HarnessSaveTakeout}; !slices.Equal(pressed, want) {
-		t.Errorf("pressed for %q, want %q", pressed, want)
+	if consent, err := world.core.ConfirmTakeout(t.Context(), &TakeoutConfirmArgs{}); consent != "" || !errors.Is(err, ErrSidecarActPresence) || pressed {
+		t.Errorf("with a press alone: %q %v, asked for one: %t", consent, err, pressed)
 	}
 }
 
