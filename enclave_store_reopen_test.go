@@ -141,8 +141,8 @@ func (self *testReopenWorld) admission(start testConfigDevice) *protocol.Sidecar
 	return admit
 }
 
-// The enclave's start number, enrolled as start, with evidence.
-func (self *testReopenWorld) incarnationOf(start testConfigDevice, number uint64, evidence string) *enclaveStoreIncarnation {
+// B of the enclave's start number, which reopens its storage.
+func (self *testReopenWorld) bootstrapOf(number uint64) []byte {
 	self.t.Helper()
 	args := testEnclaveBootstrapVectorFields()[1].args(self.t)
 	args.EnclaveId, args.NetworkId, args.SidecarId, args.Incarnation = self.enclaveId, self.net.networkId, self.net.owner.sidecarId, number
@@ -151,8 +151,14 @@ func (self *testReopenWorld) incarnationOf(start testConfigDevice, number uint64
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	return bootstrap
+}
+
+// The enclave's start number, enrolled as start, with evidence.
+func (self *testReopenWorld) incarnationOf(start testConfigDevice, number uint64, evidence string) *enclaveStoreIncarnation {
+	self.t.Helper()
 	genesis := bridge.GenesisChain(self.net.signedGenesis)
-	incarnation, err := newEnclaveStoreIncarnation(bootstrap, DefaultEnclaveFormatSettings(), genesis[:], start.sidecarId, start.publicKey(), sha256.Sum256([]byte(evidence)))
+	incarnation, err := newEnclaveStoreIncarnation(self.bootstrapOf(number), DefaultEnclaveFormatSettings(), genesis[:], start.sidecarId, start.publicKey(), sha256.Sum256([]byte(evidence)))
 	if err != nil {
 		self.t.Fatal(err)
 	}

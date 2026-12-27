@@ -17,10 +17,12 @@ import (
 
 const (
 	urStorageUnlockTimeout = 5 * time.Minute
-	urStorageUnlockPoll    = 3 * time.Second
 	// How long the wait goes on: a start, its evidence, and the check of a large disk.
 	urStorageUnlockWaitTimeout = 60 * time.Minute
 )
+
+// How long ur waits before it looks at the start again.
+var urStorageUnlockPoll = 3 * time.Second
 
 func readUrStorageEnclave(ctx context.Context, cli *urCli, network string) (*sidecar.EnclaveStoreStatus, error) {
 	status := &sidecar.EnclaveStoreStatus{}

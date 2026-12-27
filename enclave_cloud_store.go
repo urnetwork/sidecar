@@ -25,6 +25,8 @@ type EnclaveCloudStore struct {
 	disk    atomic.Pointer[enclaveCloudVolume]
 	// a disk that holds the network's storage already, mounted before any log admits this computer (mountKept)
 	kept atomic.Bool
+	// a test's directory in the place of enclaveCloudRuntimeDirectory, for mountKept
+	runtime string
 }
 
 // The host and mount observed at admission, before any store opened.

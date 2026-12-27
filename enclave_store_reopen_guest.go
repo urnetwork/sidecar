@@ -12,6 +12,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -412,7 +413,7 @@ func (self *EnclaveCloudStore) mountKept(ctx context.Context, running *Sidecar, 
 		return nil, ErrEnclaveDataDiskFailed
 	}
 	self.kept.Store(true)
-	volume, err := self.newVolume(ctx, running, bootstrap, enclaveCloudRuntimeDirectory)
+	volume, err := self.newVolume(ctx, running, bootstrap, cmp.Or(self.runtime, enclaveCloudRuntimeDirectory))
 	if err != nil {
 		return nil, err
 	}
