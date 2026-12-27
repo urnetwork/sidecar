@@ -1,15 +1,18 @@
 //go:build !ios_extension && !sidecar_http
 
 // Why an enclave's incarnation stopped, as its sponsor's own devices know it (DESIGN-COMPUTE §9.9, §11.11): what its
-// card says and what the keeper asks before it restarts one. The broker's view never carries a cause (EnclaveView), so
-// a device reads it where the design keeps it, in the member's record, and works out the balance's itself, the one stop
-// no device of the member asks for:
+// card says and what the keeper asks before it restarts one. The broker's view never says who stopped it (EnclaveView),
+// so a device reads that where the design keeps it, in the member's record, and works out the stops no device of the
+// member asks for:
 //
 //	a person, a run    written by the device that asks, before it asks the broker (EnclaveLifecycle.stopReviewed)
 //	a loss             written by the keeper at a confirmed one (EnclaveKeeper.Housekeep)
-//	the balance        a machine URnetwork bills for that entered stopping or stopped within the newest suspension of the
-//	                   account this device read, with no other cause in a record read whole. The keeper's pass writes it,
-//	                   so the card says so after the suspension ends, on every device of the member
+//	the balance        a machine URnetwork bills for that the broker says the balance ended, or that entered stopping or
+//	                   stopped within the newest suspension of the account this device read, with no other cause in a
+//	                   record read whole. The keeper's pass writes it, so the card says so after the suspension ends, on
+//	                   every device of the member
+//	a hold             the broker's own word that an operator paused the network's compute, which stands before every
+//	                   other cause while it lasts: nothing starts then, whoever stopped the machine
 //
 // A cause no one can show stays unsaid: a record or an account that does not read, or a machine that stopped while the
 // account paid, gives none, and an enclave stopped for no known cause waits for the person as before.
@@ -54,6 +57,8 @@ type EnclaveStopReader struct {
 	Suspension func(ctx context.Context) (*EnclaveAccountSuspension, error)
 	// Writes one cause to the record (EnclaveRecorder.Stop).
 	Write func(ctx context.Context, target EnclaveLifecycleTarget, reason EnclaveStopRecord) error
+	// Whether the account can pay for a start now; nil never says so.
+	Funded func(ctx context.Context) bool
 	// See EnclaveSettings.BalanceStopSlack.
 	Slack time.Duration
 
@@ -84,6 +89,9 @@ func (self *EnclaveStopReader) read(ctx context.Context, enclaveId Id, incarnati
 	default:
 		return EnclaveStopRecord{}, false
 	}
+	if view.GetFailure() == EnclaveFailureHold {
+		return EnclaveStopRecord{Cause: EnclaveStopHold}, false
+	}
 	entries, own, err := self.Entries(ctx)
 	if err != nil {
 		return EnclaveStopRecord{}, false
@@ -92,12 +100,22 @@ func (self *EnclaveStopReader) read(ctx context.Context, enclaveId Id, incarnati
 	if recorded.Stop.Cause != "" {
 		return recorded.Stop, true
 	}
-	// a failure is the provider's to show, never the balance's, and the person's own cloud bills them itself
+	if view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED && view.GetFailure() == EnclaveFailureLost {
+		return EnclaveStopRecord{Cause: EnclaveStopLoss}, false
+	}
+	// any other failure is the provider's to show, never the balance's, and the person's own cloud bills them itself
 	if view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED || EnclaveCloudKnown(view.GetProvider()) || view.GetStateMs() <= 0 {
 		return EnclaveStopRecord{}, false
 	}
 	if self.wrote(enclaveStopKey{enclaveId: enclaveId, incarnation: incarnation}) {
 		return EnclaveStopRecord{Cause: EnclaveStopBalance}, true
+	}
+	if view.GetFailure() == EnclaveFailureBalance {
+		// an entry of this incarnation's time that doesn't read may be a person's or a run's stop of it
+		if !recorded.Unread.IsZero() && !recorded.Unread.Before(time.UnixMilli(view.GetCreatedMs()).Add(-self.Slack)) {
+			return EnclaveStopRecord{}, false
+		}
+		return EnclaveStopRecord{Cause: EnclaveStopBalance}, false
 	}
 	suspension, err := self.Suspension(ctx)
 	if err != nil || suspension == nil || !suspension.holds(time.UnixMilli(view.GetStateMs()), self.Slack) {
@@ -236,9 +254,10 @@ func enclaveInspect(ctx context.Context, inspector EnclaveInspector, enclaveId I
 	return &explained, ctx.Err()
 }
 
-// Has keeper answer each stop's cause where its observation leaves it out, and write the balance's to the record as it
-// keeps house. The keeper must not be in use yet. An observed failure stays as it is: its revocation and its restart
-// follow the provider's proof alone (EnclaveKeeper.Card).
+// Has keeper answer each stop's cause where its observation leaves it out, with whether the account that a balance's stop
+// waits for pays again, and write the balance's to the record as it keeps house. The keeper must not be in use yet. An
+// observed failure stays as it is but for a hold, under which nothing starts: its revocation and its restart follow the
+// provider's proof alone (EnclaveKeeper.Card).
 func (self *EnclaveStopReader) Explain(keeper *EnclaveKeeper) {
 	keeper.recordBalance = self.recordBalance
 	observe := keeper.Observe
@@ -247,11 +266,15 @@ func (self *EnclaveStopReader) Explain(keeper *EnclaveKeeper) {
 	}
 	keeper.Observe = func(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
 		facts, err := observe(ctx, target)
-		if err != nil || facts == nil || facts.Stop != (EnclaveStopRecord{}) || facts.View.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED {
+		if err != nil || facts == nil || facts.Stop != (EnclaveStopRecord{}) ||
+			facts.View.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED && facts.View.GetFailure() != EnclaveFailureHold {
 			return facts, err
 		}
 		explained := *facts
 		explained.Stop = self.Stop(ctx, target.EnclaveId, target.Incarnation, facts.View)
+		if explained.Stop.Cause == EnclaveStopBalance && !explained.BalanceReady && self.Funded != nil {
+			explained.BalanceReady = self.Funded(ctx)
+		}
 		return &explained, ctx.Err()
 	}
 }
@@ -271,8 +294,19 @@ func (self *Sidecar) EnclaveStopReader(store *EnclaveSettingsStore) (*EnclaveSto
 		},
 		Suspension: self.enclaveAccountSuspension,
 		Write:      recorder.Stop,
+		Funded:     self.enclaveBalanceReady,
 		Slack:      self.settings.Enclave.BalanceStopSlack,
 	}, nil
+}
+
+// Whether the network has credit for a start now.
+func (self *Sidecar) enclaveBalanceReady(ctx context.Context) bool {
+	compute, err := self.ComputeClient()
+	if err != nil {
+		return false
+	}
+	balance, err := compute.Balance(ctx)
+	return err == nil && balance.State.CanPay() && 0 < balance.BalanceNanoUsd
 }
 
 // Every enclave entry of the member's vault with its body, read to the vault's newest.

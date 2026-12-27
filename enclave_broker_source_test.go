@@ -13,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -73,7 +74,7 @@ func newTestEnclaveBrokerSource(t *testing.T) *testEnclaveBrokerSource {
 			}
 			return &ComputePolicy{Version: 1, Enclaves: json.RawMessage(test.line)}, nil
 		},
-		offers: func(context.Context, bool) ([]*EnclaveShape, error) { return test.shapes, nil },
+		offers: func(context.Context) ([]*EnclaveShape, error) { return test.shapes, nil },
 		view: func(context.Context, Id) (*protocol.EnclaveView, error) {
 			if test.viewErr != nil {
 				return nil, test.viewErr
@@ -147,8 +148,8 @@ func TestEnclaveBrokerSourceOffersOnlyAPinnedRoom(t *testing.T) {
 	}
 }
 
-// §11.5: the quote is the catalog's row for the chosen machine alone. A start follows only the stopped or failed
-// incarnation before it. With no way to an indexer's key the indexer is refused, and a store always is.
+// §11.5: the quote is the price list's row for the chosen machine alone. A start follows only the stopped or failed
+// incarnation before it. A label no room has evidence for and a store are refused.
 func TestEnclaveBrokerSourceQuote(t *testing.T) {
 	test := newTestEnclaveBrokerSource(t)
 	ctx := t.Context()
@@ -169,19 +170,31 @@ func TestEnclaveBrokerSourceQuote(t *testing.T) {
 	if _, err := test.Quote(ctx, missing); !errors.Is(err, ErrEnclaveShapeUnoffered) {
 		t.Errorf("a machine nobody offers: %v", err)
 	}
-	for name, change := range map[string]func(*EnclaveLaunchReview){
-		"the indexer": func(r *EnclaveLaunchReview) { r.Role = "indexer" },
-		"a store":     func(r *EnclaveLaunchReview) { r.Store = true },
+	for name, refusal := range map[string]struct {
+		change func(*EnclaveLaunchReview)
+		want   error
+	}{
+		"a store":            {change: func(r *EnclaveLaunchReview) { r.Store = true }, want: ErrEnclaveIndexerUnavailable},
+		"an indexer's store": {change: func(r *EnclaveLaunchReview) { r.Role, r.Store = "indexer", true }, want: ErrEnclaveIndexerUnavailable},
+		"another role":       {change: func(r *EnclaveLaunchReview) { r.Role = "owner" }, want: ErrEnclaveIndexerUnavailable},
+		"a label":            {change: func(r *EnclaveLaunchReview) { r.Label = "A1" }, want: ErrEnclaveShapeUnoffered},
+		"another seller":     {change: func(r *EnclaveLaunchReview) { r.Provider = "later" }, want: ErrEnclaveShapeUnoffered},
+		"no incarnation":     {change: func(r *EnclaveLaunchReview) { r.Incarnation = 0 }, want: ErrEnclaveShapeUnoffered},
 	} {
 		refused := review
-		change(&refused)
-		if _, err := test.Quote(ctx, refused); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
-			t.Errorf("%s: %v", name, err)
+		refusal.change(&refused)
+		if quote, err := test.Quote(ctx, refused); quote != (EnclaveLaunchQuote{}) || !errors.Is(err, refusal.want) {
+			t.Errorf("%s: %+v, %v", name, quote, err)
 		}
 	}
-	if _, err := test.QuoteIndexer(ctx, test.net.networkId, true); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
-		t.Errorf("the indexer's own quote: %v", err)
+	// the network's mail indexer costs what the same machine costs for agents, and needs no SSH key of this device
+	test.unready = ErrSshDeviceKeyRefused
+	indexer := review
+	indexer.Role = "indexer"
+	if quote, err := test.Quote(ctx, indexer); err != nil || quote != want {
+		t.Errorf("the indexer: %+v, %v", quote, err)
 	}
+	test.unready = nil
 	next := review
 	next.Incarnation = 2
 	for state, stopped := range map[protocol.EnclaveState]bool{
@@ -238,7 +251,7 @@ func TestEnclaveBrokerSourceMintsOnlyTheAgentsKey(t *testing.T) {
 		t.Fatalf("minted for %v", test.minted)
 	}
 	tagged := commanded(true, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
-	if _, err := test.RunAdminCommand(ctx, tagged); !errors.Is(err, ErrEnclaveIndexerUnavailable) {
+	if _, err := test.RunAdminCommand(ctx, tagged); !errors.Is(err, ErrSidecarGateDenied) {
 		t.Errorf("the indexer's tagged key: %v", err)
 	}
 	for name, refused := range map[string]*AdminCommand{
@@ -386,7 +399,10 @@ func TestEnclaveBrokerSourceRemovalStatus(t *testing.T) {
 	test.viewErr = &ComputeServiceError{Status: http.StatusNotFound, Code: "not_found"}
 	test.file, test.cards, test.cardErr = nil, true, nil
 	expect("settings erased", EnclaveRemovalStatus{Known: true, Revoked: true, VmGone: true, CardsRetired: true})
-	if err := test.retire(ctx, test.target, nil); err != nil || !slices.Equal(test.retired, []Id{test.target.SidecarId}) {
+	if err := test.retire(ctx, test.target, nil); !errors.Is(err, ErrSidecarGateDenied) || len(test.retired) != 0 {
+		t.Errorf("cards retired with no effect's key: %v, %v", test.retired, err)
+	}
+	if err := test.retire(ctx, test.target, make([]byte, sha256.Size)); err != nil || !slices.Equal(test.retired, []Id{test.target.SidecarId}) {
 		t.Errorf("the cards' retirement: %v, %v", test.retired, err)
 	}
 	test.viewErr = &ComputeServiceError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
@@ -472,7 +488,7 @@ func TestEnclaveBrokerSourceRemovesOneThatNeverRan(t *testing.T) {
 	expect("its delete asked and not confirmed", target, EnclaveRemovalStatus{Known: true, Revoked: true})
 	test.seen.State, test.cards = protocol.EnclaveState_ENCLAVE_STATE_DELETED, true
 	expect("revoked and deleted", target, EnclaveRemovalStatus{Known: true, Revoked: true, VmGone: true, CardsRetired: true})
-	if err := test.retire(ctx, target, nil); err != nil || !slices.Equal(test.retired, []Id{test.incarnate.sidecarId}) {
+	if err := test.retire(ctx, target, make([]byte, sha256.Size)); err != nil || !slices.Equal(test.retired, []Id{test.incarnate.sidecarId}) {
 		t.Errorf("its cards' retirement: %v, %v", test.retired, err)
 	}
 
@@ -536,6 +552,15 @@ func TestEnclaveBrokerSourceAnswersForItsMember(t *testing.T) {
 		seen.ProviderLost || seen.BalanceReady || seen.OwnAccount || seen.Administrator || seen.Stop != (EnclaveStopRecord{}) {
 		t.Fatalf("its own: %+v, %v", seen, err)
 	}
+	// a failure alone is no loss, and the broker's word that its seller lost it is
+	test.seen.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	if seen, err := test.observe(ctx, test.target); err != nil || seen.ProviderLost {
+		t.Errorf("a failed machine: %+v, %v", seen, err)
+	}
+	test.seen.Failure = EnclaveFailureLost
+	if seen, err := test.observe(ctx, test.target); err != nil || !seen.ProviderLost {
+		t.Errorf("a lost machine: %+v, %v", seen, err)
+	}
 	test.line, test.shapes = "", nil
 	test.revoked()
 	if seen, err := test.observe(ctx, test.target); err != nil || seen.PinnedHost || !seen.CatalogOut || !seen.Revoked {
@@ -543,9 +568,10 @@ func TestEnclaveBrokerSourceAnswersForItsMember(t *testing.T) {
 	}
 }
 
-// The shipped assignment changes no answer of a device whose policy names no room and whose member has no enclave:
-// the launcher refuses as it does with no source at all, gates and all, however often it is asked.
+// The shipped assignment makes nothing on a device whose policy names no room: it refuses in the words of a device with no
+// source at all, gates and all, however often it is asked.
 func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
+	review := EnclaveLaunchReview{EnclaveId: testConfigId("closed enclave"), Provider: EnclaveProviderCathedral, Shape: "cpu-2", Role: "agents", Incarnation: 1}
 	refusal := func(provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error)) string {
 		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
 		settings := testSidecarSettings(newTestSidecarPlatform())
@@ -555,11 +581,27 @@ func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 		words := ""
 		for range 2 {
 			launch, err := device.EnclaveLauncher()
-			refused := &EnclaveNoProviderError{}
-			if launch != nil || !errors.As(err, &refused) || !slices.Equal(refused.Gates, enclaveProviderGates) {
-				t.Fatalf("a launcher on a device with no pinned room: %v", err)
+			if provision != nil {
+				if err != nil {
+					t.Fatalf("a device's launcher: %v", err)
+				}
+				source, ok := enclaveProvisionSourceAs[*enclaveBrokerSource](launch.host.(*EnclaveProvisioner).EnclaveProvisionSource)
+				if !ok {
+					t.Fatal("the launcher holds another source")
+				}
+				// a machine is on sale, and neither the policy nor a fetch of one pins where it runs
+				source.offers = func(context.Context) ([]*EnclaveShape, error) {
+					return []*EnclaveShape{{Provider: EnclaveProviderCathedral, ShapeId: "cpu-2", HourNanoUsd: 1}}, nil
+				}
+				source.refresh = func(context.Context, ComputeRemoteOperation) error { return ErrComputePolicyNotCurrent }
+				if shapes, err := launch.host.(*EnclaveProvisioner).EnclaveShapes(t.Context()); err != nil || len(shapes) != 0 {
+					t.Fatalf("%d machines with no pinned room, %v", len(shapes), err)
+				}
+				_, err = launch.host.Quote(t.Context(), review)
+			} else if launch != nil {
+				t.Fatal("a launcher on a device with no source")
 			}
-			words = err.Error()
+			words = testEnclaveRefusal(t, err)
 		}
 		return words
 	}
@@ -569,6 +611,16 @@ func TestEnclaveBrokerProvisionStaysClosed(t *testing.T) {
 	if source, controls, err := EnclaveBrokerProvision(nil); source != nil || controls != nil || !errors.Is(err, ErrEnclaveNoProvider) {
 		t.Errorf("no device: %v", err)
 	}
+}
+
+// The words of err, which must be a build's without a provider.
+func testEnclaveRefusal(t *testing.T, err error) string {
+	t.Helper()
+	refused := &EnclaveNoProviderError{}
+	if !errors.As(err, &refused) || !slices.Equal(refused.Gates, enclaveProviderGates) {
+		t.Fatalf("a device with no pinned room: %v", err)
+	}
+	return err.Error()
 }
 
 // A removal's decision is filed only for a whole removal, by a person and never for a run.

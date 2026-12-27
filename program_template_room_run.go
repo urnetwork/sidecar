@@ -30,7 +30,7 @@ var _ ProgramTemplateChecker = (*templateRoomRun)(nil)
 var _ templateFixer = (*templateRoomRun)(nil)
 
 // Opens a due run's checks, in the enclave whose scheduler claimed it.
-func (self *enclaveRoomHost) OpenTemplateRun(ctx context.Context, target ProgramTemplateCheckout) (ProgramTemplateChecker, error) {
+func (self *templateRoomProvider) OpenTemplateRun(ctx context.Context, target ProgramTemplateCheckout) (ProgramTemplateChecker, error) {
 	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	if origin == nil || target.InstallEntryId != (Id{}) || target.Scope.RunId == (Id{}) || target.Scope.RunId != origin.root ||
 		target.Scope.ProgramId != origin.program || target.Scope.ScheduleId != origin.schedule || target.Scope.ApprovalId != origin.approval ||

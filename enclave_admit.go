@@ -397,7 +397,7 @@ func (self *EnclaveAdmitter) MintAuthKey(ctx context.Context, bootstrapBytes []b
 	if self.args.AdminCommands == nil {
 		return nil, fmt.Errorf("%w: no admin command runner", ErrEnclaveAuthKey)
 	}
-	if minter, ok := self.args.AdminCommands.(EnclaveIndexerKeyMinter); ok && place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+	if minter, ok := enclaveIndexerKeyMinterOf(self.args.AdminCommands); ok && place.bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
 		authKey, err := minter.MintIndexerKey(ctx, place.enclaveId, place.bootstrap.GetIncarnation(), max(self.settings.AuthKeyDuration, 0))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrEnclaveAuthKey, err)
@@ -429,6 +429,15 @@ func (self *EnclaveAdmitter) MintAuthKey(ctx context.Context, bootstrapBytes []b
 	}
 	testHookSecret("enclave_auth_key", []byte(authKey.Bearer()))
 	return authKey, nil
+}
+
+// The runner as what mints an indexer's key, or the source that it wraps.
+func enclaveIndexerKeyMinterOf(runner EnclaveAdminCommandRunner) (EnclaveIndexerKeyMinter, bool) {
+	if source, ok := runner.(EnclaveProvisionSource); ok {
+		return enclaveProvisionSourceAs[EnclaveIndexerKeyMinter](source)
+	}
+	minter, ok := runner.(EnclaveIndexerKeyMinter)
+	return minter, ok
 }
 
 // What SealBundle seals.

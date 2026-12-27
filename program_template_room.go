@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-var _ ProgramTemplateProvider = (*enclaveRoomHost)(nil)
-
 // What a template's room is made of.
 type templateRoomArgs struct {
 	device    *Sidecar
@@ -125,23 +123,6 @@ func (self *templateRoom) enter(ctx context.Context) (done func(), err error) {
 	}
 }
 
-// The provider that this device's launcher holds.
-func templateProviderOf(device *Sidecar) (*enclaveRoomHost, error) {
-	launch, err := device.EnclaveLauncher()
-	if err != nil {
-		return nil, err
-	}
-	provisioner, ok := launch.host.(*EnclaveProvisioner)
-	if !ok || provisioner == nil {
-		return nil, ErrProgramTemplateUnavailable
-	}
-	host, ok := provisioner.EnclaveProvisionSource.(*enclaveRoomHost)
-	if !ok || host == nil || host.device != device {
-		return nil, ErrProgramTemplateUnavailable
-	}
-	return host, nil
-}
-
 // A checkout as this enclave has it: the same but for who asks.
 func (self *templateRoom) own(target ProgramTemplateCheckout) (ProgramTemplateCheckout, error) {
 	identity := self.device.Identity()
@@ -153,7 +134,7 @@ func (self *templateRoom) own(target ProgramTemplateCheckout) (ProgramTemplateCh
 }
 
 // Refuses a checkout that this enclave wouldn't offer now in the same words.
-func (self *templateRoom) check(ctx context.Context, target ProgramTemplateCheckout) (*enclaveRoomHost, *templateRunner, error) {
+func (self *templateRoom) check(ctx context.Context, target ProgramTemplateCheckout) (*templateRoomProvider, *templateRunner, error) {
 	if self.ctx.Err() != nil {
 		return nil, nil, ErrProgramTemplateUnavailable
 	}
@@ -548,7 +529,7 @@ func (self *templateRoomInstall) Receipt(ctx context.Context) (*ProgramTemplateR
 }
 
 // The receipt that the pushed branch's one commit carries, nil where there is no such branch or it is another's.
-func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *enclaveRoomHost, runner *templateRunner) (*templateReceipt, string, error) {
+func (self *templateRoomInstall) branchReceipt(ctx context.Context, host *templateRoomProvider, runner *templateRunner) (*templateReceipt, string, error) {
 	repoId, err := templateRepositoryId(self.target.Scope.Repository)
 	if err != nil {
 		return nil, "", err
@@ -659,7 +640,7 @@ func (self *templateRoomInstall) Close() error {
 }
 
 // The repository's client, by the one name that approvals know it by.
-func (self *enclaveRoomHost) templateRepo(repository string) (*EvsRepo, error) {
+func (self *templateRoomProvider) templateRepo(repository string) (*EvsRepo, error) {
 	repoId, err := templateRepositoryId(repository)
 	if err != nil {
 		return nil, err
@@ -673,7 +654,7 @@ func (self *enclaveRoomHost) templateRepo(repository string) (*EvsRepo, error) {
 
 // The receipt of an earlier installation of a release under a schedule. Any device of the person's can read it: the
 // repository holds it, signed by the enclave that did the work, which must still be the one that would run it.
-func (self *enclaveRoomHost) TemplateInstalled(ctx context.Context, owner ProgramTemplateOwner, revision Id, repository string, program Id, schedule Id, release string) (*ProgramTemplateResult, error) {
+func (self *templateRoomProvider) TemplateInstalled(ctx context.Context, owner ProgramTemplateOwner, revision Id, repository string, program Id, schedule Id, release string) (*ProgramTemplateResult, error) {
 	id := ""
 	for _, held := range readTemplateRelease(templateRelease) {
 		if held.Template.Sha256 == release {
@@ -725,7 +706,7 @@ func (self *enclaveRoomHost) TemplateInstalled(ctx context.Context, owner Progra
 }
 
 // Opens an installation in the person's enclave: here, where this device is that enclave, and else over its connection.
-func (self *enclaveRoomHost) OpenTemplateInstall(ctx context.Context, target ProgramTemplateCheckout) (ProgramTemplateInstaller, error) {
+func (self *templateRoomProvider) OpenTemplateInstall(ctx context.Context, target ProgramTemplateCheckout) (ProgramTemplateInstaller, error) {
 	_, runner, err := self.templateCheckout(ctx, target)
 	if err != nil {
 		return nil, err
