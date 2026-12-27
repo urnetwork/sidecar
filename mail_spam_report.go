@@ -240,7 +240,7 @@ func (self *MailClient) reportSpamMessage(ctx context.Context, entry *MailViewEn
 		self.changedMailBlocks()
 		return true, nil
 	case !carried && mayMail:
-		if address := mailSpamProviderAddress(domains); address != "" {
+		if address := mailSpamProviderAddress(domains, entry.Entry.GetFrom()); address != "" {
 			return self.mailSpamProvider(ctx, ref, entry, address)
 		}
 	}
@@ -326,14 +326,22 @@ func (self *MailClient) spamCarried(domains []string) bool {
 	})
 }
 
-// Where the provider of the first of domains takes reports (RFC 2142), "" for none.
-func mailSpamProviderAddress(domains []string) string {
+// Where the provider that signed the message with one of domains takes reports (RFC 2142), "" for none. A signer that isn't
+// from's own domain goes first: that one is the provider, while from's own may be the spammer's.
+func mailSpamProviderAddress(domains []string, from string) string {
+	sender, _ := publicsuffix.EffectiveTLDPlusOne(mailSignInDomain(from))
+	address := ""
 	for _, domain := range domains {
-		if own, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
+		own, err := publicsuffix.EffectiveTLDPlusOne(domain)
+		if err != nil {
+			continue
+		}
+		if own != sender {
 			return "abuse@" + own
 		}
+		address = "abuse@" + own
 	}
-	return ""
+	return address
 }
 
 // What a mail to a sender's provider says, above the message it carries.
@@ -425,5 +433,7 @@ func (self *MailClient) spamProviderMail(ctx context.Context, ref MailMessageRef
 	return &MailSendArgs{
 		From: message.ReplyFrom, To: []string{address}, Subject: mailSpamProviderSubject, Text: mailSpamProviderText,
 		DraftId: draftId, Files: []*MailDraftFile{file},
+		// it carries a whole message, so an earlier yes counts for no later one
+		asksEach: true,
 	}, nil
 }

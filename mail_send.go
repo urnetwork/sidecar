@@ -212,6 +212,9 @@ type MailSendArgs struct {
 	// one from From to a subset of them spend its uses. A send that goes at once, W, asks for nothing. 0 or 1 is this
 	// mail alone. A template binds its agent's run, so one asked with no run in Action is refused.
 	Uses uint32
+	// The person decides on this very mail, whatever they approved before, and their yes approves its recipients for no
+	// other (mail_spam_report.go).
+	asksEach bool
 }
 
 // One recipient's outcome.
@@ -556,6 +559,9 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 	if 0 < len(outside) && self.mailWaits() {
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)
+	}
+	if content.draft != nil && content.draft.asksEach {
+		return self.gatedSend(ctx, plan, content, action, replan)
 	}
 	if marker := ctx.Value(approvalScheduleContextKey{}); marker != nil {
 		scope, ok := marker.(interface {
