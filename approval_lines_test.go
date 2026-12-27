@@ -114,7 +114,7 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 		}
 	}
 	action := (&protocol.CanonicalAction{}).ProtoReflect().Descriptor().Fields()
-	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9) {
+	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9, row.Version10) {
 		switch number {
 		case canonicalActionFieldKind, canonicalActionFieldVersion, canonicalActionFieldScope, approvalRenderPreviewField, canonicalActionFieldSealedDetail:
 		default:
@@ -310,8 +310,9 @@ func testApprovalLineText(line *ApprovalLine) string {
 
 // Whether a sentence of what page's action does says the field of that name, which has no line then.
 func testApprovalFieldMeant(page *ApprovalPage, name string) bool {
-	id := map[string]string{"took_tainted": ApprovalNoteDoesInternetAfter, "require_default_egress": ApprovalNoteDoesInternetKept}[name]
-	return id != "" && slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return note.Id == id })
+	ids := map[string][]string{"took_tainted": {ApprovalNoteDoesInternetAfter}, "require_default_egress": {ApprovalNoteDoesInternetKept},
+		"grant_allow": {ApprovalNoteDoesSeeAgent, ApprovalNoteDoesPromptAgent}}[name]
+	return slices.ContainsFunc(page.Meanings, func(note *ApprovalNote) bool { return slices.Contains(ids, note.Id) })
 }
 
 // Every field and section of a request's text has its line, of the same value, and every line has one: nothing stands
@@ -874,6 +875,8 @@ func TestApprovalMeanings(t *testing.T) {
 	}
 	// a harness grant's form is acl_compute_requested.go's test
 	said[ApprovalNoteDoesManageAgents] = true
+	// a request for one agent is acl_agent_request.go's test
+	said[ApprovalNoteDoesSeeAgent], said[ApprovalNoteDoesPromptAgent] = true, true
 	said[ApprovalAdmissionMeaning().Id] = true
 	// a recovery's are TestApprovalRecoveryMeanings'
 	for _, stopBy := range []string{SidecarStopByOwner, SidecarStopByAdmin} {

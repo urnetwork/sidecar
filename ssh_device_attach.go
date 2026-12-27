@@ -89,7 +89,8 @@ type sshDeviceGrant struct {
 	sourceKey ssh.PublicKey
 	targetKey ssh.PublicKey
 	identity  []byte
-	// Only the original signed activation can keep this link alive.
+	// Only the original signed activation can keep this link alive. For agents given one by one it is
+	// aclGrantsOfSingleAgents, and each use asks for its own agent's (sshRequestedAgent).
 	requested []byte
 	// A command channel never shares this grant with a Harness session.
 	login     string

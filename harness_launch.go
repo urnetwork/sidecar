@@ -406,6 +406,9 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	if !ok || parent.isClosed() {
 		return nil, ErrHarnessAgentUnknown
 	}
+	if parent.worksForGuest() {
+		return nil, ErrHarnessGuestTool
+	}
 	now := self.clock.Now()
 	parentDue := parent.deadlineSnapshot(now)
 	if !parentDue.WrapAt.IsZero() && (!now.Before(parentDue.WrapAt) || !spec.Deadline.IsZero() && spec.Deadline.After(parentDue.WrapAt)) ||

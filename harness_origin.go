@@ -58,7 +58,10 @@ const HarnessUnknownRunSender = "an unknown run"
 type HarnessOrigin struct {
 	// Only a checked scheduled launch holds this binding.
 	schedule *programScheduledRun
-	Kind     HarnessOriginKind
+	// Whom the text is for, where its sender is an agent of this Harness or a guest; nil where nobody here can say
+	// (harness_guest_budget.go). No encoding carries it.
+	work *harnessWork
+	Kind HarnessOriginKind
 	// A run's: the run and its agent, and whether the run was tainted when its origin was set.
 	RunId   *Id
 	AgentId *Id

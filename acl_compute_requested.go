@@ -17,7 +17,12 @@ import (
 // The exact clear fields of an SSH request. Reject duplicate actions,
 // ports and alternative spellings before the generic parser folds a set.
 func aclHarnessGrantAction(action *protocol.CanonicalAction) bool {
-	if action.GetVersion() != canonicalActionVersionHarnessGrant || action.GetKind() != uint32(SidecarActionAccessRequest) ||
+	return action.GetVersion() == canonicalActionVersionHarnessGrant && aclHarnessGrantFields(action, nil)
+}
+
+// The same for either version: terms are those of a request for one agent, nil for version 8.
+func aclHarnessGrantFields(action *protocol.CanonicalAction, terms *aclAgentTerms) bool {
+	if action.GetKind() != uint32(SidecarActionAccessRequest) ||
 		len(action.GetGrantDst()) != 1 || len(action.GetRuleId()) != aclAtomByteCount || action.GetExpiresMillis() <= 0 {
 		return false
 	}
@@ -30,11 +35,16 @@ func aclHarnessGrantAction(action *protocol.CanonicalAction) bool {
 	if err != nil || port != nil || !ok || target == (Id{}) || target == subject {
 		return false
 	}
-	return proto.Equal(action, &protocol.CanonicalAction{
+	expected := &protocol.CanonicalAction{
 		Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant,
 		Subject: subject.Bytes(), RuleId: action.GetRuleId(), ExpiresMillis: action.GetExpiresMillis(),
 		GrantDst: action.GetGrantDst(), GrantAllow: []string{"ssh"},
-	})
+	}
+	if terms != nil {
+		expected.Version = canonicalActionVersionAgentRequest
+		expected.AgentId, expected.AgentLevel, expected.SpendLimitNanoUsd = terms.agentId.Bytes(), uint32(terms.level), terms.spendLimitNanoUsd
+	}
+	return proto.Equal(action, expected)
 }
 
 // Whether the request belongs to the dedicated action, including mixed
@@ -53,7 +63,7 @@ func (self *AclState) harnessRequestOwner(rule *protocol.AclRequestRule, ask *Ac
 		return Id{}
 	}
 	features, ok := self.view.(aclAuthFeatureView)
-	if !ok || !features.AuthFeatureOn(AuthFeatureEnclaves) {
+	if !ok || !features.AuthFeatureOn(AuthFeatureEnclaves) || ask.agent != nil && !features.AuthFeatureOn(AuthFeatureAgentRequests) {
 		return Id{}
 	}
 	atom := AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_DST_OWNER)
@@ -100,16 +110,30 @@ func (self *AclState) grantApprovers(rule *protocol.AclRequestRule, ask *AclGran
 // A general SSH rule, an admin's grant, a revoked activation and an
 // activation under a removed requests rule confer no management right.
 func (self *AclState) requestedHarnessGrant(source, destination AclSubject, now time.Time, prior []byte) []byte {
+	var grantId []byte
+	self.eachRequestedGrant(source, destination, now, func(row *protocol.AclRule, terms *aclAgentTerms) bool {
+		// a grant of one agent is never one of them all
+		if terms == nil && (len(prior) == 0 || bytes.Equal(prior, row.GetRuleId())) {
+			grantId = bytes.Clone(row.GetRuleId())
+		}
+		return grantId == nil
+	})
+	return grantId
+}
+
+// Calls visit with each live activation for this exact caller and destination, until it answers false: terms are those
+// of a grant of one agent, nil for one of them all. What either needs to stand is the same.
+func (self *AclState) eachRequestedGrant(source, destination AclSubject, now time.Time, visit func(row *protocol.AclRule, terms *aclAgentTerms) bool) {
 	if self == nil || source.Kind != AclSubjectSidecar || destination.Kind != AclSubjectSidecar ||
 		source.Deny != 0 || destination.Deny != 0 || !self.HasDocument() {
-		return nil
+		return
 	}
 	src := AclDerivedAtom(AclDerivedAtomSidecar, source.Id.Bytes())
 	for i := range self.rules {
 		active := &self.rules[i]
 		row := active.row
 		id := row.GetRuleId()
-		if len(id) != sha256.Size || len(prior) != 0 && !bytes.Equal(prior, id) || !active.activeAt(now.UnixMilli()) ||
+		if len(id) != sha256.Size || !active.activeAt(now.UnixMilli()) ||
 			!active.allows(protocol.AclAction_ACL_ACTION_SSH) || row.GetExpires() <= now.UnixMilli() ||
 			len(row.GetSourceRuleId()) != aclAtomByteCount || self.spentGrant(id) == nil {
 			continue
@@ -118,16 +142,22 @@ func (self *AclState) requestedHarnessGrant(source, destination AclSubject, now 
 			RuleId: id, SrcAtoms: [][]byte{src.Bytes()}, Targets: []*protocol.AclTarget{{SidecarId: destination.Id.Bytes()}},
 			Actions: []uint32{uint32(protocol.AclAction_ACL_ACTION_SSH)}, Expires: row.GetExpires(), SourceRuleId: row.GetSourceRuleId(),
 		}
+		var terms *aclAgentTerms
+		if len(row.GetAgentId()) != 0 || row.GetAgentLevel() != 0 || row.GetSpendLimitNanoUsd() != 0 {
+			if terms = aclAgentTermsOf(row.GetAgentId(), row.GetAgentLevel(), row.GetSpendLimitNanoUsd()); terms == nil {
+				continue
+			}
+			expected.AgentId, expected.AgentLevel, expected.SpendLimitNanoUsd = terms.agentId.Bytes(), terms.level, terms.spendLimitNanoUsd
+		}
 		subject, ok := self.grantSubject(active)
 		if !ok || subject != source.Id || !proto.Equal(row, expected) {
 			continue
 		}
-		ask := &AclGrantAsk{Subject: source.Id, Dst: row.GetTargets(), Allow: []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}, ExpiresMs: row.GetExpires(), RuleId: row.GetSourceRuleId()}
-		if _, err := MatchAclRequest(self, ask, now); err == nil {
-			return bytes.Clone(id)
+		ask := &AclGrantAsk{Subject: source.Id, Dst: row.GetTargets(), Allow: []protocol.AclAction{protocol.AclAction_ACL_ACTION_SSH}, ExpiresMs: row.GetExpires(), RuleId: row.GetSourceRuleId(), agent: terms}
+		if _, err := MatchAclRequest(self, ask, now); err == nil && !visit(row, terms) {
+			return
 		}
 	}
-	return nil
 }
 
 // Decisions are signed over this request by a human channel. The

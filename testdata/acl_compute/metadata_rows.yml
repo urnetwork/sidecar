@@ -33,3 +33,11 @@ AclTarget.repo_kind: {number: 14, type: RepoKind, row: api-7, sees: "rules with 
 # ServiceSettings.auth_features, their source, rides config heads, which evs holds as ciphertext; capability bit 3 is a
 # value of SidecarRow.capabilities, which api-7 already shows.
 ProjectionSettings.auth_features: {number: 3, type: uint32, row: api-7, sees: "ProjectionSettings.auth_features, the authorization features a head turns on"}
+
+# A request for one agent of another member (version 10 of access_request) and the rule its GrantActivate folds to.
+AclRule.agent_id: {number: 15, type: bytes, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}
+AclRule.agent_level: {number: 16, type: AclAgentLevel, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}
+AclRule.spend_limit_nano_usd: {number: 17, type: uint64, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}
+CanonicalAction.agent_id: {number: 126, type: bytes, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}
+CanonicalAction.agent_level: {number: 127, type: uint32, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}
+CanonicalAction.spend_limit_nano_usd: {number: 128, type: uint64, row: api-7, until: M6, pending: "a request for one agent: api-7 already shows a grant's subject, destination and end, and its words do not name the agent, the level and the limit yet"}

@@ -143,9 +143,11 @@ type HarnessCall struct {
 	// how many of a repository's skills its guidance names
 	guidanceSkillCount int
 	run                *HarnessRun
-	agentId            Id
-	agentName          string
-	profile            HarnessProfile
+	// whom the agent worked for as the call began, nil for whom it works for now (harness_guest_tools.go)
+	work      *harnessWork
+	agentId   Id
+	agentName string
+	profile   HarnessProfile
 	// The call's model arguments before any interactive reply, token or
 	// credential substitution by the service.
 	dispatchHash []byte
@@ -404,6 +406,9 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 	defer call.files.Store(nil)
 	if spec == nil || tool == nil || !slices.Contains(spec.Profiles, call.profile) {
 		return nil, fmt.Errorf("%w: %s in %s", ErrHarnessToolOutsideProfile, call.toolName, call.profile)
+	}
+	if err := call.guestRefusal(spec.Name, args); err != nil {
+		return nil, err
 	}
 	if err := CheckHumanInput(call.toolName, args); err != nil {
 		return nil, err

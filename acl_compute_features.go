@@ -89,6 +89,10 @@ const (
 	// and the rules that come with them: what a base's signer may change (config_base_changes.go), an Owner's signature to
 	// give or take Billing admin, and an Owner's to make or remove an Owner.
 	AuthFeatureTeamRoles AuthFeature = 64
+	// A grant of one agent on another person's device (version 10 of access_request, acl_agent_request.go), with its
+	// level and its spending limit in the rule. Named here so that no other feature takes the bit; no build implements it
+	// yet, so none turns it on.
+	AuthFeatureAgentRequests AuthFeature = 128
 )
 
 // Every feature the format names, in bit order, with its name (§16.6's table).
@@ -103,11 +107,12 @@ var authFeatureNames = []struct {
 	{feature: AuthFeatureImplicitTagOwners, name: "implicit_tag_owners"},
 	{feature: AuthFeatureMailRules, name: "mail_rules"},
 	{feature: AuthFeatureTeamRoles, name: "team_roles"},
+	{feature: AuthFeatureAgentRequests, name: "agent_requests"},
 }
 
 // Every bit the format names.
 const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles
+	AuthFeatureImplicitTagOwners | AuthFeatureMailRules | AuthFeatureTeamRoles | AuthFeatureAgentRequests
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"

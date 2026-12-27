@@ -234,6 +234,17 @@ message AclRule {
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
   bytes maker_sidecar_id = 15;            // a share grant's (§8.11): the sidecar that asked for it. Its member's
                                           // leaving ends the grant, which waits while that member is no admin
+  // An activated version-10 access_request's, and no other rule's: the action's fields 126 to 128, for the device that
+  // holds the agent to enforce once the statement is compacted. Only under the agent_requests feature
+  bytes agent_id = 16;                    // the one agent, 16 B
+  AclAgentLevel agent_level = 17;
+  uint64 spend_limit_nano_usd = 18;
+}
+
+enum AclAgentLevel {
+  ACL_AGENT_LEVEL_UNSPECIFIED = 0;
+  ACL_AGENT_LEVEL_LOOK = 1;               // its id and whether it works
+  ACL_AGENT_LEVEL_PROMPT = 2;             // also prompt, steer and stop it
 }
 
 message AclRequestRule {

@@ -206,6 +206,15 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	if aclHarnessGrantAction(action) {
 		return fmt.Sprintf("Allow device %x to manage existing sessions on %s until %s. They can prompt, steer or stop sessions using the sponsor’s budget. They cannot start sessions or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
 	}
+	if terms := aclAgentRequestTerms(action); terms != nil {
+		until := time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano)
+		if terms.level == protocol.AclAgentLevel_ACL_AGENT_LEVEL_LOOK {
+			return fmt.Sprintf("Allow device %x to see whether agent %s on %s works or waits, until %s. They see nothing of what it works on.",
+				action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until)
+		}
+		return fmt.Sprintf("Allow device %x to prompt, steer and stop agent %s on %s until %s. Calls to models paid by use that this makes stop at %s in all; a plan’s allowance isn’t counted. They cannot reach another agent, launch agents or open a shell.",
+			action.GetSubject(), terms.agentId, action.GetGrantDst()[0], until, approvalComputeUsd(terms.spendLimitNanoUsd))
+	}
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionMailTlsUnauthenticated:
 		return fmt.Sprintf("Send mail to %s through a mail server that cannot be authenticated: an active URnetwork edge could read it",

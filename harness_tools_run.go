@@ -271,6 +271,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self
+	call.work = self.currentWork()
 	call.parkable = func() bool {
 		return self.harness.approvals != nil && self.harness.parked.reserve(call)
 	}

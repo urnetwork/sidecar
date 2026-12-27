@@ -745,7 +745,13 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, err
 	}
 	for _, node := range originals {
-		if node != nil && node.RunId == open.RunId && node.AgentId == open.AgentId && !node.Untrusted && !node.untrustedAccounting {
+		if node == nil || node.RunId != open.RunId || node.AgentId != open.AgentId {
+			continue
+		}
+		if node.Entry != nil {
+			agent.restoreGuests(node.Entry.Message())
+		}
+		if !node.Untrusted && !node.untrustedAccounting {
 			agent.rememberPerson(node.Entry)
 		}
 	}

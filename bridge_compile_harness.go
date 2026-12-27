@@ -41,7 +41,7 @@ func (self *bridgeCompiler) harnessReach(caller, target Id) *bridge.BridgeRuleRe
 	var grant []byte
 	own := member == owner && self.acl.deviceHarnessDeniedBy(source, self.now) == ""
 	if !own {
-		grant = self.acl.requestedHarnessGrant(source, destination, self.now, nil)
+		grant = self.acl.requestedReach(source, destination, self.now)
 	}
 	expires := self.state.SidecarRow(target).GetNotAfter()
 	if expires <= self.t {

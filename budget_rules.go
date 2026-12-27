@@ -81,6 +81,8 @@ const (
 	ComputeBudgetNameRun = "run"
 	// A gateway grant's own for a day or a month, below its agent's (§8.6): the device's alone.
 	ComputeBudgetNameGrant = "grant"
+	// What a member may spend through one agent of another's that they were given: their grant's limit, under its id.
+	ComputeBudgetNameGuest = "guest"
 )
 
 // One budget that caps a call.
@@ -96,6 +98,8 @@ type ComputeBudget struct {
 	DeviceCounts bool
 	// Where a kind-21 raise lifted it, the raise's expiry; zero otherwise.
 	RaisedUntil time.Time
+	// When a guest's limit ends with its grant, so that the ledger keeps its tally that long; zero for any other's.
+	Ends time.Time
 }
 
 // The budget's key in a ledger: its name, its subject and its period.
