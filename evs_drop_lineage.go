@@ -69,6 +69,8 @@ var (
 // One path's lineage and list, as a DROP and its dry run carry them.
 type EvsDropLineage struct {
 	Path string
+	// The path that the file had after this one, for an earlier path that --follow found (evs_drop_follow.go), else "".
+	LaterPath string
 	// The lineage newest first, map_parts (the dry run's, zeros before it), through_version, boundary, count and
 	// listed_sha256.
 	DropPath *protocol.EvsDropPath
