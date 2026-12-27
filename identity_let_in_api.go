@@ -9,7 +9,11 @@
 //	         let in, or whose own signer is gone before it said so
 //	another  who let a device in, or cosigned it, hands in what they signed, and only once this device's own verified log
 //	         shows the other let in by it. A proposal that the network's threshold never reached is never handed in
-//	keys     its own presence keys' KeyRegister and KeyRevoke
+//	parked   who removed a device as compromised, or cosigned that, hands it in with what the log parked by it. The removal's
+//	         own post named them already (cascadeWith), but api takes that only from a device that it counts, and a proposal
+//	         names nobody before the network agreed. Who took a device out of a park hands that in too
+//	keys     its own presence keys' KeyRegister and KeyRevoke, and again once a park of its own is lifted, since api forgets
+//	         the keys of a device that is parked
 //
 // All of it is read from the log again at every start and at each new entry, as far back as the log keeps its entries, so
 // nothing is stored for it: each goes to api until api answers once in a run, a refused one again a while later, and twice
@@ -28,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -106,8 +111,16 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 	letIns := []*sidecarLetInPost{{id: "stands", wire: &sidecarLetInWire{
 		Stands: true, Began: letInByGenesis(sidecarId, row), Browser: state.browser(sidecarId),
 	}}}
-	add := func(statement *configStatement, proposal *configStatement) {
-		wire := &sidecarLetInWire{}
+	// a park that was lifted since makes its own word a new one
+	lifted := ""
+	for _, confirmation := range row.GetConfirmations() {
+		if confirmation.GetLiftedPark() {
+			lifted = fmt.Sprintf("/%d", confirmation.GetAt())
+		}
+	}
+	letIns[0].id += lifted
+	add := func(statement *configStatement, proposal *configStatement, cascade *LetInCascade) {
+		wire := &sidecarLetInWire{Cascade: cascade}
 		var err error
 		if wire.Signed, err = proto.Marshal(statement.signed); err != nil {
 			return
@@ -118,6 +131,13 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 			}
 		}
 		letIns = append(letIns, &sidecarLetInPost{id: hex.EncodeToString(statement.id[:]), wire: wire})
+	}
+	addKey := func(statement *configStatement) {
+		count := len(letIns)
+		add(statement, nil, nil)
+		for _, letIn := range letIns[count:] {
+			letIn.id += lifted
+		}
 	}
 	// whether the log lets the admission's device in now, by this admission and none before or after it
 	took := func(admitBytes []byte) bool {
@@ -133,7 +153,45 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 		admitted := state.SidecarRow(admission.sidecarId)
 		return gkmRowStanding(admitted) && bytes.Equal(admitted.GetAdmissionSha256(), id[:])
 	}
-	proposals := map[[sha256.Size]byte]*configStatement{}
+	// whether the confirmation of kind that an entry from n on carried took the device out of a park
+	confirmed := func(kind uint32, sidecarBytes []byte, n uint64) bool {
+		confirmedId, err := IdFromBytes(sidecarBytes)
+		return err == nil && slices.ContainsFunc(state.SidecarRow(confirmedId).GetConfirmations(), func(confirmation *bridge.ConfirmationRow) bool {
+			return confirmation.GetKind() == kind && confirmation.GetLiftedPark() && n <= confirmation.GetAt()
+		})
+	}
+	// whether what an entry at n says, or proposes, took effect as one of these does, and what it parked
+	effective := func(signedType bridge.SignedType, body proto.Message, bodyBytes []byte, n uint64) (cascade *LetInCascade, ok bool) {
+		switch message := body.(type) {
+		case *protocol.SidecarAdmit:
+			return nil, took(bodyBytes)
+		case *protocol.AdmissionConfirm:
+			return nil, confirmed(configConfirmAdmission, message.GetSidecarId(), n)
+		case *protocol.OwnerConfirm:
+			return nil, confirmed(configConfirmOwner, message.GetSidecarId(), n)
+		case *bridge.SidecarRevoke:
+			if message.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+				return nil, false
+			}
+			cascade := state.carriedCascade(message, n)
+			return cascade, cascade != nil
+		}
+		return nil, false
+	}
+	type proposed struct {
+		statement *configStatement
+		cascade   *LetInCascade
+	}
+	proposals := map[[sha256.Size]byte]*proposed{}
+	ownRevokes := map[string]bool{}
+	for _, kept := range view.entries {
+		if kept == nil || kept.statement == nil || kept.statement.signed == nil {
+			continue
+		}
+		if revoke, ok := kept.statement.body.(*protocol.KeyRevoke); ok && bytes.Equal(kept.statement.signed.GetSignerId(), sidecarId.Bytes()) {
+			ownRevokes[string(revoke.GetKeyId())] = true
+		}
+	}
 	for _, kept := range view.entries {
 		if kept == nil || kept.statement == nil || kept.statement.signed == nil {
 			continue
@@ -141,36 +199,130 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 		statement := kept.statement
 		own := bytes.Equal(statement.signed.GetSignerId(), sidecarId.Bytes()) && len(statement.signed.GetKeyId()) == 0
 		switch body := statement.body.(type) {
-		case *protocol.SidecarAdmit:
-			if own && took(statement.bodyBytes) {
-				add(statement, nil)
-			}
 		case *protocol.AuthorityProposal:
-			if bridge.SignedType(body.GetStatementType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT || !took(body.GetStatement()) {
+			carried, err := configProposedStatement(body, nil, 0, 0)
+			if err != nil {
 				continue
 			}
-			proposals[statement.id] = statement
+			cascade, ok := effective(carried.signedType, carried.body, body.GetStatement(), statement.n)
+			if !ok {
+				continue
+			}
+			proposals[statement.id] = &proposed{statement: statement, cascade: cascade}
 			if own {
-				add(statement, nil)
+				add(statement, nil, cascade)
 			}
 		case *protocol.AuthorityCosign:
 			if len(body.GetProposalId()) != sha256.Size {
 				continue
 			}
 			if proposal := proposals[[sha256.Size]byte(body.GetProposalId())]; own && proposal != nil {
-				add(statement, proposal)
+				add(statement, proposal.statement, proposal.cascade)
 			}
 		case *protocol.KeyRegister:
-			if own && body.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE {
-				add(statement, nil)
+			// one that was void or that another device took back meanwhile is no key of this device's
+			key := state.keys[string(body.GetKeyId())]
+			if own && body.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE && !state.CascadeVoids(key.GetSigner(), key.GetAt()) &&
+				(key.GetRevokedAt() == 0 || ownRevokes[string(body.GetKeyId())]) {
+				addKey(statement)
 			}
 		case *protocol.KeyRevoke:
 			if key := state.keys[string(body.GetKeyId())]; own && key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE {
-				add(statement, nil)
+				addKey(statement)
+			}
+		default:
+			if !own {
+				continue
+			}
+			if cascade, ok := effective(statement.signedType, statement.body, statement.bodyBytes, statement.n); ok {
+				add(statement, nil, cascade)
 			}
 		}
 	}
 	return letIns
+}
+
+// What revoke, a compromise that an entry from n on carried, did to the others by the log that this state is of; nil where
+// none did. A device whose park was lifted since stands on.
+func (self *ConfigState) carriedCascade(revoke *bridge.SidecarRevoke, n uint64) *LetInCascade {
+	targetId, err := IdFromBytes(revoke.GetSidecarId())
+	if err != nil {
+		return nil
+	}
+	for _, span := range self.SidecarRow(targetId).GetCascades() {
+		until := span.GetUntil()
+		if span.GetFrom() != revoke.GetSinceN() || until < n {
+			continue
+		}
+		return self.letInCascade(targetId, func(sidecarId Id, row *bridge.SidecarRow) bool {
+			return row.GetParkedAt() != 0 && slices.ContainsFunc(row.GetCascades(), func(span *bridge.CascadeSpanRow) bool { return span.GetUntil() == until })
+		})
+	}
+	return nil
+}
+
+// The others that a compromise of targetId parks, as parks says of a standing or a parked one, and those that stand on.
+func (self *ConfigState) letInCascade(targetId Id, parks func(sidecarId Id, row *bridge.SidecarRow) bool) *LetInCascade {
+	cascade := &LetInCascade{}
+	ended := map[Id]bool{targetId: true}
+	person := func(row *bridge.SidecarRow) bool {
+		_, untagged := configRowMember(row)
+		return untagged && !row.GetEphemeral() && row.GetRevokedAt() == 0
+	}
+	for _, sidecarId := range self.SidecarIds() {
+		if row := self.SidecarRow(sidecarId); sidecarId != targetId && person(row) && parks(sidecarId, row) {
+			ended[sidecarId] = true
+			cascade.Parks = append(cascade.Parks, LetInParked{SidecarId: sidecarId, Browser: self.browser(sidecarId)})
+		}
+	}
+	for _, sidecarId := range self.SidecarIds() {
+		row := self.SidecarRow(sidecarId)
+		if ended[sidecarId] || !person(row) || !gkmRowStanding(row) {
+			continue
+		}
+		signers := slices.Clone(row.GetAdmissionSigners())
+		for _, confirmation := range row.GetConfirmations() {
+			signers = append(signers, confirmation.GetSigner())
+		}
+		if slices.ContainsFunc(signers, func(signer []byte) bool {
+			signerId, err := IdFromBytes(signer)
+			return err == nil && ended[signerId]
+		}) {
+			cascade.Stands = append(cascade.Stands, sidecarId)
+		}
+	}
+	return cascade
+}
+
+// What remove does to the others where it says that its device is compromised, by the log as this device verified it: nil
+// for any other removal, and where no log is at hand. A proposal's says it once the network agreed (letInsBy).
+func (self *Sidecar) cascadeWith(remove *sidecarPendingRemove) *LetInCascade {
+	signed, revoke := &bridge.Signed{}, &bridge.SidecarRevoke{}
+	if proto.Unmarshal(remove.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE ||
+		proto.Unmarshal(signed.GetBody(), revoke) != nil || revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+		return nil
+	}
+	signerId, err := IdFromBytes(signed.GetSignerId())
+	if err != nil {
+		return nil
+	}
+	targetId, err := IdFromBytes(revoke.GetSidecarId())
+	if err != nil {
+		return nil
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil
+	}
+	if cascade := state.carriedCascade(revoke, revoke.GetHeader().GetAt().GetVersion()+1); cascade != nil {
+		return cascade
+	}
+	plan, err := state.CascadePlanBy([]Id{signerId}, targetId, revoke.GetSinceN())
+	if err != nil {
+		self.log.Infof("[identity]what the removal of statement %s parks isn't known here yet: %s", remove.id, err)
+		return nil
+	}
+	return state.letInCascade(targetId, func(sidecarId Id, row *bridge.SidecarRow) bool { return slices.Contains(plan.Parks, sidecarId) })
 }
 
 // Waits for the turn to tell api, and answers what gives it back.
@@ -344,16 +496,18 @@ func (self *Sidecar) followLetIns(ctx context.Context) {
 }
 
 // POST /sidecar/let-in's body: one of a config statement of the caller's, with the proposal where it is a cosign, and the
-// word that the caller stands, and whether it began the network.
+// word that the caller stands, and whether it began the network. Beside a removal as compromised, what it does to the others.
 type sidecarLetInWire struct {
-	Signed   []byte `json:"signed,omitempty"`
-	Proposal []byte `json:"proposal,omitempty"`
-	Stands   bool   `json:"stands,omitempty"`
-	Began    bool   `json:"began,omitempty"`
-	Browser  bool   `json:"browser,omitempty"`
+	Signed   []byte        `json:"signed,omitempty"`
+	Proposal []byte        `json:"proposal,omitempty"`
+	Cascade  *LetInCascade `json:"cascade,omitempty"`
+	Stands   bool          `json:"stands,omitempty"`
+	Began    bool          `json:"began,omitempty"`
+	Browser  bool          `json:"browser,omitempty"`
 }
 
-// POST /sidecar/let-in: api keeps whom the caller let in, or the caller's presence key, or that the caller stands.
+// POST /sidecar/let-in: api keeps whom the caller let in, whom its removal parked, the caller's presence key, or that the
+// caller stands.
 // A repeat does nothing. A refusal is a *SidecarApiError with its code.
 func (self *SidecarApi) letIn(ctx context.Context, wire *sidecarLetInWire) error {
 	route := "POST /sidecar/let-in"

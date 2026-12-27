@@ -22,6 +22,9 @@
 //	        with the removal in it, as after a person started over on the same app (owner decision 1592). api holds no
 //	        log and believes no row of its own there, so each post names the member's other devices that stand in this
 //	        device's verified log; none is named after a compromise, or where no log is at hand, and the sign-in ends
+//	parked  a compromise parks in the log what the removed device let in since. The post names them, and api counts them as
+//	        let in no more from the same moment; this device says it again once its log carries the removal
+//	        (identity_let_in_api.go)
 //	refused what api refused is told where the act was a person's (DeviceRevocation.StillSignedIn): the log takes the
 //	        device out all the same, but its app stays signed in until somebody else removes it. Where api only doesn't
 //	        count this device as let in yet (not_let_in, identity_let_in_api.go), the record stays and goes again later
@@ -420,7 +423,7 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		return fmt.Errorf("%w: api takes this removal once it counts this device as let in, and is asked again in %s", ErrSidecarActPending, left)
 	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
-	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove))
+	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove), self.cascadeWith(remove))
 	testHookBarrier("identity.remove_api.post.after", remove.id)
 	if err != nil && (!sidecarRemoveAnswered(err) || self.removeNotLetIn(remove, err)) {
 		return err

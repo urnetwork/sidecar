@@ -181,6 +181,8 @@ type fakeApiCoreState struct {
 	waitingRefuseCode string
 	// the devices that a home log let in, as they told api (fake_api_let_in.go)
 	letIn map[sidecar.Id]*sidecar.LetInDevice
+	// what parked them, and what lifted that
+	letInParks map[sidecar.Id]*fakeApiLetInPark
 }
 
 // A forwarding client's source client and key.
@@ -219,6 +221,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		clientTokens:            map[sidecar.Id][]string{},
 		localStoreNetworkIds:    map[sidecar.Id]bool{},
 		letIn:                   map[sidecar.Id]*sidecar.LetInDevice{},
+		letInParks:              map[sidecar.Id]*fakeApiLetInPark{},
 	}
 }
 
