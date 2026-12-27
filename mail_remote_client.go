@@ -18,7 +18,8 @@
 //	        it in its own outbox, or file_sent, this desktop then proving it (mail_remote_prover.go; QD-1683). A
 //	        restart's reconcile asks the receiver's outbox and or/ by lookup. Where neither end proves it answers
 //	        ErrMailRemoteSendInternet, and a template's uses ErrMailRemoteSendGated, before anything leaves.
-//	        check_send and send_result ask the receiver, uncached
+//	        check_send and send_result ask the receiver, uncached, and so does taken_back, by which this gate lets a
+//	        mail that the person took back go only after a new yes (record_gate_taken_back.go)
 //	poll    WatchRemoteChanges asks the receiver's changes every MailRemoteSettings.PollInterval while the mail view
 //	        is open, and once at each foreground (mail_host.go), dropping the cache's views when its revision moves.
 //	        A closed app is woken for the receiver's mail by the receiver's paired wake, and asks once on it
@@ -584,6 +585,30 @@ func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (
 		return nil, err
 	}
 	return check, nil
+}
+
+// Whether the person took back the very mail that request sends, and when, the zero time where that isn't known: asked
+// uncached, since the receiver has the sends and their copies.
+func (self *mailRemoteCall) sendTakenBack(ctx context.Context, request *mailRemoteSendRequest) (bool, time.Time, error) {
+	asked := *request
+	asked.EffectKey, asked.ApprovalNotAfterMillis = nil, 0
+	data, err := mailRemoteJson(&asked)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	reply, err := self.send(ctx, MailRemoteCallTakenBack, data)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	wire := &mailRemoteTakenBackResult{}
+	if err := mailRemoteReplyInto(reply, wire); err != nil {
+		return false, time.Time{}, err
+	}
+	at := time.Time{}
+	if 0 < wire.Millis {
+		at = time.UnixMilli(wire.Millis)
+	}
+	return wire.TakenBack, at, nil
 }
 
 // The receiver's outcomes of the send sendId names (MailClient.SendResult), asked uncached.

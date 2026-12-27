@@ -858,6 +858,28 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 	return sent, err
 }
 
+// Whether the person took back the very mail that request would send (sendTakenBackAt), for the paired device's own gate.
+func (self *MailClient) serveRemoteTakenBack(ctx context.Context, request *mailRemoteSendRequest) (*mailRemoteTakenBackResult, error) {
+	args := request.args()
+	label := ""
+	if request.Reply {
+		var err error
+		if label, err = self.replyBurner(ctx, args.From); err != nil {
+			return nil, err
+		}
+	}
+	plan, err := self.planSendDraft(ctx, args, label)
+	if err != nil {
+		return nil, err
+	}
+	takenBack, at := self.sendTakenBackAt(ctx, plan, args)
+	result := &mailRemoteTakenBackResult{TakenBack: takenBack}
+	if !at.IsZero() {
+		result.Millis = at.UnixMilli()
+	}
+	return result, nil
+}
+
 // Notes an act served to a paired device, which moves the revision changes answers.
 func (self *MailClient) noteRemoteServed() {
 	state := self.remoteState()
@@ -959,6 +981,16 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(check, nil)
+	case MailRemoteCallTakenBack:
+		request := &mailRemoteSendRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) != 0 {
+			return nil, nil, ErrMailClientInvalid
+		}
+		result, err := self.serveRemoteTakenBack(ctx, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
 	case MailRemoteCallSendResult, MailRemoteCallCancelSend:
 		request := &mailRemoteSendResultRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.SendId == (Id{}) {

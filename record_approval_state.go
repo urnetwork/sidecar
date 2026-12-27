@@ -1300,7 +1300,8 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if version != approvalRequestVersion3 {
 		waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
 			func(request *StoredApprovalRequest) bool {
-				return approvalAnswersEarlier(action, request, self.args.SidecarId) && (!starts || self.inbox.startedByPerson(request))
+				return approvalAnswersEarlier(action, request, self.args.SidecarId) && (!starts || self.inbox.startedByPerson(request)) &&
+					self.inbox.askedSince(action.takenBack, stored, request)
 			})
 		if waiting != nil {
 			if _, exact := action.Effect.(approvalToolLaunch); exact {
@@ -1318,7 +1319,7 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
-	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Person: starts}); err != nil {
+	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Person: starts, Millis: self.args.Clock.Now().UnixMilli()}); err != nil {
 		return nil, err
 	}
 	self.inbox.index(newApprovalIndexed(request, nil))

@@ -30,6 +30,8 @@
 //	answer    the delivery's MailSendResult; *ApprovalPendingError while a person's decision is awaited; a retry of a
 //	          send whose use is done answers its send_id and when it was sent, the effect not run again (AU4), but for
 //	          one that surely nobody has, which asks anew (mail_send_stands.go)
+//	taken back  the very mail that the person took back passes only by a yes to it alone given since: no use of a
+//	          template, no schedule and no older approval sends it (mail_send_taken_back.go, record_gate_taken_back.go)
 //	holder    on Community, where another device holds the member's store, the effect is a SidecarEffectHolder: a send
 //	          that spends an I-8 decision, to a recipient with no approval record, waits for the holder (D-SMTP-24,
 //	          §16.6's spend step 3), refused retryably with its *EvsHolderOfflineError before any use is reserved, so
@@ -72,7 +74,7 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 	if err != nil {
 		return nil, err
 	}
-	effect := &mailSendEffect{client: self, replan: replan, content: content, approved: stored.Action}
+	effect := &mailSendEffect{client: self, plan: plan, replan: replan, content: content, approved: stored.Action}
 	action := &SidecarAction{
 		Kind:      SidecarActionMail,
 		Canonical: stored.Bytes,
@@ -267,6 +269,8 @@ func mailSendApprovalNotAfter(ctx context.Context) time.Time {
 // use.
 type mailSendEffect struct {
 	client *MailClient
+	// the send as it was planned before the gate, by which a mail that the person took back is told (TakenBack)
+	plan *mailSendPlan
 	// the send's plan made again at the spend, held to policy as it stands then
 	replan   func(context.Context) (*mailSendPlan, error)
 	content  *mailSendContent

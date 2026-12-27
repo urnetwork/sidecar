@@ -29,6 +29,7 @@
 // the message as it leaves, which the paired desktop proves itself, filing each outcome by file_outcomes and each DSN
 // by file_dsn (paired_proves). A record crosses as MailOutcomeRecord's proto bytes, so each domain's recipient progress
 // crosses with it. check_send and send_result are the receiver's CheckSend and SendResult, their answers as JSON.
+// taken_back asks of a send's draft whether the person took that very mail back (mail_send_taken_back.go).
 
 package sidecar
 
@@ -135,6 +136,7 @@ const (
 	MailRemoteCallCheckSend    = "check_send"
 	MailRemoteCallSendResult   = "send_result"
 	MailRemoteCallCancelSend   = "cancel_send"
+	MailRemoteCallTakenBack    = "taken_back"
 	MailRemoteCallFileSent     = "file_sent"
 	MailRemoteCallOutcomes     = "outcomes"
 	MailRemoteCallFileOutcomes = "file_outcomes"
@@ -144,7 +146,7 @@ const (
 // Whether call is one of the send calls.
 func mailRemoteSendCallKnown(call string) bool {
 	switch call {
-	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallCancelSend, MailRemoteCallFileSent,
+	case MailRemoteCallSendMode, MailRemoteCallCheckSend, MailRemoteCallSendResult, MailRemoteCallCancelSend, MailRemoteCallTakenBack, MailRemoteCallFileSent,
 		MailRemoteCallOutcomes, MailRemoteCallFileOutcomes, MailRemoteCallFileDsn:
 		return true
 	}
@@ -750,6 +752,13 @@ type mailRemoteSendModeRequest struct {
 // send_mode's reply: the route mailRemoteSendModeFor answered at the receiver.
 type mailRemoteSendModeResult struct {
 	Mode MailRemoteSendMode `json:"mode"`
+}
+
+// taken_back's reply: whether the person took the draft's very mail back, or nobody can tell, and when, 0 where that isn't
+// known.
+type mailRemoteTakenBackResult struct {
+	TakenBack bool  `json:"taken_back,omitempty"`
+	Millis    int64 `json:"taken_back_ms,omitempty"`
 }
 
 // send_result's request.
