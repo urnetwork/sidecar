@@ -78,6 +78,9 @@ type HumanInputRequest struct {
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
+	// The address that the person's saved value goes to, by its name, where that is not this destination: the dialog asks
+	// for a new value and says so. The destination's warning says it too, which the person's proof covers.
+	SavedFor map[string]string `json:"-"`
 	// The person's presence did not verify on their last try: nothing was sent, and the dialog says so as it asks again.
 	// For the dialog alone and unsigned, as AgentName is.
 	Unverified bool `json:"-"`
@@ -400,7 +403,11 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 			return nil, ErrHumanInputField
 		}
 		afresh[field] = asked
+		if request.SavedFor == nil {
+			request.SavedFor = map[string]string{}
+		}
 		where := saved.Destination.Origin
+		request.SavedFor[field.Label] = where
 		if where == destination.Origin {
 			where = "another connection to " + where
 		}
@@ -482,7 +489,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		return nil, ErrHumanInputUnavailable
 	}
 	request.Fields = nil
-	request.SavedNames = nil
+	request.SavedNames, request.SavedFor = nil, nil
 	request.DeviceId, request.MemberId = self.settings.DeviceId, self.settings.MemberId
 	request.DeviceName = ""
 	if self.settings.DeviceName != nil {
