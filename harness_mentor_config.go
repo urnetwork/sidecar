@@ -128,7 +128,10 @@ func (self *Sidecar) saveHarnessMentor(ctx context.Context, harness *Harness, pa
 		return err
 	}
 	// without a mentor an agent sends less, so taking one away asks nothing
-	saving := &harnessSaving{save: HarnessSaveMentor, content: content, needed: func(*MemberHarnessConfigRead) bool { return choice.Model != "none" }}
+	saving := &harnessSaving{save: HarnessSaveMentor, content: content, needed: func(*MemberHarnessConfigRead) bool { return choice.Model != "none" },
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.agent(params.Agent).model(HarnessSaveFactMentor, choice.Model, "")
+		})}
 	_, err = store.Update(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}).of(saving), func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		edit := &MemberHarnessConfigEdit{Path: []string{harnessDefaultMentorKey}}
 		if params.Agent != "" {

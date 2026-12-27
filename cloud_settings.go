@@ -139,7 +139,7 @@ func DefaultCloudSettings() *CloudSettings {
 				},
 				DataDiskMaxGiB: 64 * 1024,
 				DataDiskMinGiB: 10,
-				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize and token endpoints (cloud_gcp.go)
+				// the REST APIs, the STS's mTLS endpoint, and Google's OAuth authorize, token and userinfo endpoints (cloud_gcp.go)
 				EndpointUrls: map[string]string{
 					CloudGcpServiceCompute:         "https://compute.googleapis.com",
 					CloudGcpServiceIam:             "https://iam.googleapis.com",
@@ -150,6 +150,7 @@ func DefaultCloudSettings() *CloudSettings {
 					CloudGcpServiceResourceManager: "https://cloudresourcemanager.googleapis.com",
 					CloudGcpServiceOauthAuthorize:  "https://accounts.google.com",
 					CloudGcpServiceOauthToken:      "https://oauth2.googleapis.com",
+					CloudGcpServiceOpenidConnect:   "https://openidconnect.googleapis.com",
 				},
 			},
 			CloudAws: {

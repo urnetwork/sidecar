@@ -80,11 +80,13 @@ func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sid
 	}, nil
 }
 
-// Nobody unlocked the computer: no code is bound and none is shown, and ur says why, and where to go when this computer
-// has nothing to ask with (owner decision 1151).
+// Nobody unlocked the computer: no code is bound and none is shown, and ur says why, and what to do when this computer
+// has nothing to ask with (owner decisions 1151 and 1475).
 func TestKeychainRecoveryRotateWithoutTheUnlock(t *testing.T) {
 	genesisSha256 := sha256.Sum256([]byte("a synthetic Signed Genesis"))
-	for reason, elsewhere := range map[sidecar.PersonUnlockReason]bool{sidecar.PersonUnlockDeclined: false, sidecar.PersonUnlockNoAgent: true} {
+	ways := []string{"on another device of yours", "Install it, then", "Set one, then"}
+	for reason, way := range map[sidecar.PersonUnlockReason]string{sidecar.PersonUnlockDeclined: "", sidecar.PersonUnlockNoAgent: ways[0],
+		sidecar.PersonUnlockNotInstalled: ways[1], sidecar.PersonUnlockNotSetUp: ways[2]} {
 		target := &testUrRecoveryTarget{networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], unlockRefused: reason}
 		daemon := startTestControlDaemon(t, target, nil)
 		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
@@ -93,9 +95,14 @@ func TestKeychainRecoveryRotateWithoutTheUnlock(t *testing.T) {
 		if code := cli.main(context.Background(), []string{"ur", "keychain", "recovery-rotate"}); code != urExitFailed || len(target.bindings) != 0 {
 			t.Errorf("%s: exit %d, %d bindings", reason, code, len(target.bindings))
 		}
-		if said := stderr.String(); !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[reason]) ||
-			strings.Contains(said, "on another device of yours") != elsewhere {
+		said := stderr.String()
+		if !strings.Contains(said, "no recovery code was bound: "+urUnlockReasonWords[reason]) {
 			t.Errorf("%s: %q", reason, said)
+		}
+		for _, other := range ways {
+			if strings.Contains(said, other) != (other == way) {
+				t.Errorf("%s: %q", reason, said)
+			}
 		}
 		if strings.Contains(tty.written.String(), "new recovery code, shown") || stdout.Len() != 0 {
 			t.Errorf("%s: a code that binds nothing was shown", reason)

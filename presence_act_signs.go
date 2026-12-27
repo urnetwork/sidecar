@@ -23,21 +23,28 @@ type PresenceActSign struct {
 	MemberId    string `json:"member_id,omitempty"`
 }
 
+// What an act is said to be: its statements, and the lines of what they do (harness_save_facts.go), nil for none. The lines
+// are made where they are asked for, since an app's own sheet doesn't.
+type presenceAct struct {
+	signs []PresenceActSign
+	facts func() []*ApprovalLine
+}
+
 // The acts whose check runs now, by the SHA-256 of their countersigned bytes. The zero value is ready.
 type presenceActSigns struct {
 	stateLock sync.Mutex
-	acts      map[[sha256.Size]byte][]PresenceActSign
+	acts      map[[sha256.Size]byte]presenceAct
 }
 
 // Notes an act until the caller runs what it answers, once its check ended.
-func (self *presenceActSigns) note(countersigned []byte, statements ...PresenceActSign) func() {
+func (self *presenceActSigns) note(countersigned []byte, facts func() []*ApprovalLine, statements ...PresenceActSign) func() {
 	key := sha256.Sum256(countersigned)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.acts == nil {
-		self.acts = map[[sha256.Size]byte][]PresenceActSign{}
+		self.acts = map[[sha256.Size]byte]presenceAct{}
 	}
-	self.acts[key] = statements
+	self.acts[key] = presenceAct{signs: statements, facts: facts}
 	return func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -49,7 +56,18 @@ func (self *presenceActSigns) note(countersigned []byte, statements ...PresenceA
 func (self *presenceActSigns) of(countersigned []byte) []PresenceActSign {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.acts[sha256.Sum256(countersigned)]
+	return self.acts[sha256.Sum256(countersigned)].signs
+}
+
+// The lines of what the act with these countersigned bytes does, nil for bytes that no act noted.
+func (self *presenceActSigns) factsOf(countersigned []byte) []*ApprovalLine {
+	self.stateLock.Lock()
+	facts := self.acts[sha256.Sum256(countersigned)].facts
+	self.stateLock.Unlock()
+	if facts == nil {
+		return nil
+	}
+	return facts()
 }
 
 // How a statement of signedType with body under purpose is named to the person.

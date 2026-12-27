@@ -8,10 +8,11 @@
 //	           evs_slot.go's deposit keys take it
 //	payee      SearchPayee, deterministic protobuf, sealed single-shot by HPKE to the signer's key in the policy's
 //	           search line, info "ur websearch payee v1": the encapsulation, then the ciphertext
-//	binding    the payee's AAD, which the device and the signer both hold and the broker cannot change: the challenge's
-//	           network (one byte of length, then its CAIP-2 name), its asset's 20 bytes and its amount, 8 bytes
-//	           big-endian. The signer opens with the amount the broker admitted and the policy's asset and network, so
-//	           a payee moved to another amount or asset does not open
+//	binding    the payee's AAD, which the device and the signer both hold and the broker cannot change: the engine as the
+//	           signed line writes it (one byte of length, then its name), the challenge's network (the same way, its
+//	           CAIP-2 name), its asset's 20 bytes and its amount, 8 bytes big-endian. The signer opens with the engine
+//	           and the amount the broker admitted and the policy's asset and network, so a payee moved to another
+//	           engine, amount or asset does not open
 //	answer     the signer's ComputeSearchAuthorization, deterministic protobuf, sealed under 32 bytes the same HPKE
 //	           context exports, label "ur websearch authorization v1": an AES-128-GCM key, the first 16, and a nonce
 //	           key, the last 16; the nonce is the first 12 bytes of HMAC-SHA256 under the nonce key of the plaintext,
@@ -68,6 +69,8 @@ var (
 // What a payee's seal binds besides the signer's key (see the file header's binding row): the challenge's facts, which
 // the device's request names and the signer reads from the broker's request and the policy.
 type WebSearchSealBinding struct {
+	// The engine paid, as the policy's line writes it: brave or parallel.
+	Engine string
 	// In USDC's 6 decimals.
 	Amount  uint64
 	Asset   WebSearchAddress
@@ -79,7 +82,12 @@ func (self *WebSearchSealBinding) aad(settings *WebSearchSettings) ([]byte, erro
 	if self == nil || self.Network == "" || settings.NetworkMaxByteCount < len(self.Network) || 0xff < len(self.Network) {
 		return nil, fmt.Errorf("%w: a binding without a network of at most %d bytes", ErrWebSearchSealArgs, settings.NetworkMaxByteCount)
 	}
-	aad := make([]byte, 0, 1+len(self.Network)+len(self.Asset)+8)
+	if !inferValidProvider(self.Engine) || settings.EngineMaxByteCount < len(self.Engine) || 0xff < len(self.Engine) {
+		return nil, fmt.Errorf("%w: a binding without an engine of at most %d bytes", ErrWebSearchSealArgs, settings.EngineMaxByteCount)
+	}
+	aad := make([]byte, 0, 1+len(self.Engine)+1+len(self.Network)+len(self.Asset)+8)
+	aad = append(aad, byte(len(self.Engine)))
+	aad = append(aad, self.Engine...)
 	aad = append(aad, byte(len(self.Network)))
 	aad = append(aad, self.Network...)
 	aad = append(aad, self.Asset[:]...)

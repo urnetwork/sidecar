@@ -23,6 +23,9 @@ type QuotaRefusal struct {
 	// For limit_key screen_review alone: the review case, in its canonical uuid form, that the refusal opened or
 	// joined, so the network can name it (QD-235, QD-1014). Empty, and left out, for every other limit.
 	CaseId string `json:"case_id,omitempty"`
+	// When the limit ends by itself, in Unix milliseconds: the end of a network's first seven days, whose lower limits
+	// no plan lifts (owner decision 1509). 0, and left out, for every limit with no such end.
+	UntilMs int64 `json:"until_ms,omitempty"`
 }
 
 // A network's effective limits after its network_sidecar_limit rows (NetworkSidecarLimits, §20.5):
@@ -69,6 +72,13 @@ type QuotaLimits struct {
 	// Whether the network can move the storage of its own devices to our servers now. False and left out while the move is
 	// closed, and where api does not know the field.
 	StorageMoveOpen bool `json:"storage_move_open,omitempty"`
+	// GET /sidecar/limits alone says it: how many devices of the network count now against Limits' concurrent_clients,
+	// the most it may have connected at once (owner decision 1515). nil and left out where the count didn't read, where
+	// nothing counts, and where the answerer does not know the field: a program then refuses nothing by it.
+	DevicesConnected *int64 `json:"devices_connected,omitempty"`
+	// GET /sidecar/limits alone says it: when the network's first seven days end, whose lower limits (publishes, DNS
+	// entries) no plan lifts. nil and left out once they are over, and where the answerer does not know the field.
+	FirstDaysEndTime *time.Time `json:"first_days_end_time,omitempty"`
 }
 
 // How the storage of a network whose log came to us from its own devices goes on moving here (DESIGN.md §11.13.1's

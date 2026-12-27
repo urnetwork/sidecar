@@ -29,7 +29,10 @@ The staged image check follows unit activation links, dependencies and alias dro
 `room-test.sh IMAGE KERNEL_PACKAGE TEST_PROGRAM` boots the image's kernel and root in a local VM with the core's own test
 program, and passes only where the container starts there with its firewall, overlay, scope, veth and filter, and holds
 what they promise. Run it for each new kernel package, systemd or nftables: no other check starts the container on them.
-The program is `CGO_ENABLED=0 go test -c -tags ur_enclave .` of the image's own commit.
+The program is `CGO_ENABLED=0 go test -c -tags ur_enclave .` of the image's own commit. The same command in `cli/` makes
+the program for a second run, with `ROOM_TESTS='TestUrEnclaveEgressInTheRoom TestUrGatewayLookupsWhileTheFirstThreadIsApart'`
+in the environment: there the daemon's tun, firewall and routes go through every egress mode, and what a container and the
+host reach is asked in each. The gateway then names its caller while a thread of the program is in another network.
 
 ## The check tools of program templates
 

@@ -187,10 +187,15 @@ type urBridgeWireArgs struct {
 	SidecarSettings *sidecar.SidecarSettings
 	// The component's settings, nil its defaults; ur tun ip reads AutoAddressEnabled from it.
 	ComponentSettings *sidecar.BridgeComponentSettings
-	// The measured enclave daemon's immutable default-egress restriction.
-	EnclaveEgressNone bool
+	// A measured enclave daemon's bridge: its default traffic is closed until the daemon puts the enclave's own mode in
+	// force (urEnclaveEgressTun), which its resolver's other names and auto's destination below follow.
+	EnclaveEgressNone  bool
+	EnclaveResolver    device.BridgeResolverUpstream
+	EnclaveDestination urTunDestination
 	// Only an agents' measured daemon supplies the dedicated endpoint.
 	EnclaveSsh *connect.EgressTcpEndpoint
+	// What tells the MCP sessions of this network's changes while the bridge stands, nil for none.
+	McpWatches *urMcpWatches
 	Log        sidecar.Logger
 }
 
@@ -236,7 +241,9 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	} else if args.EnclaveSsh != nil {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
 	}
-	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
+	if args.EnclaveEgressNone {
+		settings.ResolverUpstream = args.EnclaveResolver
+	} else if urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
 	}
 	self.host = newUrBridgeHost(cancelCtx, settings)
@@ -283,10 +290,9 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	}
 	// the private names' zones, from the network's own label (§12.9)
 	self.removeNameZones = args.Sidecar.FollowBridgeNameZones(cancelCtx, args.NameZones, self.component.SetNameZones)
-	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478)
-	if !args.EnclaveEgressNone {
-		self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
-	}
+	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478), an enclave's
+	// to its own exit under exits alone (fetch_enclave.go)
+	self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
 	return self, nil
 }
 
@@ -448,7 +454,8 @@ func (self *urBridgeWire) network() *urBridgeNetwork {
 		// ur tun's choices for default traffic, in the network's sealed local state (tun_default.go)
 		choices: newUrTunSealedChoices(self.args.Sidecar),
 		// the translator's /48 beside them (tun_translator.go)
-		translator: newUrTunSealedTranslator(self.args.Sidecar),
+		translator:  newUrTunSealedTranslator(self.args.Sidecar),
+		destination: self.args.EnclaveDestination,
 	}
 }
 

@@ -439,7 +439,7 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
 		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != ApprovalOutcomeUncertain {
-			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
+			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef), RecordedTime: outcome.RecordedTime}, nil
 		}
 		self.runCount += 1
 		return nil, nil

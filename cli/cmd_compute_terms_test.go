@@ -186,7 +186,7 @@ func TestTermsAcceptedOnlyByOwnerOrAdminOnTheTerminal(t *testing.T) {
 	if calls, _, _ := member.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) || tty.written.Len() != 0 {
 		t.Errorf("a member's run sent %v and showed %q", calls, tty.written.String())
 	}
-	if !strings.Contains(output.stderr.String(), "an Owner or an Admin accepts the web search clause") {
+	if !strings.Contains(output.stderr.String(), "an Owner or an Admin accepts the terms of web search for the network") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// the server's own refusal of the role prints with the terms' fix, not the refund route's
@@ -196,7 +196,7 @@ func TestTermsAcceptedOnlyByOwnerOrAdminOnTheTerminal(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "compute", "terms", "accept"}); code == urExitOk {
 		t.Fatal("a refused acceptance exited ok")
 	}
-	if !strings.Contains(output.stderr.String(), "refused: role_required: an Owner or an Admin accepts the web search clause") {
+	if !strings.Contains(output.stderr.String(), "refused: role_required: an Owner or an Admin accepts the terms of web search for the network") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// a clause no longer the one shown prints how to read the new one

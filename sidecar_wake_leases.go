@@ -58,6 +58,7 @@ type sidecarWakeLeases struct {
 	mailboxLease *EvsSubscription
 }
 
+// What HoldWakeLeases keeps between its calls, made at the first.
 func (self *Sidecar) wakeLeasesState() *sidecarWakeLeases {
 	if leases, ok := self.wakeLeases.Load().(*sidecarWakeLeases); ok {
 		return leases
@@ -128,6 +129,7 @@ func evsLeasesMailbox(state *evsSubscriptionState) bool {
 	return slices.Equal(state.paths, []string{mailMessageFamily})
 }
 
+// Ends the leases that wake this device for requests, and what showed those to the person.
 func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	if phone := sidecar.ApprovalPhone(); phone != nil {
 		phone.Close()
@@ -135,6 +137,7 @@ func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && !evsLeasesMailbox(state) })
 }
 
+// Ends the lease that wakes this device for mail.
 func (self *sidecarWakeLeases) endMailbox() {
 	self.mailboxId, self.mailboxLease = Id{}, nil
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesMailbox(state) })
@@ -147,6 +150,7 @@ func (self *sidecarWakeLeases) end(sidecar *Sidecar) {
 	self.letGo(sidecar)
 }
 
+// Forgets the leases of the client before, and what they told. holdLock is held.
 func (self *sidecarWakeLeases) letGo(sidecar *Sidecar) {
 	if phone := sidecar.ApprovalPhone(); phone != nil {
 		phone.Close()
@@ -194,6 +198,7 @@ type approvalPhoneEvsLeaser struct {
 
 var _ ApprovalPhoneLeaser = (*approvalPhoneEvsLeaser)(nil)
 
+// Leases through client until ctx ends.
 func newApprovalPhoneEvsLeaser(ctx context.Context, client *EvsClient) *approvalPhoneEvsLeaser {
 	return &approvalPhoneEvsLeaser{ctx: ctx, client: client}
 }

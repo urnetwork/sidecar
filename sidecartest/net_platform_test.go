@@ -241,7 +241,7 @@ func TestABridgeClientIsOnTheFakesUnlessItsPlatformWasGiven(t *testing.T) {
 			return &testRefusingOutOfBandControl{}
 		}, want: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
 			net := NewNet(t.Context(), nil)
 			defer net.Close()
 			clientId := connect.NewId()
@@ -253,14 +253,14 @@ func TestABridgeClientIsOnTheFakesUnlessItsPlatformWasGiven(t *testing.T) {
 			}
 			net.exchange.addClientWithControl(net.Context(), "client", clientId, netClientSettings(), control)
 			if used := net.UsesPlatformFakes(); used != test.want {
-				t.Errorf("on the fakes: %t, want %t", used, test.want)
+				t.Errorf("%s: on the fakes: %t, want %t", test.name, used, test.want)
 			}
 			// one client on the fakes is enough, whatever the others are on
 			net.AddClient("fake", nil)
 			if !net.UsesPlatformFakes() {
-				t.Error("a client on the fakes went uncounted beside another")
+				t.Errorf("%s: a client on the fakes went uncounted beside another", test.name)
 			}
-		})
+		}()
 	}
 }
 

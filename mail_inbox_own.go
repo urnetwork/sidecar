@@ -85,6 +85,7 @@ func (self *MailClient) notifies(ctx context.Context, mailboxId Id) (bool, error
 	return !muted, nil
 }
 
+// The member's preferences by address, an address without any left out. fresh asks the store, not what this device read last.
 func (self *MailClient) readInboxSettings(ctx context.Context, fresh bool) (map[string]*MailInboxPreference, error) {
 	mailbox, err := self.inboxPreferenceMailbox(AclEvsRead)
 	if err != nil {

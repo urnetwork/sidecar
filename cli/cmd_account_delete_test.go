@@ -77,13 +77,14 @@ func TestUrAccountDelete(t *testing.T) {
 			answers: map[string]string{"GET /network/user": `{"error":{"message":"Try again."}}`}, says: "Try again."},
 	} {
 		// each case has a test network of its own, which ends with it
-		t.Run(test.name, func(t *testing.T) {
+		func() {
 			target := &testUrAccountDeleteTarget{
 				testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
 				networkIds:        test.hosted,
 			}
 			daemon := startTestControlDaemon(t, target, nil)
-			hosted := newTestUrHosted(t)
+			hosted, end := startTestUrHosted(t)
+			defer end()
 			for _, networkId := range test.hosted {
 				if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
 					t.Fatal(err)
@@ -115,7 +116,7 @@ func TestUrAccountDelete(t *testing.T) {
 			if shown := tty.written.String(); here != strings.Contains(shown, "1 session here has work that isn't saved") || here != strings.Contains(shown, "What this computer keeps of the network is erased too.") {
 				t.Errorf("%s: the person read %q", test.name, shown)
 			}
-		})
+		}()
 	}
 }
 
@@ -136,6 +137,10 @@ func TestUrAccountDeleteSaysWhatGoes(t *testing.T) {
 	const failed = `503 {"error":"synthetic"}`
 	hosted, own, either := urAccountStorageWords[urAccountStorageHosted], urAccountStorageWords[urAccountStorageOwnDevices], urAccountStorageWords[urAccountStorageEither]
 	member := map[string]any{"member_id": sidecar.Id{0x4d, 1}}
+	page := urAccountStores[0].page
+	if !strings.HasPrefix(page, "https://") || !strings.HasSuffix(urAccountSubscriptionsUnread, "cancel it first: "+page) {
+		t.Fatalf("the App Store's page is %q and %q", page, urAccountSubscriptionsUnread)
+	}
 	for _, test := range []struct {
 		name    string
 		answers map[string]string
@@ -157,7 +162,7 @@ func TestUrAccountDeleteSaysWhatGoes(t *testing.T) {
 			`{"store":"google","end_time":"2027-04-05T00:00:00Z","cancel_at_period_end":true},` +
 			`{"store":"bitcoin","end_time":"2027-05-06T00:00:00Z"}]}`},
 			says: []string{"Your UR Pro subscription renews on 2027-02-03. Deleting your account cancels this subscription",
-				"Your App Store subscription renews on 2027-03-04. Deleting your account doesn't cancel this subscription. Cancel it first, or it keeps charging you: https://apps.apple.com/account/subscriptions"},
+				"Your App Store subscription renews on 2027-03-04. Deleting your account doesn't cancel this subscription. Cancel it first, or it keeps charging you: " + page},
 			never: []string{"Google Play", "2027-05-06"}},
 	} {
 		api := newTestUrAccountDeleteApi(test.answers)

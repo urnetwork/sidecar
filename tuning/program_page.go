@@ -322,14 +322,18 @@ func (self *programTunings) trial(ctx context.Context, peer *programPeer, args *
 
 // The files a ledger has (ledger.go), and what names one of them, a tuning's runs or all.
 var (
-	programFileName   = regexp.MustCompile(`^[0-9a-f-]{36}/(record|runs/[0-9]{6})\.json$`)
-	programFilePrefix = regexp.MustCompile(`^([0-9a-f-]{36}/(runs/)?)?$`)
+	programFileName = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f-]{36}/(record|runs/[0-9]{6})\.json$`)
+	})
+	programFilePrefix = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^([0-9a-f-]{36}/(runs/)?)?$`)
+	})
 )
 
 // One call on the tunings' files.
 func programStoreCall(store sidecar.SidecarStore, call string, file *programFile) (any, error) {
 	if call == programList {
-		if !programFilePrefix.MatchString(file.Name) {
+		if !programFilePrefix().MatchString(file.Name) {
 			return nil, errParams
 		}
 		entries, err := store.List(file.Name)
@@ -342,7 +346,7 @@ func programStoreCall(store sidecar.SidecarStore, call string, file *programFile
 		}
 		return names, nil
 	}
-	if !programFileName.MatchString(file.Name) {
+	if !programFileName().MatchString(file.Name) {
 		return nil, errParams
 	}
 	switch call {

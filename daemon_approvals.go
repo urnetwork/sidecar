@@ -12,7 +12,10 @@
 //	devices.revoke.begin, .finish     RevokeDevice of a previewed plan (daemon_devices.go)
 //	devices.cosign.begin, .finish     the cosign of an open revocation proposal (daemon_devices.go)
 //	approvals.decide.begin, .finish   Decide: an admission, an OwnerConfirm, a RecoveryVeto, an alarm's revoke answer
-//	                                  and the cleanup's revoke, each as the core's DecideApproval signs it
+//	                                  and the cleanup's revoke, each as the core's DecideApproval signs it. A yes that
+//	                                  lets in a device, where the log asks for no presence key, takes this computer's
+//	                                  unlock in the first call (person_unlock_device.go; owner decision 1489), whose
+//	                                  refusal is the code unlock_ and the reason
 //	keys.presence.begin, .prove, .finish
 //	                                  the app's own KeyRegister: the first call answers the bytes the app's new key
 //	                                  proves itself over (QD-086), the second takes that proof and answers the act's
@@ -663,9 +666,12 @@ func (self *daemonPresenceActs) await(ctx context.Context, act *daemonPresenceAc
 }
 
 // §5.6's refusal in err, as a next call's reply carries it: a revocation's own code, REVOKE_CANCELLED for a check
-// that failed, was refused or sent no evidence, and REVOKE_REFUSED for a statement api refused. Nil for any other
-// error.
+// that failed, was refused or sent no evidence, and REVOKE_REFUSED for a statement api refused. An unlock of this
+// computer that wasn't given is DaemonRecoveryUnlockPrefix's code. Nil for any other error.
 func daemonPresenceRefusal(err error) *DaemonDeviceRefusal {
+	if code := daemonRecoveryUnlockCode(err); code != "" {
+		return &DaemonDeviceRefusal{Code: code}
+	}
 	if refusal := daemonDeviceRefusal(err); refusal != nil {
 		return refusal
 	}
@@ -798,11 +804,12 @@ func DaemonApprovalsMethods(daemon *Daemon) []*DaemonMethod {
 				if params.ApprovalId == (Id{}) || params.Decision == "" {
 					return nil, errDaemonDevicesParams
 				}
-				running := call.Sidecar
+				// the run's own context outlives the call, and the prompt of a yes that lets in a device must not
+				running, callCtx := call.Sidecar, ctx
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindApprovalsDecide, "approval/"+params.ApprovalId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-						return nil, running.DecideApproval(ctx, params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
+						return nil, running.DecideApproval(call.WithDeviceUnlock(ctx, callCtx), params.ApprovalId, params.Decision, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err

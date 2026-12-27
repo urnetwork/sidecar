@@ -63,6 +63,17 @@ var (
 	// A request the client does not send: a body past ComputeServiceRequestMaxByteCount, or a path that is no
 	// compute/v1 route's.
 	ErrComputeServiceRequest = errors.New("compute service request refused")
+	// An operator put a hold on the network's paid compute (§17.2). The broker never says why. The *ComputeServiceError of
+	// that refusal is one by errors.Is.
+	ErrComputeHold = errors.New("compute is paused for this network; contact support")
+)
+
+// The broker's refusal under an operator's hold, by its code and reason, and what the daemon answers for ErrComputeHold.
+const (
+	computeServiceCodeSuspended = "suspended"
+	computeServiceReasonHold    = "hold"
+
+	DaemonReasonComputeHold = "compute_hold"
 )
 
 // A refusal the broker answered (its ComputeRefusal): the route, the HTTP status, its code and reason words, and when
@@ -77,6 +88,9 @@ type ComputeServiceError struct {
 	Reason string
 	// When to ask again; zero where the broker gave no time.
 	RetryAfter time.Duration
+	// device_limit's: how many devices the network's plan lets connect at once, and how many are in use.
+	DeviceLimit int64
+	DevicesUsed int64
 }
 
 // See error.
@@ -88,8 +102,19 @@ func (self *ComputeServiceError) Error() string {
 	return text
 }
 
-// A *ComputeServiceError target matches one of its code.
+// What a caller tells apart from any other refusal: the plan's devices, all in use.
+func (self *ComputeServiceError) Unwrap() error {
+	if self.Code == enclaveDeviceLimitCode {
+		return &EnclaveDeviceLimitError{Limit: self.DeviceLimit, Used: self.DevicesUsed}
+	}
+	return nil
+}
+
+// A *ComputeServiceError target matches one of its code, and ErrComputeHold the refusal under an operator's hold.
 func (self *ComputeServiceError) Is(target error) bool {
+	if target == ErrComputeHold {
+		return self.Code == computeServiceCodeSuspended && self.Reason == computeServiceReasonHold
+	}
 	other, ok := target.(*ComputeServiceError)
 	return ok && other.Code == self.Code
 }

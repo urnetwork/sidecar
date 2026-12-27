@@ -66,7 +66,7 @@ func newTestAppDaemonWorld(t *testing.T) *testAppDaemonWorld {
 		}
 	}
 	cli.spawnDaemon = func(args []string) error {
-		if !slices.Equal(args, []string{"--instance", "default", "--auto-spawned"}) {
+		if !slices.Equal(args, []string{"--instance", "default", "--auto-spawned", "--app-started"}) {
 			t.Errorf("spawned with %v", args)
 		}
 		world.spawns++

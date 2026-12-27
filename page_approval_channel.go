@@ -61,11 +61,23 @@ type PageApprovalItem struct {
 	// What is said of a recovery, on its alarms and on the admission that it began (page_approval_recovery.go); nil for
 	// any other card.
 	Recovery *PageApprovalRecovery `json:"recovery,omitempty"`
-	entry    *pageApprovalEntryRef
+	// What the request for a new device says of it, on any other admission and on the alarm of one; nil on every other card.
+	// It is no part of Confirmation: a name that came later changes nothing that is decided.
+	Claims *PageApprovalClaims `json:"claims,omitempty"`
+	entry  *pageApprovalEntryRef
 	// A request on the presence channel, this sidecar's own, a teammate's request for a repo, whose approval takes the
 	// key too, or a recovery that the browser's key alone lets on: whether this browser can decide it (PagePresenceReady),
 	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
+}
+
+// What a request to let a device in says of the device, which nobody checked (SidecarAdmissionClaims).
+type PageApprovalClaims struct {
+	// The name that the device gives itself.
+	DeviceName string `json:"device_name,omitempty"`
+	// Whose it is said to be: this person's own, or the address of whom, "" where none is known.
+	Mine        bool   `json:"mine,omitempty"`
+	MemberEmail string `json:"member_email,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -191,7 +203,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return nil, nil, err
 	}
 	items := []PageApprovalItem{}
-	recoveries := self.pageRecoveries(ctx, pending)
+	// all of them at once, since a device that is left out is asked for again
+	claims := self.deviceClaims(ctx, pending)
+	recoveries := self.pageRecoveries(pending, claims)
 	for _, item := range pending {
 		recovery := recoveries[item.ApprovalId]
 		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0 {
@@ -209,7 +223,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 		}
-		if recovery != nil && !self.recoveryCard(&view, recovery) {
+		if recovery == nil {
+			view.Claims = self.claimsOf(item, claims)
+		} else if !self.recoveryCard(&view, recovery) {
 			continue
 		}
 		items = append(items, view)
@@ -265,12 +281,33 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
 	})
 	for i := range items {
+		card := items[i]
+		card.Claims = nil
 		items[i].Confirmation = self.confirmation(struct {
 			Card  PageApprovalItem
 			Entry *pageApprovalEntryRef
-		}{Card: items[i], Entry: items[i].entry})
+		}{Card: card, Entry: card.entry})
 	}
 	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
+}
+
+// What item's card says of its device, nil for nothing. The person whom this browser invited is named by its own record where
+// the network has no address for them.
+func (self *PageApprovalChannel) claimsOf(item *SidecarApprovalItem, claims *pageDeviceClaims) *PageApprovalClaims {
+	says := PageApprovalClaims{DeviceName: claims.deviceNames[item.ApprovalId]}
+	if item.MemberId != nil && *item.MemberId != (Id{}) {
+		says.Mine = *item.MemberId == self.ownMemberId()
+		if !says.Mine {
+			says.MemberEmail = claims.email(*item.MemberId)
+		}
+	}
+	if says.MemberEmail == "" && !says.Mine && item.Invite != nil {
+		says.MemberEmail = item.Invite.Email
+	}
+	if says == (PageApprovalClaims{}) {
+		return nil
+	}
+	return &says
 }
 
 // The hex SHA-256 of value's JSON.
@@ -495,6 +532,8 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		var run func(ctx context.Context, check SidecarPresenceCheck) error
 		var recheck func(ctx context.Context) error
 		presence := false
+		// the device leaves the network's list, and may ask again under the same id
+		refuses := false
 		if item.Kind == SidecarApprovalAccessRequest {
 			run, recheck = self.accessRun(item, decision)
 			presence = decision.Decision == SidecarDecisionApprove
@@ -521,7 +560,12 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 				return nil, ErrBrowserAdmissionConfirmation
 			}
 			keyed := item.recoveryKeyed(decision.Decision)
+			// a recovery is stopped as the person's other devices stop one, and not by the network's list
+			refuses = item.Kind == SidecarApprovalAdmission && item.Recovery == nil && decision.Decision == SidecarDecisionDeny
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				if refuses {
+					return self.sidecar.refuseOnPage(ctx, decision.ApprovalId, item.SidecarId)
+				}
 				if keyed {
 					if err := self.recoveryMayGoOn(item.Kind, check); err != nil {
 						return err
@@ -531,12 +575,15 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			presence = keyed || state == PagePresenceReady
+			// refusing signs nothing and asks for no key, so a key that is busy elsewhere holds it up no more
+			presence = !refuses && (keyed || state == PagePresenceReady)
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {
 				self.stateLock.Lock()
-				self.decided = append(self.decided, decision.ApprovalId)
+				if !refuses {
+					self.decided = append(self.decided, decision.ApprovalId)
+				}
 				if len(self.decided) > self.settings.DecidedCount {
 					self.decided = slices.Delete(self.decided, 0, 1)
 				}
@@ -558,6 +605,30 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		})
 	}
 	return nil, ErrSidecarApprovalUnknown
+}
+
+// Deny of a waiting device on ur.io refuses it (DESIGN-UI.md's D-UI-69), and this browser's own question closes with it.
+// A browser that only reads refuses nothing for its person, so there it closes the question alone. One that belongs to
+// somebody whom another admin has to answer is not eligible, and the page says who can.
+func (self *Sidecar) refuseOnPage(ctx context.Context, approvalId Id, sidecarId string) error {
+	waitingId, err := ParseId(sidecarId)
+	if err != nil {
+		return ErrSidecarApprovalUnknown
+	}
+	var refusal *SidecarRefuseError
+	switch err := self.RefuseWaitingDevice(ctx, waitingId, SidecarActConfirmed); {
+	case errors.As(err, &refusal) && refusal.Code == SidecarRefuseForbidden:
+		return ErrSidecarApprovalNotEligible
+	case errors.As(err, &refusal) && refusal.Code == SidecarRefuseSettled:
+		return ErrSidecarApprovalUnknown
+	case err != nil && refusal == nil && !errors.Is(err, ErrSidecarApprovalAuthority):
+		return err
+	}
+	// the item is gone with the device, and one that other admins signed closes here
+	if err := self.DecideApproval(ctx, approvalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil && !errors.Is(err, ErrSidecarApprovalUnknown) {
+		return err
+	}
+	return nil
 }
 
 // Runs run as a presence session over the held key's check, rechecking the page's standing and recheck after each

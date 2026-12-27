@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,6 +79,20 @@ func newTestEnclaveEgressChoices(t *testing.T) *testEnclaveEgressChoices {
 		t.Fatal(err)
 	}
 	test.choices = &EnclaveEgressChoices{launch: test.launch, egress: egress, host: test, installed: test.settings.installed}
+	return test
+}
+
+// The same enclave under direct, by its settings file alone.
+func newTestEnclaveEgressDirect(t *testing.T) *testEnclaveEgressChoices {
+	t.Helper()
+	test := newTestEnclaveEgressChoices(t)
+	test.world.specs = nil
+	test.file.Egress, test.file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(test.world.effectKey)
+	raw, err := MarshalEnclaveSettingsFile(test.file, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.put(EnclaveSettingsPath(test.file.EnclaveId), test.net.sponsorDevice.sidecarId, raw)
 	return test
 }
 
@@ -175,5 +191,104 @@ func TestEnclaveEgressChoicesNamedExit(t *testing.T) {
 	if err := test.choices.Confirm(t.Context(), *review, SidecarActConfirmed); err != nil || len(test.world.filed) != 1 ||
 		test.world.filed[0].ExitTagId != review.ExitTagId || test.world.filed[0].Subject != EnclaveIdTagAtom(test.file.EnclaveId) {
 		t.Fatal("confirmed tag", err)
+	}
+}
+
+// Leaving direct, with and without a row of the enclave's own beneath it. The settings file narrows first, and the check
+// behind that write must know its own change: the mode is filed, not refused with the internet already off.
+func TestEnclaveEgressChoicesLeavesDirect(t *testing.T) {
+	exit, tag := testConfigId("exit device"), testConfigId("exit tag")
+	none, auto, exits := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS
+	for _, test := range []struct {
+		name    string
+		choice  string
+		row     *BridgeLedgerEgress
+		exitId  Id
+		tagId   Id
+		first   EnclaveEgressMode
+		filed   bridge.BridgeEgressMode
+		mode    EnclaveEgressMode
+		tainted bool
+	}{
+		{name: "none", choice: "none", first: EnclaveEgressNone, filed: none, mode: EnclaveEgressNone},
+		{name: "auto", choice: "auto", first: EnclaveEgressAuto, filed: auto, mode: EnclaveEgressAuto},
+		{name: "device", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits},
+		{name: "tag", choice: "tag:work", tagId: tag, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits},
+		{name: "none over exits", choice: "none", row: &BridgeLedgerEgress{Mode: exits, ExitSidecarIds: []Id{exit}},
+			first: EnclaveEgressNone, filed: none, mode: EnclaveEgressNone},
+		{name: "auto over none", choice: "auto", row: &BridgeLedgerEgress{Mode: none}, first: EnclaveEgressNone, filed: auto, mode: EnclaveEgressAuto},
+		{name: "tag over a device", choice: "tag:work", tagId: tag, row: &BridgeLedgerEgress{Mode: exits, ExitSidecarIds: []Id{exit}},
+			first: EnclaveEgressExits, filed: exits, mode: EnclaveEgressExits},
+		// it passes none on the way, so what it took while it was offline before is said and signed
+		{name: "device after input offline", choice: "exit-a", exitId: exit, first: EnclaveEgressNone, filed: exits, mode: EnclaveEgressExits, tainted: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			choices := newTestEnclaveEgressDirect(t)
+			id := choices.file.EnclaveId
+			if test.row != nil {
+				row := *test.row
+				row.Subject = EnclaveIdTagAtom(id)
+				choices.world.specs = []*BridgeLedgerEgress{&row}
+			}
+			choices.facts.ExitSidecarId, choices.facts.ExitTagId, choices.facts.TookTainted = test.exitId, test.tagId, test.tainted
+			review, err := choices.choices.Plan(t.Context(), id, test.choice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if review.Current != EnclaveEgressDirect || review.BridgeMode != test.first || review.TookTainted != test.tainted ||
+				!review.Matches(choices.file.Name, id, test.choice) {
+				t.Fatalf("review: %+v", review)
+			}
+			if err := choices.choices.Confirm(t.Context(), *review, SidecarActConfirmed); err != nil {
+				t.Fatal("a move off direct was refused", err)
+			}
+			if len(choices.world.filed) != 1 || len(choices.world.actions) != 0 {
+				t.Fatal("filed", len(choices.world.filed), len(choices.world.actions))
+			}
+			filed := choices.world.filed[0]
+			if filed.Subject != EnclaveIdTagAtom(id) || filed.Mode != test.filed || filed.ExitTagId != test.tagId || filed.TookTainted != test.tainted ||
+				(test.exitId != Id{}) != slices.Equal(filed.ExitSidecarIds, []Id{test.exitId}) {
+				t.Fatalf("filed: %+v", filed)
+			}
+			read, err := choices.launch.store.Read(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if read.File.Egress != string(test.mode) || read.File.EgressOffEffectKey != "" {
+				t.Fatal("the settings file says", read.File.Egress, read.File.EgressOffEffectKey)
+			}
+			// the approval may come later, when its check runs again
+			if err := filed.recheck(t.Context()); err != nil {
+				t.Fatal("the same move no longer holds", err)
+			}
+			// what the enclave takes in while this move keeps it offline was never shown to the person
+			if test.first == EnclaveEgressNone && test.mode != EnclaveEgressNone && !test.tainted {
+				choices.facts.TookTainted = true
+				if err := filed.recheck(t.Context()); !errors.Is(err, ErrEnclaveSettingsConflict) {
+					t.Fatal("input taken since was not checked", err)
+				}
+			}
+		})
+	}
+}
+
+// A move that passes none needs the daemon's word on its input, and is refused before the internet goes off.
+func TestEnclaveEgressChoicesLeavesDirectUnasked(t *testing.T) {
+	choices := newTestEnclaveEgressDirect(t)
+	id := choices.file.EnclaveId
+	choices.facts.InputKnown = false
+	choices.facts.ExitSidecarId = testConfigId("exit device")
+	if _, err := choices.choices.Plan(t.Context(), id, "exit-a"); !errors.Is(err, ErrEnclaveEgressRefused) {
+		t.Fatal("an exit without the daemon's word", err)
+	}
+	read, err := choices.launch.store.Read(t.Context(), id)
+	if err != nil || read.File.Egress != string(EnclaveEgressDirect) || len(choices.world.filed) != 0 {
+		t.Fatal("a refused move changed something", err)
+	}
+	choices.facts.ExitSidecarId = Id{}
+	for _, mode := range []string{"none", "auto"} {
+		if _, err := choices.choices.Plan(t.Context(), id, mode); err != nil {
+			t.Fatal("a move that leaves no none", mode, err)
+		}
 	}
 }

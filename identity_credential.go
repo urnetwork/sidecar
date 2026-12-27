@@ -322,6 +322,32 @@ func sidecarTokenNetworkName(byJwt string) string {
 	return sidecarNetworkLine(parseSidecarJwt(byJwt).stringClaim("network_name"))
 }
 
+// Writes the name that byJwt gives the network of record into it, where the record says another: what is asked before a
+// state is erased has to name its networks, and nobody may be there to unlock them (identity_erase_left_closed.go).
+func (self *Sidecar) noteNetworkName(record SidecarNetworkRecord, byJwt string) {
+	name := sidecarTokenNetworkName(byJwt)
+	if name == "" || name == record.NetworkName {
+		return
+	}
+	if err := self.instance.setNetworkName(record.NetworkId, record.SidecarId, name); err != nil {
+		// the next start or refresh writes it, and until then the network goes by its id
+		self.log.Warningf("[sidecar]the network's name was not written down: %s", err)
+	}
+}
+
+func (self *SidecarInstance) setNetworkName(networkId Id, sidecarId Id, name string) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
+		for i, record := range document.NetworkRecords {
+			if record.NetworkId == networkId && record.SidecarId == sidecarId {
+				document.NetworkRecords[i].NetworkName = name
+			}
+		}
+		return nil
+	})
+}
+
 // The name the server gave this sidecar's network with its token, on one line; empty before an enrollment and while
 // the keychain cannot be read. Its owner chose it, and it may be another network's too: show the id beside it.
 func (self *Sidecar) TokenNetworkName() string {

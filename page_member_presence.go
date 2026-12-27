@@ -43,6 +43,8 @@ const (
 	PagePresenceProveRegistration = "prove_registration"
 	// An enrolled credential's assertion over an act's countersigned bytes: a decision, or a covered config act.
 	PagePresenceDecide = "decide"
+	// No ceremony of the authenticator's: the person's press in the key origin's sheet (page_member_press.go).
+	PagePresencePress = "press"
 )
 
 // The states a page's presence shows.
@@ -121,6 +123,9 @@ type PagePresenceCeremony struct {
 	CredentialId []byte `json:"credential_id,omitempty"`
 	// What a decide signs, for the sheet that asks to say it: empty where nothing is signed (page_member_unlock.go).
 	Signs []PresenceActSign `json:"signs,omitempty"`
+	// What it does, in the lines that the sheet draws: who, what and how much (harness_save_facts.go). A step of a save
+	// without them is refused.
+	Facts []*ApprovalLine `json:"facts,omitempty"`
 }
 
 // The browser's answer to a ceremony, the bounded fields browser-presence.js copies: a create's credential id, public
@@ -224,12 +229,21 @@ func (self *pagePresenceSession) next(ctx context.Context) (*PagePresenceStep, e
 	}
 }
 
-// Takes the waiting ceremony's one answer; false where none waits.
-func (self *pagePresenceSession) answer(answer *PagePresenceAnswer) bool {
+// The ceremony that waits, for its one answer: the person's press, or the authenticator's. Nil where none of that kind waits.
+func (self *pagePresenceSession) takeAsked(isPress bool) *pagePresenceRound {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	round := self.asked
+	if round == nil || (round.ceremony.Operation == PagePresencePress) != isPress {
+		return nil
+	}
 	self.asked = nil
-	self.stateLock.Unlock()
+	return round
+}
+
+// Takes the waiting ceremony's one answer; false where none waits, or one for the person's press alone.
+func (self *pagePresenceSession) answer(answer *PagePresenceAnswer) bool {
+	round := self.takeAsked(false)
 	if round == nil {
 		return false
 	}

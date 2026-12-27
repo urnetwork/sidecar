@@ -7,12 +7,15 @@ import "context"
 // This device gives no port a public name (tls_names.go).
 type tlsNames struct{}
 
+// None.
 func newTlsNames(ctx context.Context, publisher *tlsPublisher, args *TlsComponentArgs) *tlsNames {
 	return nil
 }
 
+// Nothing to end.
 func (self *tlsNames) close() {}
 
+// settings as they came: no name of a port is there to ask a person for.
 func (self *tlsNames) asking(ctx context.Context, settings *TlsRefileSettings) (*TlsRefileSettings, error) {
 	return settings, nil
 }

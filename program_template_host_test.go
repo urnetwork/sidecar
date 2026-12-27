@@ -113,12 +113,19 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 				}
 				// no draft runs, so none has a price, whether or not there is a computer to run the checks on
 				source.offer.RunnerId, source.offer.Runner = Id{}, ""
-				bare, err := open()
-				if err != nil {
+				offers := []*ProgramTemplateRepository{repo}
+				if bare, err := open(); local == runner.sidecarId {
+					// an agents' computer reads the offers it is the runner of, and no other
+					if !errors.Is(err, ErrProgramStandingNotCovered) {
+						t.Fatal(label, "an offer with no computer, read by one of the agents'", err)
+					}
+				} else if err != nil {
 					t.Fatal(label, err)
+				} else {
+					offers = append(offers, bare)
 				}
 				source.offer.RunnerId, source.offer.Runner = runner.sidecarId, "guest"
-				for _, repo := range []*ProgramTemplateRepository{repo, bare} {
+				for _, repo := range offers {
 					if _, err := repo.DraftQuote("a-model"); !errors.Is(err, ErrProgramTemplateDraftsNotYet) {
 						t.Fatal(label, "a model that drafts", err)
 					}

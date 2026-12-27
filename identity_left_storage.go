@@ -175,6 +175,7 @@ func (self *sidecarStateDocument) leaveStores(networkId Id, keep bool, elsewhere
 		for _, record := range self.NetworkRecords {
 			if record.NetworkId == networkId {
 				left.SidecarIds, left.StorePlaceId = append(left.SidecarIds, record.SidecarId), record.StorePlaceId
+				left.NetworkName = record.NetworkName
 			}
 		}
 		self.LeftStores = append(self.LeftStores, left)

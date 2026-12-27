@@ -57,7 +57,7 @@ var updatePresenceVectors = flag.Bool("update-presence-vectors", false, "rewrite
 const testPresenceOrigin = "https://ur.io"
 
 // ur.io's key origin (owner decision 1437).
-const testPresenceKeyOrigin = "https://sidecar.ur.io"
+var testPresenceKeyOrigin = "https://sidecar." + strings.TrimPrefix(testPresenceOrigin, "https://")
 
 // What sidecartest.FixturePresenceKey derives a key's scalar and key_id from, so the two derivations agree on a seed and
 // its test can hold them to these vectors.

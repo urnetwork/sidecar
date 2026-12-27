@@ -14,11 +14,20 @@ import (
 
 // Has the person confirm that a file may open the addresses among permissions, before each try to write them. Without an
 // address there is nothing to confirm.
-func (self *GoApps) confirmPublish(key string, sha256 string, permissions []*GoAppPermission) func(ctx context.Context) error {
+func (self *GoApps) confirmPublish(key string, name string, sha256 string, permissions []*GoAppPermission) func(ctx context.Context) error {
 	if saving := goAppPublishSaving(key, sha256, permissions); saving != nil {
+		saving.facts = goAppPublishFacts(name, self.parts.names(), permissions)
 		return self.parts.confirmSave(saving)
 	}
 	return func(context.Context) error { return nil }
+}
+
+// The devices' names; none where nothing knows any.
+func (self *goAppsParts) names() map[Id]string {
+	if self.deviceNames == nil {
+		return nil
+	}
+	return self.deviceNames()
 }
 
 // Which file of which Go app opens what, on which device, for whom and how long. Nil for none.

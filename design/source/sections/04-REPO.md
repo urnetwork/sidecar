@@ -361,8 +361,8 @@ fails on
             importing a connect package (from M1), or the leg linking one, its Id being the root's own twin
             (owner decision 276); from M13a, the sidecar_page js leg linking a server engine's host
             (host_*.go) or anything else that cannot run in a page, but for the storage service's (4.4;
-            owner decision 816), or past its gate, the spike's measured stripped size plus 10% (§18.10;
-            owner decision 794); a storage_ file on the ios_extension or sidecar_http leg (4.4); net/rpc
+            owner decision 816), or past the owner's limit of 200 MB (§18.10; owner decision
+            1492); a storage_ file on the ios_extension or sidecar_http leg (4.4); net/rpc
             or template packages on ios, android or js
   cgo       CgoFiles, except keychain_darwin.go in §5.10's darwin fallback leg
   hygiene   replaces other than 4.7's; registry conflicts; stale generated code; a release leg built with

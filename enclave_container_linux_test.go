@@ -33,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -520,11 +521,14 @@ func TestEnclaveContainerLeaderAndExecLeaf(t *testing.T) {
 				procs, _ := os.ReadFile(filepath.Join(plan.ExecCgroupPath, leaf.Name(), "cgroup.procs"))
 				return strings.TrimSpace(string(procs))
 			}
-			for end := time.Now().Add(5 * time.Second); holds() != "" && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
-			if held := holds(); held != "" {
-				t.Errorf("the leaf %s still holds %s", leaf.Name(), held)
+			deadline := time.After(ScaledForTest(5 * time.Second))
+			for held := holds(); held != ""; held = holds() {
+				select {
+				case <-deadline:
+					t.Fatalf("the leaf %s still holds %s", leaf.Name(), held)
+				default:
+					runtime.Gosched()
+				}
 			}
 		}
 	}

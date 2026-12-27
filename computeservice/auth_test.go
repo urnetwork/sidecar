@@ -189,6 +189,18 @@ func TestComputeAuthStateMapsRevocations(t *testing.T) {
 	}
 }
 
+// A network's first head turns on every feature its creating release implements, and this release's broker serves it:
+// a feature the root registers and the broker does not name would hold the compute of every network made since.
+func TestComputeServesEveryFeatureThisReleaseTurnsOn(t *testing.T) {
+	registered := ComputeAuthFeatures(sidecar.AuthFeaturesImplemented())
+	if lacking := computeFeaturesLacking(registered); lacking != 0 {
+		t.Fatalf("the broker holds every new network for %v", sidecar.AuthFeature(lacking).Names())
+	}
+	if more := ComputeFeaturesImplemented &^ registered; more != 0 {
+		t.Fatalf("the broker names %v, which the root's log reader does not read", sidecar.AuthFeature(more).Names())
+	}
+}
+
 // ProjectionSettings' field 3, which bridge/auth.proto declares since CACL-M11-02's reservation, read as every reader
 // of the rows reads it, through protobuf's own parse of the settings the rows carry: none is no feature, the last of two
 // occurrences stands, a field 3 of another wire type is an unknown field and turns nothing on, a value past 32 bits keeps

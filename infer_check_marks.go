@@ -15,11 +15,38 @@ package sidecar
 
 import (
 	"context"
-	"slices"
+	"fmt"
 )
 
 // A run's mark that limits which models it reaches (§25.10), as the run store keeps it.
 const inferMarkLimitedUse = "limited_use"
+
+// Wires the marks into the router's checks: a run's from the network's run store, a gateway call's from the gateway that
+// bound it.
+func init() {
+	registerInferCheckSources("marks", func(sidecar *Sidecar, sources *InferCheckSources) error {
+		sources.Marks = &sidecarInferMarks{sidecar: sidecar}
+		return nil
+	})
+}
+
+// INFER's InferMarkSource over a Sidecar, read at use.
+type sidecarInferMarks struct {
+	sidecar *Sidecar
+}
+
+// See InferMarkSource.
+func (self *sidecarInferMarks) RunMarks(ctx context.Context, runId Id) ([]string, error) {
+	return self.sidecar.RunMarks(ctx, runId)
+}
+
+// See InferMarkSource: ErrRunMarksUnread for a binding no gateway of this process made.
+func (self *sidecarInferMarks) BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error) {
+	if binding == nil || binding.marks == nil {
+		return nil, fmt.Errorf("%w: no gateway here bound the call", ErrRunMarksUnread)
+	}
+	return binding.marks(ctx)
+}
 
 // The marks a call carries: its binding's union, else its run's, else none.
 func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferRequest) ([]string, error) {
@@ -35,7 +62,8 @@ func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferReq
 	return nil, nil
 }
 
-// service_model where call carries limited_use and policy's limited_use line does not list its model; a local model,
+// service_model where call carries limited_use, or a mark this build does not know (RunMarksLimitedUse), and policy's
+// limited_use line does not list its model; a local model,
 // which nothing leaves, is never refused here, and the checks never ask the marks of one.
 func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall, policy *ComputePolicy) error {
 	marks, err := self.callMarks(ctx, call.Request)
@@ -43,9 +71,9 @@ func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall,
 		return inferRefused(call, InferRefusedRuleMarks, "the run's marks do not read: %s", err)
 	}
 	if call.Entry.Kind == InferCatalogKindTee {
-		call.placement.private = slices.Contains(marks, "private")
+		call.placement.private = HarnessMarkOf(marks)&HarnessMarkPrivate != 0
 	}
-	if !slices.Contains(marks, inferMarkLimitedUse) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
+	if !RunMarksLimitedUse(marks, nil) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
 		return nil
 	}
 	return &InferError{

@@ -7,7 +7,9 @@
 //
 //	what      only where the governing rule takes presence, a key that this device registered for its member is held here
 //	          now, and the request asks for one use:
-//	            lasting   an action that is listed on every device with a way to take it back (StandingApprovalKindOf)
+//	            lasting   an action that is listed on every device with a way to take it back (StandingApprovalKindOf), and
+//	                      one that the person at this computer started themselves where the policy takes no unlock for it
+//	                      (owner decision 1472): the key is enough by itself
 //	            single    an act that is over once it ran and that the unlock would approve, where the network's policy
 //	                      takes no unlock for it: an admin turned it off (evidenceUnlock) or left it out of the proofs
 //	          Everything else is another device's: templates, access, shares with a network, a repository for one session,
@@ -61,6 +63,7 @@ func (self *ApprovalApprover) keyTakes(waiting *RecordPendingApproval, identity 
 		return ErrApprovalUnlockNotOwn
 	}
 	_, lasts := StandingApprovalKindOf(request.Action.Action)
+	lasts = lasts || self.started(request, identity.SidecarId)
 	if !lasts && !approvalKeySingle(request.Action, identity.SidecarId) || request.Request.GetEarlier() != nil {
 		return ErrApprovalKeyNotListed
 	}
@@ -100,7 +103,7 @@ func (self *ApprovalApprover) keyTakes(waiting *RecordPendingApproval, identity 
 // Whether action is over once it ran, and one that this computer's unlock approves where the policy takes it. What lasts
 // as long as a session, a run or the mail receiver isn't.
 func approvalKeySingle(action *StoredCanonicalAction, requester Id) bool {
-	if approvalUnlockTakes(action, requester) != nil {
+	if approvalUnlockSingle(action, requester) != nil {
 		return false
 	}
 	switch SidecarActionKind(action.Action.GetKind()) {
@@ -140,7 +143,7 @@ func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalU
 		return err
 	}
 	signed, err := self.sidecar.signPresenceCountersigned(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, check,
-		approverPresenceKey(authority, identity, own))
+		approverPresenceKey(authority, identity, own), nil)
 	if err != nil {
 		return err
 	}
@@ -207,8 +210,8 @@ func approvalKeyWords(action *protocol.CanonicalAction) string {
 		}
 		schedule := &standing.Schedule
 		act := "let the program " + name(schedule.Name) + " run by itself on " + name(schedule.RunnerName) + ", " + name(schedule.Trigger) +
-			", for up to " + approvalComputeUsd(standing.RunBudget.Amount) + " a run and " +
-			approvalComputeUsd(standing.MonthBudget.Amount) + " a month"
+			", for up to " + approvalUnlockUsd(standing.RunBudget.Amount) + " a run and " +
+			approvalUnlockUsd(standing.MonthBudget.Amount) + " a month"
 		if template := standing.Template; template != nil {
 			act += ", with the template " + name(template.Id) + " in the repository " + name(template.Repository)
 		}

@@ -70,6 +70,8 @@ type EnclaveEgressChoices struct {
 	egress    *EnclaveEgress
 	host      EnclaveEgressHost
 	installed func() (*EnclaveLauncher, error)
+	// Registers kind 5's lookup where no bridge's filer holds it, again after one that did has gone. Nil in a test.
+	lookup func() func()
 }
 
 // Nothing is proposed when the device does not have verified host evidence.
@@ -108,16 +110,26 @@ func (self *EnclaveEgressReview) destination(facts *EnclaveEgressObservation) er
 }
 
 // A device or network override takes precedence over the sponsor's tag.
-// Direct may not turn off a required default. On moving off direct the
-// underlying bridge mode takes effect first, including its none restriction.
+// Direct may not turn off a required default. On moving off direct what the
+// settings file then says takes effect first, before the new row is filed,
+// including its none restriction: the review states that mode, so the check
+// after our own write finds the same one.
 func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *EnclaveSettingsFile, facts *EnclaveEgressObservation) error {
+	if self.Mode == EnclaveEgressDirect {
+		if err := enclaveEgressDirectRole(self.Role); err != nil {
+			return err
+		}
+	}
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
 	if spec != nil && spec.Subject != EnclaveIdTagAtom(id) && self.Mode != EnclaveEgressDirect {
 		return fmt.Errorf("%w: the current device or network policy overrides this enclave's setting", ErrEnclaveEgressRefused)
 	}
 	effective := EnclaveEgressStateOf(spec, file)
-	underlying := EnclaveEgressStateOf(spec, nil)
+	underlying := enclaveEgressUnderDirect(spec, file)
+	if effective.Mode == EnclaveEgressDirect && self.Mode != EnclaveEgressDirect {
+		underlying = EnclaveEgressStateOf(spec, enclaveEgressOffDirect(file, self.Mode))
+	}
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
 	self.RequireDefault = effective.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, id, Id{}), nil).RequireDefaultEgress
 	if self.RequireDefault && self.Mode != EnclaveEgressExits {
@@ -136,7 +148,7 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		}
 	}
 	if self.Mode == EnclaveEgressDirect {
-		self.Warning = "Direct uses the provider's address. The provider can observe connection metadata. This requires a separate signed approval."
+		self.Warning = "Direct reaches the internet from this computer's own address. The provider can observe connection metadata. This requires a separate signed approval."
 	}
 	return nil
 }
@@ -257,6 +269,9 @@ func (self *EnclaveEgressChoices) Confirm(ctx context.Context, review EnclaveEgr
 	}
 	if err := self.recheck(ctx, review, nil); err != nil {
 		return err
+	}
+	if self.lookup != nil {
+		self.lookup()
 	}
 	target := review.Target
 	if review.Mode == EnclaveEgressDirect {

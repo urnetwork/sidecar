@@ -75,6 +75,11 @@ type AgentListEntry struct {
 	AgentRepo string `json:"agent_repo,omitempty"`
 	Started   string `json:"started,omitempty"`
 	Retired   string `json:"retired,omitempty"`
+	// It works on the device that answers, so its person can end it there (agents_end.go): never the person's own agent, one
+	// that ended, or one of another device.
+	Here bool `json:"here,omitempty"`
+	// It was stopped, and starts no turn before its next prompt.
+	Stopped bool `json:"stopped,omitempty"`
 	// The status: its state (offline past SkillSettings.OfflineAfter, "" for none written), how old it is, what the
 	// agent does and its task, and its run.
 	State      string `json:"state,omitempty"`
@@ -165,6 +170,7 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	if status := read.Status; status != nil && status.Status != nil {
 		entry.State, entry.StatusAge = string(status.State), agentListSeconds(status.Age)
 		entry.Activity, entry.Task = status.Status.Activity, status.Status.Task
+		entry.Stopped = status.stopped()
 		entry.Updated = agentCardTimeText(status.Time)
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
@@ -177,6 +183,20 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 		entry.SummaryNotRead = summary.NotRead
 	}
 	return entry
+}
+
+// Whether the agent of card works on this device and has its key here: see AgentListEntry.Here. False while that can't be
+// read.
+func (self *AgentsClient) worksHere(card *AgentCard) bool {
+	if card.Person() || card.IsRetired() || self.args.AgentRevoked == nil {
+		return false
+	}
+	sidecarId, err := self.args.Self()
+	if err != nil || card.SidecarId != sidecarId {
+		return false
+	}
+	ended, err := self.args.AgentRevoked(card.AgentId)
+	return err == nil && !ended
 }
 
 // The list's stub of stub.
@@ -217,7 +237,9 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 			list.UntrustedWithheld += 1
 			continue
 		}
-		list.Agents = append(list.Agents, agentListEntryOf(agent, now))
+		entry := agentListEntryOf(agent, now)
+		entry.Here = self.worksHere(agent.Card.Card)
+		list.Agents = append(list.Agents, entry)
 	}
 	return list, nil
 }
@@ -291,6 +313,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 		details = append(details, "no status yet")
 	default:
 		details = append(details, fmt.Sprintf("%s, status %s old", agent.State, time.Duration(agent.StatusAge)*time.Second))
+	}
+	if agent.Stopped {
+		details = append(details, "stopped until its next prompt")
 	}
 	if agent.Parent != "" {
 		details = append(details, "launched by "+agent.Parent)

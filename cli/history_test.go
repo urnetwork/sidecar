@@ -82,8 +82,14 @@ func TestHistoryLines(t *testing.T) {
 	if strings.Contains(lines, "compaction") || !strings.Contains(lines, "100 bytes stay in small files") {
 		t.Errorf("the dry run of content held inline:\n%s", lines)
 	}
-	preview.FullCopies = sidecar.EvsDropFullCopies
+	if strings.Contains(lines, "never stored") {
+		t.Errorf("the dry run names changes that this device doesn't hold:\n%s", lines)
+	}
+	preview.FullCopies, preview.UnsentCount = sidecar.EvsDropFullCopies, 2
 	shown := urHistoryPreviewLines(preview)
+	if lines := strings.Join(shown, "\n"); !strings.Contains(lines, "2 change(s) of deleted files, written on this device and never stored, go too") {
+		t.Errorf("the dry run doesn't say that this device's own changes go:\n%s", lines)
+	}
 	stays := []string{sidecar.EvsDropSmallFiles, sidecar.EvsDropFullCopies, sidecar.EvsDropOfflineDevices, sidecar.EvsDropRestorePoints}
 	if len(shown) < len(stays) || !slices.Equal(shown[len(shown)-len(stays):], stays) {
 		t.Errorf("the dry run ends with %q, want %q", shown, stays)

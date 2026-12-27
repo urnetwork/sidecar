@@ -8,7 +8,9 @@
 //	accepted   by an Owner or an Admin of this network, at the version published now. None, or an older one, is
 //	           terms_required, whose WebSearchTermsError carries the terms for a surface that shows them
 //	open       the broker's word that it takes this network's searches (ComputeTerms.SearchOpen); no is search_off
-//	unread     our service didn't answer, or refused: unavailable
+//	device     our service shows this device no terms, since it signed in with a network key and is nobody's own, or
+//	           isn't admitted: device_refused, which no later try changes
+//	unread     our service didn't answer: unavailable
 //
 // Every search of every surface goes through WebSearchClient, the Harness's tool, MCP's, `ur web-search` and a page's
 // core alike, so this is the one place that checks. Safe for concurrent use.
@@ -46,6 +48,11 @@ func webSearchTermsHold(ctx context.Context, terms WebSearchTerms) error {
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if ComputeRefusalCodeOf(err) == ComputeRefusalCredentialRefused {
+			return webSearchRefusal(WebSearchCodeDeviceRefused, err, "web search doesn't work from this device: it works only from a person's "+
+				"own device in the network, not from one that signed in with a network key, such as a server. Don't try again here; "+
+				"work without a search, or tell the person; nothing was sent")
 		}
 		return webSearchRefusal(WebSearchCodeUnavailable, err, "the terms for web search can't be read now; nothing was sent")
 	}

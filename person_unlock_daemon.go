@@ -32,6 +32,7 @@ func (self *Daemon) sharedUnlockDesk() *PersonUnlockDesk {
 	defer self.stateLock.Unlock()
 	if self.unlockDesk == nil {
 		self.unlockDesk = newPersonUnlockDesk(self.PersonUnlock, self.clock, self.log, nil)
+		self.unlockDesk.keepAsked = self.keepUnlockAsked
 	}
 	return self.unlockDesk
 }
@@ -47,4 +48,27 @@ func (self *Daemon) askPerson(ctx context.Context, prompt *PersonUnlockPrompt) e
 // it for.
 func (self *DaemonClient) DaemonPid() int {
 	return daemonPeerPid(self.conn)
+}
+
+// ctx for the act of a call that the dispatch has found confirmed: a device that it lets in takes this computer's unlock
+// (person_unlock_device.go), asked while asked stands, which is the context of the request that waits for it.
+func (self *DaemonCall) WithDeviceUnlock(ctx context.Context, asked context.Context) context.Context {
+	return withDeviceUnlock(ctx, func(_ context.Context, running *Sidecar, device sidecarLetIn) error {
+		if self.daemon == nil {
+			return &PersonUnlockRefusal{Reason: PersonUnlockFailed}
+		}
+		return askDeviceUnlock(asked, running, self.daemon.runningSidecars(), self.daemon.sharedUnlockDesk(), self.askPerson, device)
+	})
+}
+
+// Whether this computer ever asked its person: in this process, or as an open keychain says.
+func (self *Daemon) unlockEverAsked() bool {
+	return self.sharedUnlockDesk().everAsked(self.runningSidecars())
+}
+
+// Keeps in every network's open keychain that this computer asked its person (person_unlock_device.go).
+func (self *Daemon) keepUnlockAsked() {
+	for _, running := range self.runningSidecars() {
+		running.keepUnlockAsked()
+	}
 }

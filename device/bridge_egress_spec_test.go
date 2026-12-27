@@ -118,3 +118,89 @@ func TestMeasuredEnclaveBridgeKeepsDefaultEgressNone(t *testing.T) {
 		t.Fatalf("ordinary default egress changed: %+v", status)
 	}
 }
+
+// A measured enclave's bridge takes the mode its daemon puts in force only where the state in force names the same one,
+// and any other closes it again at once.
+func TestMeasuredEnclaveBridgeTakesItsDaemonsMode(t *testing.T) {
+	packet := routeTestUdp(routeTestSource, "203.0.113.9", 443)
+	for name, test := range map[string]struct {
+		stated, set, want bridge.BridgeEgressMode
+	}{
+		"the state's exits": {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS},
+		"no exits stated":   {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		"auto":              {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO},
+		"auto over exits":   {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		"auto over none":    {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		"none":              {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		"an unknown mode":   {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode(99), bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			measured := newRouteTest(t, egressSpecTestFixture(test.stated), func(settings *device.BridgeSettings) {
+				settings.EnclaveEgressNone = true
+			})
+			closed := func() {
+				t.Helper()
+				if _, ok := measured.bridge.Route(packet).(*device.BridgeRejectClient); !ok || measured.bridge.Status().EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
+					t.Fatalf("it isn't closed: %+v", measured.bridge.Status())
+				}
+			}
+			closed()
+			if err := measured.bridge.SetEnclaveEgress(test.set); err != nil {
+				t.Fatal(err)
+			}
+			if mode := measured.bridge.Status().EgressMode; mode != test.want {
+				t.Fatalf("%v is in force, want %v", mode, test.want)
+			}
+			switch test.want {
+			case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
+				if link := measured.awaitLink(packet); link.Target != sidecartest.BridgeFixtureClientId(8) {
+					t.Fatalf("it left over %v", link.Target)
+				}
+			case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:
+				if client := measured.bridge.Route(packet); client != nil {
+					t.Fatalf("it went to %T, want the device's own route", client)
+				}
+			default:
+				closed()
+			}
+			if err := measured.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE); err != nil {
+				t.Fatal(err)
+			}
+			closed()
+		})
+	}
+	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE), nil)
+	if err := ordinary.bridge.SetEnclaveEgress(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO); err == nil ||
+		ordinary.bridge.Status().EgressMode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
+		t.Fatalf("an ordinary bridge took a mode: %v %+v", err, ordinary.bridge.Status())
+	}
+}
+
+// The daemon's own fetches have the exits that its agents have, whatever exit they are asked for, and only while exits
+// is in force.
+func TestMeasuredEnclaveBridgeFetchesByItsEgress(t *testing.T) {
+	measured := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS), func(settings *device.BridgeSettings) {
+		settings.EnclaveEgressNone = true
+	})
+	for _, step := range []struct {
+		mode  bridge.BridgeEgressMode
+		count int
+	}{
+		{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, 0}, {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, 1},
+		{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, 0}, {bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, 1},
+		{bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE, 0},
+	} {
+		if err := measured.bridge.SetEnclaveEgress(step.mode); err != nil {
+			t.Fatal(err)
+		}
+		for _, selector := range []string{"", "tag:elsewhere"} {
+			if links := measured.bridge.ComputeExitLinks(selector); len(links) != step.count {
+				t.Errorf("under %s, %q has %d exits, want %d", step.mode, selector, len(links), step.count)
+			}
+		}
+	}
+	ordinary := newRouteTest(t, egressSpecTestFixture(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS), nil)
+	if links := ordinary.bridge.ComputeExitLinks("tag:elsewhere"); len(links) != 0 {
+		t.Errorf("an ordinary bridge answers its default egress for a selector: %v", links)
+	}
+}

@@ -440,6 +440,8 @@ type ServiceWriteResult struct {
 	ScopeRefused bool `json:"scope_refused,omitempty"`
 	// This call is one the run already had approved and sent, whose answer this is: nothing was sent again.
 	SentBefore bool `json:"sent_before,omitempty"`
+	// When it was sent, RFC 3339, where the approval's use says it.
+	SentTime string `json:"sent_time,omitempty"`
 }
 
 // The result of a write answered answer, its values masked and bounded (see the file header).

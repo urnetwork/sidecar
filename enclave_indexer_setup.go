@@ -221,13 +221,51 @@ func (self *EnclaveIndexer) Setup(ctx context.Context, reviewed EnclaveIndexerOf
 // before an indexer may first receive. The signing device identifies who
 // set it up. ReadAt is when reception may begin, never evidence that it did.
 type EnclaveIndexerNotice struct {
-	EnclaveId  Id
-	SignerId   Id
-	Designated time.Time
-	ReadAt     time.Time
-	Provider   string
-	Disclosure string
-	MailAccess string
+	EnclaveId Id `json:"enclave_id"`
+	SignerId  Id `json:"signer_id"`
+	// The member whose device that is, the zero Id for one the log no longer holds (Sidecar.EnclaveIndexerNotice).
+	SignerMemberId Id `json:"signer_member_id"`
+	// That member's address and that device's name as this device has them, "" for none, and whether it's this member.
+	SignerName   string    `json:"signer_name"`
+	SignerDevice string    `json:"signer_device"`
+	Mine         bool      `json:"mine"`
+	Designated   time.Time `json:"designated"`
+	ReadAt       time.Time `json:"read_at"`
+	Provider     string    `json:"provider"`
+	Disclosure   string    `json:"disclosure"`
+	MailAccess   string    `json:"mail_access"`
+	// The incarnation that receives, or will once ReadAt has passed; the zero Id while none is let in.
+	SidecarId Id   `json:"sidecar_id"`
+	Receiving bool `json:"receiving"`
+	// The device that started that incarnation and let it in, and its member: another than the signer's after a restart, by
+	// the keeper too.
+	StarterId       Id `json:"starter_id"`
+	StarterMemberId Id `json:"starter_member_id"`
+	// Owners and Admins are told of each start after the first, and which device it was: Administrator is whether this
+	// member is one, and only for them is Restarted ever true.
+	Administrator bool   `json:"administrator"`
+	Restarted     bool   `json:"restarted"`
+	StarterDevice string `json:"starter_device"`
+	// Whether this member lets it read and search their saved mail: EnclaveSavedMail*, "" while that can't be read.
+	SavedMail string `json:"saved_mail"`
+	// When it last answered this device as the computer that was let in; zero while it hasn't. That says nothing of what
+	// runs in it, and no text calls it checked or genuine (owner decision 1499).
+	Answered time.Time `json:"answered"`
+}
+
+// EnclaveIndexerNotice.SavedMail.
+const (
+	EnclaveSavedMailShared    = "shared"
+	EnclaveSavedMailNotShared = "not_shared"
+)
+
+// Names what a person was told: another key is told anew. A member is told of each enclave once, an Owner or Admin of each
+// new start too.
+func (self *EnclaveIndexerNotice) Key() string {
+	if self.Restarted {
+		return self.EnclaveId.String() + "/" + self.SidecarId.String()
+	}
+	return self.EnclaveId.String()
 }
 
 // The provider and its disclosure must be resolved by the reader for this

@@ -240,16 +240,12 @@ func TestCloudEnclaveReleaseMissing(t *testing.T) {
 	settled := func(t *testing.T, provider *CloudEnclaveProvider) string {
 		t.Helper()
 		provider.releaseMissing(CloudGcp, shapes)
-		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		evsTestAwait(t, "the end of the release's reading", func() bool {
 			provider.stateLock.Lock()
-			running := provider.readsRelease
-			provider.stateLock.Unlock()
-			if !running {
-				return provider.releaseMissing(CloudGcp, shapes)
-			}
-		}
-		t.Fatal("the release is still being read")
-		return ""
+			defer provider.stateLock.Unlock()
+			return !provider.readsRelease
+		})
+		return provider.releaseMissing(CloudGcp, shapes)
 	}
 	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	if world.provider.releaseMissing(CloudGcp, shapes) == "" {

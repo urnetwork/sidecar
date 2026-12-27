@@ -513,7 +513,9 @@ func TestMailBurnerLocalPartAndSite(t *testing.T) {
 	}
 	// an approval names the whole site, so two sites of one name are two, and every page of a site is one
 	for site, want := range map[string]string{
-		"https://gist.github.com/login": "github.com", "GitHub.com": "github.com", "github.io": "github.io",
+		"https://news.shop.test/login": "shop.test", "Shop.TEST": "shop.test", "shop.example": "shop.example",
+		// a registry's own suffix is no site of anybody's, and stands as it was given
+		"com.mx":                      "com.mx",
 		"https://news.shop.test:8443": "shop.test", "a shop": "a shop", ".": ".",
 	} {
 		if got := mailBurnerSite(site); got != want {

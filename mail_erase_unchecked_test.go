@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// How long after the pushes of a store's first clock the removed device deleted.
+const mailUncheckedTestErasedAfter = time.Hour
+
 // A mail repo whose ERASEs of erasureId a removed device signed, and nothing vouches for. A message whose key it
 // destroyed reads erased, as evs says.
 type mailUncheckedTestStore struct {
@@ -24,6 +27,7 @@ func (self *mailUncheckedTestStore) Erasures(ctx context.Context, afterVersion u
 	for _, erasure := range erasures {
 		if erasure.ErasureId == self.erasureId {
 			erasure.EraserSidecarId, erasure.Unchecked = self.eraserId, true
+			erasure.Time = time.UnixMilli(testMailIngestPushMillis).Add(mailUncheckedTestErasedAfter)
 		}
 	}
 	return erasures, err
@@ -35,6 +39,19 @@ func (self *mailUncheckedTestStore) Read(ctx context.Context, path string, maxBy
 		return nil, 0, ErrEvsErased
 	}
 	return content, version, err
+}
+
+func (self *mailUncheckedTestStore) ReadStanding(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, *mailStanding, error) {
+	content, standing, err := self.mailEraseTestStore.ReadStanding(ctx, path, maxByteCount, fresh)
+	if errors.Is(err, ErrEvsEntryRefused) {
+		return nil, nil, ErrEvsErased
+	}
+	return content, standing, err
+}
+
+// Every push from now on is signed this long after the removed device deleted, or before it where that is negative.
+func (self *mailUncheckedTestStore) pushAfterErase(after time.Duration) {
+	self.pushClock = &mailTestClock{now: time.UnixMilli(testMailIngestPushMillis).Add(mailUncheckedTestErasedAfter + after)}
 }
 
 func (self *mailUncheckedTestStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
@@ -168,7 +185,9 @@ func TestMailIngestLeavesADepositAnUncheckedEraseBurnt(t *testing.T) {
 }
 
 // The passwords it names stay, open and take changes; one whose key it destroyed reads deleted. No device destroys
-// one for it. The person's own deletion then deletes.
+// one for it. One is listed for review until it changes: a change made after the ERASE, or so close to it that either may
+// have been first, is not what that device deleted. A deletion held to the version before the change deletes nothing. The
+// person's own deletion then deletes.
 func TestMailVaultUncheckedEraseLeavesThePasswords(t *testing.T) {
 	ctx := t.Context()
 	store := &mailUncheckedTestStore{mailEraseTestStore: newMailEraseTestStore(), erasureId: NewId(), eraserId: NewId()}
@@ -196,9 +215,28 @@ func TestMailVaultUncheckedEraseLeavesThePasswords(t *testing.T) {
 	if _, err := vault.VaultEntry(ctx, burnt); !errors.Is(err, ErrMailVaultEntryDeleted) {
 		t.Errorf("the entry whose key is gone: %v", err)
 	}
+	unchecked, err := vault.UncheckedDeletions(ctx, false)
+	if err != nil || len(unchecked) != 1 || unchecked[0].EraserSidecarId != store.eraserId || len(unchecked[0].Entries) != 1 || unchecked[0].Entries[0].EntryId != named {
+		t.Fatalf("listed for review: %+v, %v", unchecked, err)
+	}
+	listedVersion := unchecked[0].Entries[0].Version
+	// ten minutes before it by the clocks, which may be ten minutes off each
+	store.pushAfterErase(-10 * time.Minute)
 	entries[0].Notes = "changed after the ERASE"
 	if _, err := vault.PutVaultEntry(ctx, entries[0]); err != nil {
 		t.Errorf("a change of the entry it names: %v", err)
+	}
+	for _, fresh := range []bool{false, true} {
+		if unchecked, err := vault.UncheckedDeletions(ctx, fresh); err != nil || len(unchecked) != 0 {
+			t.Errorf("listed for review after its change: %+v, %v", unchecked, err)
+		}
+	}
+	if err := vault.deleteEntryAt(ctx, named, listedVersion); !errors.Is(err, errMailVaultEntryChanged) {
+		t.Errorf("a deletion of the version before the change: %v", err)
+	}
+	// changed between that comparison and the ERASE
+	if err := vault.shred(ctx, MailVaultPath(named), NewId(), false, listedVersion); !errors.Is(err, errMailVaultEntryChanged) {
+		t.Errorf("a deletion that began before the change: %v", err)
 	}
 	if err := vault.ResumeVaultDeletions(ctx); err != nil {
 		t.Fatal(err)
@@ -206,15 +244,11 @@ func TestMailVaultUncheckedEraseLeavesThePasswords(t *testing.T) {
 	if entry, err := vault.VaultEntry(ctx, named); err != nil || entry.GetPassword() != "a password" {
 		t.Fatalf("the entry it names after another device's pass: %v", err)
 	}
-	if unchecked, err := vault.UncheckedDeletions(ctx); err != nil || len(unchecked) != 1 || unchecked[0].EraserSidecarId != store.eraserId ||
-		!slices.Equal(unchecked[0].EntryIds, []Id{named}) {
-		t.Fatalf("listed for review: %+v, %v", unchecked, err)
-	}
 
 	if err := vault.DeleteVaultEntry(ctx, named); err != nil {
 		t.Fatal(err)
 	}
-	if unchecked, err := vault.UncheckedDeletions(ctx); err != nil || len(unchecked) != 0 {
+	if unchecked, err := vault.UncheckedDeletions(ctx, true); err != nil || len(unchecked) != 0 {
 		t.Errorf("listed after the person deleted it: %+v, %v", unchecked, err)
 	}
 	if held := store.openableVersions(MailVaultPath(named)); len(held) != 0 {

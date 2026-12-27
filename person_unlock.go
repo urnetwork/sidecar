@@ -45,6 +45,9 @@ const (
 	// the same for a login whose address stays or is gone already.
 	PersonUnlockLoginEnd   PersonUnlockPurpose = "login_end"
 	PersonUnlockLoginTrash PersonUnlockPurpose = "login_trash"
+	// The logins and the mail that the removed device that the prompt names had deleted, deleted for good
+	// (mail_unchecked.go).
+	PersonUnlockRemovedDelete PersonUnlockPurpose = "removed_delete"
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
@@ -56,6 +59,10 @@ const (
 	// and the same for an agent that had read content from outside.
 	PersonUnlockApproveLasting        PersonUnlockPurpose = "approve_lasting"
 	PersonUnlockApproveLastingOutside PersonUnlockPurpose = "approve_lasting_outside"
+	// One request that the person started themselves at this computer and whose yes lasts, which the unlock alone approves
+	// (owner decision 1472), and the same where it was filed in a run that had read content from outside.
+	PersonUnlockApproveStart        PersonUnlockPurpose = "approve_start"
+	PersonUnlockApproveStartOutside PersonUnlockPurpose = "approve_start_outside"
 	// One act that a key held here then signs, since the network's policy takes no unlock for it (owner decision 1288), and
 	// the same for an agent that had read content from outside.
 	PersonUnlockApproveKey        PersonUnlockPurpose = "approve_key"
@@ -64,6 +71,8 @@ const (
 	PersonUnlockMailReceive PersonUnlockPurpose = "mail_receive"
 	// The first pass over all of ur's keys on this computer (owner decision 1178).
 	PersonUnlockFirstPass PersonUnlockPurpose = "first_pass"
+	// Another device let into the network that the prompt names (owner decision 1489; person_unlock_device.go).
+	PersonUnlockDeviceAdmit PersonUnlockPurpose = "device_admit"
 	// A recovery code of the network that the prompt names, which takes the place of the one before it (owner decision 1151).
 	PersonUnlockRecoveryCode PersonUnlockPurpose = "recovery_code"
 	// The first set-up of the network that the prompt names, on this computer (daemon_network_start.go).
@@ -80,22 +89,29 @@ const (
 // ur next to (owner decision 1226).
 const personUnlockMailOff = "ur mail disable"
 
+// How the person ends what PersonUnlockApproveStart allows: where the app has it, and ur's command.
+const personUnlockTakeBack = "in the app under Settings, Approvals, or with \"ur approvals take-back\""
+
 // What the person is asked to allow. A login's purposes take Site and Account, one line each, and either may be empty.
 type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
-	// PersonUnlockDeviceLink's, PersonUnlockStorageMoveWithout's and PersonUnlockStorageMoveLeave's: the device's name, which
+	// PersonUnlockDeviceLink's, PersonUnlockRemovedDelete's, PersonUnlockStorageMoveWithout's and
+	// PersonUnlockStorageMoveLeave's: the device's name, which
 	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
-	// person has that name, else empty.
+	// person has that name, else empty. PersonUnlockDeviceAdmit's device goes by the first ten digits of the number that the
+	// person compared, in groups of five, or by its short id where no number is known.
 	Device        string
 	DeviceShortId string
-	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks, which is
-	// the agent's own choice and may be empty, and the code the app shows beside the request.
+	DeviceNumber  string
+	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks or whose limit
+	// the person raises, which is the agent's own choice and may be empty, and the code the app shows beside the request.
 	Act   string
 	Agent string
 	Code  string
-	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's and PersonUnlockStorageMove's: the network's name.
+	// PersonUnlockRecoveryCode's, PersonUnlockNetworkStart's, PersonUnlockStorageMove's and PersonUnlockDeviceAdmit's: the
+	// network's name.
 	Network string
 	// PersonUnlockStorageMoveLeave's: how many folders the yes puts in the trash, the names of as many as a person reads at a
 	// glance, and how many it leaves closed that are someone else's.
@@ -111,7 +127,7 @@ const personUnlockFolderNameMaxCount = 3
 func (self *PersonUnlockPrompt) request() bool {
 	switch self.Purpose {
 	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockApproveLasting, PersonUnlockApproveLastingOutside,
-		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockMailReceive:
+		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockApproveStart, PersonUnlockApproveStartOutside, PersonUnlockMailReceive:
 		return true
 	}
 	return false
@@ -124,9 +140,11 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return mailSecretLine(self.Device) != "" && (self.DeviceShortId == "" || personUnlockShortId(self.DeviceShortId))
 	case self.request():
 		return promptLine(self.Act) != "" && self.Code != ""
+	case self.Purpose == PersonUnlockDeviceAdmit:
+		return mailSecretLine(self.Network) != "" && (personUnlockNumber(self.DeviceNumber) || self.DeviceNumber == "" && personUnlockShortId(self.DeviceShortId))
 	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
 		return mailSecretLine(self.Network) != ""
-	case self.Purpose == PersonUnlockStorageMoveWithout:
+	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	case self.Purpose == PersonUnlockStorageMoveLeave:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == "" && 0 <= self.FolderCount && 0 <= self.ClosedCount && 0 < self.FolderCount+self.ClosedCount
@@ -191,6 +209,24 @@ func personUnlockShortId(text string) bool {
 	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
 }
 
+// How many characters of a number that the person compared a prompt shows: two of its groups of five digits.
+const personUnlockNumberByteCount = 2*sidecarSafetyNumberGroupDigits + 1
+
+// Whether text is the beginning of a number that a person compared, as DeviceNumber has it.
+func personUnlockNumber(text string) bool {
+	first, second, ok := strings.Cut(text, " ")
+	return ok && len(first) == sidecarSafetyNumberGroupDigits && len(second) == sidecarSafetyNumberGroupDigits &&
+		strings.Trim(first+second, "0123456789") == ""
+}
+
+// What a PersonUnlockDeviceAdmit's device is known by.
+func (self *PersonUnlockPrompt) deviceMark() string {
+	if self.DeviceNumber != "" {
+		return "number begins " + self.DeviceNumber
+	}
+	return "ID begins " + self.DeviceShortId
+}
+
 // The device as a prompt names it: "dana-laptop" in quotes, no quote inside them, its short id beside it.
 func (self *PersonUnlockPrompt) device() string {
 	name := "\"" + strings.ReplaceAll(mailSecretLine(self.Device), "\"", "?") + "\""
@@ -221,6 +257,11 @@ func (self *PersonUnlockPrompt) Words() string {
 			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app"
 		case PersonUnlockApproveLastingOutside:
 			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app. The agent had read content from outside"
+		case PersonUnlockApproveStart:
+			return "approve: " + request + ". This lasts until its end or until you take it back, " + personUnlockTakeBack
+		case PersonUnlockApproveStartOutside:
+			return "approve: " + request + ". This lasts until its end or until you take it back, " + personUnlockTakeBack +
+				". It was asked for beside content from outside"
 		case PersonUnlockApproveKey:
 			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone"
 		case PersonUnlockApproveKeyOutside:
@@ -231,6 +272,9 @@ func (self *PersonUnlockPrompt) Words() string {
 	switch self.Purpose {
 	case PersonUnlockFirstPass:
 		return "set a pass that opens all of ur's keys on this computer"
+	case PersonUnlockDeviceAdmit:
+		return "let another device into the network " + self.network() + ", the one whose " + self.deviceMark() +
+			". Whoever has that device can then act there"
 	case PersonUnlockRecoveryCode:
 		return "make a recovery code for the network " + self.network() +
 			", in the place of any older one. Whoever has the code can sign a device in as you"
@@ -238,6 +282,8 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	case PersonUnlockStorageMove:
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockRemovedDelete:
+		return "delete for good all the saved logins and the mail that the removed device " + self.device() + " had deleted"
 	case PersonUnlockStorageMoveWithout:
 		return "go on without the device " + self.device() + " and remove it from your network. What only that device has is lost"
 	case PersonUnlockStorageMoveLeave:
@@ -325,6 +371,8 @@ type PersonUnlockDesk struct {
 	clock    Clock
 	log      Logger
 	settings *PersonUnlockSettings
+	// keeps beyond this process that this computer asked its person, after each prompt that did; nil where nothing does
+	keepAsked func()
 
 	stateLock sync.Mutex
 	// the prompt on the screen, whether or not anyone still waits for it
@@ -333,6 +381,15 @@ type PersonUnlockDesk struct {
 	promptTimes  []time.Time
 	declineCount int
 	pausedUntil  time.Time
+	// a person answered a prompt here, or let one pass: this computer can ask
+	asks bool
+}
+
+// Whether a prompt of this desk was on the screen for a person, so that this computer can ask, whatever it says next.
+func (self *PersonUnlockDesk) hasAsked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.asks
 }
 
 // A desk over unlock, nil for a computer that has none. Real time where clock is nil, no logging where log is.
@@ -386,6 +443,11 @@ func (self *PersonUnlockDesk) askBy(ctx context.Context, prompt *PersonUnlockPro
 		err := unlock.Unlock(promptCtx, prompt)
 		self.close(asking)
 		answered <- err
+	}()
+	defer func() {
+		if self.keepAsked != nil && self.hasAsked() {
+			self.keepAsked()
+		}
 	}()
 	defer resume()
 	defer stopTimeout()
@@ -449,13 +511,14 @@ func (self *PersonUnlockDesk) outcome(ctx context.Context, promptCtx context.Con
 		asking.cancel = nil
 		refusal = &PersonUnlockRefusal{Reason: PersonUnlockTimedOut}
 	case err == nil:
-		self.declineCount = 0
+		self.declineCount, self.asks = 0, true
 		return nil
 	default:
 		errors.As(err, &refusal)
 	}
 	switch refusal.Reason {
 	case PersonUnlockDeclined, PersonUnlockTimedOut:
+		self.asks = true
 		self.declineCount += 1
 		if self.settings.DeclineMaxCount <= self.declineCount {
 			self.declineCount = 0

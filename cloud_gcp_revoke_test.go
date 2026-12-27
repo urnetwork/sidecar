@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The end of a page's Google sign-in against FakeGcp, where one revocation ends every token of the account: it comes as
 // soon as nothing needs the token, and never while a setup beside it still runs.
@@ -8,7 +8,9 @@ package sidecar_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,11 +103,12 @@ func TestCloudGcpPageTokenEndsWithTheSetup(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			device := newTestCloudGcpWorld(t).adapterDeviceOf(t, nil, true)
 			end(t, device)
 			device.ended(t, 1)
-		})
+		}()
 	}
 }
 
@@ -155,6 +158,127 @@ func TestCloudGcpAppTokenIsNotEndedAtGoogle(t *testing.T) {
 	for _, call := range world.fake.Calls() {
 		if call.Path == "/revoke" {
 			t.Fatal("an app's sign-in was ended at Google")
+		}
+	}
+}
+
+// A page's sign-in that ends takes the one of a making on another device with it: that making says so, leaves what stands
+// as it is, and goes on after another sign-in. A device's own credential for a stack that is made has no part in it.
+func TestCloudGcpMakingWhoseSignInAnotherDeviceEnded(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	_, whole := device.createStack(t)
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	args := &sidecar.CloudCreateArgs{StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite,
+		Identity: device.identity(t, stackId)}
+	planned, err := device.adapter.PlanStack(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Planned = planned
+	world.fake.CutOffAfter(6)
+	if _, err := device.adapter.CreateStack(t.Context(), args); err == nil {
+		t.Fatal("the making wasn't cut off")
+	}
+	world.fake.CutOffAfter(-1)
+	left := world.fake.Resources()
+
+	page := world.adapterDeviceOf(t, nil, true)
+	page.signIn(t, sidecar.Id{})
+	page.adapter.LeaveSetup(sidecar.NewId())
+	testCloudGcpAwaitRevocations(t, world.fake, 1)
+	_, err = device.adapter.CreateStack(t.Context(), args)
+	testCloudGcpRefusedWith(t, "a making whose sign-in ended", err, sidecar.CloudCodeSignInEnded)
+	// the dead sign-in is dropped at once: what comes next asks for another one
+	testCloudGcpRefusedWith(t, "a delete after it", device.adapter.Delete(t.Context(), planned), sidecar.CloudCodeSignIn)
+	_, err = device.adapter.CreateStack(t.Context(), args)
+	testCloudGcpRefusedWith(t, "the making again", err, sidecar.CloudCodeSignIn)
+	if !slices.Equal(world.fake.Resources(), left) {
+		t.Fatalf("what stood is %q, before %q", world.fake.Resources(), left)
+	}
+	if status, err := device.adapter.Status(t.Context(), whole); err != nil || status.State != "running" {
+		t.Fatalf("the stack that was made before: %+v, %v", status, err)
+	}
+
+	if _, err := device.signInPlanned(t, planned, ""); err != nil {
+		t.Fatal(err)
+	}
+	made, err := device.adapter.CreateStack(t.Context(), args)
+	if err != nil {
+		t.Fatalf("the making after another sign-in: %v", err)
+	}
+	if status, err := device.adapter.Status(t.Context(), made); err != nil || status.State != "running" {
+		t.Fatalf("the stack that went on: %+v, %v", status, err)
+	}
+}
+
+// A page that signed in again for a making ends that token too once the stack is made.
+func TestCloudGcpPageTokenOfAStacksOwnSignInEndsWithIt(t *testing.T) {
+	device := newTestCloudGcpPageDevice(t)
+	stackId := sidecar.NewId()
+	args := &sidecar.CloudCreateArgs{StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite,
+		Identity: device.identity(t, stackId)}
+	planned, err := device.adapter.PlanStack(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Planned = planned
+	device.adapter.LeaveSetup(stackId)
+	testCloudGcpAwaitRevocations(t, device.world.fake, 1)
+	if _, err := device.signInPlanned(t, planned, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.adapter.CreateStack(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	device.ended(t, 2)
+}
+
+// A page's sign-in says whose it is, and is none where Google doesn't say it or hasn't confirmed the address. An app's asks
+// for no address: nobody but the app sees its way back.
+func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
+	device := newTestCloudGcpPageDevice(t)
+	stackId := sidecar.NewId()
+	if person, err := device.adapter.SignedInAs(t.Context(), stackId); err != nil || person != sidecartest.FakeGcpPerson {
+		t.Fatalf("%q, %v", person, err)
+	}
+	device.adapter.LeaveSetup(stackId)
+	_, err := device.adapter.SignedInAs(t.Context(), stackId)
+	testCloudGcpRefusedWith(t, "after the setup", err, sidecar.CloudCodeSignIn)
+
+	for _, c := range []struct {
+		person     string
+		isVerified bool
+	}{{person: ""}, {person: "sam@gcp.example"}, {person: "sam@gcp.example\nproject", isVerified: true}, {person: strings.Repeat("s", 250) + "@gcp.example", isVerified: true}} {
+		device.world.fake.SetPerson(c.person, c.isVerified)
+		start, err := device.adapter.BeginSignIn(t.Context(), &sidecar.CloudSignInBeginArgs{Cloud: sidecar.CloudGcp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		redirect, err := device.world.fake.Approve(start.Url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := json.Marshal(map[string]string{"redirect_url": redirect, "project": testCloudGcpProject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = device.adapter.EndSignIn(t.Context(), start, string(answer))
+		testCloudGcpRefusedWith(t, fmt.Sprintf("%.20q", c.person), err, sidecar.CloudCodeSignIn)
+		_, err = device.adapter.SignedInAs(t.Context(), stackId)
+		testCloudGcpRefusedWith(t, "nothing is kept of it", err, sidecar.CloudCodeSignIn)
+	}
+
+	app := device.world.adapterDevice(t, nil)
+	device.world.fake.SetPerson("", false)
+	app.signIn(t, sidecar.Id{})
+	if _, err := app.adapter.SignedInAs(t.Context(), stackId); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("an app's sign-in has a name: %v", err)
+	}
+	for _, call := range device.world.fake.Calls() {
+		if call.Service == sidecar.CloudGcpServiceOpenidConnect && call.Status != 200 {
+			t.Errorf("a refused call %+v", call)
 		}
 	}
 }

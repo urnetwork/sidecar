@@ -160,8 +160,18 @@ func (self *testApprovalHereWorld) awaitAsked() Id {
 
 func (self *testApprovalHereWorld) awaitStatus(approvalId Id, want ApprovalStatusState) {
 	self.t.Helper()
-	for end := time.Now().Add(30 * time.Second); self.status(approvalId) != want; time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
+	changed := make(chan struct{}, 1)
+	defer self.inbox.AddUpdateCallback(func(Id) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})()
+	deadline := time.After(30 * time.Second)
+	for self.status(approvalId) != want {
+		select {
+		case <-changed:
+		case <-deadline:
 			self.t.Fatalf("approval %s is %s, not %s", approvalId, self.status(approvalId), want)
 		}
 	}
@@ -259,26 +269,25 @@ func TestADecisionMadeHereIsCheckedAsEver(t *testing.T) {
 			return world.approve(requests[0])
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world, requests := newTestApprovalHereWorld(t, "a@example.com", "b@example.com")
-			first := requests[0].ApprovalId()
-			world.here.file(first, decided(world, requests))
-			world.inbox.decidedOnThisDevice(first)
-			if world.status(first) != ApprovalStatusExpired && world.awaitAsked() != first {
-				t.Fatal("the inbox read another approval")
-			}
-			last := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("c@example.com")), nil)).ApprovalId()
-			world.askedBefore(last)
-			if status := world.status(first); status != ApprovalStatusPending && status != ApprovalStatusExpired {
-				t.Fatalf("the approval is %s", status)
-			}
-			if err := world.gate.Authorize(t.Context(), world.action(world.mailAction("a@example.com")), nil); err == nil {
-				t.Fatal("the action went")
-			}
-			if runCount, _ := world.effect.counts(); runCount != 0 || len(world.state(first).Decisions) != 0 {
-				t.Fatalf("%d runs, %d decisions kept", runCount, len(world.state(first).Decisions))
-			}
-		})
+		t.Log(name)
+		world, requests := newTestApprovalHereWorld(t, "a@example.com", "b@example.com")
+		first := requests[0].ApprovalId()
+		world.here.file(first, decided(world, requests))
+		world.inbox.decidedOnThisDevice(first)
+		if world.status(first) != ApprovalStatusExpired && world.awaitAsked() != first {
+			t.Fatal("the inbox read another approval")
+		}
+		last := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("c@example.com")), nil)).ApprovalId()
+		world.askedBefore(last)
+		if status := world.status(first); status != ApprovalStatusPending && status != ApprovalStatusExpired {
+			t.Fatalf("the approval is %s", status)
+		}
+		if err := world.gate.Authorize(t.Context(), world.action(world.mailAction("a@example.com")), nil); err == nil {
+			t.Fatal("the action went")
+		}
+		if runCount, _ := world.effect.counts(); runCount != 0 || len(world.state(first).Decisions) != 0 {
+			t.Fatalf("%d runs, %d decisions kept", runCount, len(world.state(first).Decisions))
+		}
 	}
 }
 

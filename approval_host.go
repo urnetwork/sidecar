@@ -38,11 +38,15 @@ type hostedApprovals struct {
 
 // Hosts the network's gate over follower's authority until the answer is called or ctx ends, served from now on, or the
 // error that kept it from standing, an earlier run's open use that doesn't reconcile among them. A gate that stands
-// already is kept.
-func (self *SidecarConfigFollower) HostApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient) (func(), error) {
+// already is kept. stands, nil for none, is called once the gate stands and before it looks for what was decided
+// meanwhile, so that whoever watches it from there hears of that too.
+func (self *SidecarConfigFollower) HostApprovals(ctx context.Context, engine *AclEngine, client *ConfigClient, stands func()) (func(), error) {
 	hosted, err := self.installHostedApprovals(ctx, engine, client)
 	if err != nil {
 		return nil, err
+	}
+	if stands != nil {
+		stands()
 	}
 	if hosted.gate != nil {
 		if _, err := hosted.gate.Reconcile(hosted.ctx); err != nil {

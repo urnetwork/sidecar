@@ -6,18 +6,27 @@
 //	line       §5.4's search line, which ATTEST keeps as the raw JSON the verified document holds and SRCH decodes here,
 //	           strictly: exactly one object, every member one this file declares, none twice, nothing after it. Its
 //	           members are this file's reading of §5.4's list, which names their contents and no names:
-//	             host            the gateway's host, lowercase DNS labels
 //	             asset           {network, contract, name, version}: USDC's CAIP-2 network, its contract, and the
 //	                             EIP-712 domain's name and version
-//	             ceiling_amount  the most a search may pay, in the asset's units (6 decimals)
 //	             payer           URnetwork's payer address, to which every authorization must recover
 //	             signer_key      searchsigner's HPKE key, X-Wing, lowercase hex, to which devices seal payees
-//	             payee_fresh     set once G-SRCH-parallel shows every gateway payee fresh; absent is false
-//	           Addresses are 0x and lowercase hex, as ATTEST writes hashes, so the signed bytes have one spelling.
-//	           Until G-SRCH-parallel passes the policy carries no search line, and every search answers search_off
+//	             engines         the engines a search may ask, in the order it asks them: the first is the default
+//	                             (decision 1498). Each is
+//	               engine          its name, brave or parallel (websearch_engine.go)
+//	               host            its host, lowercase DNS labels
+//	               ceiling_amount  the most a search there may pay, in the asset's units (6 decimals)
+//	               payees          the only addresses its searches may pay, one to eight: required of an engine that is
+//	                               paid at an address of its own (Brave), refused of one that makes an address for each
+//	                               search (Parallel). An engine that asks for another payee is passed over until a new
+//	                               list names it
+//	               payee_fresh     only of the latter, set once its gate shows every payee fresh; absent is false
+//	               rail            absent, or x402
+//	           Addresses are 0x and lowercase hex, as ATTEST writes hashes, so the signed bytes have one spelling. An
+//	           entry of an engine or a rail this build doesn't know is left out whole, so a later list still reads here,
+//	           and a line that leaves none reads as no line. Without a search line every search answers search_off
 //	section    the catalog's search section (protocol.WebSearchCatalogSection), which the broker builds and the
 //	           device reads into search endpoints, search/<engine>/<mode> at a price per search, through INFER's
-//	           section registry
+//	           section registry; Brave sells one kind, search/brave/context
 //	policy     WebSearchPolicy: what one search reads before it sends a byte, the line under a current freshness ticket
 //	           (§5.4: a lapse stops searches) and the catalog's version and price for its mode, each refusing
 //	           search_off where it is missing. webSearchSidecarPolicy is a Sidecar's, over ATTEST's gate and INFER's
@@ -36,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,15 +54,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The engine this client pays and calls (Q-SRCH-12: one adapter), and the catalog's section name: identifiers.
+// The catalog's section name and an address's digits: identifiers.
 const (
-	WebSearchEngineParallel  = "parallel"
 	webSearchCatalogSection  = "search"
-	webSearchDisclosureId    = "search:parallel"
 	webSearchAddressHexCount = 2 * webSearchAddressByteCount
 )
 
-// The gateway's modes (§21.6), fast by default: identifiers.
+// Parallel's modes (§21.6), fast by default: identifiers.
 const (
 	WebSearchModeFast     = "fast"
 	WebSearchModeTurbo    = "turbo"
@@ -75,6 +83,7 @@ var (
 const (
 	WebSearchCodeSearchOff          = "search_off"
 	WebSearchCodeTermsRequired      = "terms_required"
+	WebSearchCodeDeviceRefused      = "device_refused"
 	WebSearchCodeInsufficientQuota  = "insufficient_quota"
 	WebSearchCodeRateLimited        = "rate_limited"
 	WebSearchCodePayeeRefused       = "payee_refused"
@@ -96,6 +105,13 @@ type WebSearchError struct {
 	Message string
 	// When to ask again, zero for no time.
 	RetryAfter time.Duration
+	// The engine asked last, empty where none was, and those passed over before it.
+	Engine     string
+	PassedOver []*WebSearchPassedOver
+	// Of a refused query, the engines it would have gone to.
+	Engines []string
+	// Why the next engine may take over, one of the WebSearchPassed reasons; empty where it may not.
+	passed string
 	// The refusal beneath, where one is.
 	cause error
 }
@@ -136,17 +152,28 @@ func WebSearchErrorCode(err error) string {
 
 // §5.4's search line, decoded (see the file header's line row).
 type WebSearchPolicyLine struct {
-	Host         string
 	Network      string
 	ChainId      uint64
 	Asset        WebSearchAddress
 	AssetName    string
 	AssetVersion string
+	Payer        WebSearchAddress
+	SignerKey    hpke.PublicKey
+	// At least one, in the order a search asks them; the first is the default.
+	Engines []*WebSearchPolicyEngine
+}
+
+// One engine of the line.
+type WebSearchPolicyEngine struct {
+	// One of WebSearchEngines.
+	Engine string
+	Host   string
 	// In the asset's units.
 	CeilingAmount uint64
-	Payer         WebSearchAddress
-	SignerKey     hpke.PublicKey
-	PayeeFresh    bool
+	// The only addresses its searches may pay, none for an engine that makes one for each search.
+	Payees []WebSearchAddress
+	// Of an engine without Payees: every payee must be new.
+	PayeeFresh bool
 }
 
 // The asset's EIP-712 domain.
@@ -154,14 +181,27 @@ func (self *WebSearchPolicyLine) Domain() *WebSearchEip712Domain {
 	return &WebSearchEip712Domain{Name: self.AssetName, Version: self.AssetVersion, ChainId: self.ChainId, VerifyingContract: self.Asset}
 }
 
+// The line's entry of engine, nil where it has none.
+func (self *WebSearchPolicyLine) Engine(engine string) *WebSearchPolicyEngine {
+	for _, entry := range self.Engines {
+		if entry.Engine == engine {
+			return entry
+		}
+	}
+	return nil
+}
+
+// Whether a search on this engine may pay payee.
+func (self *WebSearchPolicyEngine) Pays(payee WebSearchAddress) bool {
+	return len(self.Payees) == 0 || slices.Contains(self.Payees, payee)
+}
+
 // The line's JSON, its members as the file header names them.
 type webSearchPolicyLineJson struct {
-	Host          *string                       `json:"host"`
-	Asset         *webSearchPolicyLineAssetJson `json:"asset"`
-	CeilingAmount *uint64                       `json:"ceiling_amount"`
-	Payer         *string                       `json:"payer"`
-	SignerKey     *string                       `json:"signer_key"`
-	PayeeFresh    *bool                         `json:"payee_fresh,omitempty"`
+	Asset     *webSearchPolicyLineAssetJson `json:"asset"`
+	Payer     *string                       `json:"payer"`
+	SignerKey *string                       `json:"signer_key"`
+	Engines   []json.RawMessage             `json:"engines"`
 }
 
 // The line's asset: its CAIP-2 network, its contract and its EIP-712 domain's name and version.
@@ -170,6 +210,16 @@ type webSearchPolicyLineAssetJson struct {
 	Contract *string `json:"contract"`
 	Name     *string `json:"name"`
 	Version  *string `json:"version"`
+}
+
+// One engine of the line's JSON.
+type webSearchPolicyEngineJson struct {
+	Engine        *string   `json:"engine"`
+	Rail          *string   `json:"rail,omitempty"`
+	Host          *string   `json:"host"`
+	CeilingAmount *uint64   `json:"ceiling_amount"`
+	Payees        *[]string `json:"payees,omitempty"`
+	PayeeFresh    *bool     `json:"payee_fresh,omitempty"`
 }
 
 // A policy address: 0x and 40 lowercase hex digits.
@@ -254,19 +304,14 @@ func ParseWebSearchPolicyLine(raw []byte, settings *WebSearchSettings) (*WebSear
 		return nil, fmt.Errorf("%w: more than one value", ErrWebSearchPolicyLine)
 	}
 	asset := decoded.Asset
-	if decoded.Host == nil || asset == nil || asset.Network == nil || asset.Contract == nil || asset.Name == nil ||
-		asset.Version == nil || decoded.CeilingAmount == nil || decoded.Payer == nil || decoded.SignerKey == nil {
+	if asset == nil || asset.Network == nil || asset.Contract == nil || asset.Name == nil || asset.Version == nil ||
+		decoded.Payer == nil || decoded.SignerKey == nil || len(decoded.Engines) == 0 {
 		return nil, fmt.Errorf("%w: a member missing", ErrWebSearchPolicyLine)
 	}
 	line := &WebSearchPolicyLine{
-		Host:          *decoded.Host,
-		Network:       *asset.Network,
-		AssetName:     *asset.Name,
-		AssetVersion:  *asset.Version,
-		CeilingAmount: *decoded.CeilingAmount,
-	}
-	if settings.PolicyHostMaxByteCount < len(line.Host) || !webSearchHostPattern.MatchString(line.Host) {
-		return nil, fmt.Errorf("%w: a host that is not lowercase DNS labels", ErrWebSearchPolicyLine)
+		Network:      *asset.Network,
+		AssetName:    *asset.Name,
+		AssetVersion: *asset.Version,
 	}
 	if settings.NetworkMaxByteCount < len(line.Network) {
 		return nil, fmt.Errorf("%w: a network of %d bytes", ErrWebSearchPolicyLine, len(line.Network))
@@ -278,9 +323,6 @@ func ParseWebSearchPolicyLine(raw []byte, settings *WebSearchSettings) (*WebSear
 	line.ChainId = chainId
 	if line.AssetName == "" || line.AssetVersion == "" {
 		return nil, fmt.Errorf("%w: an asset without its EIP-712 name or version", ErrWebSearchPolicyLine)
-	}
-	if line.CeilingAmount == 0 {
-		return nil, fmt.Errorf("%w: a ceiling of nothing", ErrWebSearchPolicyLine)
 	}
 	if line.Asset, err = webSearchPolicyAddress(*asset.Contract); err != nil {
 		return nil, err
@@ -299,10 +341,84 @@ func ParseWebSearchPolicyLine(raw []byte, settings *WebSearchSettings) (*WebSear
 	if line.SignerKey, err = hpke.MLKEM768X25519().NewPublicKey(keyBytes); err != nil {
 		return nil, fmt.Errorf("%w: a signer key that is not X-Wing", ErrWebSearchPolicyLine)
 	}
-	if decoded.PayeeFresh != nil {
-		line.PayeeFresh = *decoded.PayeeFresh
+	if settings.PolicyEngineMaxCount < len(decoded.Engines) {
+		return nil, fmt.Errorf("%w: %d engines", ErrWebSearchPolicyLine, len(decoded.Engines))
+	}
+	for _, raw := range decoded.Engines {
+		entry, err := webSearchParsePolicyEngine(raw, settings)
+		if err != nil {
+			return nil, err
+		}
+		if entry == nil {
+			continue
+		}
+		if line.Engine(entry.Engine) != nil {
+			return nil, fmt.Errorf("%w: engine %s twice", ErrWebSearchPolicyLine, entry.Engine)
+		}
+		line.Engines = append(line.Engines, entry)
+	}
+	if len(line.Engines) == 0 {
+		return nil, fmt.Errorf("%w: no engine this build knows", ErrWebSearchPolicyLine)
 	}
 	return line, nil
+}
+
+// One engine of the line, decoded strictly; nil for one of a name or a rail this build doesn't know.
+func webSearchParsePolicyEngine(raw json.RawMessage, settings *WebSearchSettings) (*WebSearchPolicyEngine, error) {
+	named := &struct {
+		Engine *string `json:"engine"`
+		Rail   *string `json:"rail"`
+	}{}
+	if err := json.Unmarshal(raw, named); err != nil || named.Engine == nil || !inferValidProvider(*named.Engine) {
+		return nil, fmt.Errorf("%w: an engine without its name", ErrWebSearchPolicyLine)
+	}
+	adapter := webSearchAdapterOf(*named.Engine)
+	if adapter == nil || named.Rail != nil && *named.Rail != webSearchRailX402 {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	decoded := &webSearchPolicyEngineJson{}
+	if err := decoder.Decode(decoded); err != nil {
+		return nil, fmt.Errorf("%w: engine %s: %v", ErrWebSearchPolicyLine, *named.Engine, err)
+	}
+	refuse := func(why string) (*WebSearchPolicyEngine, error) {
+		return nil, fmt.Errorf("%w: engine %s: %s", ErrWebSearchPolicyLine, *named.Engine, why)
+	}
+	if decoded.Host == nil || decoded.CeilingAmount == nil {
+		return refuse("a member missing")
+	}
+	entry := &WebSearchPolicyEngine{Engine: *decoded.Engine, Host: *decoded.Host, CeilingAmount: *decoded.CeilingAmount}
+	if settings.PolicyHostMaxByteCount < len(entry.Host) || !webSearchHostPattern.MatchString(entry.Host) {
+		return refuse("a host that is not lowercase DNS labels")
+	}
+	if entry.CeilingAmount == 0 {
+		return refuse("a ceiling of nothing")
+	}
+	if !adapter.PinsPayee() {
+		if decoded.Payees != nil {
+			return refuse("payees of an engine that makes one for each search")
+		}
+		entry.PayeeFresh = decoded.PayeeFresh != nil && *decoded.PayeeFresh
+		return entry, nil
+	}
+	if decoded.PayeeFresh != nil {
+		return refuse("payee_fresh of an engine paid at an address of its own")
+	}
+	if decoded.Payees == nil || len(*decoded.Payees) == 0 || settings.PolicyPayeeMaxCount < len(*decoded.Payees) {
+		return refuse(fmt.Sprintf("payees: one to %d addresses", settings.PolicyPayeeMaxCount))
+	}
+	for _, text := range *decoded.Payees {
+		payee, err := webSearchPolicyAddress(text)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(entry.Payees, payee) {
+			return refuse("a payee twice")
+		}
+		entry.Payees = append(entry.Payees, payee)
+	}
+	return entry, nil
 }
 
 // A search line's JSON for line's values, as the policy's signers would write it: for the fakes and the tests that
@@ -311,18 +427,32 @@ func WebSearchPolicyLineJson(line *WebSearchPolicyLine) ([]byte, error) {
 	if line == nil || line.SignerKey == nil {
 		return nil, fmt.Errorf("%w: no line or no signer key", ErrWebSearchPolicyLine)
 	}
-	host, network, contract, name, version := line.Host, line.Network, line.Asset.Hex(), line.AssetName, line.AssetVersion
-	ceiling, payer, key := line.CeilingAmount, line.Payer.Hex(), hex.EncodeToString(line.SignerKey.Bytes())
+	network, contract, name, version := line.Network, line.Asset.Hex(), line.AssetName, line.AssetVersion
+	payer, key := line.Payer.Hex(), hex.EncodeToString(line.SignerKey.Bytes())
 	encoded := &webSearchPolicyLineJson{
-		Host:          &host,
-		Asset:         &webSearchPolicyLineAssetJson{Network: &network, Contract: &contract, Name: &name, Version: &version},
-		CeilingAmount: &ceiling,
-		Payer:         &payer,
-		SignerKey:     &key,
+		Asset:     &webSearchPolicyLineAssetJson{Network: &network, Contract: &contract, Name: &name, Version: &version},
+		Payer:     &payer,
+		SignerKey: &key,
+		Engines:   []json.RawMessage{},
 	}
-	if line.PayeeFresh {
-		fresh := true
-		encoded.PayeeFresh = &fresh
+	for _, entry := range line.Engines {
+		member := &webSearchPolicyEngineJson{Engine: &entry.Engine, Host: &entry.Host, CeilingAmount: &entry.CeilingAmount}
+		if 0 < len(entry.Payees) {
+			payees := []string{}
+			for _, payee := range entry.Payees {
+				payees = append(payees, payee.Hex())
+			}
+			member.Payees = &payees
+		}
+		if entry.PayeeFresh {
+			fresh := true
+			member.PayeeFresh = &fresh
+		}
+		raw, err := json.Marshal(member)
+		if err != nil {
+			return nil, err
+		}
+		encoded.Engines = append(encoded.Engines, raw)
 	}
 	return json.Marshal(encoded)
 }

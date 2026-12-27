@@ -26,7 +26,7 @@ FailureAction=poweroff-force
 
 [Service]
 Type=oneshot
-Environment=TMPDIR=/run/ur-room-test HOME=/run/ur-room-test
+Environment=TMPDIR=/run/ur-room-test HOME=/run/ur-room-test UR_TUN_TEST_DEVICE=room
 StandardInput=null
 StandardOutput=tty
 StandardError=tty

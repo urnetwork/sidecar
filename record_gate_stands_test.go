@@ -112,7 +112,8 @@ func (self *testApprovalWorld) passes(name string, action *SidecarAction, ran in
 // while a value stands its use answers for it, with nothing run and nothing asked.
 func TestAFinishedUseAnswersAgainOnlyWhileItStands(t *testing.T) {
 	for _, inRun := range []bool{true, false} {
-		t.Run(fmt.Sprintf("in a run %t", inRun), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("in a run %t", inRun))
 			world := newTestApprovalWorld(t)
 			setting := &testStandingSetting{}
 			act := func(recipient string) *SidecarAction {
@@ -141,7 +142,31 @@ func TestAFinishedUseAnswersAgainOnlyWhileItStands(t *testing.T) {
 					t.Fatal("a use that stands filed another request")
 				}
 			}
-		})
+		}()
+	}
+}
+
+// A call that the gate answers from its record says when that was, before a restart and after it, and the call whose
+// effect ran says nothing of the kind.
+func TestAnAnswerFromTheRecordSaysWhenItWasDone(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	setting := &testStandingSetting{}
+	act := func() *SidecarAction { return world.settingAction(setting, "a@example.com") }
+	world.phoneApproves(world.asks("the action", act()))
+	at := world.clock.Now()
+	first := world.passes("the action approved", act(), 1)
+	if when, before := first.DoneBefore(); before {
+		t.Fatalf("the call that did it says it was done at %s", when)
+	}
+	world.clock.advance(time.Hour)
+	for _, name := range []string{"again", "after a restart"} {
+		if when, before := world.passes(name, act(), 0).DoneBefore(); !before || when.UnixMilli() != at.UnixMilli() {
+			t.Errorf("%s: before %t, at %s, want %s", name, before, when, at)
+		}
+		world.open()
+	}
+	if _, before := (&SidecarOutcome{State: ApprovalOutcomeNotDone, RecordedTime: at}).DoneBefore(); before {
+		t.Error("what did not happen was done before")
 	}
 }
 
@@ -192,7 +217,8 @@ func TestAUseThatDidNothingAnswersForAMinute(t *testing.T) {
 // asks for the template or not. Another action of the template spends as before.
 func TestATemplatesUseThatIsOverSpendsNoOther(t *testing.T) {
 	for _, asksTemplate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("asks for the template %t", asksTemplate), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("asks for the template %t", asksTemplate))
 			world := newTestApprovalWorld(t)
 			setting := &testStandingSetting{}
 			template := world.sendTemplate("a@example.com", "b@example.com")
@@ -213,7 +239,7 @@ func TestATemplatesUseThatIsOverSpendsNoOther(t *testing.T) {
 				t.Fatalf("%d uses of the template are taken", len(reserves))
 			}
 			world.passes("the third use", act("three", "a@example.com"), 1)
-		})
+		}()
 	}
 }
 

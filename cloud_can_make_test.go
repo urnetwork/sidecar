@@ -68,14 +68,14 @@ func TestCloudsAreWhatThisBuildCanMake(t *testing.T) {
 		release func(settings *CloudSettings)
 		offered []string
 	}{
-		{"no release names anything", func(settings *CloudSettings) {}, nil},
-		{"a client alone", func(settings *CloudSettings) { settings.Gcp.OauthClientId = client }, nil},
-		{"images alone", func(settings *CloudSettings) { settings.Gcp.KindImages = images }, nil},
-		{"a template with no https", func(settings *CloudSettings) { settings.Aws.TemplateUrl = "http://templates.example/t.json" }, nil},
+		{name: "no release names anything", release: func(settings *CloudSettings) {}, offered: nil},
+		{name: "a client alone", release: func(settings *CloudSettings) { settings.Gcp.OauthClientId = client }, offered: nil},
+		{name: "images alone", release: func(settings *CloudSettings) { settings.Gcp.KindImages = images }, offered: nil},
+		{name: "a template with no https", release: func(settings *CloudSettings) { settings.Aws.TemplateUrl = "http://templates.example/t.json" }, offered: nil},
 		// no enclave: nothing here judges its evidence against the release's image
-		{"everything a release names", func(settings *CloudSettings) {
+		{name: "everything a release names", release: func(settings *CloudSettings) {
 			settings.Gcp.OauthClientId, settings.Gcp.KindImages, settings.Aws.TemplateUrl = client, images, template
-		}, []string{CloudAws + " " + CloudKindIndexer, CloudGcp + " " + CloudKindIndexer}},
+		}, offered: []string{CloudAws + " " + CloudKindIndexer, CloudGcp + " " + CloudKindIndexer}},
 	} {
 		world := newTestCloudBuildWorld(t, test.release)
 		clouds := []*CloudOffer{}

@@ -12,13 +12,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An agent in a browser has the three compute tools, by the sources every Sidecar's Harness is built with. A browser
-// keeps no budget ledger, so the balance tool says that what is left isn't known, and names no figure of the network's;
-// and nothing on this leg tells what is left behind the tools' back.
+// An agent in a browser has the three compute tools, by the sources every Sidecar's Harness is built with.
 func TestComputeToolsInABrowser(t *testing.T) {
-	if computeRegisteredBudgetLeftSource() != nil {
-		t.Error("a browser has a budget ledger")
-	}
 	registered := slices.IndexFunc(harnessSourcesRegistrations, func(registration *harnessSourcesRegistration) bool {
 		return registration.name == computeHarnessSourcesName
 	})
@@ -36,15 +31,83 @@ func TestComputeToolsInABrowser(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	answer, err := NewComputeTools(newTestComputeToolHost(t, ComputeAccountStateActive)).BalanceAnswer(t.Context(), NewId(), &HarnessBudget{RunNanoUsd: 2_000_000_000})
+}
+
+// What compute_balance tells an agent in a browser is what this browser's own ledger has left of the agent's day and month,
+// the same that the check before a call holds it to, also once the page was loaded anew. The run's is its Harness's,
+// unknown here, and no figure of the network's is told.
+func TestComputeBalanceInABrowserIsItsLedgers(t *testing.T) {
+	world := newTestComputeToolConsentWorld(t, answerWith(http.StatusOK, "{}"), nil)
+	world.host.client = newTestComputeToolHost(t, ComputeAccountStateActive).client
+	device := world.host.Sidecar
+	// what a started page reads its budgets from: the network's verified config, and its own ledger
+	acl, err := world.config.VerifiedState().Acl()
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := answer.ModelText()
-	if answer.LeftKnown || !strings.Contains(text, "Your budget for the run: $2.00, what is left is not known on this device.") ||
-		!strings.Contains(text, "Your budget for the day: not known on this device.") || strings.Contains(text, "987") {
-		t.Errorf("left known %t: %s", answer.LeftKnown, text)
+	engine := NewAclEngine(device.currentIdentity().SidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
 	}
+	device.configFollower.Store(&SidecarConfigFollower{
+		sidecar: device, client: world.config, aclEngine: engine, state: NewMonitorValue(SidecarConfigFollowerStanding),
+	})
+	budgets := slices.IndexFunc(sidecarComputeRegistrations, func(registration *sidecarComputeRegistration) bool {
+		return registration.name == budgetComponentName
+	})
+	if budgets < 0 {
+		t.Fatal("a browser keeps no budget ledger")
+	}
+	load := func() *BudgetLedger {
+		t.Helper()
+		device.compute.Store(newSidecarComputeComponents(device, sidecarComputeRegistrations[budgets:budgets+1]))
+		ledger, err := device.BudgetLedger()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ledger
+	}
+	// a call that costs $0.15 at most
+	entry := &InferCatalogEntry{Provider: "teetest", ContextWindow: 8192, MaxOutput: 512, Remote: &InferRemoteModel{
+		InputNanoUsdPerMillion: 17_000_000_000, OutputNanoUsdPerMillion: 20_968_750_000,
+	}}
+	if worst, ok := computeBudgetWorstCase(entry); !ok || worst != testBudgetUsd(.15) {
+		t.Fatalf("the call's worst case %d", worst)
+	}
+	agentId := NewId()
+	requireLeft := func(when string, admitted bool, lines ...string) {
+		t.Helper()
+		answer, err := NewComputeTools(world.host).BalanceAnswer(t.Context(), agentId, &HarnessBudget{RunNanoUsd: testBudgetUsd(2)})
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		text := answer.ModelText()
+		for _, line := range append(lines, "Your budget for the run: $2.00, what is left is not known on this device.") {
+			if !strings.Contains(text, line) {
+				t.Errorf("%s: no %q in: %s", when, line, text)
+			}
+		}
+		if !answer.LeftKnown || strings.Contains(text, "987") {
+			t.Errorf("%s: left known %t: %s", when, answer.LeftKnown, text)
+		}
+		call := &InferCall{Request: &InferRequest{Model: "test-model", AgentId: &agentId}, Entry: entry, Name: "test-model"}
+		if err := (&sidecarBudgetGate{sidecar: device}).Admit(t.Context(), call); (err == nil) != admitted {
+			t.Errorf("%s: a call of at most $0.15 is answered %v", when, err)
+		}
+	}
+
+	ledger := load()
+	requireLeft("before it spent anything", true, "Your budget for the day: $5.00, $5.00 left.", "Your budget for the month: $50.00, $50.00 left.")
+	now := device.clock.Now()
+	billed, err := device.computeBudgetCall(&agentId, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testBudgetReviewSpend(t, ledger, ComputeBudgetsFor(billed, device.settings.Budget, now), testBudgetUsd(4.90))
+	spent := []string{"Your budget for the day: $5.00, $0.10 left.", "Your budget for the month: $50.00, $45.10 left."}
+	requireLeft("after it spent $4.90", false, spent...)
+	load()
+	requireLeft("once the page was loaded anew", false, spent...)
 }
 
 // The compute service of a raise that nobody approved, which is never asked.
@@ -57,13 +120,20 @@ func (self *testUnaskedBudgetRaiseBroker) ComputeServiceClient() (*ComputeServic
 	return nil, errors.New("the raise of nobody's decision asked the compute service")
 }
 
-// A raise that an agent in this browser asks for is the browser's own request, so it takes the browser's key: without
-// one the card offers no decision, neither way to decide signs one, and the raise itself asks the compute service
-// nothing. The same card, once the person made the key and answered with it, is approved.
+// Opens a raise's sealed detail as a device of the network does that holds the tests' config key.
+type testRaiseDetailOpener struct{}
+
+func (testRaiseDetailOpener) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
+	return OpenCanonicalActionDetail5(action, testActionDetailNetworkId(), testConfigSealKeyAt(testConfigSealKey(testActionDetailGeneration)))
+}
+
+// A raise that an agent in this browser asks for is the browser's own request, so a yes takes the browser's key: without
+// one the card offers the person's no alone, neither way to decide signs a yes, and the raise itself asks the compute
+// service nothing. The same card, once the person made the key and answered with it, is approved.
 func TestBudgetRaiseInABrowserWithoutItsKeyChangesNothing(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
-	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration))
+	world.approver = world.approver.WithDetailOpener5(testRaiseDetailOpener{})
 	raise, err := NewSealedCanonicalAction5(&protocol.CanonicalAction{
 		Kind: uint32(SidecarActionComputeBudgetRaise), Version: canonicalActionVersionCompute,
 		Budget: &protocol.BudgetFields{AgentId: NewId().Bytes(), Period: approvalComputeBudgetPeriodDay, Amount: 12_500_000_000, Current: 5_000_000_000},
@@ -92,7 +162,7 @@ func TestBudgetRaiseInABrowserWithoutItsKeyChangesNothing(t *testing.T) {
 		{name: "a browser whose key was never made", channel: channel, presence: PagePresenceEnroll},
 	} {
 		card := testPageCard(t, test.channel, request.ApprovalId())
-		if card.Channel != "presence" || card.Presence != test.presence || len(card.Decisions) != 0 {
+		if card.Channel != "presence" || card.Presence != test.presence || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 			t.Errorf("%s: the card %+v", test.name, card)
 		}
 		decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}

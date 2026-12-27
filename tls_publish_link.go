@@ -51,6 +51,7 @@ func (self *tlsPublisher) newLink(name string) (string, error) {
 	return self.newLinkWithLock(name)
 }
 
+// See newLink. The caller holds linkLock, so that one link of a name is made at a time.
 func (self *tlsPublisher) newLinkWithLock(name string) (string, error) {
 	publish := self.lives()[name]
 	if publish == nil {
