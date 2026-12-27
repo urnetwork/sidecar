@@ -158,8 +158,7 @@ class DocumentTest(unittest.TestCase):
         # x-internal keeps an operation out of the published reference. All of
         # the gate's are between our services. The others are a page of ours
         # alone (paygo's switch and the broker's own paid entries), an enclave's
-        # own token, a store that takes over a network's log, and the MLS routes
-        # no deployment serves yet.
+        # own token, and a store that takes over a network's log.
         internal = {
             f"{method.upper()} {path}"
             for path, method, operation in self.operations
@@ -173,16 +172,6 @@ class DocumentTest(unittest.TestCase):
                 "POST /v1/budget/topup",
                 "POST /v1/enclaves/{id}/evidence",
                 "POST /network/config/release",
-                "POST /gkm/key-packages",
-                "POST /gkm/key-packages/claim",
-                "GET /gkm/groups/{group_id}/epochs",
-                "POST /gkm/groups/{group_id}/epochs/{n}",
-                "POST /gkm/groups/{group_id}/welcome/{n}",
-                "HEAD /gkm/groups/{group_id}/welcome/{n}",
-                "GET /gkm/groups/{group_id}/group-info",
-                "POST /gkm/groups/{group_id}/group-info",
-                "POST /gkm/groups/{group_id}/ack",
-                "GET /gkm/welcomes",
             },
             internal,
         )
@@ -811,8 +800,6 @@ class GkmRoutesTest(unittest.TestCase):
 
     methods = METHODS
     expected = {
-        "/gkm/key-packages": {"post"},
-        "/gkm/key-packages/claim": {"post"},
         "/gkm/reader-key": {"post"},
         "/gkm/reader-key/{sidecar_id}": {"get"},
         "/gkm/reader-keys": {"post"},
@@ -823,18 +810,12 @@ class GkmRoutesTest(unittest.TestCase):
         "/gkm/repos/{repo_id}/drop-key": {"get"},
         "/gkm/repos/{repo_id}/holder": {"get"},
         "/gkm/repos/{repo_id}/migrate": {"get", "post"},
-        "/gkm/groups/{group_id}/epochs": {"get"},
-        "/gkm/groups/{group_id}/epochs/{n}": {"post"},
         "/gkm/groups/{group_id}/gen": {"get"},
         "/gkm/groups/{group_id}/gen/{g}": {"post"},
         "/gkm/groups/{group_id}/wraps/{g}": {"get"},
         "/gkm/groups/{group_id}/wraps/{g}/{c8}": {"post"},
         "/gkm/groups/{group_id}/recovery-wraps/{g}/{c8}": {"post"},
         "/gkm/groups/{group_id}/ladder": {"post"},
-        "/gkm/groups/{group_id}/welcome/{n}": {"post", "head"},
-        "/gkm/groups/{group_id}/group-info": {"get", "post"},
-        "/gkm/groups/{group_id}/ack": {"post"},
-        "/gkm/welcomes": {"get"},
         "/gkm/recovery/{member_id}/wraps": {"get", "post", "delete"},
         "/gkm/delegation-keys": {"post"},
         "/gkm/delegation-keys/{delegation_id}": {"get", "put"},
@@ -901,17 +882,16 @@ class GkmRoutesTest(unittest.TestCase):
         self.assertIn("unfinished re-form", frozen["responses"]["503"]["description"])
         self.assertIn("signed GroupForm", frozen["responses"]["200"]["description"])
 
-    def test_a_reform_files_its_epoch_zero_with_its_form(self):
-        # 10.6's checks: a re-form writes the GroupForm, epoch 0, ladder and first
-        # wraps. Only the forms route can carry that epoch 0: POST /gkm/groups is
-        # creation's, and an epoch POST needs the epoch before it
+    def test_a_reform_files_its_form_and_creation_has_its_own_route(self):
+        # 10.6's checks: a re-form writes the GroupForm, then the ladder and the
+        # first wraps on their own routes; POST /gkm/groups is creation's
         description = self.description("post", "/gkm/repos/{repo_id}/forms")
         self.assertTrue(description.startswith("A `GkmGroupReformRequest`"), description)
-        self.assertIn("epoch 0", description)
+        self.assertIn("`POST /gkm/groups` files a new group's first form", description)
 
     def test_a_deleted_reseed_takes_the_form_and_the_ladder(self):
-        # 10.8: a repo re-seeded as deleted takes only its GroupForm, with its
-        # epoch 0 and ladder. QD-074 opens the ladder to every re-form, a stalled
+        # 10.8: a repo re-seeded as deleted takes only its GroupForm and its
+        # ladder. QD-074 opens the ladder to every re-form, a stalled
         # group's and an IANA renumbering's too, and to that one in re-seed mode
         taking = {
             (method, path)
@@ -934,7 +914,6 @@ class GkmRoutesTest(unittest.TestCase):
         # group a re-form closed answers 409 (QD-1186), and gkm answers 503
         # with Retry-After when it cannot answer now (§19.11)
         for path, want in {
-            "/gkm/groups/{group_id}/epochs/{n}": {"200", "403", "409", "429", "503"},
             "/gkm/groups/{group_id}/gen/{g}": {"201", "403", "409", "412", "429", "503"},
             "/gkm/groups/{group_id}/wraps/{g}/{c8}": {"200", "403", "429", "503"},
             "/gkm/groups/{group_id}/recovery-wraps/{g}/{c8}": {"200", "400", "403", "429", "503"},
@@ -943,17 +922,12 @@ class GkmRoutesTest(unittest.TestCase):
                 self.assertEqual(want, set(self.spec["paths"][path]["post"]["responses"]))
 
     def test_a_conflict_carries_the_winner(self):
-        for path, status in (
-            ("/gkm/groups/{group_id}/epochs/{n}", "409"),
-            ("/gkm/groups/{group_id}/gen/{g}", "412"),
-        ):
-            with self.subTest(path=path):
-                response = self.spec["paths"][path]["post"]["responses"][status]
-                self.assertIn("application/octet-stream", response["content"])
+        response = self.spec["paths"]["/gkm/groups/{group_id}/gen/{g}"]["post"]["responses"]["412"]
+        self.assertIn("application/octet-stream", response["content"])
 
     def test_a_closed_group_answers_with_its_closing_marker(self):
         # QD-1186: once a re-form's closing marker stands in the group it
-        # re-forms, a claim or a commit there answers 409 with the marker, the
+        # re-forms, a claim there answers 409 with the marker, the
         # re-form's GroupForm, as another re-form does, and each delivery or
         # recovery wrap that stands answers 409 in its batch's 200. QD-1187: a
         # re-form whose group a claim moved past answers 409 with that
@@ -964,7 +938,6 @@ class GkmRoutesTest(unittest.TestCase):
 
         for path in (
             "/gkm/groups/{group_id}/gen/{g}",
-            "/gkm/groups/{group_id}/epochs/{n}",
             "/gkm/repos/{repo_id}/forms",
         ):
             with self.subTest(path=path):
@@ -1012,8 +985,7 @@ class GkmRoutesTest(unittest.TestCase):
         # the gate also closes to writes, which are every route but a GET, a HEAD
         # and the two batched reads (gkmservice's routes.go); a batch that cannot
         # be judged is refused whole before any of it is written, while a budget
-        # refusal answers its items; HEAD welcome never turns a store fault into
-        # the 404 that removes a joiner; and a statement's auth pin the state has
+        # refusal answers its items; and a statement's auth pin the state has
         # not reached yet waits rather than being refused
         batched_reads = {("post", "/gkm/reader-keys"), ("post", "/gkm/delegation-keys")}
         for method, path in self.operations():
@@ -1030,12 +1002,9 @@ class GkmRoutesTest(unittest.TestCase):
                 self.assertIn("cannot answer the batch now, and writes none of it", description)
                 self.assertIn("0 or 429 instead", description)
                 self.assertNotIn("the write budget cannot admit the write", description)
-        _, description = self.unavailable("head", "/gkm/groups/{group_id}/welcome/{n}")
-        self.assertIn("never a 404", description)
         for path in (
             "/gkm/groups",
             "/gkm/repos/{repo_id}/forms",
-            "/gkm/groups/{group_id}/epochs/{n}",
             "/gkm/groups/{group_id}/gen/{g}",
         ):
             with self.subTest(path=path):
