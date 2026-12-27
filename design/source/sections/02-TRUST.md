@@ -79,8 +79,9 @@ TB4 TEE providers (owner decisions 733, 750, 753; DESIGN-COMPUTE.md §2.2): the 
 outside:     CAs, CT logs and search, DoH resolvers, IP-listing feeds, mailbox providers, Stripe,
              APNs/FCM, model providers, other tenants (§2.8 ext-*); for compute (DESIGN-COMPUTE.md §2.2)
              also the drand beacon, exchanges and custodians and the Bittensor chain, where URnetwork's
-             deposits, hotkeys and spends are public; Parallel, whose keyless gateway answers web
-             searches, and Vercel, which hosts it, both reading each query, never who asked; Coinbase's
+             deposits, hotkeys and spends are public; Brave and Parallel, whose keyless gateways answer
+             web searches (owner decision 1498), and Vercel, which hosts Parallel's, each reading the
+             queries that it gets, never who asked; Coinbase's
              facilitator and Stripe, which see each search's payment, and Base, where it is public
              (owner decisions 759, 760); the DoH resolver that resolves searched and fetched hosts' names; the
              person's calendar provider (owner decision 756); and each connected service's provider,
@@ -708,7 +709,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # the person chose it, and since when nothing pays for what the network stores with us, which the deletion of URnetwork's
 # copy is to be counted from. Written, and in no release.
 # v122, updated 2026-12-27 for the copy of every support message that a person on duty reads (decision 1540; DESIGN-COMPUTE.md
-# §28.13). support-1 keeps who on duty read each message and when, on the message itself: there is no second copy of it. A
+# DESIGN-COMPUTE §28.13). support-1 keeps who on duty read each message and when, on the message itself: there is no second copy of it. A
 # hold keeps a network's support messages past their time, and no dump holds them. Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # v123, updated 2026-12-27 for the joining of two lines of work that had each counted on from v89, adds no row. What the
@@ -1624,7 +1625,7 @@ support-3:
 - **I-5.** Receivers also check every grant that exposes their data, sockets or LAN.
 - **I-6 (P0).** No credential a sidecar or agent holds administers the network or mints a network login; owner decision 45's later stages extend this to device-client tokens (§7.4); a sidecar-held token reaches only §7.4's sidecar routes.
 - **I-7.** No network or service credential enters an agent's context (MCP output, environment, logs), same-user file reads aside (owner decision 47). A credential here is one that administers, reads or signs, so the harness's telemetry token, which only adds the harness's own model-call reports, as `ur hook` lets any same-uid process do, may sit in its exporter settings (§16.7; owner decision 463).
-- **I-8.** Mail approval follows the exact reviewed action under §15.10 (QD-1750). Outward actions (§5.4) need approval by another approval-capable device (§16.6), a registered presence key beside the deciding device's double signature (owner decision 821) or, lacking both, the harness prompt, recorded with its evidence type (owner decision 75); on a computer also its own unlock, one request at a time, and what lasts only where the person started it or for receiving mail there (§16.6; owner decisions 1151, 1472; built, in no released app, 2026-12-26); or, for the compute actions I-9 names, the requesting device's own safety classifier, channel `auto`, recorded and never presented as a person's approval (owner decision 772).
+- **I-8.** Mail approval follows the exact reviewed action under §15.10 (QD-1750). Outward actions (§5.4) need approval by another approval-capable device (§16.6), a registered presence key beside the deciding device's double signature (owner decision 821) or, lacking both, the harness prompt, recorded with its evidence type (owner decision 75); on a computer also its own unlock, one request at a time, and what lasts only where the person started it or for receiving mail there (§16.6; owner decisions 1151, 1472, 1558; built, in no released app, 2026-12-26); or, for the compute actions I-9 names, the requesting device's own safety classifier, channel `auto`, recorded and never presented as a person's approval (owner decision 772).
 - **I-9.** A run that has read untrusted content (outside mail, imports, web tools' output, tainted runs' writes, flagged entries and the team directory's prose; §16.6, §16.10, §16.11), or lacks full hook coverage, loses send, forward and publish until a person approves on another approval-capable device or with a presence key; a harness prompt counts only where its `requests` rule names harness (owner decision 142; §16). For DESIGN-COMPUTE.md's kinds 23 and 24, and the tainted cases of 25, 26 and 27, whose action says basis taint and names no rule, channel `auto` decides first in the person's auto mode, the default: the requesting device's own safety classifier, under DESIGN-COMPUTE.md §27.7's rules and §27.8's limits, recorded and never presented as a person's approval, asking the person where it does not approve; every other action as before (owner decisions 772, 783).
 - **I-10.** With an ACL document, only a rule opens a provider's loopback, LAN, link-local or overlay addresses to Network sources (owner decision 50); without one, untagged sources keep today's disclosed allow-all (connect/ip_security.go:567-569; owner decisions 105, 120), minus the provider's own daemon listeners (§17.6), and tagged ones get §8.5's implicit rules. No URnetwork-run client, the hosted ProxyDevice included (server/proxy/proxy_device.go:1302), holds Network rights in a customer network.
 - **I-11.** Mail an active URnetwork could read (EX3, EX4) is labeled per message, and each sent message records its §14.4 level.

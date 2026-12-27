@@ -43,6 +43,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/filedoc"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -169,6 +170,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := settings.Harness.ReserveEnclaveProfile(); err != nil {
 		return err
 	}
+	settings.FileDocuments = filedoc.NewTools(nil)
 	importWrites, err := settings.Program.ReserveProgramImport(settings.ClockOrReal())
 	if err != nil {
 		return err

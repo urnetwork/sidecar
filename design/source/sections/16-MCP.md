@@ -358,7 +358,7 @@ What isn't held:
 - *`ur`'s own keys on Windows and Linux.* A program of the same person that reads `ur`'s memory or its key store there has the identity key. It then needs one yes to a key prompt that names only ur.io, and for a single act, where the policy takes the unlock, none. This is so without 1272 too. Closing it takes keys that such a program can't use: a store that gives them to `ur`'s signed program alone, or a signature made in the computer's security chip. A Mac's keychain does the first already for what the signed bundle stores.
 - *On Linux* every program of the person can call `ur-unlock` on the system bus and have it open the password window with words of its own. The window is the system's, nothing is handed over, and the answer goes to that program alone, so it approves nothing.
 
-**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Since owner decision 1472 also open ports, how a device reaches the internet, a group's mail address and a higher spending limit. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. Where ending it is itself an act that needs a yes, as setting a device's internet access back to automatic or deleting a group's address, Take back asks for that yes, and the line stands until it is given. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
+**What a person allowed for good (owner decision 1277; a condition of the first release; in the core and `ur`, their tests not run yet, 2026-12-25).** One list, under Settings, Approvals, in every app and in `ur`, shows each lasting approval: templates, access to a device or a socket, shares with another network, and “Always finish work in this repository”. Since owner decision 1472 also open ports, how a device reaches the internet, a group's mail address and a higher spending limit, and since owner decision 1558 each domain that a device may send mail to though its mail server can't be authenticated, which that device alone takes back. Each line says what is allowed, on which computer, since when, and until when or for how many uses, and has Take back. Where ending it is itself an act that needs a yes, as setting a device's internet access back to automatic or deleting a group's address, Take back asks for that yes, and the line stands until it is given. “Always finish work in this repository” ends by itself, as its text promises, and the core has to hold it to that.
 
 **The person's language (owner decision 1161; built, in no released app, 2026-12-26).** The core writes an approval page's text in English today: its reasons, its warnings and what approving means. It is to give each such sentence an id with the values in it, and the apps show the sentence in the person's language. What the request itself holds, such as a command or an address, is shown as it is. The core's English text stays on the page, closed at first, behind “Full text”. A sentence whose id an app doesn't know shows in English rather than not at all. Nothing is released before every kind of request has this.
 
@@ -571,7 +571,7 @@ AD3  a decision evaluated on a projection the spender knows to be forked is refu
 AD4  a gate learns no field it lacked: requester_sidecar_id is the bearer's own, auth_pin holds public ids
 ```
 
-**Approving with the computer's unlock (owner decisions 1151, 1472).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
+**Approving with the computer's unlock (owner decisions 1151, 1472, 1558).** Somebody who has only a computer may approve there what an agent on that computer asks for. The proof is that the person unlocked the computer for this one request, asked for by `ur daemon` itself with the system's own prompt, as for a saved login's password (§15.10; owner decision 1102 has where a system gives no such prompt: the request is then refused with the reason and another device approves it).
 
 ```text
 prompt       ur was asked to approve: <act>, for the agent "<name>" on this computer (request <code>). Unlock
@@ -597,9 +597,11 @@ one act      alias_create without a group, alias_delete, dns_set, dns_delete, ma
 what lasts   only where the person started it at this computer (owner decision 1472): publish, listen and forward
              for this computer itself, a share taken from another network included; expose of this computer;
              egress_change of a device; compute_budget_raise of an agent's limit; program_share;
-             program_schedule; alias_create for a group; threads_finish for a standing Finish. The prompt names
-             what, for whom and how long, from the action's own fields. Each stands under Settings, Approvals
-             with Take back, which works from this computer
+             program_schedule; alias_create for a group; threads_finish for a standing Finish; and
+             mail_tls_unauthenticated for one domain with an end (owner decision 1558), never without one. The
+             prompt names what, for whom and how long, from the action's own fields, and for such a domain that
+             somebody between this computer and its mail server could read the mail. Each stands under Settings,
+             Approvals with Take back, which works from this computer
 the start    a mark that this process alone sets, for one call and for the kinds that the call's method starts: ur
              daemon where the caller's whole ancestry is known and holds no agent's program, an app for its own
              button, a run for the person's own answer in it. No field of a call says it. It is kept beside the
@@ -1529,7 +1531,7 @@ message FileCounts {                        // counts alone, never a path, a wor
   repeated FileFindCount finds = 1;         // each tier and linked once, ascending
   uint64 opens = 2; uint64 saves = 3; uint64 merges = 4; uint64 conflicts = 5; uint64 drafts = 6; uint64 exports = 7;
 }
-message FileFindCount { uint32 tier = 1; bool linked = 2; uint64 count = 3; }   // tier 0 to 6 (§39.7)
+message FileFindCount { uint32 tier = 1; bool linked = 2; uint64 count = 3; }   // tier 0 to 6 (DESIGN-COMPUTE §39.7)
 message PrivateCounts {                     // counts and rules' names alone, never a value, its hash, a label or a
                                             // destination
   repeated PrivateValueCount values = 1;    // each kind once, ascending

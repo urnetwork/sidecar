@@ -9163,6 +9163,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: No, in this release in no record: when and how much mail one person gets is about the person. A group's or the admin inbox's does, in the team record, and so does a personal network's, in the member's own vault.
     - Statement: the owner's own answer, 2026-12-26.
 
+1471. **How does somebody take a network's data off a device that nobody can sign in on any more?**
+    - Answer: Where nobody is signed in and something is left, every app and ur.io offer "Erase this device's data", behind the same question as today's erase. The question says first that what is only here is lost for good, for other devices that use this storage too, and that the account goes on listing the device. A quiet line, only the day and the size, no name. Never by itself, never by an agent, never at another device's or the server's word. Amends 1255. Amended by 1479: the question names every network.
+    - Taken by the lead, 2026-12-26.
+
 1472. **May the computer's own password also approve what lasts?**
     - Statement: told that somebody with one Windows or Linux computer alone, without a phone, Windows Hello or a security key, can't publish a web address, share a program by link, schedule one or raise a spending limit, since the app sends them to a second device, the owner chose “Yes, what I start (Recommended)” (2026-12-26).
     - It changes 1151, by which the unlock never gave a lasting permission but for receiving mail.
@@ -9184,6 +9188,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - What holds it to that (the lead's reading): the core judges all of it, and no caller's word counts. The signed log says which device was first and that no code exists or waits. The running process says that it made the start, so a restart ends it. A computer that can ask goes on asking, also where its prompt fails. It is for the person's own app or `ur`, never for an agent's program.
     - Settings shows when the code was made. A refusal names the way out: a password for the account, or our package on Linux.
     - Built, in no released app (2026-12-26).
+
+1479. **Whose word erases what an earlier sign-in left, and does the person see of which networks it is?**
+    - Answer: In a browser a press in the key origin's own sheet, never the page's word; no passkey, since nobody is signed in. The same goes at sign-out for removing a browser that alone has the network's storage: the sheet says what is lost, from the core, and without its press nothing goes. Everywhere the question names every network that it erases, and each can be left out, so nobody loses a second network by an answer about the first. On a computer that is also the one of an `ur` in the terminal that isn't running, and the question says that `ur` is signed out too. Amends 1471 and 1187.
+    - Taken by the lead, 2026-12-26.
 
 1480. **Where does a person find the changes that aren't in the storage?**
     - Answer: In one list, on the app's Storage page and in `ur storage conflicts`, for the files that met a newer version and for all that the storage refused.
@@ -9213,6 +9221,26 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: “From release day”.
     - Statement: the owner's own answer, 2026-12-26.
 
+1497. **Does the first release have a copy of everything that a person can read without us?**
+    - Answer: The owner: “we need to support data export/take out on the first release”. Yes: files that ordinary programs open, for every network, wherever its storage is, and also after its plan has ended. Amends owner decision 1172.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1498. **Is web search in the first release, and by which company?**
+    - Answer: Yes, from the first day, by two: Brave Search, the default, and Parallel (“i also want to include brave search on day 1”). For the beta the owner takes the risk of Brave's terms, which don't allow reselling; Brave can block URnetwork. We always say who we are to Brave, and never go round a refusal of its: then Parallel answers. DESIGN-COMPUTE.md §21.
+    - Statement: the owner's own answer, 2026-12-26.
+
+1500. **What does taking everything out ask for on a computer that can't ask for its unlock?**
+    - Answer: A word that the person types, in `ur` on a terminal. That copy has no saved logins. Never for an agent, a program or a script.
+    - Taken by the lead, 2026-12-26.
+
+1501. **May somebody take everything out while the network can only be read, when the record takes no entry?**
+    - Answer: Yes. The note that a copy was made waits on the device until it can be filed.
+    - Taken by the lead, 2026-12-26.
+
+1502. **Does that copy have what tools were given and answered in a session?**
+    - Answer: Yes, as the apps show it, in this copy alone. The other exports of a session keep the hash.
+    - Taken by the lead, 2026-12-26.
+
 1504. **What happens to a network's files with us after its plan ends?**
     - Answer: “Delete after 90 days (Recommended)”: several warning mails with the steps of the takeout, then our copy is deleted 90 days after the plan's end, or 30 after a downgrade that the person chose. The deletion comes soon after the release, before the first network reaches day 30. The owner's own; changes 1236, 1365 and 1384.
     - Statement: the owner's own answer, 2026-12-26.
@@ -9223,6 +9251,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 
 1515. **Is there a limit of Sidecar sessions beside the one of devices?**
     - Answer: “i really don't want to have a separate session limit … we only have to use resources for each device”: one limit, the devices connected at once. A device counts once with whatever runs on it, and a computer that has only `ur`, or a cloud computer, is a device. Changes owner decision 4 and owner decision 786.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1526. **Whose word erases what a browser still has of a deleted account or Team?**
+    - Answer: The person's, by a press in the key origin's own sheet, as in owner decision 1479, which this widens: ur.io's page alone erases nothing. The sheet says that the network is deleted and that what is here may be the last copy, with the work that is saved nowhere else, and names the network by what this browser wrote down of it. In the browser that the network was deleted from it comes by itself, once the server has confirmed the deletion; whoever leaves it keeps the data, and the page goes on offering it. The apps stay as they are (owner decision 1170). Taken by the lead; built, in no released app.
     - Statement: the owner's own answer, 2026-12-27.
 
 1530. **Does the limit of 100 signed-in devices stay?**
@@ -9237,10 +9269,38 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Answer: No. The Owner's or Admin's signed yes to it is the grant: the one that it names may receive the network's mail, read its mail settings and deposit into its mailboxes and vaults, nothing more, until the designation or the cloud computer ends. It has a feature bit of its own, so older logs are judged as before.
     - Taken by the lead, 2026-12-27.
 
+1544. **Do a host on an own domain and the published name that it leads to count twice in a network's first 7 days?**
+    - Answer: No, as one public address.
+    - Taken by the lead, 2026-12-27.
+
 1545. **Does `ur login` make a second device on a computer where an app of ours is signed in?**
     - Answer: It offers to use the app, so that the two are one device; `--separate`, or a yes, makes one of its own. On a Mac, and with the Flatpak on Linux, the app and `ur` are two.
     - Taken by the lead, 2026-12-27.
 
+1557. **Which privacy tier do the two search engines have?**
+    - Answer: “brave is a privacy tier provider and parallel is not”: Brave is Privacy light, though it reads each search and keeps it for up to 90 days, which the page of the tiers says by name; Parallel stays Not private. So with Not private off a search is Brave's alone, and fails where Brave can't answer. Amends CO-207's build and the rule that Privacy light takes isolation in hardware. The owner approved the changed sentences the same day (1564). DESIGN-COMPUTE.md §21.6, §59.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1558. **May the computer's own password also approve sending mail to a server whose identity can't be checked?**
+    - Answer: “Yes, what I start (Recommended)”: where the person started it themselves, for one domain and always with an end. The prompt names the domain, the end, and that somebody between this computer and that server could read the mail. It stands under Settings, Approvals with Take back. What an agent asks for stays refused, and a Team's switch turns this off too. Widens owner decision 1472.
+    - Statement: the owner's own answer, 2026-12-27.
+
 1562. **May an agent send a mail again that the person took back, where its recipients are approved?**
     - Answer: Only after a new yes: the approval of a recipient lets new mail to them pass, not what the person stopped. Exactly the same mail counts; another text, subject or recipient goes at once as before. The person's own press sends it again without being asked. Under owner decision 280.
+    - Taken by the lead, 2026-12-27.
+
+1565. **Who starts URnetwork's payments again after an emergency stop?**
+    - Answer: “Me and the builder (Recommended)”: the owner and the builder together, each with two keys of their own, made before the first payment can open. The names and the public keys stand in the operators' configuration, never in public code. Settles D-GAMMA-6 of DESIGN-COMPUTE.md (§10).
+    - Statement: the owner's own answer, 2026-12-27.
+
+1583. **Which storage format does the first release have?**
+    - Answer: “we should use the same storage format everywhere. sidecar has never been released, we want to launch the latest format everywhere”: one format, with us and on every own device's store, from the first start. No switch, no gate opened step by step, no older form kept beside it.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1585. **Is deleting storage only watched at first?**
+    - Answer: “Delete for real at once”: purge and drop are on from release day, with us and on own devices' stores. No time of watching is a condition any more.
+    - Statement: the owner's own answer, 2026-12-27.
+
+1586. **What takes the place of that watching?**
+    - Answer: The tests before the release have to prove that nothing readable is ever deleted, also with crashes, races, moves, old devices and restores. The delay before the bytes go stays. One switch stops deletion within a minute, without a release, and an alarm says when more is deleted than was replaced. Under owner decision 1585.
     - Taken by the lead, 2026-12-27.

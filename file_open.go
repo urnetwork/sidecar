@@ -93,12 +93,16 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 	card := &FileCard{Name: path.Base(name), Path: name, Location: revision.location, ChangedSeconds: revision.changedSeconds, Size: revision.size, Why: why, ReadOnly: revision.viewOnly}
 	card.setChange(revision.changedBy())
 	if revision.token != "" {
-		text := fileEditorDecode(revision.data, settings)
 		if card.ReadOnly == "" {
-			card.ReadOnly = text.reason
+			card.ReadOnly = settings.refusal(name, revision.data)
 		}
-		card.Kind, card.HandOver = text.kind, text.foreign
-		card.Preview = text.preview(settings)
+		card.Preview = settings.preview(name, revision.data)
+		text := fileEditorDecode(revision.data, settings)
+		// an app's editor takes what isn't text too, so only what nothing here changes is handed over from the card
+		card.HandOver = text.foreign && card.ReadOnly != ""
+		if card.Preview == "" {
+			card.Kind = text.kind
+		}
 	}
 	if identity, ok := fileLinkIdentity(revision.link); ok {
 		self.fileCardOpenIn(card, func(editor *fileOpenSession) bool { return editor.file == identity })
@@ -122,7 +126,7 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 
 // FileCards, or with alone only what the session's workspace holds, for a person on another device (§39.18).
 func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone bool) (*FileCardResult, error) {
-	settings := DefaultFileEditorSettings()
+	settings := self.fileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
 	if !args.SelectsCard() || args.Node != "" && (alone || args.Host != "") {
 		return nil, errHarnessDesignNotAllowed
@@ -402,7 +406,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	if identity == nil || args.Path == "" || args.Query != "" || args.NamesOnly || args.Typing {
 		return nil, errHarnessDesignNotAllowed
 	}
-	settings := DefaultFileEditorSettings()
+	settings := self.fileEditorSettings()
 	args = self.fileHostArgs(args)
 	route := fileSaveRoute{Host: args.Host, AgentId: args.AgentId}
 	target, err := self.fileRouteTarget(route, args.Path, settings)
@@ -423,7 +427,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	case args.HandOver && (!view.foreign || args.DraftId != "" || args.Restore):
 		// the file became one the editor takes, and its next card says so
 		return nil, ErrFileVersionChanged
-	case view.kind != "" && !args.HandOver:
+	case view.kind != "" && !args.HandOver && !fileKindIsBinary(settings.kind(args.Path, revision.data)):
 		// an image or an archive has a card alone
 		return nil, ErrFileEditorReadOnly
 	}
@@ -432,6 +436,10 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	result.EditByteCount = settings.EditByteCount
 	if revision.viewOnly != "" {
 		result.ReadOnly = revision.viewOnly
+	}
+	if args.HandOver && result.ReadOnly == "" {
+		// Share and Export have the saved version, and no draft
+		result.ReadOnly = fileNotEditableReason
 	}
 	if result.ReadOnly == "" {
 		vault, err := self.makePersonDrafts(ctx, settings)
@@ -478,7 +486,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	}
 	if args.HandOver {
 		// no editor shows it: what Share or Export does is recorded then
-		result.Text = ""
+		result.Text, result.Content = "", nil
 	} else {
 		from := self.fileSessionAgent(args.AgentId)
 		if err := self.recordFileOpen(ctx, revision, target, from); err != nil {
@@ -513,12 +521,16 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 
 // Save is the sole operation that may write a file version.
 func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*FileEditorResult, error) {
+	return self.fileSaveChange(ctx, id, &fileEditorChange{text: text}, choice)
+}
+
+func (self *Sidecar) fileSaveChange(ctx context.Context, id string, change *fileEditorChange, choice string) (*FileEditorResult, error) {
 	editor, err := self.editor(id)
 	if err != nil {
 		return nil, err
 	}
 	self.editors().openIn(editor, "", nil)
-	result, err := editor.session.save(ctx, text, choice)
+	result, err := editor.session.saveChange(ctx, change, choice)
 	if result != nil {
 		result.SessionId = id
 		result.EditByteCount = editor.session.settings.EditByteCount
@@ -529,12 +541,16 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 
 // Checkpoint an edit without touching the target.
 func (self *Sidecar) FileDraft(ctx context.Context, id, text string) error {
+	return self.fileDraftChange(ctx, id, &fileEditorChange{text: text})
+}
+
+func (self *Sidecar) fileDraftChange(ctx context.Context, id string, change *fileEditorChange) error {
 	editor, err := self.editor(id)
 	if err != nil {
 		return err
 	}
 	self.editors().openIn(editor, "", nil)
-	return editor.session.draft(ctx, text)
+	return editor.session.draftChange(ctx, change)
 }
 
 // Discard keeps the checkpoint restorable through the thread's window.

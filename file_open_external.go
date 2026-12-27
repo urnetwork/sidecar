@@ -126,7 +126,7 @@ func fileExternalOffer(redactor *Redactor, result *FileEditorResult, observed *f
 	result.State = "external_conflict"
 	result.Text = ""
 	result.ReadOnly = "See file history"
-	if observed.content == nil || current.viewOnly != "" || fileEditorDecode(current.data, settings).reason != "" {
+	if observed.content == nil || current.viewOnly != "" || fileKindIsBinary(settings.kind(current.path, current.data)) || fileEditorDecode(current.data, settings).reason != "" {
 		return
 	}
 	if redactor == nil {
@@ -215,7 +215,7 @@ func (self *Sidecar) fileExternal(ctx context.Context, id string, finished bool)
 		result.Told = told
 		if before.token != "" {
 			// an intervening version whose bytes were withheld has no lines to count
-			result.countLines(before.data, revision.data)
+			result.countLines(session.settings.projected(before.path, before.data), session.settings.projected(revision.path, revision.data))
 		}
 		session.base = revision
 		result.State = "saved"

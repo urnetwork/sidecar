@@ -747,3 +747,7 @@ D['D-EVS-83'] = ("Another Owner's device takes over a lost device's store move a
 assert 'D-CORE-29' not in D
 D['D-CORE-29'] = ("The refusal of a removed device's credential carries the one signed entry that removed it, which "
                   "the device verifies itself.")
+
+# One limit, of connected devices (the owner, 2026-12-27).
+for _q in ('Q-CORE-2', 'Q-QUOTA-4'):
+    Q[_q] = (Q[_q][0], Q[_q][1] + ' *Changed by owner decision 1515: each is a device and counts like any other.*')
