@@ -353,16 +353,7 @@ func TestProgramRunChecksEveryAgentFirst(t *testing.T) {
 		{label: "the enclave profile", code: ProgramRunRefusedProfile, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Profile = HarnessProfileEnclave
 		}},
-		{label: "a day budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 6_000_000_000}
-		}},
-		{label: "a run budget past the day's ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), RunNanoUsd: 6_000_000_000}
-		}},
-		{label: "a month budget past the ceiling", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
-			checker.Spec.Budget = &HarnessBudget{Id: NewId(), MonthNanoUsd: 51_000_000_000}
-		}},
-		{label: "ceilings that do not read", code: ProgramRunRefusedBudget, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
+		{label: "ceilings that do not read", code: ProgramRunRefusedCeilings, edit: func(world *testProgramRunWorld, checker *ProgramAgent) {
 			checker.Spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: 1_000_000_000}
 			world.ceilings, world.ceilingsErr = nil, ErrComputePolicyUnread
 		}},

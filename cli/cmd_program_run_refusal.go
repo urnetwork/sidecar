@@ -51,10 +51,13 @@ func urProgramRunRefusal(err error, program sidecar.Id) error {
 		if said = fmt.Sprintf("First read who sees what is sent to %s: ur disclosures.", model); model == "" {
 			said = fmt.Sprintf("First read who can see the work in enclave %s: ur disclosures.", place)
 		}
+		if refused.DisclosureId == sidecar.ComputeDisclosureIdModelTiers {
+			said = "First read who can read your work, and accept it: ur models tiers accept. Then run the program again."
+		}
 	case sidecar.ProgramRunRefusedTools:
 		said = fmt.Sprintf("%s asks for tools that it can't have here, or for more of them than %s takes. Choose another model with ur program pick %s <model>.", agent, model, program)
-	case sidecar.ProgramRunRefusedBudget:
-		said = fmt.Sprintf("%s asks for a larger budget than you allow an agent. ur compute budget shows what you allow.", agent)
+	case sidecar.ProgramRunRefusedCeilings:
+		said = "The run didn't start. Try again."
 	case sidecar.ProgramRunRefusedImport:
 		said = fmt.Sprintf("This program is a skill that runs in an enclave of its own. Talk to it with ur harness --enclave=%s", line(refused.Import))
 	case sidecar.ProgramRunRefusedPlace:

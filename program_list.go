@@ -420,9 +420,9 @@ type ProgramPage struct {
 	Program     *ProgramListRow      `json:"program"`
 	Description string               `json:"description"`
 	// The name a skill's import is opened and talked to by, "" for every other program: it has no ordinary run (§43.11).
-	Import string `json:"import,omitempty"`
-	Entry  string `json:"entry"`
-	Nodes       []*ProgramPageNode   `json:"nodes"`
+	Import string             `json:"import,omitempty"`
+	Entry  string             `json:"entry"`
+	Nodes  []*ProgramPageNode `json:"nodes"`
 	// The manifest's edges, then the launches its runs' cards show.
 	Edges  []ProgramEdge  `json:"edges"`
 	Inputs []ProgramInput `json:"inputs"`
