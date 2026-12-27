@@ -4,10 +4,10 @@
 // stop at every barrier, a seal evacuated a run after its parts, an unknown batch format, the job's chain, and
 // HoldCache. A reader here is a fresh RecordLocator, so nothing a process cached answers for the store.
 //
-// These run with EvacuatorSettings.DeleteDeadSlots off, its default in the release that brings slot origins, so
-// every slot a dead record lists stays, counted, as under 14.2.8's interim (QD-766). evacuate_slot_test.go holds
-// FS-8's clause as DESIGN-DETAILS 14.8 amends it, with the delete on: a dead record's own slots are gone at 26 h and
-// a slot it listed and did not create stands; and 14.6's evacuation rows and schedules for the origin (QD-765).
+// These run with the brake EvacuatorSettings.DeleteDeadSlots off, so every slot a dead record lists stays, counted.
+// evacuate_slot_test.go holds FS-8's clause as DESIGN-DETAILS 14.8 amends it, with the delete on, as every release
+// runs it: a dead record's own slots are gone at 26 h and a slot it listed and did not create stands; and 14.6's
+// evacuation rows and schedules for the origin (QD-765).
 
 package evsservice
 
@@ -52,6 +52,7 @@ func testSpoolDirectory(t *testing.T) string {
 func newEvacuateFixture(t *testing.T, adjust func(settings *EvacuatorSettings)) *evacuateFixture {
 	settings := DefaultEvacuatorSettings()
 	settings.SpoolDirectory = testSpoolDirectory(t)
+	settings.DeleteDeadSlots = false
 	if adjust != nil {
 		adjust(settings)
 	}

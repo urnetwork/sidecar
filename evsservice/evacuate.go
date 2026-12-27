@@ -14,9 +14,9 @@
 //	         batches, whole (I-EVS-7). Per slot, after the repo recheck: a HEAD; a 404 is absent; an origin that is
 //	         not the record's own statement keeps it, as another statement's, a re-seed's or no one's; a
 //	         LastModified the settle age has not passed by this process's checked clock keeps it, unsettled; else
-//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. While
-//	         EvacuatorSettings.DeleteDeadSlots is off, as it is in the release that brings slot origins, no slot is
-//	         queued and every one a dead record lists stays, counted (14.2.8's interim, 14.7)
+//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. With
+//	         EvacuatorSettings.DeleteDeadSlots off, the brake, no slot is queued and every one a dead record lists
+//	         stays, counted
 //
 // At format 2 (EvsSettings.InstanceFormat) a run reads batches of either format, and a kept format-2 record's tail is
 // settled before its batch goes: each staged segment written to seg/ or dropped (evacuate_staged.go), then its purge
@@ -124,10 +124,8 @@ type EvacuatorSettings struct {
 	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing in a browser, whose
 	// spool is on its store's own disk (spool_file.go).
 	SpoolDirectory string
-	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
-	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
-	// writes no origin and takes another statement's object as its own, so a delete by origin is safe only once
-	// none runs. Off keeps every slot a dead record lists, as the interim did.
+	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5): on, since every evs
+	// there has ever been writes the origin. Off, the brake, keeps every slot a dead record lists, counted.
 	DeleteDeadSlots bool
 	// Whether the records a hold keeps of a repo deleted for good go to the hold's folder, as a moved repo's do
 	// (held.go; owner decision 1284). Off until counsel has said that such a copy is as good as the original in its
@@ -151,6 +149,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		SpoolByteCount:        defaultSpoolByteCount(),
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
+		DeleteDeadSlots:       true,
 	}
 }
 
@@ -233,8 +232,8 @@ type EvacuationResult struct {
 	SlotUnsettledCount int
 	SlotHeldCount      int
 	SlotChangedCount   int
-	// The slots dead records list, each left where it is unjudged while EvacuatorSettings.DeleteDeadSlots is off
-	// (14.2.8's interim, QD-766), or because the record's statement does not parse.
+	// The slots dead records list, each left where it is unjudged because the record's statement does not parse, or
+	// while the brake EvacuatorSettings.DeleteDeadSlots is off.
 	SlotKeptCount int
 	// Format 2: staged segments written to seg/ and dropped, and what the sweep of kept records' lists did.
 	StagedWrittenCount int

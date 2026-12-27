@@ -443,6 +443,9 @@ type HarnessInstallPlan struct {
 	Seal    *HarnessSeal
 	// Stale skills kept because a person edited them or another install needs them.
 	KeptSkills []string
+	// The harness's telemetry settings are the person's own and stay, so the plan writes none
+	// (harness_telemetry_own.go).
+	ExporterOwn bool
 	// The line `ur install <binary>` prints after the diff and above its question: who reads what the harness reads
 	// through ur's tools (DESIGN-COMPUTE §47.7, D-FL-4, D-FL-7), without a line ending.
 	WhoReads    string
@@ -600,7 +603,24 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		readFile = plan.overlay.read
 	}
 	skills := harnessInstallSkillFiles(adapter, args.Home, args.ProjectDirectory, template)
-	for _, file := range harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...) {
+	files := harnessInstallFiles(adapter, args.Home, args.ProjectDirectory, template, skills...)
+	if template.telemetry != nil {
+		for _, file := range files {
+			content, _, _, err := readFile(file.path, args.Ingest)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", file.path, err)
+			}
+			own, err := harnessFileExporterOwn(file, content, args.Ingest.HarnessConfigDepthCount)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", file.path, err)
+			}
+			plan.ExporterOwn = plan.ExporterOwn || own
+		}
+		if plan.ExporterOwn {
+			template.telemetry = nil
+		}
+	}
+	for _, file := range files {
 		if _, skill := file.kind.(*harnessSkillFile); skill && scope == nil {
 			if err := plan.checkSkillPath(file.path); err != nil {
 				return nil, err

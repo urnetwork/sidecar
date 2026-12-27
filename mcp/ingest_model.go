@@ -32,7 +32,7 @@
 // install writes Codex no exporter settings and removes those an earlier install wrote, so a Codex record that
 // reaches the receiver anyway, from an exporter a person set up by hand or an earlier install's table not yet
 // removed, is passed over, and an export holding nothing else is refused 401 as one holding no model call.
-// Off unless Ingest.ModelCalls is set: M6's capture, off by default.
+// On by default; off, Ingest.ModelCalls records none.
 //
 // The gateway's calls (DESIGN-COMPUTE §8.9, §24.8; GW-M12-06): where a harness is set to the local gateway, the gateway
 // writes each call's model_call itself, with the provider's counts and the charge. Before a hook's or telemetry's call
