@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+//go:build !ios_extension && !sidecar_http
 
 // The check tools of this release (DESIGN-COMPUTE §41.8). An enclave's image carries each one as a single tar beside the
 // daemon, outside the agents' container, and the release pins its bytes. A check gets its tool unpacked from those bytes
