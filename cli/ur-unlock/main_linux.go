@@ -12,9 +12,9 @@
 //	             does and detail its code, a space and the agent's name or nothing, or one of ur's keys': first_pass,
 //	             which takes neither, or recovery_code, whose name is the network's, or device_admit, another device let
 //	             into the network, whose detail is how the number that the person compared begins, two groups of five
-//	             digits, or the device's short id. The caller is who the bus says it
-//	             is, never who the message says, and polkit asks that caller's own user for that user's own password
-//	             (auth_self, kept for no later ask)
+//	             digits, or the device's short id, or key_add, this computer's first approval key there, whose name is
+//	             the network's. The caller is who the bus says it is, never who the message says, and polkit asks that
+//	             caller's own user for that user's own password (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
 //	             them are the policy file's
 //	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
@@ -84,12 +84,14 @@ const (
 // A link to another device of the person. Every other purpose is a saved login's.
 const purposeDeviceLink = "device_link"
 
-// The first pass over all of ur's keys on this computer, a recovery code of a network, another device let into one, a network's first set-up, the move of
-// its storage to URnetwork, and going on without the device that did the moving, also with folders that are given up.
+// The first pass over all of ur's keys on this computer, a recovery code of a network, another device let into one, this
+// computer's first approval key there, a network's first set-up, the move of its storage to URnetwork, and going on without
+// the device that did the moving, also with folders that are given up.
 const (
 	purposeFirstPass          = "first_pass"
 	purposeRecoveryCode       = "recovery_code"
 	purposeDeviceAdmit        = "device_admit"
+	purposeKeyAdd             = "key_add"
 	purposeNetworkStart       = "network_start"
 	purposeStorageMove        = "storage_move"
 	purposeStorageMoveWithout = "storage_move_without"
@@ -122,6 +124,7 @@ var actions = map[string]string{
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
 	purposeDeviceAdmit:  "network.ur.unlock.device-admit",
+	purposeKeyAdd:       "network.ur.unlock.key-add",
 	purposeNetworkStart: "network.ur.unlock.network-start",
 
 	purposeStorageMove:        "network.ur.unlock.storage-move",
@@ -184,7 +187,7 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{}
-	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove:
+	case purposeRecoveryCode, purposeNetworkStart, purposeStorageMove, purposeKeyAdd:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}

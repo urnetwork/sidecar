@@ -228,6 +228,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.key-add">
+    <description>Add an approval key on this computer</description>
+    <message>ur was asked to add an approval key on this computer for the network $(network). Whoever has the key can approve as you here, and let in other devices. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.storage-move">
     <description>Move this computer's storage to URnetwork</description>
     <message>ur was asked to move this computer's storage for the network $(network) to URnetwork, where the network's own devices can read it. Unlock only if you asked for this just now.</message>

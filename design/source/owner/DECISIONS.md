@@ -9143,5 +9143,6 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: told that on a computer a yes in the app or in `ur` is all it takes, that the new device can then approve everything the computer asks for, and that a bad program on the computer could give that yes itself, the owner chose “Yes, where it can ask (Recommended)” (2026-12-26).
     - Answer: Yes. The computer asks for its password, Touch ID or Windows Hello before it lets in a device. A no and a removal ask nothing. A computer that can't ask goes on with the yes alone, and one that has asked once always asks from then on.
     - The lead's reading: a pairing's match and a browser that is let in count too. Where the network's log asks for a presence key, the key alone is enough. A pre-approved sign-in key lets its devices in without a question, and making one asks for the unlock; no program makes one yet.
+    - The lead's reading, 2026-12-27; the owner was not asked: a device's first approval key takes the unlock too where a program brings it, since a program with a key of its own could let in devices with it.
     - How safe “once” is: it is kept beside the device's own keys, so it is as safe as they are and no safer (DESIGN.md §5.6).
     - Built, in no released app (2026-12-26).
