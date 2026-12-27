@@ -29,7 +29,7 @@ func (self *SidecarApi) modelExitCountry(ctx context.Context, country string) (I
 	}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route: "GET /network/provider-locations", operation: "provider_locations",
-		method: http.MethodGet, url: self.settings.ApiUrl + "/network/provider-locations", bearer: true,
+		method: http.MethodGet, url: self.settings.ApiUrl + "/network/provider-locations",
 	}, nil, &result)
 	if err != nil {
 		return Id{}, err

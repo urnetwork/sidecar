@@ -70,6 +70,43 @@ func TestEgressConnectLinkTakesNoLocalRoute(t *testing.T) {
 	}
 }
 
+// A link searches for its exit without the sidecar's token, which api refuses on every provider route.
+func TestEgressLinkSearchCarriesNoToken(t *testing.T) {
+	settings := sidecarEgressLinkGeneratorSettings(&sidecarEgressGeneration{
+		apiUrl: "https://api.example", byJwt: testByJwt, serviceKeyExchange: DefaultServiceKeyExchangeSettings(),
+	})
+	discovery, ok := settings.ProviderDiscovery.(*sidecarEgressDiscovery)
+	if !ok || discovery.post == nil || discovery.apiUrl != "https://api.example" {
+		t.Fatalf("a link searches through %T", settings.ProviderDiscovery)
+	}
+	if _, ok := settings.ClientCredentials.(*sidecarEgressCredentials); !ok {
+		t.Errorf("a link mints through %T", settings.ClientCredentials)
+	}
+
+	exit := connect.NewId()
+	posted, refused := 0, errors.New("the api refused")
+	var answer error
+	discovery.post = func(ctx context.Context, requestUrl string, body []byte, byJwt string) ([]byte, error) {
+		posted += 1
+		args := &connect.FindProviders2Args{}
+		if err := json.Unmarshal(body, args); err != nil || requestUrl != "https://api.example/network/find-providers2" || byJwt != "" || args.Count != 3 {
+			t.Errorf("the search posts %s to %s with the token %q: %v", body, requestUrl, byJwt, err)
+		}
+		if answer != nil {
+			return nil, answer
+		}
+		return []byte(`{"providers":[{"client_id":"` + exit.String() + `"}]}`), nil
+	}
+	found, err := discovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3})
+	if err != nil || len(found.Providers) != 1 || found.Providers[0].ClientId != exit {
+		t.Fatalf("the search finds %+v: %v", found, err)
+	}
+	answer = refused
+	if _, err := discovery.FindProviders2(t.Context(), testByJwt, &connect.FindProviders2Args{Count: 3}); !errors.Is(err, refused) || posted != 2 {
+		t.Fatalf("a refused search answers %v after %d posts", err, posted)
+	}
+}
+
 // A window's transports follow the Sidecar's ServiceKeyExchange as its strategy's dials do (service_tls_connect.go):
 // connect's own by default, with no generator, and connect's own held to §6.9's rule in post-quantum mode, each window
 // on the generator's shared budget.
