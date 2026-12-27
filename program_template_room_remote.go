@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An installation that one of the person's devices opens in their agents' enclave: one stream over the connection that
 // admitted the enclave, on which the device asks and the enclave answers in turn. The stream's end closes the

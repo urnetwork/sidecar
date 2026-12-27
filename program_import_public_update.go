@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A local update compares the receipt's actual installed tree with one
 // public pin. Public commit text is display data, never work instructions.

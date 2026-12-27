@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A scheduled run's checks in the person's agents' enclave (DESIGN-COMPUTE §41.8). The enclave's own scheduler opens it:
 // no device asks for one over a connection. It checks the base commit, each check in a fresh checkout, and proposes no

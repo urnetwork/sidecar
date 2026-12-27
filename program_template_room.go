@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The templates' part of the person's agents' enclave (DESIGN-COMPUTE §41.8). Its daemon, outside the agents' container,
 // installs a template for one of the person's devices: it lays the reviewed files over a fresh copy of the repository,

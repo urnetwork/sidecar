@@ -8,6 +8,7 @@ package sidecar
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,10 +45,34 @@ func TestPageHasTheToolsForEnclavesAndSpending(t *testing.T) {
 	}
 }
 
-// A page rents a room for agents, and can't install a template in it (DESIGN-UI D-UI-131).
-func TestPageInstallsNoTemplate(t *testing.T) {
-	if answer := *(&Sidecar{settings: DefaultSidecarSettings()}).EnclaveProvider(); answer != (EnclaveProviderAnswer{None: true}) {
-		t.Errorf("a page answers %+v", answer)
+// A page installs a template in its person's own agents' enclave, as every app does. A skill takes more, on a page too: a
+// signed image that says it holds one.
+func TestPageInstallsTemplates(t *testing.T) {
+	if answer := (&Sidecar{settings: DefaultSidecarSettings()}).EnclaveProvider(); !answer.Templates || answer.Imports {
+		t.Errorf("a page answers %+v", *answer)
+	}
+}
+
+// A pull request of an import is made ready in a page's memory, which has no directory.
+func TestPageHoldsAnImportsBranchInMemory(t *testing.T) {
+	files, directory, closeFiles, err := programImportScratchFiles()
+	if err != nil || directory != "" {
+		t.Fatalf("a scratch repository at %q: %v", directory, err)
+	}
+	defer closeFiles()
+	remote := (&GitRemoteUrl{Network: NewId().String(), RepoId: NewId()}).String()
+	repository, err := InitGitRepository(t.Context(), &GitInitArgs{FileSystem: files, Remote: remote, Branch: string(EvsMainRefName)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, closeSpool, err := (&programImportScratch{GitRepository: repository}).packSpool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSpool()
+	pack := NewEvsGitPackWriter(spool)
+	if _, err := pack.Add(evsGitBlobKind, strings.NewReader("one"), 3); err != nil || pack.PackByteCount() == 0 {
+		t.Fatalf("a pack of %d bytes: %v", pack.PackByteCount(), err)
 	}
 }
 

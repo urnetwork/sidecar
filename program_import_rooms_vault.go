@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Where an import's bytes stay between its starts: in the person's own vault, sealed as all of it is, written by the
 // person's own device alone. An enclave of theirs reads its vault and writes nothing in it.

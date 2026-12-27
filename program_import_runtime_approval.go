@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The member's durable approvals gate spends a fresh, exact decision.
 // Only the waiting invocation receives the result. No general write

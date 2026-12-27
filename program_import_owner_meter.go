@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The member's sealed billing identity survives a replacement. The statement
 // counts settled work once. A local tally can restrict, never add a charge.

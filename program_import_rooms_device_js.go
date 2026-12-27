@@ -1,11 +1,11 @@
-//go:build !ios_extension && !sidecar_http && js
+//go:build !ios_extension && !sidecar_http && js && !sidecar_page
 
 package sidecar
 
-// A page hosts no import: its person's other devices do.
+// The website's small core hosts no import.
 func programImportRoomsAround(device *Sidecar, source EnclaveProvisionSource) (EnclaveProvisionSource, error) {
 	return source, nil
 }
 
-// Nor does a message of a page's own start one.
+// Nor does a message here start one.
 func newHarnessImportWakes(harness *Harness) *harnessImportWakes { return nil }
