@@ -63,7 +63,7 @@ func newStorageTakeTestCopy(t *testing.T, readsPastCopy bool) *storageTakeTestCo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := copied.pass(t.Context(), take.source(), nil); err != nil {
+	if _, err := copied.pass(t.Context(), take.source(), storageCopyTestStands, nil); err != nil {
 		t.Fatal(err)
 	}
 	if take.answer, err = sidecar.readOwnStorageCopy(t.Context(), copied); err != nil {
@@ -302,7 +302,13 @@ func TestACopyTakesTheLostDevicesPlaceAcrossKills(t *testing.T) {
 // A copy whose log is short of what the signer read refuses, says why, and stays what it was; with what the signer read beside the yes it
 // takes the storage over.
 func TestACopyShortOfTheSignersLogRefuses(t *testing.T) {
-	take := newStorageTakeTestCopy(t, false)
+	t.Run("the copy's device read as far as the copy", func(t *testing.T) { testACopyShortOfTheSignersLog(t, false) })
+	// the refused yes had put what the device read into the copy's log, and the next yes finds the log as it was
+	t.Run("the copy's device read further", func(t *testing.T) { testACopyShortOfTheSignersLog(t, true) })
+}
+
+func testACopyShortOfTheSignersLog(t *testing.T, readsPastCopy bool) {
+	take := newStorageTakeTestCopy(t, readsPastCopy)
 	sidecar, log := take.device.sidecar, take.world.net
 	log.admitDevice(log.owner, log.device("a device only the signer knows", log.ownerMemberId), 0)
 	step := func(ask *storageTakeAsk) *storageTake {

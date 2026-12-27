@@ -100,6 +100,8 @@ type storageCopyOwn struct {
 	Directory     []byte `json:"directory"`
 	GenesisSha256 []byte `json:"genesis_sha256"`
 	BegunMs       int64  `json:"begun_ms"`
+	// the device whose storage the copy is of, by the last pass that ended
+	HolderId *Id `json:"holder_id,omitempty"`
 	// how long the last pass took
 	PassMs int64 `json:"pass_ms,omitempty"`
 	// the designation ended, and the copy is on its way out
@@ -445,6 +447,10 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	inUse, network := self.storageCopiesOf()
 	state, err := self.verifiedConfigState()
 	record, recordErr := self.storageCopiesRecord()
+	if !network && err == nil && recordErr == nil {
+		// the network's storage is on our servers, or this device's is an island: a copy that all moved with goes
+		return self.leaveMovedStorageCopy(ctx, state, record)
+	}
 	if !network || err != nil || recordErr != nil || !storageJoinStateOf(state, inUse) {
 		// whether a copy is asked for is read from the log of the store in use alone
 		return settings.LookInterval
@@ -453,8 +459,8 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 	designated, known := self.storageCopyDevices(state)
 	wanted := !holds && slices.Contains(designated, identity.SidecarId) && state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now())
 	if record.Own != nil && (holds || !bytes.Equal(record.Own.GenesisSha256, inUse.GenesisSha256)) && record.Take == nil {
-		// the network's storage is this device's own, or another one: that copy is of no more use, and it goes at the end of
-		// the next one's first pass, or at once where the storage is here
+		// the network's storage is this device's own, or another one: that copy is of no more use, and it goes once the storage
+		// in use shows all that it holds
 		if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 			if record.Own != nil && record.Take == nil {
 				record.Left, record.Own = append(record.Left, record.Own.Directory), nil
@@ -471,7 +477,7 @@ func (self *Sidecar) keepStorageCopy(ctx context.Context) time.Duration {
 		copies.setOwn(nil)
 		if now := self.clock.Now(); len(record.Left) != 0 && known && !now.Before(copies.dueTime()) {
 			copies.setDue(now.Add(settings.PassInterval), 0)
-			if holds || self.storageHolderHasCopies(ctx, record.Left) {
+			if self.storageHolderHasCopies(ctx, record.Left) {
 				self.removeStorageCopiesLeft(ctx)
 			}
 		}
@@ -623,12 +629,14 @@ func (self *Sidecar) passStorageCopy(ctx context.Context) (passErr error) {
 	}
 	copies.setOwn(answer)
 	begun := self.clock.Now()
+	inUse, _ := self.storageCopiesOf()
 	snapshot, err := self.remoteExportSnapshot(ctx)
 	if err != nil {
 		// what stands is as good as it was
 		return self.noteStorageCopy(answer, err)
 	}
-	if _, err := copied.pass(ctx, snapshot, func(progress storageCopyProgress) {
+	stands := func(repoId Id) bool { return storageCopyRepoStands(snapshot.state, repoId) }
+	if _, err := copied.pass(ctx, snapshot, stands, func(progress storageCopyProgress) {
 		now := *answer
 		now.DoneByteCount, now.ByteCount = progress.DoneByteCount, progress.ByteCount
 		if now.CurrentAtMs == 0 {
@@ -641,6 +649,9 @@ func (self *Sidecar) passStorageCopy(ctx context.Context) (passErr error) {
 	if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
 		if record.Own != nil {
 			record.Own.PassMs = self.clock.Now().Sub(begun).Milliseconds()
+			if after, network := self.storageCopiesOf(); network && inUse.HolderId != nil && *inUse.HolderId == *after.HolderId {
+				record.Own.HolderId = storageMigrateCloneId(after.HolderId)
+			}
 		}
 		return nil
 	}); err != nil {
@@ -651,7 +662,9 @@ func (self *Sidecar) passStorageCopy(ctx context.Context) (passErr error) {
 	}
 	answer.PassedAtMs = self.clock.Now().UnixMilli()
 	copies.setOwn(answer)
-	self.removeStorageCopiesLeft(ctx)
+	if len(record.Left) != 0 && self.storageHolderHasCopies(ctx, record.Left) {
+		self.removeStorageCopiesLeft(ctx)
+	}
 	checkedMs := max(answer.CheckedAtMs, record.Own.BegunMs)
 	if time.Duration(self.clock.Now().UnixMilli()-checkedMs)*time.Millisecond < copies.settings.CheckInterval {
 		return nil
@@ -672,6 +685,8 @@ func (self *Sidecar) passStorageCopy(ctx context.Context) (passErr error) {
 func (self *Sidecar) noteStorageCopy(answer *storageCopyAnswer, err error) error {
 	now := *answer
 	switch {
+	case errors.Is(err, ErrStorageCopyAhead):
+		now.State = StorageCopyAhead
 	case errors.Is(err, ErrStorageCopyRoom):
 		now.State = StorageCopyFull
 	case now.CurrentAtMs != 0 && now.State == StorageCopyCurrent:
@@ -693,7 +708,11 @@ func (self *Sidecar) readOwnStorageCopy(ctx context.Context, copied *storageCopy
 		return nil, err
 	}
 	answer.State = StorageCopyCurrent
-	if len(state.Damaged) != 0 {
+	switch {
+	case state.Ahead:
+		// nothing is fetched for it, so nothing else is worth saying
+		answer.State = StorageCopyAhead
+	case len(state.Damaged) != 0:
 		answer.State = StorageCopyDamaged
 	}
 	answer.DoneByteCount, answer.ByteCount, answer.RepoCount = state.ByteCount, state.ByteCount, int64(len(repoIds))
@@ -725,17 +744,26 @@ func (self *Sidecar) leaveStorageCopy(ctx context.Context) error {
 	if err != nil || record.Own == nil {
 		return err
 	}
-	leaving := &storageCopyAnswer{State: StorageCopyLeaving, Keeps: true}
-	self.storageCopies().setOwn(leaving)
+	copies := self.storageCopies()
+	copies.stateLock.Lock()
+	ahead := copies.own != nil && copies.own.State == StorageCopyAhead
+	copies.stateLock.Unlock()
+	if !ahead {
+		copies.setOwn(&storageCopyAnswer{State: StorageCopyLeaving, Keeps: true})
+	}
 	copied, err := self.openOwnStorageCopy(ctx, record.Own)
 	if err != nil {
 		return err
 	}
 	has, err := self.storageHolderHasCopy(ctx, copied)
-	if err = errors.Join(err, copied.Close()); err != nil {
+	answer, answerErr := self.readOwnStorageCopy(ctx, copied)
+	if err = errors.Join(err, answerErr, copied.Close()); err != nil {
 		return err
 	}
 	if !has {
+		// it isn't being deleted, and nobody may think so
+		answer.State = StorageCopyAhead
+		copies.setOwn(answer)
 		return errStorageCopyNeeded
 	}
 	if err := self.updateStorageCopiesRecord(func(record *storageCopiesRecord) error {
@@ -746,14 +774,15 @@ func (self *Sidecar) leaveStorageCopy(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	self.storageCopies().setOwn(nil)
+	copies.setOwn(nil)
 	return self.removeStorageCopiesLeft(ctx)
 }
 
 // The copy holds something that the holder's storage doesn't show, so it stays.
 var errStorageCopyNeeded = errors.New("storage: the copy holds what the network's storage does not show")
 
-// Whether the holder, asked now, has the log that copied ends at and every repo it holds that still is one of the network's.
+// Whether the storage in use, asked now, has the log that copied ends at and everything of the network's that copied holds
+// (storage_copy_ahead.go).
 func (self *Sidecar) storageHolderHasCopy(ctx context.Context, copied *storageCopy) (bool, error) {
 	state, err := copied.state(ctx)
 	if err != nil {
@@ -763,14 +792,11 @@ func (self *Sidecar) storageHolderHasCopy(ctx context.Context, copied *storageCo
 		// never finished, so there was nothing here that anybody could have used
 		return true, nil
 	}
-	repoIds, err := copied.repoIds(ctx)
+	snapshot, err := self.storageCopiesSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
-	snapshot, err := self.remoteExportSnapshot(ctx)
-	if err != nil {
-		return false, err
-	}
+	defer snapshot.Release()
 	if !bytes.Equal(snapshot.GenesisSha256(), state.GenesisSha256) {
 		// another store now: this copy is of one that the network left by a move, whose own proof stands for it
 		return true, nil
@@ -778,31 +804,39 @@ func (self *Sidecar) storageHolderHasCopy(ctx context.Context, copied *storageCo
 	if !snapshot.state.OnChain(state.pin()) {
 		return false, nil
 	}
-	held := map[Id]bool{}
-	objects := newStorageObjectPager(ctx, func(ctx context.Context, after string) ([]*StorageObject, string, bool, error) {
-		return snapshot.List(ctx, "", after, self.storageCopies().settings.Copy.PageCount)
-	})
-	for {
-		object, err := objects.next()
-		if err != nil {
-			return false, err
-		}
-		if object == nil {
-			break
-		}
-		if repoId, ok := storageCopyKeyRepo(object.Key); ok {
-			held[repoId] = true
+	err = copied.ahead(ctx, snapshot, state, func(repoId Id) bool { return storageCopyRepoStands(snapshot.state, repoId) })
+	if errors.Is(err, ErrStorageCopyAhead) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// The network's storage in use as it is now, at the device that holds it or on this one's own disk. The caller releases it.
+func (self *Sidecar) storageCopiesSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
+	inUse, network := self.storageCopiesOf()
+	identity, component := self.currentIdentity(), self.storageComponent()
+	if !network || identity == nil || *inUse.HolderId != identity.SidecarId {
+		return self.remoteExportSnapshot(ctx)
+	}
+	if component != nil {
+		if service, ok := component.held().(*StorageService); ok {
+			return service.ExportSnapshot(ctx)
 		}
 	}
-	return !slices.ContainsFunc(repoIds, func(repoId Id) bool {
-		row := snapshot.state.Repo(repoId)
-		return !held[repoId] && row != nil && aclRepoRowStands(row)
-	}), nil
+	return nil, ErrStorageStoreUnreachable
 }
 
 // storageHolderHasCopy of each directory in left, copies this device no longer keeps.
 func (self *Sidecar) storageHolderHasCopies(ctx context.Context, left [][]byte) bool {
+	kept, err := self.storageStateRecord()
+	if err != nil {
+		return false
+	}
 	for _, directory := range left {
+		if slices.ContainsFunc(kept.StoresOwn, func(own storageStateOwnStore) bool { return bytes.Equal(own.Directory, directory) }) {
+			// it is a store by now, which removeStorageCopiesLeft leaves
+			continue
+		}
 		copied, err := self.openOwnStorageCopy(ctx, &storageCopyOwn{Directory: directory})
 		if err != nil {
 			return false
@@ -853,6 +887,9 @@ func (self *Sidecar) removeStorageCopiesLeft(ctx context.Context) error {
 // The status's two fields for the storage page's row.
 func (self *Sidecar) fillStorageCopiesStatus(status *SidecarStorageState) {
 	if _, network := self.storageCopiesOf(); !network {
+		if self.movedStorageCopy() != nil {
+			status.CopiesOffered, status.Copies = true, 1
+		}
 		return
 	}
 	status.CopiesOffered = true
@@ -872,6 +909,7 @@ func (self *Sidecar) StorageCopies(ctx context.Context) (*StorageCopies, error) 
 	page := &StorageCopies{Copies: []*StorageCopy{}}
 	inUse, network := self.storageCopiesOf()
 	if !network {
+		self.fillMovedStorageCopy(page, identity.SidecarId)
 		return page, nil
 	}
 	record, err := self.storageCopiesRecord()
@@ -953,7 +991,11 @@ func (self *Sidecar) fillStorageCopyRow(row *StorageCopy, answer *storageCopyAns
 		row.State = answer.State
 	}
 	if !designated {
-		if row.State != StorageCopyNone {
+		switch row.State {
+		case StorageCopyNone:
+		case StorageCopyAhead:
+			row.CurrentAtMs, row.CheckedAtMs = answer.CurrentAtMs, answer.CheckedAtMs
+		default:
 			row.State = StorageCopyLeaving
 		}
 		return

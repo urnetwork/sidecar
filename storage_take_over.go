@@ -9,6 +9,7 @@
 //	         log it would go to is the lost holder's
 //	check    the copy's device believes nothing: the asker is an Owner's own device by its own verified state, the holder is
 //	         silent for it too, and the copy is the one that was asked about
+//	alone    no other copy takes the same log over, or did (storage_take_alone.go)
 //	log      the copy's log goes on from what both devices read of it since the copy was taken, each entry under the log's own
 //	         rules, and then takes the signature by the same rules as any holder. From here on the log names the new holder
 //	switch   the copy becomes a store of its device's own, and that device's clients go over to it as at a join
@@ -164,6 +165,7 @@ func (self *storageTakeDrive) clone() *storageTakeDrive {
 
 // The refusals. None names a device or a repository.
 var (
+	errStorageTakenAlready = &StorageRefusalError{Code: StorageRefusalRefused, Message: "another full copy has taken the storage over: this device goes over to it by itself"}
 	errStorageTakeOverRuns = &StorageRefusalError{Code: StorageRefusalRefused, Message: "a full copy is taking the storage over already"}
 	errStorageHolderHere   = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the network's storage is on this device"}
 	errStorageHolderStands = &StorageRefusalError{Code: StorageRefusalRefused, Message: "the device that keeps the network's storage answers"}
@@ -203,6 +205,10 @@ func (self *Sidecar) takeOverStorage(ctx context.Context, state *ConfigState, in
 	}
 	if err := self.checkStorageHolderLost(ctx, state, *inUse.HolderId); err != nil {
 		return err
+	}
+	if taken, err := self.storageTakenOverBy(ctx, inUse); err == nil && taken {
+		self.storageJoin().signal(false)
+		return errStorageTakenAlready
 	}
 	// what the copy is now, by its own device's word now
 	answer := self.ownStorageCopyAnswer(record)
@@ -537,7 +543,13 @@ func (self *Sidecar) stepStorageTake(ctx context.Context, take *storageTake) (ti
 		}
 		return settings.LookInterval, nil
 	case storageTakeAsked, storageTakeLog:
-		err := self.extendStorageCopy(ctx, take)
+		err := error(nil)
+		if take.Stage == storageTakeAsked {
+			err = self.checkStorageTakeAlone(ctx, take)
+		}
+		if err == nil {
+			err = self.extendStorageCopy(ctx, take)
+		}
 		var refusal *StorageRefusalError
 		if errors.As(err, &refusal) {
 			self.log.Infof("[storage]the full copy did not take the storage over: %s", err)
@@ -609,8 +621,12 @@ func (self *Sidecar) extendStorageCopy(ctx context.Context, take *storageTake) (
 	}
 	sequencer, networkId := NewConfigSequencer(cluster, settings, nil), identity.NetworkId
 	refuse := func(refusal *StorageRefusalError) error {
-		// the log's checkpoint goes: the copy's next pass puts the holder's own log back
-		return errors.Join(refusal, copied.backend.DeleteControl(ctx, configSequencerControlName(networkId)))
+		// the copy is what it was, for its next pass as for the next yes
+		state, err := copied.state(ctx)
+		if err == nil && state != nil {
+			err = copied.cutLog(ctx, state)
+		}
+		return errors.Join(err, refusal)
 	}
 	if err := self.extendStorageCopyLog(ctx, sequencer, networkId, take); err != nil {
 		if storageTakeLogRefused(err) {
@@ -824,6 +840,7 @@ func (self *Sidecar) takePartAnswer() *storageCopyAnswer {
 	}
 	takeOverId := take.Ask.TakeOverId
 	answer.TakeOverId, answer.TakeOverSwitched, answer.TakeOverOpen = &takeOverId, take.Stage == storageTakeSwitch || take.Stage == storageTakeOpen, take.Stage == storageTakeOpen
+	answer.TakeOverAlone, answer.GenesisSha256 = take.Stage != storageTakeAsked, bytes.Clone(take.Ask.GenesisSha256)
 	if state, err := self.verifiedConfigState(); err == nil && answer.TakeOverOpen {
 		answer.AllBrought, answer.LowerRepoIds = len(self.storageTakeAwaited(state, take)) == 0, bytes.Clone(take.LowerRepoIds)
 	}

@@ -13,6 +13,7 @@
 //	         end (migrate/copy-commit) is what makes the pass count. Only then is it applied, from this disk alone. A kill
 //	         before the end leaves the copy as it was, one after it is applied at the next open
 //	erased   what the holder has no more goes from the copy in the same pass
+//	ahead    but a pass that would take away a repo that stands, or pushes of one, changes nothing (storage_copy_ahead.go)
 //	record   migrate/copy-state: the log's Genesis and tip, when the snapshot was taken, the objects' count, bytes and the
 //	         digest of their list, and the repos it holds. No name and no key of a person's
 //	check    every object is read again and held to its SHA-256. One that doesn't read is named in the record, its repo isn't
@@ -91,6 +92,8 @@ type storageCopyState struct {
 	// when everything was last read again, and the keys that didn't read then
 	CheckedMs int64    `json:"checked_ms,omitempty"`
 	Damaged   []string `json:"damaged,omitempty"`
+	// the last pass found that the holder doesn't have all of this, and left it as it is
+	Ahead bool `json:"ahead,omitempty"`
 }
 
 // What the end of a pass's journal says (migrate/copy-commit).
@@ -255,8 +258,9 @@ func storageCopyKeyRepo(key string) (Id, bool) {
 }
 
 // Brings the copy to source, the holder's newest snapshot (the file header's pass row). A source of another log than the
-// copy's is refused before anything is written, and so is one older than what the copy has.
-func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, progress func(progress storageCopyProgress)) (*storageCopyState, error) {
+// copy's is refused before anything is written, and so is one that doesn't have all that the copy has (ErrStorageCopyAhead).
+// stands says which repos the log at source counts.
+func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, stands func(repoId Id) bool, progress func(progress storageCopyProgress)) (*storageCopyState, error) {
 	if err := self.recover(ctx); err != nil {
 		return nil, err
 	}
@@ -271,12 +275,12 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, p
 		case source.Tip().GetVersion() < last.Tip.Version ||
 			source.Tip().GetVersion() == last.Tip.Version && !bytes.Equal(source.Tip().GetChain(), last.Tip.Chain):
 			// a holder put back to an earlier day: the copy stays what it is, and the person sees until when
-			return nil, fmt.Errorf("%w: the holder's log is behind its copy's", ErrStorageExportInvalid)
+			return nil, self.noteAhead(ctx, last, fmt.Errorf("%w: %w: the holder's log is behind its copy's", ErrStorageExportInvalid, ErrStorageCopyAhead))
 		}
 	}
-	total, err := self.missing(ctx, source, last)
+	total, err := self.missing(ctx, source, last, stands)
 	if err != nil {
-		return nil, err
+		return nil, self.noteAhead(ctx, last, err)
 	}
 	space, err := self.backend.DiskSpace()
 	if err != nil {
@@ -365,6 +369,15 @@ func (self *storageCopy) pass(ctx context.Context, source StorageExportSource, p
 	return state, nil
 }
 
+// err, with the copy's record saying so where the holder doesn't have what the copy has. The next pass that ends takes it back.
+func (self *storageCopy) noteAhead(ctx context.Context, last *storageCopyState, err error) error {
+	if !errors.Is(err, ErrStorageCopyAhead) || last == nil || last.Ahead {
+		return err
+	}
+	last.Ahead = true
+	return errors.Join(err, self.writeState(ctx, last))
+}
+
 // The copy has no room on this device's disk.
 var ErrStorageCopyRoom = errors.New("storage: no room for the copy")
 
@@ -373,10 +386,20 @@ func storageCopySame(object *StorageObject, held *StorageObject) bool {
 	return held != nil && held.ByteCount == object.ByteCount && bytes.Equal(held.Sha256, object.Sha256) && held.EntryState == object.EntryState
 }
 
-// The bytes of what the copy lacks of source.
-func (self *storageCopy) missing(ctx context.Context, source StorageExportObjects, last *storageCopyState) (int64, error) {
+// The bytes of what the copy lacks of source. ErrStorageCopyAhead where source lacks something of a copy that got to its end
+// before (storage_copy_ahead.go).
+func (self *storageCopy) missing(ctx context.Context, source StorageExportObjects, last *storageCopyState, stands func(repoId Id) bool) (int64, error) {
+	ahead, err := self.aheadVisit(ctx, source, stands)
+	if err != nil {
+		return 0, err
+	}
 	total := int64(0)
-	err := self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
+	err = self.walk(ctx, source, last, func(object *StorageObject, held *StorageObject) error {
+		if last != nil {
+			if err := ahead(object, held); err != nil {
+				return err
+			}
+		}
 		if object != nil && !storageCopySame(object, held) {
 			total += object.ByteCount
 		}
@@ -637,8 +660,8 @@ func storageCopyReads(ctx context.Context, cluster BlobCluster, object *StorageO
 	return nil
 }
 
-// The copy as the store that is about to open from it: its log replayed whole from its own objects, which must hold the tip
-// that the record names.
+// The copy as the store that is about to open from it: its log replayed whole from its own objects, which must end at the tip
+// that the record names. What a taking over that was refused, or killed on its way there, wrote after that tip goes first.
 func (self *storageCopy) release(ctx context.Context) (*storageCopyState, error) {
 	state, err := self.state(ctx)
 	if err != nil {
@@ -646,6 +669,9 @@ func (self *storageCopy) release(ctx context.Context) (*storageCopyState, error)
 	}
 	if state == nil {
 		return nil, ErrStorageCopyUnfinished
+	}
+	if err := self.cutLog(ctx, state); err != nil {
+		return nil, err
 	}
 	cluster, err := self.backend.BlobStore().FirstCluster()
 	if err != nil {
@@ -659,6 +685,36 @@ func (self *storageCopy) release(ctx context.Context) (*storageCopyState, error)
 		return nil, fmt.Errorf("%w: a copy whose log ends elsewhere", ErrStorageDamaged)
 	}
 	return state, nil
+}
+
+// Takes away every entry of the log after the copy's own tip, which only a taking over writes there: the devices whose reading
+// they came from still have them. The last one goes first, so that a kill leaves a whole log, only shorter.
+func (self *storageCopy) cutLog(ctx context.Context, state *storageCopyState) error {
+	cluster, err := self.backend.BlobStore().FirstCluster()
+	if err != nil {
+		return err
+	}
+	keys, after := []string{}, ConfigEntryKey(state.NetworkId, state.Tip.Version)
+	for more := true; more; {
+		var infos []*BlobInfo
+		if infos, more, err = cluster.List(ctx, ConfigEntryKeyPrefix(state.NetworkId), after, self.settings.PageCount); err != nil {
+			return err
+		}
+		for _, info := range infos {
+			keys, after = append(keys, info.Key), info.Key
+		}
+		more = more && len(infos) != 0
+	}
+	// the checkpoint names an end that is no more
+	if err := self.backend.DeleteControl(ctx, configSequencerControlName(state.NetworkId)); err != nil {
+		return err
+	}
+	for _, key := range slices.Backward(keys) {
+		if err := cluster.Delete(ctx, key); err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Takes away what makes the directory a copy, for the store that opens from it: a store knows none of these controls.
