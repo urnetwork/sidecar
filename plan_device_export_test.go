@@ -126,11 +126,12 @@ func (self *testPlanSecrets) List(prefix string) ([]string, error) {
 	return names, nil
 }
 
-// The connection store of device's plan logins over state, the device approval-capable where capable says and its person
-// consented to it.
-func newTestPlanConnections(t testing.TB, device *testDeviceSealDevice, state *testPlanState, settings *OauthSettings, log Logger, capable bool) *ConnectionStore {
+// The connection store of the plan logins of repos' device over state, the device approval-capable where capable says and its
+// person consented to it. repos are what it would share a login through, which it does not.
+func newTestPlanConnections(t testing.TB, repos *testConnectionRepos, state *testPlanState, settings *OauthSettings, log Logger, capable bool) *ConnectionStore {
 	t.Helper()
-	store, err := newConnectionStore(&connectionStoreArgs{Sealer: device.sealer, Repos: &testConnectionRepos{testDeviceSealDevice: device},
+	device := repos.testDeviceSealDevice
+	store, err := newConnectionStore(&connectionStoreArgs{Sealer: device.sealer, Repos: repos,
 		Settings: settings, Clock: device.world.clock, Log: log})
 	if err != nil {
 		t.Fatal(err)
