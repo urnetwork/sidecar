@@ -182,7 +182,9 @@ func TestCalendarOauthLinkSave(t *testing.T) {
 	calls, repoId, connections, _ := testCalendarOauthWorld(t)
 	calls.api.answer(http.StatusOK, "application/json", `{"value":[`+
 		`{"id":"calendar-one","name":"Calendar","canEdit":true,"isDefaultCalendar":true},{"id":"calendar-two","name":"Birthdays","canEdit":false}]}`)
-	policy := func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil }
+	policy := func(context.Context) (*sidecar.ComputeRoutePolicy, error) {
+		return &sidecar.ComputeRoutePolicy{Enabled: true}, nil
+	}
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 		Egress: func() (*sidecar.ServiceEgress, error) {
 			return nil, errors.New("the calendar's own egress is not used")
@@ -249,7 +251,9 @@ func TestCalendarGoogleReadMarksLimitedUse(t *testing.T) {
 		func() (*sidecar.ConnectionClient, error) { return calls.desktop.Client, nil },
 		func() (*sidecar.ConnectionStore, error) { return calls.desktop.Store, nil },
 	)
-	policy := func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil }
+	policy := func(context.Context) (*sidecar.ComputeRoutePolicy, error) {
+		return &sidecar.ComputeRoutePolicy{Enabled: true}, nil
+	}
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
 		Egress: func() (*sidecar.ServiceEgress, error) {
 			return nil, errors.New("the calendar's own egress is not used")

@@ -53,8 +53,10 @@ func TestCalendarOauthWriteTargetsConnection(t *testing.T) {
 	connections := &testCalendarOauthConnections{fake: fake, token: testCalendarGoogleToken,
 		account: &sidecar.CalendarConnectionAccount{Issuer: "https://accounts.google.example", Subject: "subject-1"}}
 	transport, err := sidecar.NewCalendarTransport(&sidecar.CalendarTransportArgs{
-		Egress:      func() (*sidecar.ServiceEgress, error) { return nil, context.Canceled },
-		Policy:      func() (*sidecar.ComputeRoutePolicy, error) { return &sidecar.ComputeRoutePolicy{Enabled: true}, nil },
+		Egress: func() (*sidecar.ServiceEgress, error) { return nil, context.Canceled },
+		Policy: func(context.Context) (*sidecar.ComputeRoutePolicy, error) {
+			return &sidecar.ComputeRoutePolicy{Enabled: true}, nil
+		},
 		Connections: func() (sidecar.CalendarOauthConnections, error) { return connections, nil },
 		Clock:       clock,
 	})

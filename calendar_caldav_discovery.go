@@ -462,7 +462,7 @@ func (self *CalendarTransport) DiscoverCaldav(ctx context.Context, args *Calenda
 		}
 	}
 	discovered.Private, discovered.PlainHttp = private, plainHttp
-	http, err := self.openSave(&calendarHttpSaveArgs{
+	http, err := self.openSave(ctx, &calendarHttpSaveArgs{
 		Target:    target,
 		Private:   private,
 		PlainHttp: plainHttp,

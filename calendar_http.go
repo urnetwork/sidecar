@@ -100,9 +100,9 @@ type CalendarTransportArgs struct {
 	Settings *CalendarSettings
 	// The egress every call leaves by: the Sidecar's ServiceEgress. Required.
 	Egress func() (*ServiceEgress, error)
-	// The network's calendar route (ComputePolicyView.Calendar); an error, ErrComputePolicyUnread among them, refuses
-	// every call. Required.
-	Policy func() (*ComputeRoutePolicy, error)
+	// The network's calendar route (ComputePolicyView.Calendar), which may wait within the call; an error,
+	// ErrComputePolicyUnread among them, refuses the call. Required.
+	Policy func(ctx context.Context) (*ComputeRoutePolicy, error)
 	// Where a link's exit is kept: the Sidecar's CalendarLinkStore. Nil keeps none, so a link with an exit is refused.
 	Exits func() (CalendarExitKeeper, error)
 	// FETCH's ports (EgressPortAllowed) a public host may be listed on beyond 443; nil takes DefaultFetchSettings.
@@ -132,7 +132,7 @@ type calendarIcsCacheEntry struct {
 type CalendarTransport struct {
 	settings  *CalendarSettings
 	egress    func() (*ServiceEgress, error)
-	policy    func() (*ComputeRoutePolicy, error)
+	policy    func(ctx context.Context) (*ComputeRoutePolicy, error)
 	exits     func() (CalendarExitKeeper, error)
 	fetch     *FetchSettings
 	userAgent string
@@ -369,8 +369,8 @@ func (self *CalendarTransport) linkHost(rawUrl string, private bool, plainHttp b
 }
 
 // The session over hosts for route: the network's calendar route read now, a policy not yet read refused.
-func (self *CalendarTransport) session(route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
-	policy, err := self.policy()
+func (self *CalendarTransport) session(ctx context.Context, route *ServiceRoute, hosts []*ServiceEgressHost, keepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)) (*ServiceEgressSession, error) {
+	policy, err := self.policy(ctx)
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeUnreachable, err)
 	}
@@ -419,7 +419,7 @@ func (self *CalendarTransport) Open(ctx context.Context, opened *CalendarLinkOpe
 		}
 	}
 	repoId := opened.RepoId
-	session, err := self.session(&ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
+	session, err := self.session(ctx, &ServiceRoute{Egress: link.Egress, Exit: link.Exit}, hosts,
 		func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error) {
 			keeper, err := self.exits()
 			if err != nil {
@@ -470,7 +470,7 @@ type calendarHttpSaveArgs struct {
 // A path at save (§23.6's Checked at save): the typed host listed, redirects followed within its registrable domain,
 // or for a private name never off it, each host they reach listed and given the credential, since the save screen
 // shows it.
-func (self *CalendarTransport) openSave(args *calendarHttpSaveArgs) (*CalendarHttp, error) {
+func (self *CalendarTransport) openSave(ctx context.Context, args *calendarHttpSaveArgs) (*CalendarHttp, error) {
 	name, port, ok := calendarHttpHostPort(args.Target)
 	if !ok {
 		return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarHttpHost)
@@ -495,7 +495,7 @@ func (self *CalendarTransport) openSave(args *calendarHttpSaveArgs) (*CalendarHt
 			return keeper.KeepExit(ctx, repoId, previous, next)
 		}
 	}
-	session, err := self.session(route, []*ServiceEgressHost{host}, keepExit)
+	session, err := self.session(ctx, route, []*ServiceEgressHost{host}, keepExit)
 	if err != nil {
 		return nil, err
 	}
@@ -952,13 +952,7 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 	return NewCalendarTransport(&CalendarTransportArgs{
 		Settings: settings,
 		Egress:   sidecar.ServiceEgress,
-		Policy: func() (*ComputeRoutePolicy, error) {
-			view, err := sidecar.ComputePolicy()
-			if err != nil {
-				return nil, err
-			}
-			return view.Calendar(), nil
-		},
+		Policy:   sidecar.settledCalendarRoute,
 		Exits: func() (CalendarExitKeeper, error) {
 			return sidecar.CalendarLinkStore()
 		},
@@ -970,6 +964,28 @@ func newSidecarCalendarTransport(sidecar *Sidecar) (*CalendarTransport, error) {
 			return NewCalendarOauthConnections(sidecar.ConnectionClient, sidecar.ConnectionStore), nil
 		},
 	})
+}
+
+// The network's calendar route as this device's newest head has it, waited for while that head's policy is installed
+// (settledPolicy): any device's statement moves the head, and the moment between is no answer about a provider.
+func (self *Sidecar) settledCalendarRoute(ctx context.Context) (*ComputeRoutePolicy, error) {
+	var settings *ModelsKeySettings
+	if self.settings != nil {
+		settings = self.settings.ModelsKey
+	}
+	var route *ComputeRoutePolicy
+	err := self.settledPolicy(ctx, settings, func() error {
+		view, err := self.ComputePolicy()
+		if err != nil {
+			return err
+		}
+		route = view.Calendar()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return route, nil
 }
 
 // This Sidecar's calendar transport (§23.7), or an error wrapping ErrComputeComponentUnavailable that says why there is

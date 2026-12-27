@@ -180,7 +180,7 @@ func (self *CalendarTools) List(ctx context.Context, env *CalendarToolEnv, raw [
 	if env == nil || env.Taint == nil {
 		return nil, errCalendarToolNoRun
 	}
-	if err := self.enabled(); err != nil {
+	if err := self.enabled(ctx); err != nil {
 		return nil, err
 	}
 	args := &CalendarListRequest{}
@@ -210,7 +210,7 @@ func (self *CalendarTools) PersonList(ctx context.Context, args *CalendarPersonL
 	if args.Request == nil {
 		return nil, ErrCalendarToolArgs
 	}
-	if err := self.enabled(); err != nil {
+	if err := self.enabled(ctx); err != nil {
 		return nil, err
 	}
 	return self.read(ctx, &CalendarToolEnv{Taint: args.Taint, Disclosure: args.Disclosure, MarkRead: args.MarkRead}, nil, args.Request)
