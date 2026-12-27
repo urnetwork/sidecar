@@ -574,11 +574,11 @@ func TestWebSearchToolEngines(t *testing.T) {
 			t.Errorf("%s: %v, asked %+v", c.name, err, world.searcher.queries)
 		}
 	}
-	// the model may ask for one alone by the schema's own word, held to the same rules
+	// the engine is never the model's to name, and its search is held to the same rules
 	world := newTestWebSearchToolWorld(t)
 	world.policy.engines, world.network.search = both, &ComputeSearchPolicy{Enabled: true, Engines: []string{"parallel"}}
-	if _, err := world.execute(`{"queries":["synthetic"],"engine":"brave"}`); WebSearchErrorCode(err) != WebSearchCodeEngineRefused || world.searcher.count() != 0 {
-		t.Fatalf("the model's engine: %v", err)
+	if strings.Contains(string(world.tool.Schema()), `"engine"`) {
+		t.Fatalf("the model may name the engine: %s", world.tool.Schema())
 	}
 	if _, err := world.execute(`{"queries":["synthetic"]}`); err != nil || !slices.Equal(world.searcher.queries[0].Engines, []string{"parallel"}) {
 		t.Fatalf("the network's engine: %v", err)

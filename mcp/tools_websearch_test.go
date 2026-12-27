@@ -399,9 +399,13 @@ func TestMcpCatalogHoldsWebSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"queries"`, `"objective"`, `"mode"`, `"engine"`, `"required":["queries"]`} {
+	for _, want := range []string{`"queries"`, `"objective"`, `"mode"`, `"required":["queries"]`} {
 		if !bytes.Contains(schema, []byte(want)) {
 			t.Errorf("the input schema lacks %s: %s", want, schema)
 		}
+	}
+	// the engine is the person's to choose, never the caller's (decision 1498)
+	if bytes.Contains(schema, []byte(`"engine"`)) {
+		t.Errorf("a caller may name the engine: %s", schema)
 	}
 }
