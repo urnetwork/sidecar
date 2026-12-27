@@ -78,6 +78,11 @@ const (
 	// macOS's folders and names, for a shell script: uname says Darwin on arm64, and pkgutil, launchctl, codesign and
 	// sysctl are the test's stand-ins (Programs). A program in it is still a Linux one.
 	Macos Family = "macos"
+	// A Windows account's folders, for a script of Windows' that a test runs in its own interpreter: the home is
+	// /Users/<person>, a \ in a path a program names is a / as Windows has it, and there is no sudo. The drive has no
+	// letter, a name's case counts, a file a program runs from can be removed, and what Windows' own programs answer is
+	// the test's stand-ins' (Programs). A program in it is still a Linux one.
+	Windows Family = "windows"
 )
 
 // What sudo does (identifiers).
@@ -300,7 +305,7 @@ func New(args *Args) (*Computer, error) {
 }
 
 func newComputer(args *Args) (*Computer, error) {
-	if args == nil || !filepath.IsAbs(args.Directory) || !slices.Contains([]Family{Debian, Dpkg, Fedora, Rpm, Arch, Plain, Macos}, args.Family) {
+	if args == nil || !filepath.IsAbs(args.Directory) || !slices.Contains([]Family{Debian, Dpkg, Fedora, Rpm, Arch, Plain, Macos, Windows}, args.Family) {
 		return nil, fmt.Errorf("%w: a computer needs an absolute folder and a family", ErrArgs)
 	}
 	settings := args.Settings
@@ -325,7 +330,7 @@ func newComputer(args *Args) (*Computer, error) {
 			return nil, fmt.Errorf("%w: an account named %q", ErrArgs, name)
 		}
 		home := "/home/" + name
-		if args.Family == Macos {
+		if args.Family == Macos || args.Family == Windows {
 			home = "/Users/" + name
 		}
 		accounts = append(accounts, &account{name: name, id: uint32(personId + i), home: home})
@@ -333,6 +338,9 @@ func newComputer(args *Args) (*Computer, error) {
 	policy := args.Sudo
 	if policy == "" {
 		policy = SudoFree
+		if args.Family == Windows {
+			policy = SudoAbsent
+		}
 	}
 	self := &Computer{
 		settings: settings,
@@ -345,7 +353,7 @@ func newComputer(args *Args) (*Computer, error) {
 
 		identities: map[int]uint32{},
 	}
-	self.view = &view{root: filepath.Join(directory, "r"), accounts: accounts, scratch: self.control, linkCount: settings.LinkCount}
+	self.view = &view{root: filepath.Join(directory, "r"), accounts: accounts, scratch: self.control, linkCount: settings.LinkCount, windows: args.Family == Windows}
 	if err := os.Mkdir(self.control, 0o700); err != nil {
 		return nil, err
 	}
@@ -810,7 +818,7 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 		"/usr/lib/computer/sudo-password": args.Password,
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if self.family == Macos && name == "/etc/os-release" {
+		if (self.family == Macos || self.family == Windows) && name == "/etc/os-release" {
 			continue
 		}
 		if err := self.WriteFile(name, []byte(files[name]), 0o644); err != nil {
