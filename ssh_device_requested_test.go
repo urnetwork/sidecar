@@ -258,3 +258,120 @@ func TestSshRequestedOneAgentText(t *testing.T) {
 		<-done
 	}
 }
+
+// A network that keeps what its sessions answer guests, and nothing else.
+type testGuestAnswerNetwork struct {
+	harnessDesignNetwork
+	answers *harnessGuestAnswers
+}
+
+func (self *testGuestAnswerNetwork) GuestAnswers() (*harnessGuestAnswers, error) {
+	return self.answers, nil
+}
+
+// The way of an answer over the encrypted link: the teammate reads that it waits, then the text once it was sent, also
+// while the session is closed. They stop their own work and nobody else's.
+func TestSshRequestedOneAgentAnswer(t *testing.T) {
+	testAgentRequestsImplemented(t)
+	world := newTestSshDevices(t)
+	testAgentRequestsOn(t, world.net)
+	sign := testSshOtherMember(t, world)
+	cards, _, _, registration := testHarnessManagementHost(t, world, true)
+	testHarnessAtWork(world.agent)
+	target, agentId := world.desktop.sidecarId, registration.AgentId
+	priorState, at := world.local.registry.current()
+	rows, request := testHarnessRequestRows(t, world.net, target)
+	folded, err := testAgentGrantFolded(t, world.net, rows, testAgentGrant(t, world.net, request, target, agentId, testAgentLevels[1], at+time.Hour.Milliseconds()), time.UnixMilli(at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := configCopyState(priorState)
+	state.aclRows = folded
+	world.net.log.state.Store(state)
+	answers, err := world.server.local.core.guestAnswers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := newHarnessTestClock()
+	clock.now = time.UnixMilli(at)
+	answers.clock = clock
+	ctx, conn, done := world.connect(t)
+	args, err := world.local.openSession(ctx, conn, target, Id{}, sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		session.Close()
+		<-done
+	}()
+	told := func() *HarnessGuestState {
+		t.Helper()
+		row, err := session.ManageAgent(ctx, agentId, HarnessRpcGetState, "")
+		if err != nil || row == nil || row.Guest == nil {
+			t.Fatalf("the state is %+v, %v", row, err)
+		}
+		return row.Guest
+	}
+	if got := told(); got.Ready || got.State != "" {
+		t.Errorf("while the session works for its person the guest is told %+v", got)
+	}
+	if _, err := session.ManageAgent(ctx, agentId, HarnessRpcAbort, ""); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Errorf("the guest stopped the person's own work: %v", err)
+	}
+	address := AgentAddress{MemberId: cards.member, Name: "fix", RepoId: registration.InboxRepoId}
+	runId := world.agent.Run().Id()
+	if err := session.ManageAddressedAgent(ctx, agentId, runId, address, HarnessRpcSteer, "check this"); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.agent.steering) != 1 {
+		t.Fatalf("%d texts came", len(world.agent.steering))
+	}
+	origin := world.agent.steering[0].origin
+	world.agent.takeWork(origin, true)
+	if got := told(); got.Ready || got.State != TeamAgentAnswerWorking || got.Text != "" {
+		t.Errorf("while it works for them the guest is told %+v", got)
+	}
+
+	// the turn ends: its last message is kept, and only its person reads it
+	world.server.target.network = &testGuestAnswerNetwork{answers: answers}
+	func() {
+		world.agent.stateLock.Lock()
+		defer world.agent.stateLock.Unlock()
+		world.agent.lastMessage = NewHarnessPiAssistantMessage(&HarnessPiAssistant{Content: []*HarnessPiBlock{NewHarnessPiTextBlock("it is fine")}})
+	}()
+	world.agent.keepGuestAnswer(HarnessStopEnded)
+	func() {
+		world.agent.stateLock.Lock()
+		defer world.agent.stateLock.Unlock()
+		world.agent.running, world.agent.steering = false, nil
+	}()
+	if got := told(); got.Ready || got.State != TeamAgentAnswerWaiting || got.Text != "" {
+		t.Fatalf("before the person's word the guest is told %+v", got)
+	}
+	if err := session.ManageAddressedAgent(ctx, agentId, runId, address, HarnessRpcSteer, "and this"); err == nil || len(world.agent.steering) != 0 {
+		t.Errorf("a second task came while the first answer waits: %v", err)
+	}
+	waiting, err := answers.waiting()
+	if err != nil || len(waiting) != 1 || waiting[0].Text != "it is fine" || waiting[0].Task != "check this" {
+		t.Fatalf("the person reads %+v, %v", waiting, err)
+	}
+	if err := answers.decide(waiting[0].Id, true, waiting[0].digest()); err != nil {
+		t.Fatal(err)
+	}
+	if got := told(); got.State != TeamAgentAnswerSent || got.Text != "it is fine" || !got.Ready || got.Name != "fix" || got.Run != runId || got.Inbox != registration.InboxRepoId {
+		t.Errorf("once it was sent the guest is told %+v", got)
+	}
+	delete(world.server.target.agents, agentId)
+	if row, err := session.ManageAgent(ctx, agentId, HarnessRpcGetState, ""); err != nil || row.Status != AgentStateOffline || row.Name != "" || row.Guest == nil ||
+		row.Guest.Text != "it is fine" || row.Guest.Ready {
+		t.Errorf("once the session is closed its state is %+v, %v", row, err)
+	}
+	world.net.log.state.Store(priorState)
+	if _, err := session.ManageAgent(ctx, agentId, HarnessRpcGetState, ""); err == nil {
+		t.Error("the answer still comes after the access ended")
+	}
+}

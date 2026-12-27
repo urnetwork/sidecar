@@ -246,7 +246,9 @@ type harnessAgent struct {
 	// a SetModel waiting for the next call, and who asked
 	providerChoice *harnessProviderChoice
 	// whom it works for beside its person, whose limits its priced calls spend (harness_guest_budget.go)
-	guests           []harnessGuest
+	guests []harnessGuest
+	// why it does nothing more for them in this turn, a TeamAgentHeld* value (harness_guest_answer.go)
+	guestsHeld       string
 	pendingModel     string
 	pendingChangedBy string
 	running          bool

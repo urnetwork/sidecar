@@ -188,7 +188,8 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 	}{
 		{level: testAgentLevels[0], note: ApprovalNoteDoesSeeAgent, meaning: []string{"works or waits", "nothing of what it works on"},
 			lines: []string{"allows | word may_see_agent"}},
-		{level: testAgentLevels[1], note: ApprovalNoteDoesPromptAgent, meaning: []string{"prompt, steer and stop", "$2.50", "cannot reach another agent"},
+		{level: testAgentLevels[1], note: ApprovalNoteDoesPromptAgent, meaning: []string{"prompt, steer and stop", "$2.50", "no plan of yours", "cannot reach another agent",
+			"only once you have read and sent it", "Files changed for them stay and may be run later", "reads it at your next prompt"},
 			lines: []string{"allows | word may_prompt_agent", "spend_limit | amount 2500000000USD"}},
 	} {
 		stored, err := NewCanonicalAction(testAgentRequestAction(subject, target, agentId, each.level))

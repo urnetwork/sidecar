@@ -315,6 +315,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	self.keepGuestAnswer(end.stopReason)
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
 	if end.stopReason == string(InferErrorPlanLimit) {
 		self.workEntryAgent().workActivity.setPlanWait(self.id, end.errorMessage)

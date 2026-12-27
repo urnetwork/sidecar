@@ -234,6 +234,8 @@ type harnessSaveFacts struct {
 	// adds what a statement about access to a repository does, and answers whether this device can say it; set for the
 	// statements of an act too (repo_access_facts.go)
 	repoAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, access *repoAccessStatement) bool
+	// the same for the end of an access to a session (team_agents_sheet.go)
+	sessionAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, message proto.Message) bool
 }
 
 // Starts the next thing that the save does.
@@ -411,7 +413,7 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
 // then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts, sessionAccess: self.addSessionAccessFacts}, self.factsView(), self.deviceNames(), false
 	if holder, ok := facts.authority.(configStateAuthority); ok {
 		facts.state = holder.configVerifiedState()
 	}
@@ -446,6 +448,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	if access := repoAccessStatementOf(message); access != nil && self.repoAccess != nil {
 		return self.repoAccess(self, view, names, access) || unknown()
+	}
+	if self.sessionAccess != nil && self.sessionAccess(self, view, names, message) {
+		return true
 	}
 	if view == nil {
 		return unknown()
