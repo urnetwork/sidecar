@@ -411,12 +411,11 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
 // then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority()}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts}, self.factsView(), self.deviceNames(), false
 	if holder, ok := facts.authority.(configStateAuthority); ok {
 		facts.state = holder.configVerifiedState()
 	}
 	facts.ownId, _ = self.OwnMemberId()
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts}, self.factsView(), self.deviceNames(), false
 	for _, statement := range statements {
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
