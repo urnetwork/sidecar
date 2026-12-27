@@ -27,7 +27,7 @@ import (
 )
 
 // What this device stores can't follow it into the store that it was joining.
-var errStorageJoinKeepsOwn = errors.New("storage join: what this device stores can't follow it yet")
+var errStorageJoinKeepsOwn = errors.New("storage join: what this device stores can't follow it")
 
 // Whether an island's content can be brought into a store with a log of its own.
 func (self *StorageMigrationEngine) bringsIslands() bool {
