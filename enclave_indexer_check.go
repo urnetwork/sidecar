@@ -20,6 +20,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync"
@@ -259,7 +260,15 @@ func (self *Sidecar) EnclaveIndexerNotice(ctx context.Context) (*EnclaveIndexerN
 		memberId, _ := configRowMember(state.SidecarRow(sidecarId))
 		return memberId
 	}
+	names, emails, ownId := self.deviceNames(), self.computeConfigMemberEmails(), Id{}
+	if identity := self.currentIdentity(); identity != nil {
+		ownId = memberOf(identity.SidecarId)
+	}
 	notice.SignerMemberId = memberOf(notice.SignerId)
+	notice.SignerName, notice.SignerDevice = emails[notice.SignerMemberId], names[notice.SignerId]
+	notice.Mine = ownId != (Id{}) && ownId == notice.SignerMemberId
+	notice.Administrator = ownId != (Id{}) && configRoleAdmitsMembers(state.Member(ownId).GetRole())
+	notice.SavedMail = self.enclaveSavedMail(ctx, notice.EnclaveId)
 	if indexer, ok := state.EnclaveIndexer(now.UnixMilli(), settings.IndexerTeamReceptionDelay, verification.Receives); ok && indexer.HasRunning {
 		notice.SidecarId = indexer.Running
 		notice.Receiving = indexer.Receiving
@@ -267,12 +276,37 @@ func (self *Sidecar) EnclaveIndexerNotice(ctx context.Context) (*EnclaveIndexerN
 			if starterId, err := IdFromBytes(signers[0]); err == nil {
 				notice.StarterId, notice.StarterMemberId = starterId, memberOf(starterId)
 			}
+			// let in after the enclave was made the indexer: another computer than the first
+			if indexer.At < state.SidecarRow(indexer.Running).GetAdmittedAt() && notice.Administrator {
+				notice.Restarted, notice.StarterDevice = true, names[notice.StarterId]
+			}
 		}
 	}
 	if answered && answer.sidecarId == notice.SidecarId {
 		notice.Answered = answer.at
 	}
 	return notice, ctx.Err()
+}
+
+// Whether this member's own settings let the enclave read their saved mail, "" where they can't be read now.
+func (self *Sidecar) enclaveSavedMail(ctx context.Context, enclaveId Id) string {
+	config, err := self.MemberHarnessConfig()
+	if err != nil {
+		return ""
+	}
+	read, err := config.Read(ctx)
+	if err != nil || read.Gap != "" {
+		return ""
+	}
+	raw, ok := read.Key("compute", "indexer_grant")
+	held := EnclaveIndexerConsent{}
+	if ok && json.Unmarshal(raw, &held) != nil {
+		return ""
+	}
+	if ok && held.EnclaveId == enclaveId {
+		return EnclaveSavedMailShared
+	}
+	return EnclaveSavedMailNotShared
 }
 
 // The provider's own line, or the sentence that matters most of it where the line can't be read.

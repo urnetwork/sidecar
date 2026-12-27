@@ -57,7 +57,7 @@ func init() {
 		name: "mail",
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
-			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
+			"  ur mail indexer [--network=<net>]\n  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
 			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
 		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
@@ -587,6 +587,9 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 			cli.printf("%s\n", line)
 		}
+		for _, line := range urMailIndexerNoticeSection(ctx, cli, network) {
+			cli.printf("%s\n", line)
+		}
 		return nil
 	case options["disable"] == true:
 		return runUrMailDisable(ctx, cli, options)
@@ -601,11 +604,14 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["tls"] == true:
 		return runUrMailTls(ctx, cli, options)
 	case options["indexer"] == true:
+		if options["grant"] != true && options["revoke"] != true {
+			return runUrMailIndexerNotice(ctx, cli, network)
+		}
 		return runUrMailIndexer(ctx, cli, network, options["revoke"] == true)
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
@@ -733,6 +739,10 @@ func printUrStatusMail(ctx context.Context, cli *urCli) {
 	}
 	for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
 		cli.printf("%s\n", line)
+	}
+	if lines := urMailIndexerNoticeSection(ctx, cli, ""); len(lines) != 0 {
+		// that there is one and who can read there. The rest is a command away
+		cli.printf("%s · ur mail indexer\n%s\n", lines[0], lines[1])
 	}
 	records := &sidecar.MailRecords{}
 	if err := cli.callDaemon(ctx, urMethodMailRecords, &sidecar.MailRecordsRequest{Action: "read"}, false, records); err == nil {
