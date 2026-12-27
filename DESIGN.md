@@ -10781,14 +10781,17 @@ type SocketRegistration struct {
     AcmeNames      []*SocketAcmeName `json:"acme_names"`      // tls/: the names it holds a pending TLS-ALPN-01
                                                  // challenge for, each {name, claim_seq}: the account lock's
                                                  // claim it answers under (§13.8)
-    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which a
-                                                 // Community network's time box reads in place of a publish
-                                                 // grant's (D-TLS-16): its listener states its own grant's end
-                                                 // at each call; refused past, more than 7 days ahead (24 h on
-                                                 // probation) or absent on Community, and on any other
-                                                 // namespace; kept with the lease and carried as its tickets'
+    GrantExpireMillis int64        `json:"grant_expire_millis"` // tls/: the expiry it states, Unix ms, which the
+                                                 // time box of a network that keeps its own log reads in
+                                                 // place of a publish grant's (D-TLS-16): its listener states
+                                                 // its own grant's end at each call, or
+                                                 // SocketPublishNoEndMillis, the year 2200, for one that never
+                                                 // ends; refused past or absent, beyond the cap of the
+                                                 // network's plan, 7 days on Community, 24 h on probation on
+                                                 // every plan and none above, and on any other namespace;
+                                                 // kept with the lease and carried as its tickets'
                                                  // grant_expire_time_millis; a hosted network ignores it; outside
-                                                 // the signed claim; 0 states none (QD-1576)
+                                                 // the signed claim; 0 states no grant (QD-1576)
 }
 ```
 
@@ -18743,8 +18746,10 @@ ValidateListen(tls/<port>/<host>) refuses
   community (owner decision 816) for a Community network, of which no server holds rows: grant reads
            nothing, any sidecar client of the network passing it, its device's own approval holding the
            listen to I-8 (§9.10), and its front the app mode, audience and pin (13.7); time box reads the
-           expiry the registration states (§9.9; grant_expire_millis, §9.5, QD-1576), at most 7 d ahead,
-           24 h on probation; a registration past
+           expiry the registration states (§9.9; grant_expire_millis, §9.5, QD-1576), refused where it states
+           none, under the cap of the network's own plan: at most 7 d ahead at Community, 24 h on probation or
+           restricted on every plan, none on a Pro network that keeps its own storage, whose publish may
+           never end; a registration past
            the tier's tls_endpoints by live registrations is refused (Endpoint); every other row stands
 system publish tls/443/mta-sts (§15.5): AppMode http, audience public, no tls/ grant of its own
   only     a receiver (an approved smtp/25/mx listen grant, §15.4; on Community any sidecar client of the
