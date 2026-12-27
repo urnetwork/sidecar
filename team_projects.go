@@ -182,7 +182,11 @@ func (self *Sidecar) AnnounceRepoToTeam(ctx context.Context, args *DirectoryRepo
 	if client == nil {
 		return nil, ErrDirectoryNone
 	}
-	return client.AnnounceRepo(ctx, args)
+	write, err := client.AnnounceRepo(ctx, args)
+	if err == nil && !args.Private {
+		self.dropUnshownNote(ctx, args.RepoId)
+	}
+	return write, err
 }
 
 // The team's projects, by name. ErrDirectoryNone where offersTeamProjects says no, but for one repo by its id: whom its

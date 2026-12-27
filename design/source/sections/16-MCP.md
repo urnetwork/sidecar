@@ -2282,6 +2282,11 @@ default     in a team network each new general or record repo is announced at cr
             RepoCreate commits, the creating device (its first repo admin) writes the item (an announce entry at
             M6, the r/ file from format 2) with its display name, kind, roles {reader, writer} and requests open;
             one that predates the directory is announced by the first of its admins' devices to sync it
+noted       a repo that its person made without a directory, and that the team isn't shown, has a note in the person's
+            vault (owner decision 1487; §11.11): their device writes its private marker and never announces it. A
+            device that can't read the notes announces no repo without an item, and tries again at a later sync. A
+            repo admin's device of another member reads its own member's notes alone, so the row above stays off
+            (AnnounceUnasked) in every release; it is not to come on while a device in use doesn't know the notes
 not default vault, mailbox, secret and team_record repos, which their owner (owner-bound: a consented device of
             the owner) or repo admin may announce; config, mailcfg and the directory never (owner decision 181's
             reading)
