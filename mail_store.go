@@ -650,7 +650,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 			return nil, err
 		}
 		namesQueued := slices.ContainsFunc(writes, func(write *mailStoreWrite) bool { return write.IfVersion&mailQueuedVersionBit != 0 })
-		if onlyBehind && queue.pendingBySource[source] == 0 && !namesQueued {
+		if onlyBehind && !namesQueued && !queue.behindWithLock(source, repoId) {
 			return nil, nil
 		}
 		store, err := queue.store()
@@ -711,7 +711,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repoId,
 			RefName: self.refName, Writes: queuedWrites, MadeMs: client.clock.Now().UnixMilli(), Filling: true,
-			State: EvsQueueWaiting, Source: &source,
+			State: EvsQueueWaiting, Source: &source, Outbox: true,
 		}
 		queue.noteHolderWithLock(record, offline)
 		if self.beforeQueue != nil {

@@ -43,7 +43,7 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 		if err := queue.loadWithLock(); err != nil {
 			return err
 		}
-		if online != nil && queue.pendingBySource[*source] != 0 {
+		if online != nil && queue.behindWithLock(*source, self.mount.RepoId) {
 			return errEvsQueueEnqueued
 		}
 		store, err := queue.store()
@@ -231,8 +231,8 @@ func (self *EvsGitSyncEngine) coverGit(ref *EvsGitRef, journal *EvsJournalRef, u
 	return queue.killed("git.covered")
 }
 
-// The longest leading run of the ref at the front of this source's queue. A different ref, producer,
-// provenance or foreground owner ends the run even if the next local update is already the mount's tip.
+// The longest leading run of the ref at the front of its repo's changes for this source. A different ref or repo,
+// producer, provenance or foreground owner ends the run even if the next local update is already the mount's tip.
 func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (*EvsJournalUpdate, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -250,7 +250,8 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 		if err != nil {
 			return nil, err
 		}
-		if r.Source == nil || *r.Source != *first.Source {
+		if r.Source == nil || *r.Source != *first.Source || r.Seq < first.Seq {
+			// another store's, or an older change of a repo that is held
 			continue
 		}
 		if r.Kind != EvsQueueKindGit || r.Git == nil || r.Git.RefId != first.Git.RefId ||
@@ -315,7 +316,7 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	if err != nil {
 		return err
 	}
-	first, err := queue.oldest(source)
+	first, err := queue.oldestBefore(*source, self.mount.RepoId)
 	if err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
 		return err
 	}
@@ -336,7 +337,7 @@ func (self *EvsGitReceiver) publishQueued(ctx context.Context, refId Id) error {
 	return err
 }
 
-// An unbound mount leaves the record waiting and blocks only that authenticated source.
+// An unbound mount leaves the record waiting and holds only its repo's changes for that authenticated source.
 func (self *EvsMounts) deliverGit(ctx context.Context, first *evsQueueRecord) (bool, error) {
 	mount, ok := self.Get(first.RepoId)
 	if !ok || mount.receiver == nil {
@@ -380,7 +381,7 @@ func (self *EvsGitReceiver) deliverGit(ctx context.Context, first *evsQueueRecor
 			if err != nil {
 				return err
 			}
-			if current, err = queue.oldest(source); err != nil {
+			if current, err = queue.oldestOf(*source, first.RepoId); err != nil {
 				return err
 			}
 			if current == nil || current.QueueId != first.QueueId || current.Git == nil || current.Seq != first.Seq || current.RepoId != first.RepoId {
@@ -496,7 +497,7 @@ func (self *EvsGitReceiver) releaseGit(ctx context.Context, online *evsQueueOnli
 			return err
 		}
 		delete(queue.foreground, record.QueueId)
-		queue.pendingBySource[*record.Source]--
+		queue.leaveLaneWithLock(record)
 		follow = !current.Git.retired()
 		return nil
 	})

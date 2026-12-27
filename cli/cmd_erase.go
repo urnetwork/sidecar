@@ -229,7 +229,7 @@ func (self *urDaemonNetwork) unsavedWork(ctx context.Context, networkId sidecar.
 // What a person reads before they confirm, "" where every session's work is saved.
 func urUnsavedWorkWords(work *sidecar.SidecarUnsavedWork, err error) string {
 	if err != nil {
-		return "Your agents' sessions here couldn't be checked for unsaved work. If they have any, it goes too."
+		return "Your agents' sessions here couldn't be checked for unsaved work. If they have any, it goes too. So do changes made here that aren't in your storage yet."
 	}
 	words := []string{}
 	add := func(count int, one string, more string) {
@@ -244,6 +244,11 @@ func urUnsavedWorkWords(work *sidecar.SidecarUnsavedWork, err error) string {
 		"%d sessions here have work that isn't saved anywhere else. It goes too.")
 	add(work.UnreadCount, "1 session here couldn't be checked for unsaved work. If it has any, it goes too.",
 		"%d sessions here couldn't be checked for unsaved work. If they have any, it goes too.")
+	add(work.ChangeCount, "1 change made here isn't in your storage yet. It goes too.",
+		"%d changes made here aren't in your storage yet. They go too.")
+	if work.ChangesUnread {
+		words = append(words, "Whether changes made here still wait to be saved couldn't be read. If any do, they go too.")
+	}
 	return strings.Join(words, " ")
 }
 

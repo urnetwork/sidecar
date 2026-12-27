@@ -17,21 +17,28 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The writer's gkm client with a drop key of its repo, so that a deposit there seals.
+func queuedDepositGkm(t *testing.T, writer *evsQueueTestWriter) GkmClient {
+	t.Helper()
+	repoId := writer.world.repoId
+	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
+		RepoId: repoId, GroupId: evsTestId("record queue group"), Generation: 1,
+		Commitment: evsTestBytes("record queue commitment", 32), PublicKey: key.PublicKey().Bytes(),
+		NotAfter: writer.test.clock.Now().Add(time.Hour),
+	}}
+}
+
 // The RECORD depositor and a FILE client use the same durable EVS queue. Their component stores stay separate.
 func queuedRecordDepositor(t *testing.T, writer *evsQueueTestWriter, store SidecarStore) *SidecarRecord {
 	t.Helper()
 	client := writer.test.client
 	repoId := writer.world.repoId
 	signer := writer.world.signer
-	key, err := evsTestRepoKey(repoId, 1).DropKeyPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.args.Gkm = &mailSendCheckpointGkm{GkmClient: writer.gkm, drop: &GkmDropKey{
-		RepoId: repoId, GroupId: evsTestId("record queue group"), Generation: 1,
-		Commitment: evsTestBytes("record queue commitment", 32), PublicKey: key.PublicKey().Bytes(),
-		NotAfter: writer.test.clock.Now().Add(time.Hour),
-	}}
+	client.args.Gkm = queuedDepositGkm(t, writer)
 	streams, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: client, Store: store})
 	if err != nil {
 		t.Fatal(err)
