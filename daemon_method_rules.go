@@ -337,6 +337,11 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	// a paired app's own forwarding token, which its handler gives any control session of a paired network
 	"bridge.forwarding.setup":   methodSecret | methodPersonOnly,
 	"bridge.forwarding.witness": methodPlain,
+	// the statement that lets an auth key's devices in: public keys and ids, no secret (daemon_auth_key_approvals.go)
+	"admin.auth_keys.pre_approve":        methodConfirm,
+	"admin.auth_keys.pre_approve.begin":  methodConfirm,
+	"admin.auth_keys.pre_approve.check":  methodPlain,
+	"admin.auth_keys.pre_approve.finish": methodConfirm,
 	// an invite's code, once: the person asked for it at /dev/tty and hands it on
 	"bridge.invite":                     methodSecret | methodPersonOnly | methodConfirm,
 	"bridge.look_invite":                methodPersonOnly | methodConfirm,

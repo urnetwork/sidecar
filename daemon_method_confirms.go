@@ -45,7 +45,7 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
-		"admin.auth_keys.names", "admin.network", "bridge.forwarding.changes",
+		"admin.auth_keys.names", "admin.auth_keys.pre_approve.check", "admin.network", "bridge.forwarding.changes",
 		"compute.mismatches", "connections.leave.plan", "enclave.kept",
 		"enclave.kept_by_indexer", "evs.mount.find", "evs.names", "id.admin", "login.admission", "record.vault.wants",
 		"status.lfs_prune", "storage.join_status",

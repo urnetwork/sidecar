@@ -4,14 +4,16 @@
 // after api minted the key, the device that asked for it signs the Delegation the key admits by and joins the key's
 // client-only #<bundle>.
 //
-//	who      the person's confirmed act on a member device of an Owner, Admin or Network admin that may apply each of the
-//	         key's tags, which the log's rule judges and PreApprovalRefusal says before a key is minted; never MCP, a hook
-//	         or an admin token (D-CORE-13, QD-2030)
+//	who      the person's confirmed act on a member device of somebody who may change the access policy, by a role of the
+//	         network's or of the Team's own, and may apply each of the key's tags, which the log's rule judges and
+//	         PreApprovalRefusal says before a key is minted; never MCP, a hook or an admin token (D-CORE-13, QD-2030)
 //	what     exactly the key's: its tags, one at least, its uses as max_admits, and a not_after no later than its expiry,
 //	         inside the log's 90 days
-//	seeds    two fresh seeds, the double signing key's and the X-Wing reader key's. The public halves go into the
-//	         statement; the seeds are in the answer alone and are erased here whatever the outcome, so a Delegation whose
-//	         bundle nobody got, for an act that failed after it was posted, admits nothing
+//	seeds    two fresh seeds, the double signing key's and the X-Wing reader key's (NewPreApproval). The public halves go
+//	         into the statement; the seeds are in the answer alone and are erased here whatever the outcome, so a
+//	         Delegation whose bundle nobody got, for an act that failed after it was posted, admits nothing
+//	apart    who shows the key makes the seeds: an app that follows a daemon, and ur, send it the public halves alone
+//	         (SignPreApproval) and join the bundle themselves, so no secret passes the daemon's socket either way
 //	order    the Delegation lands and this device reads it back before a bundle names it, so the anchor's head holds it;
 //	         then its DelegationWraps are written, best effort, since a holder answers the agent's late ask otherwise
 //	store    hosted, or a Community network's store indexer's, whose holder the bundle names. An island is one device's
@@ -41,6 +43,8 @@ var (
 	// This device signs no Delegation for the key: its member's role or the tags' owners do not let it, the key has no
 	// tag, or the network's store is an island. Nothing was signed.
 	ErrPreApprovalRefused = errors.New("this device cannot pre-approve the auth key")
+	// The network's storage is on this device alone, which no other device joins (ErrPreApprovalRefused).
+	ErrPreApprovalStorage = fmt.Errorf("%w: this device alone keeps its storage, and no other device joins it: choose a device that keeps the network's storage first", ErrPreApprovalRefused)
 	// No verified log runs here, or the Delegation did not land in time. Whatever was posted admits nothing.
 	ErrPreApprovalUnavailable = errors.New("the pre-approval could not be signed now")
 )
@@ -80,6 +84,101 @@ type PreApprovalArgs struct {
 	Settings *PreApprovalSettings
 }
 
+// What a key's Delegation says, beside who signs it: the public halves of the key's seeds, and no secret.
+type PreApprovalStatement struct {
+	SigningPublicKey []byte
+	ReaderPublicKey  []byte
+	// The key's tags, uses and expiry.
+	TagIds   []Id
+	MaxUses  int
+	NotAfter time.Time
+	// Nil is the defaults.
+	Settings *PreApprovalSettings
+}
+
+// A Delegation that landed: what its key's bundle says beside the seeds.
+type PreApprovalSigned struct {
+	DelegationId  []byte
+	GenesisSha256 []byte
+	HeadVersion   uint64
+	HeadChain     []byte
+	// The Community network's store indexer, empty for a hosted store.
+	HolderSidecarId []byte
+}
+
+// A key's pre-approval in the making, with its secrets, which Erase clears.
+type PreApproval struct {
+	args   *PreApprovalArgs
+	bundle *AuthKeyBundle
+	signs  *PreApprovalStatement
+}
+
+// Fresh seeds for the key api minted. The caller erases it whatever comes of it.
+func NewPreApproval(args *PreApprovalArgs) (*PreApproval, error) {
+	if args == nil || strings.Contains(args.AuthKey, authKeyBundleSeparator) || args.MaxUses < 1 || int64(math.MaxUint32) < int64(args.MaxUses) {
+		return nil, fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	}
+	if _, err := parseAuthKeyBearer(args.AuthKey); err != nil {
+		return nil, fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	}
+	approval := &PreApproval{args: args, bundle: &AuthKeyBundle{
+		DelegationSigningSeed: make([]byte, authKeySeedByteCount),
+		DelegationReaderSeed:  make([]byte, authKeySeedByteCount),
+	}}
+	if err := approval.fill(); err != nil {
+		approval.Erase()
+		return nil, err
+	}
+	return approval, nil
+}
+
+func (self *PreApproval) fill() error {
+	for _, seed := range [][]byte{self.bundle.DelegationSigningSeed, self.bundle.DelegationReaderSeed} {
+		if _, err := rand.Read(seed); err != nil {
+			return fmt.Errorf("%w: no randomness", ErrPreApprovalUnavailable)
+		}
+	}
+	testHookSecret("delegation_signing_seed", self.bundle.DelegationSigningSeed)
+	testHookSecret("delegation_reader_seed", self.bundle.DelegationReaderSeed)
+	signingKey, err := bridge.NewSigningKey(self.bundle.DelegationSigningSeed)
+	if err != nil {
+		return fmt.Errorf("%w: no signing key", ErrPreApprovalUnavailable)
+	}
+	readerKey, err := LoadGkmDelegationKey(self.bundle.DelegationReaderSeed)
+	if err != nil {
+		return fmt.Errorf("%w: no reader key", ErrPreApprovalUnavailable)
+	}
+	for _, tagId := range self.args.TagIds {
+		self.bundle.TagIds = append(self.bundle.TagIds, tagId.Bytes())
+	}
+	self.signs = &PreApprovalStatement{
+		SigningPublicKey: signingKey.PublicKey(),
+		ReaderPublicKey:  readerKey.PublicKey().Bytes(),
+		TagIds:           self.args.TagIds,
+		MaxUses:          self.args.MaxUses,
+		NotAfter:         self.args.NotAfter,
+		Settings:         self.args.Settings,
+	}
+	return nil
+}
+
+// What the device that approves signs. It holds no secret.
+func (self *PreApproval) Statement() *PreApprovalStatement { return self.signs }
+
+// The key with its #<bundle>, a secret for the person alone.
+func (self *PreApproval) AuthKey(signed *PreApprovalSigned) (string, error) {
+	if signed == nil {
+		return "", fmt.Errorf("%w: nothing was signed", ErrPreApprovalUnavailable)
+	}
+	self.bundle.GenesisSha256 = bytes.Clone(signed.GenesisSha256)
+	self.bundle.HeadVersion, self.bundle.HeadChain = signed.HeadVersion, bytes.Clone(signed.HeadChain)
+	self.bundle.DelegationId, self.bundle.HolderSidecarId = bytes.Clone(signed.DelegationId), bytes.Clone(signed.HolderSidecarId)
+	return formatAuthKey(self.args.AuthKey, self.bundle)
+}
+
+// Clears the seeds.
+func (self *PreApproval) Erase() { self.bundle.Erase() }
+
 // Why this device could not pre-approve a key of tagIds at its newest verified state, nil where it could: asked before a
 // key is minted. The log's rule is the authority (configCheckDelegation).
 func (self *Sidecar) PreApprovalRefusal(tagIds []Id) error {
@@ -105,7 +204,7 @@ func (self *Sidecar) preApprovalSources() (*ForwardingSetupSources, *SidecarIden
 		return nil, nil, nil, fmt.Errorf("%w: no verified log is followed here", ErrPreApprovalUnavailable)
 	}
 	if self.StorageMode() == StorageModeIsland {
-		return nil, nil, nil, fmt.Errorf("%w: this device alone keeps its storage, and no other device joins it: choose a device that keeps the network's storage first", ErrPreApprovalRefused)
+		return nil, nil, nil, ErrPreApprovalStorage
 	}
 	return setup.sources, identity, state, nil
 }
@@ -121,19 +220,17 @@ func preApprovalRefusal(state *ConfigState, sidecarId Id, tagIds []Id, now time.
 	}
 	signers := []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}}
 	if _, ok := state.anyMemberDevice(signers, now.UnixMilli(), func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		switch role {
-		case bridge.MemberRole_MEMBER_ROLE_OWNER, bridge.MemberRole_MEMBER_ROLE_ADMIN, bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
-		default:
+		if !state.Rights(memberId).Has(MemberRightPolicy) {
 			return false
 		}
 		for _, tagId := range tagIds {
-			if !acl.CanApplyTag(signerId, tagId) {
+			if !state.canApplyTag(acl, signerId, tagId) {
 				return false
 			}
 		}
 		return true
 	}); !ok {
-		return fmt.Errorf("%w: it takes an Owner, Admin or Network admin who owns each of its tags", ErrPreApprovalRefused)
+		return fmt.Errorf("%w: it takes somebody who may change the access policy and owns each of its tags", ErrPreApprovalRefused)
 	}
 	return nil
 }
@@ -146,75 +243,69 @@ func (self *Sidecar) PreApproveAuthKey(ctx context.Context, args *PreApprovalArg
 	if origin != SidecarActConfirmed {
 		return "", ErrSidecarActMode
 	}
-	if args == nil || strings.Contains(args.AuthKey, authKeyBundleSeparator) || args.MaxUses < 1 || int64(math.MaxUint32) < int64(args.MaxUses) {
-		return "", fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	approval, err := NewPreApproval(args)
+	if err != nil {
+		return "", err
 	}
-	if _, err := parseAuthKeyBearer(args.AuthKey); err != nil {
-		return "", fmt.Errorf("%w: it is no key api minted", ErrPreApprovalRefused)
+	defer approval.Erase()
+	signed, err := self.SignPreApproval(ctx, approval.Statement(), origin, check)
+	if err != nil {
+		return "", err
 	}
-	settings := args.Settings
+	return approval.AuthKey(signed)
+}
+
+// Signs and files a key's Delegation for whoever made its seeds, and answers what the key's bundle takes from it, which
+// is no secret. Refused without the person's confirmation, as PreApproveAuthKey is.
+func (self *Sidecar) SignPreApproval(ctx context.Context, statement *PreApprovalStatement, origin SidecarActOrigin, check SidecarPresenceCheck) (*PreApprovalSigned, error) {
+	if origin != SidecarActConfirmed {
+		return nil, ErrSidecarActMode
+	}
+	if statement == nil || statement.MaxUses < 1 || int64(math.MaxUint32) < int64(statement.MaxUses) ||
+		len(statement.SigningPublicKey) != bridge.SigningPublicKeySize || len(statement.ReaderPublicKey) != configXwingPublicKeyByteCount {
+		return nil, fmt.Errorf("%w: it is no key's statement", ErrPreApprovalRefused)
+	}
+	settings := statement.Settings
 	if settings == nil {
 		settings = DefaultPreApprovalSettings()
 	}
 	sources, identity, state, err := self.preApprovalSources()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	now := self.statementTime()
-	if err := preApprovalRefusal(state, identity.SidecarId, args.TagIds, now); err != nil {
-		return "", err
+	if err := preApprovalRefusal(state, identity.SidecarId, statement.TagIds, now); err != nil {
+		return nil, err
 	}
-	notAfter := args.NotAfter
+	notAfter := statement.NotAfter
 	if latest := now.Add(state.delegationMaxLifetime() - settings.LifetimeMargin); latest.Before(notAfter) {
 		notAfter = latest
 	}
 	if !now.Before(notAfter) {
-		return "", fmt.Errorf("%w: it has expired", ErrPreApprovalRefused)
-	}
-
-	bundle := &AuthKeyBundle{
-		DelegationSigningSeed: make([]byte, authKeySeedByteCount),
-		DelegationReaderSeed:  make([]byte, authKeySeedByteCount),
-	}
-	defer bundle.Erase()
-	for _, seed := range [][]byte{bundle.DelegationSigningSeed, bundle.DelegationReaderSeed} {
-		if _, err := rand.Read(seed); err != nil {
-			return "", fmt.Errorf("%w: no randomness", ErrPreApprovalUnavailable)
-		}
-	}
-	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)
-	testHookSecret("delegation_reader_seed", bundle.DelegationReaderSeed)
-	signingKey, err := bridge.NewSigningKey(bundle.DelegationSigningSeed)
-	if err != nil {
-		return "", fmt.Errorf("%w: no signing key", ErrPreApprovalUnavailable)
-	}
-	readerKey, err := LoadGkmDelegationKey(bundle.DelegationReaderSeed)
-	if err != nil {
-		return "", fmt.Errorf("%w: no reader key", ErrPreApprovalUnavailable)
+		return nil, fmt.Errorf("%w: it has expired", ErrPreApprovalRefused)
 	}
 	delegation := &protocol.Delegation{
-		Pubkey:               signingKey.PublicKey(),
-		ReaderXwingPublicKey: readerKey.PublicKey().Bytes(),
-		MaxAdmits:            uint32(args.MaxUses),
+		Pubkey:               statement.SigningPublicKey,
+		ReaderXwingPublicKey: statement.ReaderPublicKey,
+		MaxAdmits:            uint32(statement.MaxUses),
 		NotAfter:             notAfter.UnixMilli(),
 	}
-	for _, tagId := range args.TagIds {
+	for _, tagId := range statement.TagIds {
 		delegation.TagIds = append(delegation.TagIds, tagId.Bytes())
-		bundle.TagIds = append(bundle.TagIds, tagId.Bytes())
 	}
 	delegationId, at, err := self.filePreApproval(ctx, delegation, settings, check)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, settings.LandTimeout)
 	defer cancel()
 	state, err = sources.Config.WaitFor(waitCtx, at.GetVersion())
 	if err != nil {
-		return "", fmt.Errorf("%w: its Delegation was not read back: %w", ErrPreApprovalUnavailable, err)
+		return nil, fmt.Errorf("%w: its Delegation was not read back: %w", ErrPreApprovalUnavailable, err)
 	}
 	if row := state.Delegation(delegationId); row == nil || row.GetEndedAt() != 0 {
 		// sequenced and refused by the rule, which every reader holds alike
-		return "", fmt.Errorf("%w: the log refused its Delegation", ErrPreApprovalRefused)
+		return nil, fmt.Errorf("%w: the log refused its Delegation", ErrPreApprovalRefused)
 	}
 	if sources.DeliverDelegationWraps != nil {
 		deliverCtx, cancel := context.WithTimeout(ctx, settings.DeliverTimeout)
@@ -224,13 +315,16 @@ func (self *Sidecar) PreApproveAuthKey(ctx context.Context, args *PreApprovalArg
 		}
 	}
 	pin := state.Pin()
-	bundle.GenesisSha256 = bytes.Clone(state.genesisChain[:])
-	bundle.HeadVersion, bundle.HeadChain = pin.GetVersion(), bytes.Clone(pin.GetChain())
-	bundle.DelegationId = delegationId
-	if mode, holderId, _ := self.storageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
-		bundle.HolderSidecarId = holderId.Bytes()
+	signed := &PreApprovalSigned{
+		DelegationId:  delegationId,
+		GenesisSha256: bytes.Clone(state.genesisChain[:]),
+		HeadVersion:   pin.GetVersion(),
+		HeadChain:     bytes.Clone(pin.GetChain()),
 	}
-	return formatAuthKey(args.AuthKey, bundle)
+	if mode, holderId, _ := self.storageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
+		signed.HolderSidecarId = holderId.Bytes()
+	}
+	return signed, nil
 }
 
 // Files the Delegation and answers its id and its entry: a refusal at a tip that moved past its pin signs anew.
