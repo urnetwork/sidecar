@@ -352,6 +352,14 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-23",
 				why:   "the daemon answers once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the answer's delay proves nothing, the caller's own end does",
 			},
+			"cli/cmd_harness_compact_test.go time.AfterFunc": {
+				since: "2026-12-27",
+				why:   "as cmd_evs_repo_test.go: a summary that outlasts urSettings.CallTimeout",
+			},
+			"cli/cmd_harness_test.go time.After": {
+				since: "2026-12-27",
+				why:   "the fake daemon's events poll without news ends after the WaitMs it was asked for, as the daemon's does, or the terminal's own CallTimeout would end the view first; its firing proves nothing",
+			},
 			"cli/cmd_import_change_test.go time.After": {
 				since: "2026-12-23",
 				why:   "as cmd_evs_repo_test.go: a removal that outlasts urSettings.CallTimeout",

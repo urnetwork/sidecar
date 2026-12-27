@@ -60,28 +60,26 @@ func TestEvsQueueSavesAgainWhatEvsRefusedAfterALostAnswer(t *testing.T) {
 		{name: "stale segment", refusal: evsQueueTestRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)},
 		{name: "a directory made meanwhile", refusal: evsQueueTestOvertakenRefusal()},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			writer := newEvsQueueTestWriter(t)
-			writer.gkm.newest, writer.world.generation = 2, 2
-			writer.commit(t, "seed.txt", []byte("seed"))
-			before := len(writer.server.postedPushIds(t))
-			writer.refuseNext(evsQueueTestFenced())
-			if test.refusal == nil {
-				writer.cutOverAtPushes(2)
-			} else {
-				writer.refuseNext(test.refusal)
-			}
-			result, err := writer.writeWith(t, "note.txt", []byte("the last version"), nil)
-			if err != nil || result.Queued != nil {
-				t.Fatalf("the save did not land: %+v, %v", result, err)
-			}
-			pushIds := writer.server.postedPushIds(t)[before:]
-			if len(pushIds) != 3 || pushIds[0] != pushIds[1] || pushIds[1] == pushIds[2] || result.PushId != pushIds[2] {
-				t.Fatalf("the save went as pushes %v and landed as %s", pushIds, result.PushId)
-			}
-			writer.requireNoneWaits(t, "a save that landed")
-			writer.requireRead(t, "note.txt", []byte("the last version"))
-		})
+		writer := newEvsQueueTestWriter(t)
+		writer.gkm.newest, writer.world.generation = 2, 2
+		writer.commit(t, "seed.txt", []byte("seed"))
+		before := len(writer.server.postedPushIds(t))
+		writer.refuseNext(evsQueueTestFenced())
+		if test.refusal == nil {
+			writer.cutOverAtPushes(2)
+		} else {
+			writer.refuseNext(test.refusal)
+		}
+		result, err := writer.writeWith(t, "note.txt", []byte("the last version"), nil)
+		if err != nil || result.Queued != nil {
+			t.Fatalf("%s: the save did not land: %+v, %v", test.name, result, err)
+		}
+		pushIds := writer.server.postedPushIds(t)[before:]
+		if len(pushIds) != 3 || pushIds[0] != pushIds[1] || pushIds[1] == pushIds[2] || result.PushId != pushIds[2] {
+			t.Fatalf("%s: the save went as pushes %v and landed as %s", test.name, pushIds, result.PushId)
+		}
+		writer.requireNoneWaits(t, test.name+": a save that landed")
+		writer.requireRead(t, "note.txt", []byte("the last version"))
 	}
 }
 

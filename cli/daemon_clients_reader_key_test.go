@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
@@ -66,7 +65,7 @@ func TestDaemonReformHasItsReaderKeyChecked(t *testing.T) {
 	t.Cleanup(released)
 	engine := net.Process("gkm").(interface{ Handler() http.Handler }).Handler()
 	path := "/gkm/reader-key/" + sidecar.EvsKeyId(running.Identity().SidecarId)
-	engines.Api().ServeService(gkmservice.GkmAudience, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	engines.Api().ServeService("gkm", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if holds.Load() && request.Method == http.MethodGet && request.URL.Path == path {
 			select {
 			case <-release:
