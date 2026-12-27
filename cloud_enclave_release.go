@@ -19,11 +19,11 @@
 //	offer        releaseMissing (cloud_enclave_offer.go), before anything is offered: what of all this is missing
 //	before       CheckRelease, before an incarnation's VM is made or started: the release verifies and it and the policy
 //	             hold one measurement for this cloud and machine type, so nothing is made that its evidence could not admit
-//	custodian    Google Cloud in the person's own project, in the region their account shows: §4.3.1's own-cloud row, and
-//	             only for evidence that passed everything here, the release included. It is what §11.3 lets an EPYC
-//	             7003 (Milan) machine hold an enclave by, which §5.3 refuses on an anonymous holder. It names no other
-//	             custodian: the custody verifier of the other rows is held (§19's version 1 scope), and AWS's own-cloud
-//	             machines stay without one here
+//	custodian    Google Cloud or AWS in the person's own project or account, in the region that their account shows:
+//	             §4.3.1's own-cloud row, and only for evidence that passed everything here, the release included, which at
+//	             AWS is a report that a key signed that AMD gives to an enrolled cloud alone (VLEK). It is what §11.3 lets an
+//	             EPYC 7003 (Milan) machine hold an enclave by, which §5.3 refuses on an anonymous holder. It names no other
+//	             custodian: the custody verifier of the other rows is held (§19's version 1 scope)
 //
 // Neither publisher is trusted with anything: every file is signed, or its hash is in a signed one, and a missing or
 // changed file refuses. The verified files are kept for the evidence of the VM they were read for. A device that reads no
@@ -537,12 +537,18 @@ func (self *cloudEnclaveRelease) verify(ctx context.Context, cpu string, setting
 
 // See attestCloudVerifier.
 func (self *cloudEnclaveRelease) custody(pass *AttestPass, policy *ComputePolicy) *inferTeeCustody {
-	place, ok := self.provider.settings.GcpRegionPlaces[self.region]
-	if !ok || self.cloud != EnclaveProviderGcp || self.verified == nil {
+	if self.verified == nil || self.verified.Cloud != self.cloud {
+		return nil
+	}
+	places := map[string]map[string]CloudRegionPlace{
+		EnclaveProviderGcp: self.provider.settings.GcpRegionPlaces, EnclaveProviderAws: self.provider.settings.AwsRegionPlaces,
+	}
+	place, ok := places[self.cloud][self.region]
+	if !ok {
 		return nil
 	}
 	return &inferTeeCustody{
-		name: "Google Cloud", place: self.region, country: place.Country, eea: place.Eea,
+		name: cloudPersonName(self.cloud), place: self.region, country: place.Country, eea: place.Eea,
 		chipKind: pass.ChipKind, chipId: pass.ChipId, policy: policy, expires: time.UnixMilli(self.verified.Profile.ExpiresMs),
 	}
 }

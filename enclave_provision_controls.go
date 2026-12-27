@@ -61,6 +61,9 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 	next := keeper.StartNext
 	lifecycle.Keeper = &keeper
 	self.revoke = prior.Revoke
+	if prior.sweep != nil {
+		self.revoke = prior.sweep
+	}
 	lifecycle.finish, lifecycle.revokeEnded, lifecycle.revokeRemoved = self.finish, self.revokeEnded, self.revokeRemoved
 	if self.recorder != nil {
 		lifecycle.recordRemoval = self.recordRemoval

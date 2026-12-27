@@ -785,6 +785,9 @@ type IndexerDesignation struct {
 	// A store removal's own naming (storage_migrate_keep_access.go): told the designation's nonce before anything of it
 	// is kept or posted, and with an error nothing is. Nil for a person's designation.
 	signs func(nonce []byte) error
+	// A full copy that takes the lost holder's place (storage_take_over.go): given the Signed statements in place of the log,
+	// which nobody reaches while its holder is away. Nil for every other designation.
+	hands func(ctx context.Context, signed [][]byte) error
 }
 
 // A store designation the signer refuses before anything is signed (STORAGE_REFUSED at storage.designate): the
@@ -1297,6 +1300,9 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		if err := self.dropStoreNamings(statement.GetSidecarId()); err != nil {
 			return err
 		}
+	}
+	if designation.hands != nil {
+		return designation.hands(ctx, held.Signed())
 	}
 	_, err = held.File(ctx)
 	return err

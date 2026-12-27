@@ -266,10 +266,10 @@ func TestEngineDefaultHelperPath(t *testing.T) {
 	}
 }
 
-// A platform no engine is built for, Windows on arm64 among them, misses no helper: its picker says that a device of its
-// kind runs no model, not that what is installed is not whole.
+// A platform no engine is built for misses no helper: its picker says that a device of its kind runs no model, not that what
+// is installed is not whole.
 func TestEngineProcessUnbuiltPlatformIsUnsupported(t *testing.T) {
-	for _, platform := range inferUnbuiltPlatforms {
+	for _, platform := range []string{"freebsd/amd64", "linux/arm"} {
 		confinement := testInferEngineConfinement(t)
 		process, err := NewInferEngineProcess(&InferEngineProcessArgs{
 			HelperPath:      filepath.Join(confinement.DeniedDirectory, "absent", inferEngineHelperName()),

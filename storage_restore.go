@@ -44,9 +44,9 @@ import (
 )
 
 var (
-	// The device's clients use neither an island of its own nor the network's store, so an export of another log has no
-	// place here.
-	ErrStorageRestoreElsewhere = errors.New("storage: an export comes back to a device that keeps a store of its own, or into the network's own store: the hosted store takes none")
+	// The device's clients use neither an island of its own nor the network's store that they know, or follow the export's
+	// log, so an export of another log has no place here.
+	ErrStorageRestoreElsewhere = errors.New("storage: an export comes back to a device that keeps a store of its own, or into the network's own store")
 	// Another export's restore stands on this device, whole or part way.
 	ErrStorageRestoreOther = errors.New("storage: another export was brought back here first: give that one up, or finish it")
 	// The restored store is the one in use, so nothing gives it up.

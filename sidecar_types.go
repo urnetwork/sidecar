@@ -118,8 +118,8 @@ type Sidecar struct {
 	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
 	authorities sidecarAuthorities
-	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).
-	staleGroupViews sidecarStaleGroupViews
+	// When the member's browsers last ran, which §7.10's stale revocations and the device list read (identity_worker_use.go).
+	workerUses sidecarWorkerUses
 	// The invites' proofs this device verified for the devices it is admitting (identity_first_device.go).
 	memberJoins sidecarMemberJoins
 	// §5.6's alarm watcher on that state's entries (identity_alarms.go).
@@ -281,7 +281,11 @@ type Sidecar struct {
 	// storage_migrate.go).
 	storeTracking   sidecarPart
 	storageJoining  sidecarPart
+	storageBringing sidecarPart
 	migrationEngine sidecarPart
+	// what is picked to be brought back (storage_bring_back.go)
+	storageBringingBack sidecarPart
+	storageCopying      sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
@@ -1232,15 +1236,14 @@ type MemberDevice struct {
 	// It can answer this member's approvals (§16.6's approval-capable device): consented, neither ReadOnly nor
 	// Ephemeral, and standing. False while this sidecar can't tell.
 	CanApprove bool
-	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
-	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
-	// revoked.
+	// live, pending (suspended while its revocation awaits cosigns), parked, stale (a browser that has not run for
+	// stale_leaf_days) or revoked.
 	State string
 	// Why a revoked one was: lost, removed, compromise, unpaired or reaped. Empty for one that stands, and where the
 	// log doesn't say.
 	RevokeReason string
 	AdmittedAt   time.Time
-	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
+	// When a browser's newest ReaderKey was made, as last read. Zero: none read, and for a device that is no browser.
 	LastChange time.Time
 	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts
 	// earlier by itself. Zero: it brought none, or no time can reach back there.

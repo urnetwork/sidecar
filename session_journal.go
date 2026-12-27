@@ -607,8 +607,17 @@ func (self *SessionJournal) prepareItem(runId Id, node *SessionNode, keepWhole f
 	}
 	// The caller's own stubs, a gateway's search copies (CTXH-M13-01).
 	counts.stubs += node.Stubs
-	item, cuts, err := sessionCutPartsWithWorkArguments(value, self.settings.body(), keepWhole, self.settings.WorkArgumentParts)
+	item, cuts, err := sessionCutParts(value, self.settings.body(), keepWhole, sessionNodeWorkPointers(node, value)...)
 	return item, cuts, counts, err
+}
+
+// The arguments of our own work tools in a message that our own agent wrote, each of which may be kept as one part. An
+// outside harness's calls keep the form it wrote them in.
+func sessionNodeWorkPointers(node *SessionNode, value any) []string {
+	if node.FromHarness || node.Type != SessionNodeMessage {
+		return nil
+	}
+	return sessionWorkArgumentPointers(value)
 }
 
 // Checks that the node can be journaled in runId without retaining any of its cut part bodies.
@@ -670,10 +679,6 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 	// the caller's own stubs, a gateway's search copies (CTXH-M13-01)
 	counts.stubs += node.Stubs
 	recordBody := self.settings.body()
-	var workPointers []string
-	if !node.FromHarness && node.Type == SessionNodeMessage {
-		workPointers = sessionWorkArgumentPointers(value)
-	}
 	var proposed uint64
 	keepWhole := func(size uint64) bool {
 		// at a cap a part that would need a blob is kept by hash and size, the run's gap oversize (§24.10)
@@ -683,15 +688,7 @@ func (self *SessionJournal) journalNode(state *sessionJournalRun, run *SessionRu
 		proposed += size
 		return true
 	}
-	var item []byte
-	var cuts []*sessionPartCut
-	// The opt-in selects the packed format for native journal entries too.
-	// FromHarness names the external hook source.
-	if self.settings.WorkArgumentParts {
-		item, cuts, err = sessionCutPartsWithWorkArguments(value, recordBody, keepWhole, true)
-	} else {
-		item, cuts, err = sessionCutParts(value, recordBody, keepWhole, workPointers...)
-	}
+	item, cuts, err := sessionCutParts(value, recordBody, keepWhole, sessionNodeWorkPointers(node, value)...)
 	if err != nil {
 		return nil, err
 	}

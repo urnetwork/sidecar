@@ -371,6 +371,8 @@ func checkBridgeRuleLink(row string, link *bridge.BridgeRuleLink) error {
 			return bridgeRulesFault(row, "a share link naming no share or no network")
 		case 0 < len(link.GetTargetClientPublicKey()) || 0 < len(link.GetTargetMemberId()):
 			return bridgeRulesFault(row, "a share link to an app host or to a member of this network")
+		case link.GetDirect():
+			return bridgeRulesFault(row, "a share link that goes direct")
 		}
 	}
 	if link.GetWeight() == 0 {

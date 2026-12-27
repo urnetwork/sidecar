@@ -328,6 +328,8 @@ func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
 	if memberId := bridgeCompileMember(row); memberId != (Id{}) {
 		link.TargetMemberId = memberId.Bytes()
 	}
+	// a paired device is another network's, which no direct link shows this device's address to (config_direct_links.go)
+	link.Direct = self.state.DirectLinksOn() && !configRowPaired(row)
 	if forwarding := self.state.ForwardingDelegation(target); !self.pairedReachOnly(row) && forwarding != nil && len(forwarding.GetHostClientId()) == len(Id{}) {
 		hostClientKey := forwarding.GetHostClientPublicKey()
 		// a client key is never the identity key's Ed25519 half (§5.5)
@@ -1126,6 +1128,8 @@ func (self *bridgeCompiler) computeExits() []*bridge.BridgeRuleComputeExit {
 			if link == nil {
 				continue
 			}
+			// what a compute block calls through an exit stays on the relay
+			link.Direct = false
 			link.RuleId = ruleId
 			if !slices.ContainsFunc(computeExit.Links, func(held *bridge.BridgeRuleLink) bool {
 				return bytes.Equal(held.GetTargetClientId(), link.GetTargetClientId())

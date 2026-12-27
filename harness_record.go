@@ -524,15 +524,6 @@ func (self *harnessSessionJournal) renderWhole(path []*harnessSessionNode, syste
 	var err error
 	systemNodeId := system.journaled.NodeId
 	renderer := self.renderer
-	for _, node := range path {
-		if sessionHasPackedWorkArguments(node.journaled.Item) {
-			renderer, err = SessionRendererOf(sessionRendererHarnessWorkParts)
-			if err != nil {
-				return nil, nil, err
-			}
-			break
-		}
-	}
 	// the path's nodes as sent, one per path node, for the receipt's check of each against its recorded form
 	var liveNodes []*SessionRenderNode
 	render := func(recorded bool) (*SessionRenderInput, error) {
@@ -1556,9 +1547,6 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 				return fmt.Errorf("%w: an archived node disagrees with its index", ErrHarnessReopenUnread)
 			}
 			journaled = archive
-		} else if packed := node.recordedWork; packed != nil {
-			journaled.Item, journaled.Parts = packed.Item, packed.Parts
-			journaled.Redactions, journaled.Stubs = packed.Redactions, packed.Stubs
 		} else if node.recorded != nil && node.recorded.workEntry != nil {
 			// The live entry holds its restored values. Hash the archived
 			// references a subsequent SessionRebuild reads for this call.
@@ -1757,12 +1745,8 @@ func harnessNodesFromSessionView(view *SessionRunView, sidecarId Id) ([]*Harness
 	return nodes, nil
 }
 
-// Decodes the session reader's verified item. Missing packed work data
-// cannot be substituted in the next live model call after reopening.
+// Decodes the session reader's verified item.
 func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNode) (*HarnessJournalNode, error) {
-	if err := sessionRequirePackedWorkArguments(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
-	}
 	item, err := SessionItemRestore(held.Body.GetItem(), held.Body.GetParts(), held.PartBytes)
 	if err != nil {
 		return nil, err
@@ -1772,13 +1756,8 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 		return nil, err
 	}
 	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
-	node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
-		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
-	if sessionHasPackedWorkArguments(held.Body.GetItem()) {
-		node.recordedWork = &SessionJournaled{Item: held.Body.GetItem(), Parts: held.Body.GetParts(),
-			Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs())}
-	}
-	return node, nil
+	return &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
+		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}, nil
 }
 
 // The live entry of a recorded item with its parts back, and whose text it holds, which the entry itself does not say.

@@ -127,6 +127,8 @@ type CloudEnclaveSettings struct {
 	// The country of each Google Cloud region the wizard offers enclaves in, as Google's list of its regions gives it: a
 	// region not here names no custodian, so its Milan machines hold no enclave.
 	GcpRegionPlaces map[string]CloudRegionPlace
+	// The same of AWS's regions, each of whose SEV-SNP machines is a Milan.
+	AwsRegionPlaces map[string]CloudRegionPlace
 	// B's and the answer's limits. Nil takes DefaultEnclaveFormatSettings.
 	Formats *EnclaveFormatSettings
 	// The release files' limits. Nil takes DefaultAttestSettings.
@@ -146,8 +148,9 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
 			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
 		},
-		Formats: DefaultEnclaveFormatSettings(),
-		Attest:  DefaultAttestSettings(),
+		AwsRegionPlaces: map[string]CloudRegionPlace{"us-east-2": {Country: "US"}, "eu-west-1": {Country: "IE", Eea: true}},
+		Formats:         DefaultEnclaveFormatSettings(),
+		Attest:          DefaultAttestSettings(),
 	}
 }
 

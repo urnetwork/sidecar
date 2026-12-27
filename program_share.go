@@ -69,8 +69,6 @@ import (
 var (
 	// The share review is spent, expired or was never made here: review the program again.
 	ErrProgramShareReviewExpired = errors.New("share_review_expired: the share review expired or was already used")
-	// A raw goal still cannot authorize a proposal or a share.
-	ErrProgramShareGoalUnbuilt = errors.New("not_built: sharing a piece of a program for a goal is not built yet; share the whole program")
 	// The member's shares cannot be read whole, so a new share cannot rule out an earlier use of its approval.
 	ErrProgramShareHistoryUnproved = errors.New("the member's shares cannot be read whole")
 	// No share of the member's has that id, or none of the program is active.
@@ -142,9 +140,8 @@ func DefaultProgramShareSettings() *ProgramShareSettings {
 // What a share review asks.
 type ProgramShareArgs struct {
 	ProgramId Id `json:"program_id"`
-	// Legacy raw goal. Refused because a share must name an accepted proposal.
-	Goal string `json:"goal,omitempty"`
-	// As in export, a history choice is separate from the consent to use a model.
+	// As in export, a history choice is separate from the consent to use a model. A piece for a goal is the proposal of
+	// the editor that the person accepted: no goal by itself makes one.
 	History   bool     `json:"history,omitempty"`
 	Proposal  string   `json:"proposal,omitempty"`
 	Citations []string `json:"citations,omitempty"`
@@ -701,12 +698,9 @@ func (self *ProgramShares) review(ctx context.Context, args *ProgramShareArgs, c
 	if args == nil || args.ProgramId == (Id{}) {
 		return nil, fmt.Errorf("%w: no program to share", ErrProgramInvalid)
 	}
-	if args.Goal != "" {
-		return nil, ErrProgramShareGoalUnbuilt
-	}
 	advanced := args.History || args.Proposal != "" || len(args.Citations)+len(args.Binary) != 0
 	if advanced && self.reviewed == nil {
-		return nil, ErrProgramExportHistoryUnbuilt
+		return nil, ErrProgramExportHistoryUnavailable
 	}
 	if args.Description != "" && (advanced || self.reviewed == nil) {
 		return nil, errProgramShareDescription

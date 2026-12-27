@@ -518,7 +518,7 @@ func TestScriptedModelManifestListsItsModels(t *testing.T) {
 			}
 		}
 	}
-	unbuilt := &sidecar.InferDeviceCapabilities{Platform: "darwin/amd64", Class: sidecar.InferDeviceClassLaptop, MemoryByteCount: 16 * 1024 * 1024 * 1024}
+	unbuilt := &sidecar.InferDeviceCapabilities{Platform: "freebsd/amd64", Class: sidecar.InferDeviceClassLaptop, MemoryByteCount: 16 * 1024 * 1024 * 1024}
 	catalog, err := sidecar.NewInferLocalCatalog(model.Manifest(), unbuilt, settings)
 	if err != nil {
 		t.Fatal(err)

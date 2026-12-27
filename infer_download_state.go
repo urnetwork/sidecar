@@ -11,7 +11,7 @@
 //	                    pin, so a torn last record, or one of another file's, is ignored and its chunk fetched again
 //	<sha256>.whole      the whole mark: the file's size, its modification time and its pins, written once every chunk
 //	                    is done and before the part takes the file's name
-//	<sha256>            the whole file
+//	<sha256>.litertlm   the whole file, with the ending that LiteRT-LM knows a model by: it opens none without
 //
 // Nothing opens a part. OpenWhole opens only a whole file whose mark matches it, its size, its modification time and
 // the manifest's pins. A whole file whose size or modification time differs from its mark, or one with no mark, is
@@ -65,6 +65,7 @@ const (
 	inferModelPartSuffix      = ".part"
 	inferModelDoneSuffix      = ".part.done"
 	inferModelWholeMarkSuffix = ".whole"
+	inferModelWholeSuffix     = ".litertlm"
 	// a state file being written whole, renamed into place once synced
 	inferModelTempSuffix = ".tmp"
 )
@@ -80,13 +81,13 @@ type inferModelFilePaths struct {
 
 // The paths of the file whose SHA-256 is sha256, in directory.
 func newInferModelFilePaths(directory string, sha256 string) *inferModelFilePaths {
-	whole := filepath.Join(directory, sha256)
+	base := filepath.Join(directory, sha256)
 	return &inferModelFilePaths{
-		index: whole + inferModelIndexSuffix,
-		part:  whole + inferModelPartSuffix,
-		done:  whole + inferModelDoneSuffix,
-		mark:  whole + inferModelWholeMarkSuffix,
-		whole: whole,
+		index: base + inferModelIndexSuffix,
+		part:  base + inferModelPartSuffix,
+		done:  base + inferModelDoneSuffix,
+		mark:  base + inferModelWholeMarkSuffix,
+		whole: base + inferModelWholeSuffix,
 	}
 }
 
