@@ -358,6 +358,8 @@ type urDaemonNetwork struct {
 	tlsSettings  *sidecar.TlsCustomSettings
 	searchBudget *sidecar.SidecarRemoteBudget
 	mcpServer    *mcp.McpServer
+	// the same server's tools for assistants outside URnetwork, nil until it stands (daemon_assistants.go)
+	assistants urAssistantTools
 	// local model work, shared across the instance's networks
 	localInference *urLocalInference
 	// how many calls the gateway answers now, nil on a daemon that runs none
@@ -1815,9 +1817,16 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			followed := &urFollowedParts{running: running, start: func(follower *sidecar.SidecarConfigFollower) func() {
 				removeTls := startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+				// the private tools for the assistants outside that the person lets in (daemon_assistants.go)
+				removeAssistants := startUrAssistants(ctx, running, &network.assistants, log)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
 				network.bridges.follow(running, follower)
-				return removeTls
+				return func() {
+					removeAssistants()
+					if removeTls != nil {
+						removeTls()
+					}
+				}
 			}}
 			if follower := startUrConfigFollower(running, log, followed.follow); follower != nil {
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
@@ -1932,6 +1941,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	network.assistants.serve(mcp.NewMcpAssistants(mcpServer))
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
 	harnessEvidence.Install(mcpServer)

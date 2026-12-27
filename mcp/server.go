@@ -232,6 +232,8 @@ type McpServer struct {
 	searchOf mcpSearchOfFunction
 	// the installed tools that read only the release's text and resolve no network (McpToolSpec.Release)
 	releaseTools map[string]bool
+	// each installed tool's tier, by which an outside assistant gets it (outside_session.go)
+	toolTiers map[string]McpTier
 }
 
 // A server for daemon.
@@ -353,6 +355,7 @@ func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 	if evsRead != nil {
 		server.AddReceivingMiddleware(evsRead.middleware)
 	}
+	server.AddReceivingMiddleware(self.outsideMiddleware)
 	for _, install := range installers {
 		install(server)
 	}
@@ -633,7 +636,11 @@ func (self *McpServer) releaseTool(name string) bool {
 func (self *McpServer) call(ctx context.Context, session *McpSession, network string) (*McpCall, error) {
 	hello := session.hello
 	networkId, err := self.daemon.ResolveNetwork(&hello, network)
+	networkId, err = session.outside.network(network, networkId, err)
 	if err != nil {
+		if _, _, isMcpError := McpErrorCode(err); isMcpError {
+			return nil, err
+		}
 		var networkErr *sidecar.DaemonNetworkError
 		if errors.As(err, &networkErr) {
 			return nil, newMcpError(McpCodeFailedPrecondition, networkErr.Error(), false)

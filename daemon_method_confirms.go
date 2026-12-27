@@ -123,7 +123,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"evs.erase.preview", "evs.erasures", "harness.runs_prune_plan", "human.pending", "logout.review", "mail.search",
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",
-		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
+		"acl.push.plan", "acl.source", "approvals.standing", "assistants.status", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
 		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",

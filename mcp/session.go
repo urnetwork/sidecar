@@ -46,6 +46,8 @@ var errMcpSessionAgentNoRegistry = errors.New("the network keeps no agent ids")
 // One MCP session of the daemon.
 type McpSession struct {
 	server *McpServer
+	// what a session of an assistant outside URnetwork is held to, nil for any other (outside_session.go)
+	outside *mcpOutside
 	// Guarded by the server’s attached bindings lock.
 	attachedClosed bool
 	attachedEnd    context.CancelFunc
