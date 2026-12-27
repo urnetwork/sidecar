@@ -229,7 +229,7 @@ func TestAMemberActNeedsItsDevicesPresenceKey(t *testing.T) {
 func TestWhoSignsNoMemberAct(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, _ := net.consentedMember("somebody")
-	sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	sidecar, authority, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
 	subject := &MemberActSubject{Kind: protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND, MemberId: member}
 	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
 		if _, err := sidecar.SignMemberAct(t.Context(), subject, origin, nil); !errors.Is(err, ErrSidecarActMode) {
@@ -247,7 +247,7 @@ func TestWhoSignsNoMemberAct(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	own := sidecar.currentIdentity().SidecarId
+	own := net.owner.sidecarId
 	authority.sidecars[own] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: own.Bytes()}}
 	authority.markBrowser(own)
 	if _, err := sidecar.SignMemberAct(t.Context(), subject, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPresence) {
@@ -263,7 +263,7 @@ func TestWhoSignsNoMemberAct(t *testing.T) {
 func TestAHeldRemovalLosesNoKeysUnasked(t *testing.T) {
 	net, member, first, _ := newTestConfigMemberRemoveNet(t)
 	groupId := net.inbox(first, "the leaving member's group", protocol.RepoInbox_REPO_INBOX_GROUP)
-	sidecar, _, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+	sidecar, _, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
 	shown := testMemberRevokePlanId(t, sidecar, member)
 	lost := &InboxKeysError{}
 	if held, err := sidecar.HoldMemberRemoval(t.Context(), &MemberRemoveArgs{MemberId: member, PlanId: shown, Origin: SidecarActConfirmed}); held != nil ||

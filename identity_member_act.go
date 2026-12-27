@@ -284,7 +284,8 @@ func (self *Sidecar) CheckMemberAct(subject *MemberActSubject) error {
 	if err != nil {
 		return err
 	}
-	own, held := self.OwnMemberId()
+	// the person and what they may do, by one and the same state
+	own, held := state.deviceMember(identity.SidecarId)
 	if !held {
 		return ErrSidecarApprovalAuthority
 	}
