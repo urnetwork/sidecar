@@ -51,7 +51,6 @@ var closedInTheCore = map[string]string{
 	"evsservice EvacuatorSettings.SetAsideDeletedRepos":         "counsel, who says whether a copy is as good as the original",
 
 	// another change turns it on or takes it out before the release
-	". AclPrefixSettings.Enabled":                  "rights folder by folder",
 	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
 	"gkmservice GkmServiceSettings.DraftMls":       "nothing: the code goes, since key deliveries are the one standard",
 }

@@ -313,6 +313,7 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 	}
 	old := urStorageCopiesHolder(page)
 	self.cli.printf("%s keeps your network's storage from now on, and %s loses its access to your network.\n", urStorageCopyName(row), old)
+	self.signsOut(page)
 	if 0 < row.CurrentAtMs {
 		self.cli.printf("The copy is from %s. What was saved only on %s after that is gone.\n", urStorageRestoreTime(row.CurrentAtMs), old)
 	} else {
@@ -344,6 +345,13 @@ func (self *urStorageCopies) use(ctx context.Context, device string) error {
 		return err
 	}
 	return self.follow(ctx)
+}
+
+// Says what the lost device's removal does to its app, where it does something.
+func (self *urStorageCopies) signsOut(page *sidecar.StorageCopies) {
+	if words := urSignOutWords(page.OldSignOut); words != "" {
+		self.cli.printf("%s\n", words)
+	}
 }
 
 // The page and row once it is known what the copy doesn't have.
@@ -401,6 +409,7 @@ func (self *urStorageCopies) removeLost(ctx context.Context, page *sidecar.Stora
 	}
 	old := urStorageCopiesOld(page)
 	self.cli.printf("Your network's storage is on %s now. %s still has access to your network.\n", urStorageCopiesHolder(page), old)
+	self.signsOut(page)
 	confirmed, err := confirmOnTty(self.cli, fmt.Sprintf("Remove %s from your network, so that it can't bring old files back?", old))
 	if err != nil {
 		return err

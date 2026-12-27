@@ -91,7 +91,6 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 			}
 			return mailSendMayAsk(plan.binding, plan)(ctx)
 		},
-
 		asksPerson: content.asksEach,
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
