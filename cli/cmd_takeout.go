@@ -61,9 +61,8 @@ var urTakeoutLeftWords = map[sidecar.TakeoutLeftKind]string{
 	sidecar.TakeoutLeftLoginsHere:    "Saved logins. This computer can't ask for your password, so take them out on one that can.",
 	sidecar.TakeoutLeftTeam:          "%d folders of your Team. Its Owner can take them out.",
 	sidecar.TakeoutLeftUnread:        "%d things that couldn't be read",
-	// a later core's kinds, by their ids until this branch has them
-	"members": "%d folders and repositories that other members keep to themselves",
-	"drafts":  "%d branches that only one device keeps",
+	sidecar.TakeoutLeftMembers:       "%d folders and repositories that other members keep to themselves",
+	sidecar.TakeoutLeftDrafts:        "%d branches that only one device keeps",
 }
 
 // Why nothing began, or why a copy stopped.
