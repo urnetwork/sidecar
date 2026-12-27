@@ -21,6 +21,10 @@
 //	          guest_sign_in_required for a person with no sign-in; 503 unavailable where the host holds no Stripe checkout
 //	          or no payer key
 //
+// With "at_renewal" the tier holds from the plan's next renewal and nothing is charged now, "renews_tier" naming what the
+// person saw it renew as (controller/compute_tier_renewal.go): answered {"changed": true, "start_ms"}, the renewal's time,
+// or refused 409 plan_moved (another plan renews by now), plan_in_store or plan_payer (another member's card pays).
+//
 // A tier that a store bills is sold here as any other is (§48.6): the payment is taken where the person is.
 //
 // The session's url is answered once and logged nowhere; the card is Stripe's alone.
@@ -66,6 +70,8 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			TopUpPackCredits  int64  `json:"top_up_pack_credits"`
 			MonthLimitNanoUsd int64  `json:"month_limit_nano_usd"`
 			Tier              int16  `json:"tier"`
+			AtRenewal         bool   `json:"at_renewal"`
+			RenewsTier        int16  `json:"renews_tier"`
 		}{}
 		decoder := json.NewDecoder(bytes.NewReader(request.Body))
 		decoder.DisallowUnknownFields()
@@ -98,6 +104,8 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			TopUpPackCredits:  body.TopUpPackCredits,
 			MonthLimitNanoUsd: body.MonthLimitNanoUsd,
 			Tier:              sidecar.ComputeTier(body.Tier),
+			AtRenewal:         body.AtRenewal,
+			RenewsTier:        sidecar.ComputeTier(body.RenewsTier),
 		})
 		switch {
 		case errors.Is(err, controller.ErrComputeCheckoutArgs):
@@ -123,9 +131,14 @@ func NewComputeCheckoutHandler(settings *model.ComputeLedgerSettings, secrets fu
 			return nil, ComputeApiLimitRefusal(string(answer.Refusal), answer.MaxNanoUsd, answer.RetryTime, now)
 		}
 		if answer.Changed {
+			startMs := int64(0)
+			if !answer.StartTime.IsZero() {
+				startMs = answer.StartTime.UnixMilli()
+			}
 			return &struct {
-				Changed bool `json:"changed"`
-			}{Changed: true}, nil
+				Changed bool  `json:"changed"`
+				StartMs int64 `json:"start_ms,omitempty"`
+			}{Changed: true, StartMs: startMs}, nil
 		}
 		session := answer.Session
 		if session == nil || session.Url == "" || session.ExpireTime.IsZero() {

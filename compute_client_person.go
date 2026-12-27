@@ -92,10 +92,10 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 		if err != nil {
 			return nil, false, err
 		}
-		if err := tiers.PlanRefusal(); err != nil {
+		if err := tiers.refusalOf(purchase); err != nil {
 			return nil, false, err
 		}
-		if current := tiers.Review(purchase.Tier); current == nil || *current != *reviewed {
+		if current := tiers.ReviewOf(purchase); current == nil || *current != *reviewed || !current.covers(purchase) {
 			return nil, false, ErrComputeReviewMoved
 		}
 	}
@@ -103,7 +103,7 @@ func (self *ComputePersonClient) Checkout(ctx context.Context, args *ComputeChec
 	if err := self.call(ctx, http.MethodPost, "/compute/checkout", purchase, answer); err != nil {
 		return nil, true, err
 	}
-	checkout, err = answer.checkout(self.settings, purchase.Tier)
+	checkout, err = answer.checkout(self.settings, purchase)
 	return checkout, true, err
 }
 

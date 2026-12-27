@@ -500,6 +500,9 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	if _, err := computePayerKey(ComputeRegisteredLedgerSecrets()); err != nil {
 		return nil, err
 	}
+	if request.AtRenewal {
+		return computeTierAtRenewal(env, ctx, settings, stripe, request, product)
+	}
 	if !ComputePlanSalesOpen(env, ctx, request.NetworkId) {
 		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalPlansClosed}, nil
 	}
@@ -586,7 +589,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 			}
 			now := clock.Now()
 			credits := product.ComputeCredits
-			locked.MonthlyCredits = &credits
+			locked.MonthlyCredits, locked.MonthlyStartTime = &credits, nil
 			if err := model.ComputeAutoRenewPutInTx(env, changeCtx, tx, locked, now); err != nil {
 				return err
 			}
@@ -748,7 +751,7 @@ func ComputeMonthlySubscribed(env operator.Env, ctx context.Context, settings *m
 		}
 		row.Enabled = true
 		row.Market = model.ComputeMarketStripe
-		row.MonthlyCredits = &credits
+		row.MonthlyCredits, row.MonthlyStartTime = &credits, nil
 		row.PayerMemberId, row.StripeCustomerId, row.StripeSubscriptionId = &payer, &customer, &subscriptionId
 		row.OffReason = nil
 		row.StoreRef = nil
@@ -1229,7 +1232,7 @@ func computeStoreReportRow(monthly *model.ComputeAutoRenew, report *ComputeStore
 	credits, storeRef := nextCredits, report.StoreRef
 	row.Enabled = report.Renews
 	row.Market = report.Market
-	row.MonthlyCredits = &credits
+	row.MonthlyCredits, row.MonthlyStartTime = &credits, nil
 	row.StoreRef = &storeRef
 	// a store's plan charges no card: an ended Stripe plan's customer and subscription leave the row, so a late
 	// webhook of it finds none

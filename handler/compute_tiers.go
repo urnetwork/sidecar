@@ -319,6 +319,13 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 			storeSidecarId := sidecar.Id(*row.StoreSidecarId)
 			answer.Period.StoreSidecarId = &storeSidecarId
 		}
+		next, start, err := controller.ComputeTierNextOf(env, ctx, ledger, row)
+		if err != nil {
+			return nil, err
+		}
+		if next != 0 {
+			answer.Period.NextTier, answer.Period.NextStartMs = next.String(), start.UnixMilli()
+		}
 	}
 	other, err := controller.ComputeOtherPlanOf(env, ctx, ledger, caller.NetworkId)
 	if err != nil {
