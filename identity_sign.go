@@ -120,7 +120,7 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 
 	case bridge.SignedType_SIGNED_BRIDGE_BLOCK, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, bridge.SignedType_SIGNED_BRIDGE_ROUTE,
 		bridge.SignedType_SIGNED_BRIDGE_MAP, bridge.SignedType_SIGNED_BRIDGE_EGRESS, bridge.SignedType_SIGNED_BRIDGE_ALIAS,
-		bridge.SignedType_SIGNED_BRIDGE_WITHDRAW:
+		bridge.SignedType_SIGNED_BRIDGE_WITHDRAW, bridge.SignedType_SIGNED_SHARE_STATEMENT:
 		return bridge.SignedPurposeBridge, true
 	case bridge.SignedType_SIGNED_WINDOW_DELEGATION:
 		return "window-delegation", true
@@ -229,9 +229,10 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 // its signer's identity key (§17.8's forwarding roles): a SidecarRevoke, MemberRevoke, Suspend, GrantRevoke,
 // BridgeWithdraw and DelegationRevoke, and a Delegation, whose forwarding kind supersedes the older key; an
 // Unsuspend, as QD-1732 lists it; a WindowDelegation, which a host checks under the subject's
-// BridgeIdentity.identity_key_sha256 (§17.9's verify); and an enclave's setup statement, which an incarnation hands
-// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); and a paired
-// device's two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go). A statement
+// BridgeIdentity.identity_key_sha256 (§17.9's verify); an enclave's setup statement, which an incarnation hands
+// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); a paired device's
+// two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go); and a share's
+// statement, which another network's devices check under the hash the invite's table named (decision 1593). A statement
 // outside these carries none: its verifiers find the key by its row's hash (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
@@ -240,7 +241,8 @@ func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW,
 		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
 		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
-		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY:
+		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY,
+		bridge.SignedType_SIGNED_SHARE_STATEMENT:
 		return true
 	}
 	return false
