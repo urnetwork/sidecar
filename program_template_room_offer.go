@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What the device's own enclaves offer a template (DESIGN-COMPUTE §41.6, §41.9). The person's agents' enclave runs the
 // checks, over the connection that admitted it, and the repository is one of the network's own on EVS: an enclave

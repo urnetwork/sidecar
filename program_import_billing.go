@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Whose budget an import's model calls spend (DESIGN-COMPUTE §43.7, QD-2211). An import's enclave runs that import and
 // nothing else, and the device that got it reserved one billing agent for it, which outlives the enclave across updates.

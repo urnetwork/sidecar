@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The files of a running import's container as its daemon writes and reads them: the approved pack, the harness's trust,
 // and the settings a seal covers (§43.9). Each name is resolved under the container's root by the kernel's own checks

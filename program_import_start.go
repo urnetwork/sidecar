@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A person's own Start of a stopped import (DESIGN-COMPUTE §43.7, §16.3). A launch source that can prove the person's word
 // starts it with no approval. The shipped client's cannot (enclave_broker_source.go), so there the Start asks kind 19 as
