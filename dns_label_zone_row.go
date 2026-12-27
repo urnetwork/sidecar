@@ -34,7 +34,7 @@ func (self *Sidecar) networkLabelZoneRow(ctx context.Context) (*DnsZone, Network
 	if err != nil {
 		return nil, NetworkLabelRow{}, err
 	}
-	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias}, zone.RetiringAliases)
+	row, err := networkLabelAnswerRow(NetworkLabelRow{Root: zone.Root, NetworkId: zone.NetworkId, Label: zone.Label, Alias: zone.Alias, AliasNoMail: zone.AliasNoMail}, zone.RetiringAliases)
 	if err != nil {
 		return zone, NetworkLabelRow{}, err
 	}

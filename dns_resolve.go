@@ -122,6 +122,8 @@ type NetworkLabelRow struct {
 	Label string `json:"label,omitempty"`
 	// Empty while the network has none.
 	Alias string `json:"alias,omitempty"`
+	// The alias takes and sends no mail (DnsZone.AliasNoMail), so mail knows the network by its label alone.
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// Aliases in their 90 days of retiring, which still name this network.
 	RetiringAliases []string `json:"retiring_aliases,omitempty"`
 	// When each of RetiringAliases tombstones, by alias. A table bounds an alias it takes with none (the file's
@@ -282,10 +284,18 @@ func networkLabelRowAt(row NetworkLabelRow, now time.Time) NetworkLabelRow {
 	return row
 }
 
+// The row as mail reads it: an alias that takes no mail is none of the network's mail names.
+func (self NetworkLabelRow) forMail() NetworkLabelRow {
+	if self.AliasNoMail {
+		self.Alias, self.AliasNoMail = "", false
+	}
+	return self
+}
+
 // Whether two rows hold the same names and times.
 func equalNetworkLabelRow(row NetworkLabelRow, other NetworkLabelRow) bool {
 	return row.Root == other.Root && row.NetworkId == other.NetworkId && row.Label == other.Label &&
-		row.Alias == other.Alias && row.LegacyName == other.LegacyName && slices.Equal(row.RetiringAliases, other.RetiringAliases) &&
+		row.Alias == other.Alias && row.AliasNoMail == other.AliasNoMail && row.LegacyName == other.LegacyName && slices.Equal(row.RetiringAliases, other.RetiringAliases) &&
 		maps.EqualFunc(row.RetiringAliasTombstoneTimes, other.RetiringAliasTombstoneTimes, time.Time.Equal)
 }
 
@@ -314,6 +324,7 @@ func canonicalNetworkLabelRow(row NetworkLabelRow) (NetworkLabelRow, error) {
 	if row.Alias != "" && !isDnsLowerLdhLabel(row.Alias) {
 		return row, fmt.Errorf("network labels: alias %q is not a label", row.Alias)
 	}
+	row.AliasNoMail = row.AliasNoMail && row.Alias != ""
 	retiringAliases := []string{}
 	for _, alias := range row.RetiringAliases {
 		alias = dnsAsciiLower(alias)
@@ -518,11 +529,12 @@ func (self *NetworkLabelTable) Refresh(ctx context.Context, api *SidecarApi, roo
 		return fmt.Errorf("sidecar api %s: %w", sidecarLabelRoute, ErrSidecarApiReply)
 	}
 	row, err := networkLabelAnswerRow(NetworkLabelRow{
-		Root:       root,
-		NetworkId:  networkId,
-		Label:      answer.Label,
-		Alias:      answer.Alias,
-		LegacyName: legacyName,
+		Root:        root,
+		NetworkId:   networkId,
+		Label:       answer.Label,
+		Alias:       answer.Alias,
+		AliasNoMail: answer.AliasNoMail,
+		LegacyName:  legacyName,
 	}, answer.RetiringAliases)
 	if err != nil {
 		return fmt.Errorf("sidecar api %s: %w: %w", sidecarLabelRoute, ErrSidecarApiReply, err)
