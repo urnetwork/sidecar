@@ -104,6 +104,10 @@ const (
 	ApprovalNoteDoesMoveTag        = "does_move_tag"
 	ApprovalNoteDoesHostRuns       = "does_host_runs"
 	ApprovalNoteDoesPushAgain      = "does_push_again"
+
+	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
+	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
+	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
 )
 
 // The English sentences by id.
@@ -171,6 +175,9 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesMoveTag:         "This push moves a tag that the git host has now.",
 	ApprovalNoteDoesHostRuns:        "It changes files that tell the git host what to run.",
 	ApprovalNoteDoesPushAgain:       "This session has asked for this same push before.",
+
+	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
+	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
 }
 
 // The note of an id of what approving does.
@@ -362,6 +369,10 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		add(ApprovalNoteDoesPush, len(ids) == 0)
 		add(ApprovalNoteDoesHostRuns, 0 < len(push.Runs))
 		add(ApprovalNoteDoesPushAgain, 0 < push.Attempt)
+	case SidecarActionGivenFolderChange:
+		change, err := parseGivenFolderChange(action.GetDeviceAction())
+		add(ApprovalNoteDoesGivenFolderDelete, err == nil && change.Deletes)
+		add(ApprovalNoteDoesGivenFolderReplace, len(ids) == 0)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

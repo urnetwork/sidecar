@@ -10,6 +10,7 @@
 //	mail       m/ on the main ref of the member's own mailbox: a message that another device filed. Never the mailbox
 //	           whole: a message that is read or moved elsewhere wakes nobody. A Community receiver wakes its paired
 //	           devices itself (mail_remote_wake.go), and needs none
+//	ends       ends/ on the main ref of the member's vault: what ended on another device of theirs (sidecar_wake_ends.go)
 //	requests   where members ask each other for access (SidecarDirectorySettings.AccessRequests), the paths of the team
 //	           directory's notices that the open app holds too: the targets whose requests this device decides, and each
 //	           request of its own that may still be answered. They go with the approvals, since they are asked and
@@ -44,6 +45,8 @@ var ErrWakeLeasesNoEvs = errors.New("wake leases: no evs client")
 type WakeLeasesArgs struct {
 	Approvals bool
 	Mail      bool
+	// what ended on the person's other devices
+	Ends bool
 }
 
 // What HoldWakeLeases holds.
@@ -52,6 +55,8 @@ type WakeLeasesHeld struct {
 	Approvals *ApprovalPhoneResynced
 	// The member's mailbox is leased.
 	Mailbox bool
+	// What ends on the member's other devices is leased.
+	Ends bool
 	// How many paths of requests for access are leased; 0 while members can't ask for any.
 	RequestPathCount int
 	// Mail is wanted here, and the member has the notifications of every address of theirs off, so the mailbox isn't leased.
@@ -73,6 +78,8 @@ type sidecarWakeLeases struct {
 	leaser       *approvalPhoneEvsLeaser
 	mailboxId    Id
 	mailboxLease *EvsSubscription
+	endsVaultId  Id
+	endsLease    *EvsSubscription
 
 	directoryId Id
 	// by the paths of each
@@ -114,7 +121,7 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		leases.client, leases.leaser = client, newApprovalPhoneEvsLeaser(self.ctx, client)
 	}
 	held := &WakeLeasesHeld{}
-	var err, mailErr, requestsErr error
+	var err, mailErr, endsErr, requestsErr error
 	wereOff := leases.approvalsOff.Swap(!args.Approvals)
 	if args.Approvals {
 		phoneArgs := &ApprovalPhoneArgs{Leaser: leases.leaser}
@@ -149,6 +156,12 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		mailErr = leases.holdMailbox(ctx, mailboxId)
 	}
 	held.Mailbox = leases.mailboxLease != nil
+	if args.Ends {
+		endsErr = leases.holdEnds(ctx, self)
+	} else {
+		leases.endEnds()
+	}
+	held.Ends = leases.endsLease != nil
 	if args.Approvals && self.settings.Directory.AccessRequests {
 		requestsErr = leases.holdRequests(ctx, self)
 	} else {
@@ -159,10 +172,10 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context, args *WakeLeasesArgs) (
 		// all that this device is to be woken by is held: what else an earlier process left goes, as after its member may
 		// approve nothing here any more
 		client.subscriber.endEach(func(state *evsSubscriptionState) bool {
-			return state.stored && state.wakes && (requestsErr == nil || !evsLeasesRequests(state))
+			return state.stored && state.wakes && (requestsErr == nil || !evsLeasesRequests(state)) && (endsErr == nil || !evsLeasesEnds(state))
 		})
 	}
-	return held, errors.Join(err, mailErr, requestsErr)
+	return held, errors.Join(err, mailErr, endsErr, requestsErr)
 }
 
 // Whether state is the lease of a mailbox's messages. No approval's is: theirs are of a/, or of a whole repo.
@@ -183,7 +196,7 @@ func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 		phone.Close()
 	}
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool {
-		return state.wakes && !evsLeasesMailbox(state) && !evsLeasesRequests(state)
+		return state.wakes && !evsLeasesMailbox(state) && !evsLeasesEnds(state) && !evsLeasesRequests(state)
 	})
 }
 
@@ -196,6 +209,39 @@ func (self *sidecarWakeLeases) endRequests() {
 func (self *sidecarWakeLeases) endMailbox() {
 	self.mailboxId, self.mailboxLease = Id{}, nil
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesMailbox(state) })
+}
+
+// Leases what ends on the member's other devices, nothing while they have no vault.
+func (self *sidecarWakeLeases) holdEnds(ctx context.Context, sidecar *Sidecar) error {
+	vaultId, err := sidecar.wakeEndsVaultId()
+	if errors.Is(err, ErrHarnessConfigNoVault) {
+		self.endEnds()
+		return nil
+	}
+	if err != nil {
+		// nobody knows better, so what stands goes on
+		return err
+	}
+	if self.endsLease != nil && self.endsVaultId == vaultId {
+		// the client's rounds renew it
+		return nil
+	}
+	if self.endsLease != nil {
+		self.endsLease.Close()
+		self.endsVaultId, self.endsLease = Id{}, nil
+	}
+	lease, err := self.client.Repo(vaultId).Subscribe(ctx, &EvsSubscribeArgs{RefName: EvsMainRefName, Paths: []string{wakeEndsDirectory}, Wakes: true})
+	if err != nil {
+		return err
+	}
+	self.endsVaultId, self.endsLease = vaultId, lease
+	return nil
+}
+
+// Ends the lease that wakes this device for what ends elsewhere.
+func (self *sidecarWakeLeases) endEnds() {
+	self.endsVaultId, self.endsLease = Id{}, nil
+	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesEnds(state) })
 }
 
 // Forgets what this process holds, once no call takes any more. evs keeps the leases: they wake the closed app.
@@ -211,6 +257,7 @@ func (self *sidecarWakeLeases) letGo(sidecar *Sidecar) {
 		phone.Close()
 	}
 	self.mailboxId, self.mailboxLease = Id{}, nil
+	self.endsVaultId, self.endsLease = Id{}, nil
 	self.directoryId, self.requestLeases = Id{}, nil
 }
 
@@ -383,7 +430,8 @@ func (self *approvalPhoneEvsLeaser) Drop(lease ApprovalPhoneLease) error {
 	return nil
 }
 
-// The kept subscriptions of repoId's approval leases, by the lease each is. The mailbox's are none of them.
+// The kept subscriptions of repoId's approval leases, by the lease each is. The mailbox's are none of them, nor are the
+// vault's of what ended.
 func (self *approvalPhoneEvsLeaser) kept(repoId Id) (map[ApprovalPhoneLease][]Id, error) {
 	subscriber := self.client.subscriber
 	if err := subscriber.load(); err != nil {
@@ -397,7 +445,7 @@ func (self *approvalPhoneEvsLeaser) kept(repoId Id) (map[ApprovalPhoneLease][]Id
 	defer subscriber.stateLock.Unlock()
 	kept := map[ApprovalPhoneLease][]Id{}
 	for _, state := range subscriber.subscriptions {
-		if !state.stored || !state.wakes || state.repoId != repoId {
+		if !state.stored || !state.wakes || state.repoId != repoId || evsLeasesEnds(state) {
 			continue
 		}
 		lease := ApprovalPhoneLease{RepoId: repoId}

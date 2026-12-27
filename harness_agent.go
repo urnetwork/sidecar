@@ -1247,6 +1247,7 @@ func (self *harnessAgent) isClosed() bool {
 
 // Emits event as the agent's.
 func (self *harnessAgent) emit(event *HarnessEvent) {
+	self.harness.atWork.stepCount.Add(1)
 	if event.Type == HarnessEventQueueUpdate {
 		self.stateLock.Lock()
 		self.workEntryAgent().workActivity.setQueued(self.id, len(self.shownSteeringWithLock())+len(self.followUps) != 0)
@@ -1640,6 +1641,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 		}
 	}
 	self.running = true
+	self.harness.atWork.began()
 	self.cutOff = false
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
 	self.idle = self.nextIdle
@@ -1695,6 +1697,7 @@ func (self *harnessAgent) endRun() {
 		self.nextIdle, self.settled, self.stopping = nil, false, false
 	}
 	self.stateLock.Unlock()
+	self.harness.atWork.ended(self, stopped)
 	// The app came back while the run was still settling, when Resume finds it running and nobody asks again. Asked
 	// before the agent reads idle: whoever waited for that finds it paused, and only a later return's report resumes it.
 	returned := paused && self.foreground()
@@ -2476,9 +2479,10 @@ type harnessPause struct {
 	reviewed harnessReviewBatch
 }
 
-// Whether the loop may start an item now: always on a desktop, on a phone only in the foreground.
+// Whether the loop may start an item now: always on a desktop, on a phone only in the foreground, or for as long as the OS
+// lets the app work on after its person left it.
 func (self *harnessAgent) foreground() bool {
-	return self.harness.inForeground()
+	return self.harness.inForeground() && self.harness.modelRuns(self)
 }
 
 var errHarnessBackgrounded = errors.New("the app left the foreground")

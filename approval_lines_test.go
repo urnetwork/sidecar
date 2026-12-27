@@ -333,7 +333,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -864,6 +864,8 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: git["git_push_again"], want: []string{ApprovalNoteDoesPush, ApprovalNoteDoesHostRuns, ApprovalNoteDoesPushAgain}},
 		{action: git["git_push_tags"], want: []string{ApprovalNoteDoesDeleteRef, ApprovalNoteDoesMoveTag}},
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
+		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
+		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
 	} {
 		got := []string{}
 		for _, note := range approvalMeaningNotes(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Version: each.version},

@@ -120,6 +120,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesDeleteRef: true, ApprovalNoteDoesMoveTag: true, ApprovalNoteDoesHostRuns: true,
 	ApprovalNoteDoesAssistantRead: true, ApprovalNoteDoesAssistantChange: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
+	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
 }
