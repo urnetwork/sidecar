@@ -163,7 +163,7 @@ func (self *urStorageWizard) offerHome(ctx context.Context, look *sidecar.Daemon
 		lines = append(lines, "  If that browser's data is cleared, all of it is gone. A phone or a computer keeps it safer.")
 	}
 	if place.JoinsAdmins {
-		lines = append(lines, fmt.Sprintf("  The move makes %s an admin of what your other devices made, too, for good.", to))
+		lines = append(lines, fmt.Sprintf("  The move makes %s an admin of what your other devices made, too, for good. So it does for the Team's mail settings, if nobody else is one any more.", to))
 	}
 	for _, line := range urStorageStaysLines(migration, place.Stays, "") {
 		lines = append(lines, "  "+line)

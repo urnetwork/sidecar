@@ -45,7 +45,7 @@ func TestUrStorageMovesSayWhatOnlyItsOwnerCanMove(t *testing.T) {
 	up := &testUrMigrations{plan: "network_pro", lists: [][]*sidecar.DaemonStorageMigration{{}}}
 	out, _ = testUrMove(t, startTestUrMoveDaemon(t, up, &sidecar.DaemonStorageLookForTeamReply{Migration: offer}), "n")
 	for _, want := range []string{
-		"  The move makes this computer an admin of what your other devices made, too, for good.\n",
+		"  The move makes this computer an admin of what your other devices made, too, for good. So it does for the Team's mail settings, if nobody else is one any more.\n",
 		"  What only its owner can move stays on this computer: passwords, mail, sessions and folders of Kim.",
 		"  Keep this computer on until then.\n",
 	} {

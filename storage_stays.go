@@ -67,7 +67,8 @@ func (self *Sidecar) StorageStaysDeleteTime(source StorageStoreRef) *time.Time {
 // The member who alone may have the repo of row moved, where that isn't sidecarId's person: nil for one that this person
 // answers for, which is their own by its owner or by a device of theirs that administers it, and for the network's. Where no
 // standing device of a person's administers it, the devices that did say whose it is, parked and removed ones among them,
-// and a repo that another member had a part in stays that one's. The zero id is nobody known: only a machine administers it.
+// and a repo that another member had a part in stays that one's: but for the Team's own mail (storageTeamMail), which would
+// stay for everybody. The zero id is nobody known: only a machine administers it.
 func storageRepoStays(state *ConfigState, row *protocol.AclRepo, sidecarId Id) *Id {
 	thisId, member := configRowMember(state.SidecarRow(sidecarId))
 	if !member || row == nil {
@@ -96,6 +97,9 @@ func storageRepoStays(state *ConfigState, row *protocol.AclRepo, sidecarId Id) *
 	if otherId != nil {
 		return otherId
 	}
+	if storageTeamMail(row) {
+		return nil
+	}
 	own := false
 	for _, admin := range slices.Backward(row.GetAdmins()) {
 		adminId, err := IdFromBytes(admin.GetSidecarId())
@@ -114,6 +118,14 @@ func storageRepoStays(state *ConfigState, row *protocol.AclRepo, sidecarId Id) *
 		return nil
 	}
 	return &Id{}
+}
+
+// Whether the repo of row is the whole network's by what it is: its mail settings, its admin inbox or its Team inbox. A
+// removal hands them to nobody, the log takes another Owner's or Admin's device as an admin of them, and there is one of
+// each, so a new one can't be made in its place. A group's inbox is its members'.
+func storageTeamMail(row *protocol.AclRepo) bool {
+	return row.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && !aclRepoRowOwnerBound(row) || AclRepoIsTeamInbox(row) ||
+		AclRepoIsInbox(row) && row.GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN
 }
 
 // The members whose standing devices administer the repo of row, in the rows' order.

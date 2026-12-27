@@ -161,9 +161,61 @@ func TestAMoveTakesNoFolderWhoseDeviceIsGone(t *testing.T) {
 	if memberId := storageRepoStays(lost, stands(stays.member.sidecarId, stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != stays.memberId {
 		t.Fatalf("a folder that another member had a part in: %v", memberId)
 	}
+	for label, row := range map[string]*protocol.AclRepo{
+		"the admin inbox": {Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN},
+		"the Team inbox":  {Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM},
+	} {
+		row.Admins = stands(stays.member.sidecarId).Admins
+		if memberId := storageRepoStays(state, row, stays.next.sidecarId); memberId != nil {
+			t.Fatalf("%s stays with whoever left: %s", label, *memberId)
+		}
+	}
+	group := stands(stays.member.sidecarId)
+	group.Inbox = protocol.RepoInbox_REPO_INBOX_GROUP
+	if memberId := storageRepoStays(state, group, stays.next.sidecarId); memberId == nil || *memberId != stays.memberId {
+		t.Fatalf("a group's inbox: %v", memberId)
+	}
 	machine := with(stays.holder.sidecarId, func(row *bridge.SidecarRow) { row.MemberId, row.TagIds = nil, [][]byte{NewId().Bytes()} })
 	if memberId := storageRepoStays(machine, stands(stays.holder.sidecarId), stays.next.sidecarId); memberId == nil || *memberId != (Id{}) {
 		t.Fatalf("a folder that only a machine administers: %v", memberId)
+	}
+}
+
+// The network's mail settings go along though the colleague who made them has left: the way up says before the yes that
+// this device becomes an admin of them, and the way home asks. While that colleague's device stands they stay with it.
+func TestAMoveTakesTheTeamsMailOfWhoeverLeft(t *testing.T) {
+	stays := newStorageStaysTestNet(t)
+	net := stays.net
+	colleagueId := testConfigId("a colleague")
+	net.admitMember(net.owner, colleagueId, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	colleague := net.device("the colleague's device", colleagueId)
+	net.admitDevice(net.owner, colleague, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	mailcfgId, now := NewId(), time.UnixMilli(net.timeMs)
+	net.mustPost(colleague, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailcfgId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,
+	})
+	look := func() (home *SidecarMigrationRepo, up *SidecarMigrationRepo) {
+		t.Helper()
+		state := net.log.State()
+		homeRepos, err := storageMigrationWholeReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upRepos, err := storageMigrationReposFrom(state, stays.next.sidecarId, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := storageUpgradeRights(state, stays.next.sidecarId, upRepos, now); err != nil {
+			t.Fatal(err)
+		}
+		return testStorageRepo(t, homeRepos, mailcfgId), testStorageRepo(t, upRepos, mailcfgId)
+	}
+	if home, up := look(); home.Stays == nil || *home.Stays != colleagueId || up.Stays == nil || *up.Stays != colleagueId {
+		t.Fatalf("with the colleague's device: %+v, %+v", home, up)
+	}
+	net.revokeLost(net.owner, colleague.sidecarId)
+	if home, up := look(); home.Stays != nil || !home.Joins || up.Stays != nil || !up.JoinsAdmins() {
+		t.Fatalf("once the colleague has left: %+v, %+v", home, up)
 	}
 }
 
