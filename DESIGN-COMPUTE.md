@@ -12723,6 +12723,14 @@ whole     a query with no trigram (`.`, `\w+`, a literal under 3 bytes) and -v r
           --files lists the files in scope from the names index, -g and -t narrowing it there, and reads none
           (§39.12); --files-without-match prints the files the index rules out without reading them, and
           reads only the rest
+counts    --stats, and -q with --json, read every file in scope. --json alone does not: its summary counts a file
+          the index rules out among those searched, as ripgrep counts each file it opens, with the bytes the tree
+          states for it, which costs no read. That is ripgrep's count too, except for a file whose text is not
+          its bytes: one in UTF-16, one with a UTF-8 mark, one whose first NUL lies past the index's sniff. Only a
+          read tells those apart, so for them bytes_searched may say more than ripgrep's. A link, and a file past
+          --max-filesize, is not searched and not counted
+proposed  a flag in the index's rows for a file whose text is not its bytes, set when it is indexed: --json would
+          read such a file as one the index doesn't cover, and bytes_searched be ripgrep's always
 all       where the scope reaches past the latest buckets and the device lacks `all`'s current files, it fetches
           them first when they are smaller than the files they would rule out, as "search more" does
 ```

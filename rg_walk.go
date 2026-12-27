@@ -140,6 +140,9 @@ type rgWalkRead struct {
 	cached    bool
 	content   []byte
 	byteCount int64
+	// The text of a file that is withheld and was searched all the same, without a match, had this many bytes.
+	unmatched          bool
+	unmatchedByteCount int
 }
 
 // Used by directory providers that account for bytes they cannot deliver.

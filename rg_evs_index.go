@@ -34,10 +34,13 @@ type rgIndexCandidates struct {
 	head *evsFileVersionHead
 }
 
-// Whether a file's own rows at the held pin rule it out, and its origin where the caller asked for it.
+// Whether a file's own rows at the held pin rule it out, then its size and mode, and its origin where the caller asked
+// for it.
 type rgIndexVerdict struct {
-	excluded bool
-	info     *EvsFileInfo
+	excluded  bool
+	byteCount uint64
+	mode      uint32
+	info      *EvsFileInfo
 }
 
 // A ref may have an independent index on ur/index. The content version
@@ -201,6 +204,12 @@ func (self *rgIndexCandidates) excludes(ctx context.Context, name string, needsT
 	return verdict.info, verdict.excluded
 }
 
+// The size of a file that excludes has ruled out; false for a link, which is no file of its own.
+func (self *rgIndexCandidates) ruledOutByteCount(name string) (uint64, bool) {
+	verdict := self.verdicts[name]
+	return verdict.byteCount, verdict.excluded && verdict.mode != EvsGitModeSymlink
+}
+
 // Judges name, and the next files of its directory with it, by their current versions: read here, but for those that
 // another search at this head is reading now, for which name waits once.
 func (self *rgIndexCandidates) ask(ctx context.Context, name string, needsTrust bool) {
@@ -318,14 +327,14 @@ func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, nee
 		}
 	}
 	if !needsTrust {
-		return rgIndexVerdict{excluded: true}
+		return rgIndexVerdict{excluded: true, byteCount: uint64(version.byteCount), mode: version.mode}
 	}
 	// A negative match can itself expose a path. Check the original push
 	// before disclosing it, exactly as for a positive match.
 	if evsProvenanceRead == nil {
 		return rgIndexVerdict{}
 	}
-	return rgIndexVerdict{excluded: true, info: &EvsFileInfo{
+	return rgIndexVerdict{excluded: true, byteCount: uint64(version.byteCount), mode: version.mode, info: &EvsFileInfo{
 		RefId: self.refId, HeadVersion: self.version, Version: version.version, Mode: version.mode, SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
 	}}
 }

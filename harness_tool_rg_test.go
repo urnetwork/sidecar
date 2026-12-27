@@ -619,7 +619,8 @@ func TestHarnessRgWorkspaceCountModes(t *testing.T) {
 		{argv: []string{"-Uco", "aa", "input.txt"}, text: "4\n", exit: 0},
 		{argv: []string{"-Uc", "aa\naa", "input.txt"}, text: "1\n", exit: 0},
 		{argv: []string{"-Uco", "aa\naa", "input.txt"}, text: "1\n", exit: 0},
-		{argv: []string{"-nc", "-m1", "-A1", "aa", "input.txt"}, text: "1\n", exit: 0},
+		// ripgrep 15.2.0 counts a line of the context after the last one that -m allows, where it matches too
+		{argv: []string{"-nc", "-m1", "-A1", "aa", "input.txt"}, text: "2\n", exit: 0},
 		{argv: []string{"-c", "--files", "walk"}, text: "walk/one.txt\n", exit: 0},
 		{argv: []string{"-lc", "aa", "input.txt"}, text: "3\n", exit: 0},
 	} {

@@ -72,6 +72,22 @@ func testRgRecording(t *testing.T, name string, count int, files map[string]stri
 	}
 }
 
+// What a search selects, prints and counts where it ends before its file does: at the limit of -m with and without
+// context, at --stop-on-nonmatch, and at a NUL; and what --stats and --json then count as searched. ripgrep counts as far
+// as it had come in its line buffer, so the numbers differ with the flags. A line that begins with no line end before it,
+// as one of --null-data does, has no match of ^ to show unless the buffer begins with it.
+func TestRgEvsStopsAsRipgrep(t *testing.T) {
+	testRgRecording(t, "stops.txt", 38, map[string]string{
+		"late.dat":  strings.Repeat("zz\n", 30000) + "foo\nzz\n" + strings.Repeat("zz\n", 30000) + "\x00\nfoo\n",
+		"lines.txt": "fn\nfoo\nfn\nfoo tail\nmid\nfn foo\nfn\nfoo",
+		"long.txt":  strings.Repeat("zz\n", 40000) + "foo\nzz\nfoo\n" + strings.Repeat("zz\n", 40000),
+		"mid.dat":   "aa\nbb\ncc\nfoo\ndd\nee\n\x00ff\nfoo\ngg\n",
+		"nul.dat":   "fn\nfoo\n\x00z\nfn\nfoo\n",
+		"plain.txt": "aa\nfoo\nbb\ncc\nfoo\nfoo\ndd\nab foo\nfoo",
+		"rows.txt":  "foo\nab\x00x\nfoo\x00foo\x00ab foo\nfoo\n",
+	})
+}
+
 // What a pattern outside the grammar is refused with, in ripgrep's words and with its marks under the pattern, and which of
 // the strange ones it takes. The four that ripgrep answers with a hint at PCRE2, which ur rg has not, are left out.
 func TestRgEvsRefusesPatternsAsRipgrep(t *testing.T) {
