@@ -5,8 +5,7 @@
 // checks once it reads format 2, against a server that may lie about everything it stores. evs checks most of this
 // too, at 5c and 5h, and a reader trusts none of that.
 //
-//	format    a client whose composition installed this reader (EnableFormat2Reader) and whose EvsSettings.MaxFormat
-//	          is 2 accepts versioning 1 and 2, kind-5 and staged locators, flags 256 and 512 and fields 33 and 34;
+//	format    a client whose EvsSettings.MaxFormat is 2 accepts versioning 1 and 2, kind-5 and staged locators, flags 256 and 512 and fields 33 and 34;
 //	          any other answers each as format 1 does, FORMAT_UNSUPPORTED, never a fork, tampering or a missing
 //	          segment (D-EVS-39). The network extensions' leg links none of this file and so reads format 1 alone:
 //	          what it reads of evs is the config repo, which holds no versionless version
@@ -79,16 +78,15 @@ type EvsVersioningContext struct {
 	LockUnjudged bool
 }
 
-// Format 2's reader, which EnableFormat2Reader installs.
+// Format 2's reader.
 type evsFormat2Rules struct{}
 
-// Installs format 2's reader: from here the client takes format-2 constructs under this file's rules, while its
-// settings allow format 2 (EvsSettings.MaxFormat). A client is made without it and answers each construct
-// FORMAT_UNSUPPORTED until its composition calls this, as it writes none until SetFormat2Source admits it.
-func (self *EvsClient) EnableFormat2Reader() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.format2Reads = &evsFormat2Rules{}
+// Every client a leg with this file makes reads format 2 by this file's rules (NewEvsClient), while its settings allow
+// it (EvsSettings.MaxFormat).
+func init() {
+	evsNewFormat2Reader = func() evsFormat2Reader {
+		return &evsFormat2Rules{}
+	}
 }
 
 // Whether a ref takes no versionless version at all (§11.7's refused row): a config or mailcfg repo's, a git-mode

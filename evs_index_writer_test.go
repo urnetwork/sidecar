@@ -4,7 +4,7 @@ package sidecar
 
 // SEARCH-M10-13: the in-ref writer on the real push builder. Its hook adds the writer's head to a content write's plan,
 // versioning 2 and staged, naming the head's index_epoch and the push's one signed time, so one head CAS commits content
-// and index (§22.5's "entries ride the content push on file-mode refs"); it writes nothing outside the format2 gate, in
+// and index (§22.5's "entries ride the content push on file-mode refs"); it writes nothing in a client held to format 1, in
 // a config repo or with the index off; a replaced version with fewer chunks leaves tombstones for the dropped ones; the
 // sender plans a push again on an index 409 or INDEX_EPOCH and gives a content 409 back; and the store over EvsRepo
 // maps evs's refusals to the index's.
@@ -101,7 +101,6 @@ func testIndexWrittenSlot(t *testing.T, plan *EvsWritePlan, path string) *indexS
 // index_epoch and the push's signed time, which the entry's time is.
 func TestIndexWriterAddsItsHeadToTheContentPlan(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	content := []byte("a note about the harbor lights and the evening ferry schedule\n")
 	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/harbor.txt", Content: bytes.NewReader(content)})
@@ -160,8 +159,6 @@ func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
 	writer.world.autoRefs = true
 	writer.server.know(configPath)
 	client := writer.test.client
-	client.SetFormat2Source(func() bool { return true })
-	client.EnableFormat2Reader()
 	identity := client.args.Identity
 	var identityLost atomic.Bool
 	client.args.Identity = func() *SidecarIdentity {
@@ -213,61 +210,18 @@ func TestIndexWriterRefusesIdentityLossAfterView(t *testing.T) {
 	}
 }
 
-// The format2 gate closing while a write is planned, as it does between a notice of core's and the answer it asks
-// for, changes nothing of the plan: the index's files are written as index files, never versioned, which this device
-// itself would ignore at its next write. The next plan carries no index, and an index file alone is refused.
-func TestIndexWriterKeepsOneGateAPlan(t *testing.T) {
-	writer := newEvsTestWriter(t)
-	var closed atomic.Bool
-	writer.test.client.SetFormat2Source(func() bool { return !closed.Load() })
-	fake := testNewIndexRef()
-	indexWriter := testIndexWriterOn(t, writer, fake)
-	// the writer reads its clock once its view is loaded, past its own look at the gate and before its files are planned
-	indexWriter.args.clock = &testIndexWriterViewClock{Clock: writer.test.clock, afterView: func() { closed.Store(true) }}
-	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/a.txt", Content: strings.NewReader("words about the harbor\n"), Options: &EvsWriteOptions{}})
-	defer plan.closeContents()
-	planned := testIndexPlanned(plan)
-	if !closed.Load() || !plan.indexHooked || len(planned) == 0 {
-		t.Fatalf("the gate closed %t while %d index files were planned", closed.Load(), len(planned))
-	}
-	for path, file := range planned {
-		if file.Versioning != uint32(protocol.EvsVersioning_EVS_VERSIONING_INDEX) {
-			t.Errorf("%s is planned with versioning %d", path, file.Versioning)
-		}
-	}
-
-	next := writer.plan(t, false, &EvsPathWrite{Path: "notes/b.txt", Content: strings.NewReader("other words\n"), Options: &EvsWriteOptions{}})
-	defer next.closeContents()
-	if next.indexHooked || len(testIndexPlanned(next)) != 0 {
-		t.Error("a write planned with the gate closed carried the index")
-	}
-	for path := range planned {
-		writer.server.know(path)
-		alone, err := writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
-			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
-			Writes: []*EvsPathWrite{{Path: path, Content: strings.NewReader("a slot"), Options: &EvsWriteOptions{Reserved: EvsReservedIndex}}},
-		})
-		if alone != nil {
-			alone.closeContents()
-		}
-		if !errors.Is(err, ErrEvsFormatUnsupported) {
-			t.Errorf("an index file planned with the gate closed: %v", err)
-		}
-	}
-}
-
-// What the writer leaves out: outside the format2 gate, with the index off by an admin's settings, and a binary
+// What the writer leaves out: in a client held to format 1, with the index off by an admin's settings, and a binary
 // creation, the plan carries no index file, and the write is planned as it would be.
 func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
-	ungated := newEvsTestWriter(t)
-	testIndexWriterOn(t, ungated, testNewIndexRef())
-	plan := ungated.plan(t, false, &EvsPathWrite{Path: "notes/a.txt", Content: bytes.NewReader([]byte("plain words here\n"))})
+	held := newEvsTestWriter(t)
+	held.test.client.settings.MaxFormat = EvsRepoFormat1
+	testIndexWriterOn(t, held, testNewIndexRef())
+	plan := held.plan(t, false, &EvsPathWrite{Path: "notes/a.txt", Content: bytes.NewReader([]byte("plain words here\n"))})
 	if plan.indexHooked || len(testIndexPlanned(plan)) != 0 {
-		t.Fatal("a write outside the format2 gate carried the index")
+		t.Fatal("a write of a client held to format 1 carried the index")
 	}
 
 	off := newEvsTestWriter(t)
-	off.test.client.SetFormat2Source(func() bool { return true })
 	fake := testNewIndexRef()
 	admin := evsTestId("admin")
 	settingsFile, err := indexEncodeSettings(&protocol.IndexSettings{Off: true})
@@ -282,7 +236,6 @@ func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
 	}
 
 	binary := newEvsTestWriter(t)
-	binary.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, binary, testNewIndexRef())
 	plan = binary.plan(t, false, &EvsPathWrite{Path: "image.bin", Content: bytes.NewReader([]byte{0, 1, 2, 0, 0, 0, 3})})
 	names := indexNewPaths(false, indexRootNumber)
@@ -296,8 +249,6 @@ func TestIndexWriterLeavesAnEditorsDraftAlone(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
 	writer.world.autoRefs = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	draft := vaultDraftPrefix + "0f3c"
 	plan := func(name, content string) *EvsWritePlan {
@@ -328,7 +279,6 @@ func TestIndexWriterRemovalWritesItsTombstone(t *testing.T) {
 	if _, err := writer.write(t, "notes/gone.txt", []byte("words that will be removed soon\n")); err != nil {
 		t.Fatal(err)
 	}
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	plan := writer.plan(t, false, &EvsPathWrite{Path: "notes/gone.txt", Remove: true})
 	planned := testIndexPlanned(plan)
@@ -425,7 +375,6 @@ func TestIndexRefusalOfEvs(t *testing.T) {
 // sender sets them on the plan (1.2.3: a CLOSURE rewrites no head it has no other reason to touch).
 func TestIndexWriterLeavesAClosureAlone(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.test.client.SetFormat2Source(func() bool { return true })
 	testIndexWriterOn(t, writer, testNewIndexRef())
 	ctx := context.Background()
 	writer.server.know("notes/a.txt")

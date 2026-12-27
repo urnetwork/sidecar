@@ -45,7 +45,6 @@ func (self *testUrStorage) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodStorageStatus, false),
 		method(sidecar.DaemonMethodStorageCache, false),
 		method(sidecar.DaemonMethodStorageCap, true),
-		method(sidecar.DaemonMethodStorageFormat2, true),
 	}
 }
 
@@ -366,64 +365,6 @@ func TestUrStorageCapNeedsATerminalAndShowsRefusals(t *testing.T) {
 	}
 }
 
-// ur storage format2 says what changes and what is deleted for good, sends nothing without a yes on a terminal, and
-// sends the whole choice confirmed.
-func TestUrStorageFormat2AsksBeforeItIsSent(t *testing.T) {
-	reply := testUrStorageIsland()
-	reply.Storage.Format2, reply.Storage.Format2Purge = true, true
-	storage := &testUrStorage{reply: reply}
-	daemon := startTestStorageDaemon(t, storage)
-
-	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on"}); code == urExitOk || !strings.Contains(stderr.String(), "terminal") {
-		t.Fatalf("no terminal: exit %d, %q", code, stderr.String())
-	}
-	for _, c := range []struct {
-		arguments []string
-		asks      []string
-		silent    []string
-	}{
-		{arguments: []string{"on"}, asks: []string{"never changes back"}, silent: []string{"deleted for good"}},
-		{arguments: []string{"on", "--purge"}, asks: []string{"versioning is off is deleted for good"}, silent: []string{"History"}},
-		{arguments: []string{"on", "--drop"}, asks: []string{"History that is removed is deleted for good"}, silent: []string{"replaced"}},
-		{arguments: []string{"off"}, asks: []string{"Turn off storage format 2", "stays readable"}},
-	} {
-		cli, stdout, _ := newTestUrCli(daemon.socketPath)
-		tty := &testTty{lines: []string{"n"}}
-		cli.openTty = func() (urTty, error) { return tty, nil }
-		if code := cli.main(t.Context(), append([]string{"ur", "storage", "format2"}, c.arguments...)); code != urExitOk || !strings.Contains(stdout.String(), "nothing changed") {
-			t.Fatalf("%v, a no: exit %d, %q", c.arguments, code, stdout.String())
-		}
-		for _, text := range c.asks {
-			if !strings.Contains(tty.written.String(), text) {
-				t.Errorf("%v asks %q, without %q", c.arguments, tty.written.String(), text)
-			}
-		}
-		for _, text := range c.silent {
-			if strings.Contains(tty.written.String(), text) {
-				t.Errorf("%v asks %q, which it does not do", c.arguments, tty.written.String())
-			}
-		}
-	}
-	if calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2); len(calls) != 0 {
-		t.Fatalf("sent without a yes: %+v", calls)
-	}
-	cli, stdout, _ := newTestUrCli(daemon.socketPath)
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
-	if code := cli.main(t.Context(), []string{"ur", "storage", "format2", "on", "--purge"}); code != urExitOk {
-		t.Fatalf("exit %d", code)
-	}
-	calls := storage.callsOf(sidecar.DaemonMethodStorageFormat2)
-	if len(calls) != 1 || !calls[0].confirmed || string(calls[0].params) != `{"format2":"on","purge":true}` ||
-		!strings.Contains(stdout.String(), "storage format 2, deleting replaced content") {
-		t.Fatalf("a yes: %+v, %q", calls, stdout.String())
-	}
-	cli, stdout, _ = newTestUrCli(daemon.socketPath)
-	if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), "format:     storage format 2") {
-		t.Fatalf("status: exit %d, %q", code, stdout.String())
-	}
-}
-
 // ur storage cache goes at once, unconfirmed and with no terminal.
 func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
@@ -446,20 +387,19 @@ func TestUrStorageCacheGoesAtOnce(t *testing.T) {
 }
 
 // FS-141's CLI part: the extension's native host relays storage.status, whose state its bar shows, and refuses
-// storage.cap and storage.format2, the person's acts, before the daemon.
-func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
+// storage.cap, the person's act, before the daemon.
+func TestNativeHostRelaysStorageStatusAndRefusesThePersonsAct(t *testing.T) {
 	storage := &testUrStorage{reply: testUrStorageIsland()}
 	daemon := startTestStorageDaemon(t, storage)
 	stdout, _, code := runTestNativeHost(t, daemon.socketPath, nil, []string{"chrome-extension://" + testNativeHostChromeId + "/"},
 		`{"jsonrpc":"2.0","id":1,"method":"storage.status"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"storage.format2","params":{"format2":"on","purge":true}}`,
 	)
 	if code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
 	replies := testNativeHostReplies(t, stdout)
-	if len(replies) != 3 {
+	if len(replies) != 2 {
 		t.Fatalf("%d replies", len(replies))
 	}
 	result, _ := replies[0]["result"].(map[string]any)
@@ -467,8 +407,8 @@ func TestNativeHostRelaysStorageStatusAndRefusesThePersonsActs(t *testing.T) {
 	if state["mode"] != "island" || state["holder_this"] != true {
 		t.Errorf("status relayed %v", replies[0])
 	}
-	for i, method := range []string{sidecar.DaemonMethodStorageCap, sidecar.DaemonMethodStorageFormat2} {
-		if code, message := testNativeHostError(replies[i+1]); code != -32601 || !strings.Contains(message, "does not relay") {
+	for _, method := range []string{sidecar.DaemonMethodStorageCap} {
+		if code, message := testNativeHostError(replies[1]); code != -32601 || !strings.Contains(message, "does not relay") {
 			t.Errorf("%s answered %d %q", method, code, message)
 		}
 		if len(storage.callsOf(method)) != 0 {

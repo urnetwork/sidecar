@@ -285,12 +285,10 @@ func newDaemonHarnessBenchWorld(t *testing.T, appVersion string) (*testUrFollowW
 	network := world.networks[0]
 	networkId := network.NetworkId()
 	testUrHostedTier(world, networkId)
-	engineSettings := testUrHostedEnginesSettings()
-	engineSettings.EvsInstanceFormat = sidecar.EvsRepoFormat2
-	engines := enginenet.NewEngines(t, world.net, engineSettings)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(networkId)
 	id := networkId.String()
-	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q]}\n", id, id, id)); err != nil {
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  gkm: {enabled: true, networks: [%q]}\n", id, id)); err != nil {
 		t.Fatal(err)
 	}
 	instance, err := world.net.StartInstance("bench-cut-reader", &sidecartest.TestInstanceArgs{

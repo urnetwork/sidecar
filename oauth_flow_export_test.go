@@ -301,7 +301,7 @@ func (self *ConnectWorldForTest) Device(args *ConnectDeviceArgsForTest) *Connect
 		device.sealer.pagePurpose = servicePagePurpose
 	}
 	repos := &connectReposForTest{
-		testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device, versionless: true},
+		testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device},
 		world:               self,
 	}
 	connect := &ConnectDeviceForTest{

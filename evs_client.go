@@ -270,18 +270,15 @@ type EvsClient struct {
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
 	repoIdMirrors      map[Id]*EvsMirrorStore
 	mirrorSegmentCache *evsClientSegmentCache
-	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
-	// repo's ur/index and ur/lfs ref ids, derived once
+	// format 2's reader, set once at construction, nil on the ios_extension leg (evs_verify_format2.go), and each repo's
+	// ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
 	writeHook EvsWritePlanHook
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
-	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
-	// answers false
-	format2Source func() (admitted bool, known bool)
-	// The first host to bind this client's rollout for its network also owns the component's approval lookups.
+	// The first host of the client's own device to bind it, which owns the component's approval lookups (BindEvs).
 	effectLookupSidecar *Sidecar
 	// a new path's versioning rules, from the composition's config state (evs_write_versionless.go); nil reads as
 	// no rule
@@ -372,6 +369,9 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove,
 			observeStoreStop: args.observeStoreStop,
 		})
+	}
+	if evsNewFormat2Reader != nil {
+		self.format2Reads = evsNewFormat2Reader()
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)

@@ -192,12 +192,10 @@ func NewDirEvsWorld(net *Net, settings *DirEvsWorldSettings) *DirEvsWorld {
 	worldSettings := DefaultEvsWorldSettings()
 	worldSettings.Kind = protocol.RepoKind_REPO_KIND_DIRECTORY
 	worldSettings.Instances = []string{"evs1"}
-	worldSettings.Format2 = DefaultEvsWorldFormat2Settings()
-	worldSettings.InstanceFormats = map[string]uint32{"evs1": sidecar.EvsRepoFormat2}
 	worldSettings.Devices = []*EvsWorldDeviceSettings{}
 	for _, device := range settings.Devices {
 		worldSettings.Devices = append(worldSettings.Devices, &EvsWorldDeviceSettings{
-			Name: device.Name, Instances: []string{"evs1"}, Writer: true, Admin: device.Admin, Format2: true,
+			Name: device.Name, Instances: []string{"evs1"}, Writer: true, Admin: device.Admin,
 		})
 		self.names = append(self.names, device.Name)
 	}
@@ -433,7 +431,6 @@ func (self *DirEvsWorld) open(net *Net, device *DirEvsDevice) error {
 	if err != nil {
 		return err
 	}
-	client.BindFormat2Gate(evsDevice.Client.Format2Admitted)
 	client.BindEraser(record.Eraser().Erase)
 	device.Record, device.Client, device.Cards, device.Streams = record, client, cards, streams
 	device.runner = nil

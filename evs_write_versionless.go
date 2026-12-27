@@ -60,23 +60,23 @@ func (self *EvsClient) SetVersioningRules(rules func(repoId Id, filePath string,
 // The versioning of the version write makes over what the plan read of its path: EvsVersioningFor's answer for these
 // options (evs_plan.go's evsWriteVersioning).
 func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, write *EvsPathWrite, verified *EvsVerifiedPath) (uint32, error) {
-	admitted := plan.admitsFormat2(repo.client)
-	if self.Versioning == EvsVersioningOff && !admitted {
-		return 0, fmt.Errorf("%w: versioning off is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+	format2 := repo.client.WritesFormat2()
+	if self.Versioning == EvsVersioningOff && !format2 {
+		return 0, fmt.Errorf("%w: versioning off is format 2's, which this build does not write", ErrEvsFormatUnsupported)
 	}
-	if self.reservedIndex() && self.Versioning != EvsVersioningOn && !admitted {
+	if self.reservedIndex() && self.Versioning != EvsVersioningOn && !format2 {
 		// never written versioned: every reader ignores such a version, and its writer refuses the path from then on
-		return 0, fmt.Errorf("%w: an index file is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+		return 0, fmt.Errorf("%w: an index file is format 2's, which this build does not write", ErrEvsFormatUnsupported)
 	}
 	state, err := repo.client.verifier.config()
 	if err != nil {
 		return 0, err
 	}
 	locked := state.Repo(repo.repoId).GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
-	if self.reservedLfs() && self.Versioning != EvsVersioningOn && !admitted && !locked {
+	if self.reservedLfs() && self.Versioning != EvsVersioningOn && !format2 && !locked {
 		// the same for a git-lfs object, which counts versioned in a locked repo alone: git push says so while the
 		// person still has the file, where the object would look stored and open nowhere
-		return 0, fmt.Errorf("%w: git-lfs files need storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
+		return 0, fmt.Errorf("%w: git-lfs files need storage format 2, which this build does not write", ErrEvsFormatUnsupported)
 	}
 	rules := func() func(repoId Id, filePath string, size uint64) (uint32, error) {
 		repo.client.stateLock.Lock()
@@ -85,11 +85,11 @@ func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, 
 	}()
 	args := &EvsVersioningArgs{
 		Options: self, RepoId: repo.repoId, RepoKind: plan.repoKind, RefName: plan.refName, RefMode: plan.RefMode,
-		CreatesOnly:     evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)),
-		Path:            write.Path,
-		Locked:          locked,
-		Format2Admitted: admitted,
-		Rules:           rules,
+		CreatesOnly:   evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)),
+		Path:          write.Path,
+		Locked:        locked,
+		WritesFormat2: format2,
+		Rules:         rules,
 	}
 	if write.Content != nil {
 		args.Size = uint64(write.Content.Size())
@@ -360,9 +360,9 @@ func (self *evsRemoveListings) Children(ctx context.Context, directory string) (
 
 // writes with what §11.7's removal row adds: for each removal of a path that stands as a directory, a file removal of
 // every versionless file below it, the paths the push writes again excepted, so the commit names every version it
-// replaces. Outside the format2 gate no version is versionless and writes go back as they are.
+// replaces. A build that writes format 1 makes no version versionless, and its writes go back as they are.
 func (self *EvsRepo) withRemovalLists(ctx context.Context, refName []byte, writes []*EvsPathWrite) ([]*EvsPathWrite, error) {
-	if !self.client.Format2Admitted() || !slices.ContainsFunc(writes, func(write *EvsPathWrite) bool { return write.Remove }) {
+	if !self.client.WritesFormat2() || !slices.ContainsFunc(writes, func(write *EvsPathWrite) bool { return write.Remove }) {
 		return writes, nil
 	}
 	written := map[string]bool{}
@@ -426,8 +426,8 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 	case EvsVersioningOn:
 	case EvsVersioningOff:
 		want = uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
-		if !self.client.Format2Admitted() {
-			return nil, fmt.Errorf("%w: versioning off is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+		if !self.client.WritesFormat2() {
+			return nil, fmt.Errorf("%w: versioning off is format 2's, which this build does not write", ErrEvsFormatUnsupported)
 		}
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrEvsVersioningSetting, args.Versioning)

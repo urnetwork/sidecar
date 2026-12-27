@@ -8,8 +8,7 @@
 //
 // off keeps every version written while versioning was on and keeps only the newest from then on; on starts history at
 // the version it writes. A file another write replaced while the command read it fails the push with its 409, which is
-// printed as it is: the command never writes older content over a newer version. Outside §19.11's format2 gate off is
-// refused and nothing is sent. Paths and globs are the person's own and go only between ur and its daemon on this
+// printed as it is: the command never writes older content over a newer version. Paths and globs are the person's own and go only between ur and its daemon on this
 // device.
 
 package main

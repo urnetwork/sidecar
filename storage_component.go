@@ -18,7 +18,7 @@
 //	         which only a daemon host holds; an app's or a browser's role holds only its island, and of a network
 //	         store that island alone, while it gives it to the device its log names (storage_give_island.go). Pro and
 //	         Team, and a Community network whose store another device holds, open nothing. The person's
-//	         cap in storage.state is the service's cap, and their choice of format 2 its gates' (storage_format2.go). A storage.state that reads Failed opens nothing. A network
+//	         cap in storage.state is the service's cap. A storage.state that reads Failed opens nothing. A network
 //	         that moves to a hosted plan keeps the store this device holds open while its clients use it (InUse), until
 //	         its move completes (D-EVS-80)
 //	Identified  once the device's identity is read, before the first generation too (SidecarStoreIdentityComponent):
@@ -107,9 +107,6 @@ type storageComponent struct {
 	appHost bool
 	// D-PROTO-25's switch, Sidecar.SetRestrictedSessions; nil on a build without it
 	restrictedSessions func(on bool)
-
-	// held while the open store takes the person's choice of format 2 from storage.state, so the newest one stands last
-	format2Lock sync.Mutex
 
 	// held while an app host's stores take whether the app is open
 	appLock sync.Mutex
@@ -635,8 +632,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
-	format2 := record.format2(self.sidecar.storageSettings(), network)
-	settings.Format2, settings.Format2Purge, settings.Format2Drop = format2.On, format2.Purge, format2.Drop
 	stateDirectory := ""
 	if self.fs == nil {
 		stateDirectory = self.sidecar.storageStateDirectory()
@@ -725,8 +720,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
 		state.Full = status.Full
-		format2 := service.Format2()
-		state.Format2, state.Format2Purge, state.Format2Drop = format2.On, format2.Purge, format2.Drop
 		state.HolderReachable = true
 	})
 	self.stateLock.Lock()
@@ -748,10 +741,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
 	self.followApp()
-	// a choice the person made while the store was opening
-	if err := self.syncFormat2(context.Background()); err != nil {
-		self.sidecar.log.Warningf("[storage]format 2 did not follow the person's choice: %s", err)
-	}
 	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
 	// a pass that came before the store, the limits having answered first, found nothing to listen for, and the next

@@ -25,10 +25,6 @@ type testFormat2Gate struct {
 	purge     sidecar.Format2Mode
 }
 
-func (self *testFormat2Gate) Admits(networkId sidecar.Id) bool {
-	return true
-}
-
 func (self *testFormat2Gate) PurgeMode() sidecar.Format2Mode {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

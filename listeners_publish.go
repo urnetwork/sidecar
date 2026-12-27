@@ -764,18 +764,7 @@ func (self *listenersSidecarFiles) FileWaits() error {
 	if !creates && !listenersRepoWriter(state, repoId, sidecarId, client.clock.Now()) {
 		return ErrListenersRepoNoRight
 	}
-	if client.Format2Admitted() {
-		return nil
-	}
-	if _, known := client.Format2Gate(); creates && known {
-		return nil
-	}
-	return listenersFormatClosed()
-}
-
-// The refusal of a list where the store's format 2 is closed, or not known to be open.
-func listenersFormatClosed() error {
-	return fmt.Errorf("%w: the listeners repo takes versionless files alone", ErrEvsFormatUnsupported)
+	return nil
 }
 
 // See ListenersFileWriter.
@@ -788,9 +777,6 @@ func (self *listenersSidecarFiles) WriteListenersFile(ctx context.Context, data 
 	repoId, err := self.repo(ctx, client, state, sidecarId)
 	if err != nil {
 		return err
-	}
-	if !client.Format2Admitted() {
-		return listenersFormatClosed()
 	}
 	_, err = client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{
 		Writes: []*EvsPathWrite{{

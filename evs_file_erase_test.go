@@ -188,33 +188,8 @@ func TestEvsFileEraseHoldsToWhatThePersonWasShown(t *testing.T) {
 	}
 }
 
-// A device back online does not know its network's storage format at once: an erasure waits to hear it, and where it never
-// does says so, not that the storage keeps every version.
-func TestEvsFileEraseWaitsForTheFormatGate(t *testing.T) {
-	writer, _, _ := newEvsTestFileEraser(t)
-	if _, err := writer.write(t, "secret.txt", []byte("one")); err != nil {
-		t.Fatal(err)
-	}
-	client := writer.test.client
-	askedCount, knownFrom := 0, 3
-	client.stateLock.Lock()
-	client.format2Source = func() (bool, bool) {
-		askedCount += 1
-		return true, 0 <= knownFrom && knownFrom <= askedCount
-	}
-	client.stateLock.Unlock()
-	args := &EvsFileErasePreviewArgs{Path: "secret.txt"}
-	if preview, err := writer.repo.PreviewFileErase(t.Context(), args); err != nil || preview.Route != EvsFileEraseHistory || askedCount < knownFrom {
-		t.Fatalf("a gate known at the third ask, of %d: %+v, %v", askedCount, preview, err)
-	}
-	knownFrom = -1
-	if _, err := writer.repo.PreviewFileErase(t.Context(), args); !errors.Is(err, ErrEvsFormat2GateUnknown) || errors.Is(err, ErrEvsFileEraseUnsupported) {
-		t.Fatalf("a gate never known: %v", err)
-	}
-}
-
-// A path, a ref or a kind of repo this device may not erase in, an enclave, a device that is no admin and a repo
-// outside format 2 are each refused before anything is removed.
+// A path, a ref or a kind of repo this device may not erase in, an enclave and a device that is no admin are
+// each refused before anything is removed.
 func TestEvsFileEraseRefusesWhereItCannotDestroy(t *testing.T) {
 	writer, _, _ := newEvsTestFileEraser(t)
 	if _, err := writer.write(t, "notes/secret.txt", []byte("one")); err != nil {
@@ -262,11 +237,6 @@ func TestEvsFileEraseRefusesWhereItCannotDestroy(t *testing.T) {
 		t.Fatalf("no admin of the repo: %v", err)
 	}
 	repo.Admins = admins
-	// outside format 2 an ordinary repo's content cannot be destroyed, and the act says so before it removes anything
-	writer.test.client.SetFormat2Source(func() bool { return false })
-	if err := preview("notes/secret.txt"); !errors.Is(err, ErrEvsFileEraseUnsupported) {
-		t.Fatalf("outside format 2: %v", err)
-	}
 }
 
 // The refs a reader named are kept across a restart, the newest exchange over the older, and past the bound the oldest
@@ -446,8 +416,6 @@ func TestEvsFileEraseDropsNoLifeThePersonWasNotShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := writer.otherWriter(t, "other writer")
-	other.test.client.SetFormat2Source(func() bool { return true })
-	other.test.client.EnableFormat2Reader()
 	after := evsTestAfterPushOf(writer)
 	_, err := evsTestEraseFile(t, writer, "secret.txt", func() {
 		after.set(func() {

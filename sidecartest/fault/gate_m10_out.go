@@ -394,9 +394,9 @@ func gateM10OutEvidenceItems() []*GateItem {
 			Item: "D-TEST-12's observe evidence on T3 (§22.10's format 2 row): the observe check run at evacuation's sweep on T3's stores under purge: observe, finding no retained version naming a candidate; no T3 run of it is written (EVS2-M10-33's report), so no test shows it yet",
 		},
 		{
-			Item: "purge and drops stay in observe by default, deletes on being a production soak's and then the owner's (§19.11's format2 gate; D-TEST-12, D-TEST-18; TEST-M10-05's trap): the engine's gate and the host's read an absent file, an absent block, a file that does not parse and any mode but exactly on as observe, a host with no gates is closed, and every checked-in config/<env>/sidecar.yml keeps format2 closed with purge and drop in observe",
+			Item: "purge and drops delete only where sidecar.yml says exactly on (§19.11's format2 line): the engine and the host read an absent file, an absent line, a file that does not parse and any other mode as observe, and a host with no gates observes",
 			Tests: []*GateTest{
-				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2GateTable", "TestFormat2GateFollowsTheHostAndFailsClosed"}},
+				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2ModesTable", "TestFormat2ModesFollowTheHostAndFailClosed"}},
 				{Repo: "server", Package: "./evshost", Names: []string{"TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed"}},
 				{Repo: "server", Package: ".", Names: []string{"TestSidecarConfigFilesAreDark"}},
 			},

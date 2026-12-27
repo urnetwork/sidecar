@@ -5,8 +5,7 @@
 // writer picks a setting of its own and the planner (EVS2-M10-15) only follows it.
 //
 //	always 0   a git-mode ref, a creates-only ref (a record-class stream, a deposit or the erasure ref), a config or
-//	           mailcfg repo, and any write while the network is outside §19.11's format2 gate (Format2Admitted), so
-//	           a format-1 network never writes a format-2 value
+//	           mailcfg repo, and any write of a build that writes format 1 (WritesFormat2)
 //	explicit   the caller's "on" (0) or "off" (1), as §18.5 spells it: ur evs versioning, MCP's and the SDK's argument
 //	newest     else the path's newest version's: a path keeps its setting, and an edit of the rules moves no
 //	           existing path (owner decision 167)
@@ -88,8 +87,8 @@ type EvsVersioningArgs struct {
 	Newest *protocol.EvsEntryVersion
 	// Whether the newest verified state holds the repo locked (AclState.RepoLocked).
 	Locked bool
-	// Whether the network is in §19.11's format2 gate (EvsClient.Format2Admitted).
-	Format2Admitted bool
+	// Whether the build writes format 2 (EvsClient.WritesFormat2).
+	WritesFormat2 bool
 	// The rules' setting for a new path (EvsConfigVersioningRules over ConfigState.VersioningFor); nil reads as no
 	// rule, versioned.
 	Rules func(repoId Id, filePath string, size uint64) (uint32, error)
@@ -113,7 +112,7 @@ func EvsVersioningFor(args *EvsVersioningArgs) (uint32, error) {
 	}
 	if args.RepoKind == protocol.RepoKind_REPO_KIND_LISTENERS {
 		switch {
-		case !args.Format2Admitted:
+		case !args.WritesFormat2:
 			return 0, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
 		case args.RefMode != protocol.EvsRefMode_EVS_REF_FILE || args.CreatesOnly || args.Locked ||
 			options.Reserved != EvsReservedNone || options.Versioning == EvsVersioningOn:
@@ -124,7 +123,7 @@ func EvsVersioningFor(args *EvsVersioningArgs) (uint32, error) {
 	kept := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT)
 	// always 0
 	switch {
-	case !args.Format2Admitted:
+	case !args.WritesFormat2:
 		return kept, nil
 	case args.RefMode == protocol.EvsRefMode_EVS_REF_GIT, args.CreatesOnly:
 		return kept, nil

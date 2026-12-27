@@ -70,10 +70,6 @@ type OauthSettings struct {
 	LabelMaxByteCount int
 	// The connections a member keeps (§25.6): at most 16, each its own secret repo.
 	ConnectionMaxCount int
-	// How long a new connection waits to hear whether the network can keep its login, before it asks the service and
-	// before it saves what the service gave: a device asks core again after each change to the network, and knows no
-	// answer until then. 10 s, PlanSettings.SignInGateWaitMax's; zero asks once.
-	ConnectionGateWaitMax time.Duration
 	// The token entries one connection.json keeps (§25.6's tokens): at most 8, a reading past the most a definition's
 	// clients give (desktop and ios for a per_platform one, any for a per_client one), so a record a newer build
 	// widened still reads. A record with more is refused.
@@ -275,7 +271,6 @@ func DefaultOauthSettings() *OauthSettings {
 
 		LabelMaxByteCount:         32,
 		ConnectionMaxCount:        16,
-		ConnectionGateWaitMax:     10 * time.Second,
 		ConnectionTokenMaxCount:   8,
 		ConnectionWriteRetryCount: 3,
 		ListRepoWait:              250 * time.Millisecond,

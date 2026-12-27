@@ -175,7 +175,7 @@ type EvacuatorDeps struct {
 	EvsSettings *EvsSettings
 	// Alarms and what a run did. nil discards.
 	Log sidecar.Logger
-	// Format 2 (EVSB-M10-02): §19.11's purge mode the sweep reads, nil reading observe; the path's newest version,
+	// Format 2 (EVSB-M10-02): §19.11's purge mode the sweep reads, nil reading the host's own; the path's newest version,
 	// nil reading it through the evacuator's own head store and record cache; and taskworker's usage producer for
 	// the staged content a run drops or writes only for a hold, nil reporting nothing and alarming.
 	Format2 Format2Gate
@@ -320,16 +320,15 @@ func NewEvacuator(host *sidecar.ServiceHost, deps *EvacuatorDeps) (*Evacuator, e
 		locator:     NewRecordLocator(blobs, nil),
 		holds:       holds,
 	}
-	self.format2 = deps.Format2
-	if self.format2 == nil {
-		self.format2 = ClosedFormat2Gate{}
+	if self.format2, err = jobFormat2Gate(host, deps.Format2); err != nil {
+		return nil, err
 	}
 	self.newest = deps.Newest
 	if self.newest == nil {
 		self.newest = &headPurgeNewest{heads: self.heads, records: NewRecordCache(evsSettings), locator: self.locator}
 	}
 	sweep, err := NewSweep(host, &SweepDeps{
-		Format2:     deps.Format2,
+		Format2:     self.format2,
 		Newest:      self.newest,
 		Holds:       holds,
 		EvsSettings: evsSettings,

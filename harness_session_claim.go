@@ -311,14 +311,10 @@ func (self *sessionClaimVault) put(ctx context.Context, path string, content []b
 // their writes can overtake every plan one write makes: it is made again for as long as ctx lasts, and overtaken says that
 // it was.
 func (self *sessionClaimVault) writePath(ctx context.Context, path string, content []byte, version *uint64) (result *EvsWritePathsResult, overtaken bool, err error) {
-	versioning := EvsVersioningKeepSetting
-	if self.repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
 	for {
 		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 			Path: path, Content: bytes.NewReader(content), IfVersion: version,
-			Options: &EvsWriteOptions{Versioning: versioning},
+			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
 		}}})
 		if !evsWriteOvertaken(err) && !evsReadOvertaken(err) {
 			return result, overtaken, err

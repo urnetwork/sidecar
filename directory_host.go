@@ -149,7 +149,6 @@ func (self *Sidecar) HostDirectory(args *DirectoryHostArgs) (func(), error) {
 		return &directoryHost{sidecar: self, client: client}
 	}).(*directoryHost)
 	host.args.Store(&hosted)
-	client.BindFormat2Gate(args.Evs.Format2Admitted)
 	client.BindEraser(record.Eraser().Erase)
 	client.setSyncOnAsk(!args.Sync)
 	self.BindDirectoryRequests(&DirectoryRequestsBinding{

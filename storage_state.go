@@ -56,12 +56,6 @@ type StorageStateRecord struct {
 	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
 	// The phone's backup switch: nil keeps the settings' OsBackup.
 	Backup *bool `json:"backup,omitempty"`
-	// What the person chose for storage format 2 in the store this device holds: nil keeps the settings' Format2, Purge
-	// and Drop. It is this holder's alone and never moves with the store to another one.
-	Format2 *StorageFormat2 `json:"format2,omitempty"`
-	// Whether that choice was made for the network's store, else for this device's island. The other one, whose content
-	// the question never spoke of, starts as the settings have it.
-	Format2Network bool `json:"format2_network,omitempty"`
 	// The mode and holder the newest limits gave, for an offline start.
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
@@ -291,10 +285,6 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 			LeftHeld: own.LeftHeld,
 		})
 	}
-	if self.Format2 != nil {
-		format2 := *self.Format2
-		record.Format2 = &format2
-	}
 	return &record
 }
 
@@ -349,15 +339,6 @@ func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings)
 	default:
 		return settings.CacheByteCount
 	}
-}
-
-// Storage format 2 in the store this device holds, the network's or its island: the person's choice for that one, else
-// settings'.
-func (self *StorageStateRecord) format2(settings *SidecarStorageSettings, network bool) StorageFormat2 {
-	if self.Format2 != nil && self.Format2Network == network {
-		return self.Format2.normalized()
-	}
-	return StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
 }
 
 // The cache of the record, by network.

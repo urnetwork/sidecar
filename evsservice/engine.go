@@ -125,7 +125,7 @@ type EvsEngineDeps struct {
 	GateViews EvsGateViews
 	// Step 8's push sequence and hints. nil takes the engine's own over the host's Redis and Push (hint.go).
 	CommitNotifier EvsCommitNotifier
-	// A stand-in for EVS2-M10-06's rules of a format-2 push inside §19.11's format2 gate (PushView.Format2Rules): a
+	// A stand-in for EVS2-M10-06's rules of a format-2 push (PushView.Format2Rules): a
 	// test's. nil runs check_versioning.go's and check_citation.go's.
 	Format2Rules func(view *PushView) *EvsCheckRefusal
 	// EVSB-M10-01's purge (purge.go), which EVS2-M10-06's step 7 hands each certain commit's candidates. nil queues
@@ -181,7 +181,7 @@ type EvsEngine struct {
 	locator *RecordLocator
 	// segments by id, through spidx/ (EVSB-M2-10)
 	segments *SegmentLocator
-	// §19.11's format2 gate over the host's gates, read per push (format2_gate.go)
+	// format 2's purge and drop modes over the host's gates, read per request (format2_gate.go)
 	format2 Format2Gate
 	// hold/ as a slot takeover reads it, at most 5 s old
 	holds *HoldCache

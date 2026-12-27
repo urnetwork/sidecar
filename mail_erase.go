@@ -4,9 +4,8 @@
 // and MAIL-M10-02 for a format-2 mailbox): an admin of a mailbox or a group repo destroys messages' keys, then re-keys
 // every i/ segment that lists them, in parts that a refusal or a crash leaves resumable from what evs holds.
 //
-//	cut      in a format-2 mailbox, one where the network is in the format2 gate, the erasure's CUT on the mailbox's
-//	         ref comes before everything below, and the search index's files holding the messages are rewritten
-//	         before the i/ parts (mail_erase_index.go). A format-1 mailbox has neither
+//	cut      the erasure's CUT on the mailbox's ref comes before everything below, and the search index's files holding
+//	         the messages are rewritten before the i/ parts (mail_erase_index.go)
 //	first    one ERASE takes each message's own keys, the slot of every retained version of its m/ path, and the slot
 //	         of any deposit of it not yet consumed, so its body is gone at once and a deposit never brings it back
 //	         (FS-13: ingest then consumes that deposit with no message). Its note names the messages by path
@@ -271,10 +270,6 @@ func NewMailEraser(args *MailEraserArgs) (*MailEraser, error) {
 	eraser := newMailEraser(args.Repo.RepoId(), store, &mailIngestEvsRepo{repo: args.Repo}, args)
 	repo := args.Repo
 	eraser.indexOpen = func(ctx context.Context) (*mailEraseIndex, error) {
-		if !repo.client.Format2Admitted() {
-			// a format-1 mailbox: no CUT, and no index to rewrite
-			return nil, nil
-		}
 		return mailNewEraseIndex(ctx, repo, args, settings)
 	}
 	return eraser, nil

@@ -300,24 +300,6 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 	return connection, nil
 }
 
-// nil once this device knows that its network can keep a plan's login. An answer still on its way is waited for, so the
-// login a company gave is not lost to a change another device made meanwhile.
-func (self *PlanStore) awaitKept(ctx context.Context) error {
-	admitted, err := self.connections.repos.awaitVersionlessAdmitted(ctx, self.settings.SignInGateWaitMax)
-	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		// the sign-in itself ended
-		return err
-	case err != nil:
-		// no answer came, as also while no client of the network's store runs: a device that just started, or whose store
-		// changes
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnheard, err)
-	case !admitted:
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
-	}
-	return nil
-}
-
 // Saves a sign-in's new login: see the file header. The saved entry, as read back once written, before which the
 // caller uses neither token.
 func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*ConnectionEntry, error) {
@@ -332,9 +314,6 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return nil, err
 	}
 	store := self.connections
-	if err := self.awaitKept(ctx); err != nil {
-		return nil, err
-	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {
 		return nil, err

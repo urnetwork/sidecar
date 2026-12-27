@@ -73,12 +73,6 @@ type SidecarStorageState struct {
 	FreeBytes int64
 	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
 	Full bool
-	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
-	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
-	// (storage_format2.go).
-	Format2      bool
-	Format2Purge bool
-	Format2Drop  bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
 	// 0: unbounded.

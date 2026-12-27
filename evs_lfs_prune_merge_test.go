@@ -19,9 +19,6 @@ import (
 // Admits a stand-in's writer to storage format 2 with its git-lfs ref, whose objects at paths it is told of.
 func evsTestAdmitLfs(t *testing.T, writer *evsTestWriter, oids ...EvsLfsOid) {
 	t.Helper()
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	objects := writer.world.otherRef(EvsLfsRefName)
 	objects.mode = protocol.EvsRefMode_EVS_REF_FILE
 	evsPrefixTestSealName(t, objects, string(EvsLfsRefName))

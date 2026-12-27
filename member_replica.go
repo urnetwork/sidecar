@@ -413,7 +413,7 @@ func (self *MemberReplica) open() error {
 	}
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
-	running.BindEvsFormat2(self.evs)
+	running.BindEvs(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
 		evs := self.Evs()

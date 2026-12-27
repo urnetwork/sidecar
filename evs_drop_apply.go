@@ -13,7 +13,7 @@
 //	when     the caller hands the drop once its window passed by this device's clock, with no committed cancel and
 //	         evs not reporting it refused (SidecarExecutedDrop.Executed); a device offline at the drop applies it when
 //	         it syncs, and a second apply deletes nothing more
-//	seam     the client holds no Sidecar: BindEvsFormat2 gives it the ApplyExecutedDrop of the Sidecar whose device it
+//	seam     the client holds no Sidecar: BindEvs gives it the ApplyExecutedDrop of the Sidecar whose device it
 //	         is, and SetDropApplier names another; with none nothing is deleted (ErrEvsDropApplierMissing), failing safe
 //
 // On every leg but ios_extension. Package-level functions are safe for concurrent use.

@@ -1,10 +1,10 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
 // MCP-M10-01: the evs tools on format 2 (§16.5's format-2 text; D-MCP-8, D-MCP-17, D-MCP-32), on tools_evs_test.go's
-// fake repos with a network that says whether it is inside §19.11's format2 gate and which repos are locked: each
+// fake repos with a network that says which repos are locked: each
 // version's setting and state on evs_list, evs_history and evs_read; a dropped version's read answering EVS_DROPPED
 // with its drop named in the answer's data, a pending one reading with its drop and a warning, a collected one
-// answering collected; evs_write's versioning, off refused outside the gate, in a locked repo and on a git-mode ref,
+// answering collected; evs_write's versioning, off refused in a locked repo and on a git-mode ref,
 // and an outward write naming one carrying field 37 at version 2; and evs_drop_preview, an admin's dry run that never
 // drops, refused where the guard refuses a read and past the repo's daily dry runs. The reader's drop checks, the
 // dry run's walk and the lock's fold are EVS2's and ACL's own tests; the actions row's DROP clause is
@@ -25,18 +25,11 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// An evs network inside, or outside, §19.11's format2 gate, whose repos a test locks.
+// An evs network whose repos a test locks.
 type testFormat2EvsNetwork struct {
 	*fakeMcpEvsNetwork
 	stateLock sync.Mutex
-	format2   bool
 	locked    map[sidecar.Id]bool
-}
-
-func (self *testFormat2EvsNetwork) EvsFormat2Admitted() bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.format2
 }
 
 func (self *testFormat2EvsNetwork) EvsRepoLocked(repoId sidecar.Id) bool {
@@ -45,11 +38,11 @@ func (self *testFormat2EvsNetwork) EvsRepoLocked(repoId sidecar.Id) bool {
 	return self.locked[repoId]
 }
 
-// The evs tool env on a network inside the gate, nothing locked.
+// The evs tool env, nothing locked.
 func newTestFormat2EvsEnv(t *testing.T) (*testEvsToolEnv, *testFormat2EvsNetwork) {
 	t.Helper()
 	env := newTestEvsToolEnv(t)
-	network := &testFormat2EvsNetwork{fakeMcpEvsNetwork: env.evs, format2: true, locked: map[sidecar.Id]bool{}}
+	network := &testFormat2EvsNetwork{fakeMcpEvsNetwork: env.evs, locked: map[sidecar.Id]bool{}}
 	env.daemon.hostNetwork(env.networkId, network)
 	return env, network
 }
@@ -156,7 +149,7 @@ func TestDroppedReadNamesDrop(t *testing.T) {
 }
 
 // evs_write's versioning: on or off reaches the plan as the write's setting, the path's own when omitted; off is
-// refused FAILED_PRECONDITION outside §19.11's format2 gate, in a locked repo and on a git-mode ref, nothing written.
+// refused FAILED_PRECONDITION in a locked repo and on a git-mode ref, nothing written.
 func TestEvsWriteVersioning(t *testing.T) {
 	env, network := newTestFormat2EvsEnv(t)
 	conn := env.conn("2025-11-25")
@@ -181,9 +174,6 @@ func TestEvsWriteVersioning(t *testing.T) {
 	wantMcpError(t, write("off"), McpCodeFailedPrecondition, "versioning off")
 	testViewData(t, write("on"), &mcpEvsWriteOut{})
 	network.locked[env.general] = false
-	network.format2 = false
-	wantMcpError(t, write("off"), McpCodeFailedPrecondition, "versioning off")
-	network.format2 = true
 	repo.writeErr = sidecar.ErrEvsGitRef
 	wantMcpError(t, write("off"), McpCodeFailedPrecondition, "versioning off")
 	if len(repo.atTips) != 0 {

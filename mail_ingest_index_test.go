@@ -2,11 +2,11 @@
 
 // MAIL-M10-01's tests (§15.7's search index row; R-MAIL-17, D-MAIL-16, I-19, R-CTX-35; FS-76's mail document cases at
 // unit level): an ingest with the index on commits m/, i/ and the message's index delta in one push, the row of
-// outside mail carrying the outside bit and a member's not; with the index off or outside the format2 gate it writes
+// outside mail carrying the outside bit and a member's not; with the index off or in a client held to format 1 it writes
 // no index file and still writes i/; a vault canary, or one in any family but m/, never reaches an index file; a CUT
 // landing between an ingest's build and its push gets the push 409 INDEX_EPOCH, and the push rebuilt from a fresh read
-// leaves the erased message out; s/model is versionless in the gate, versioned in a locked mailbox and outside the
-// gate; and a format-1 group inbox's first build covers its old mail, each message in its window or in all.
+// leaves the erased message out; s/model is versionless, versioned in a locked mailbox and by a client held
+// to format 1; and a format-1 group inbox's first build covers its old mail, each message in its window or in all.
 //
 // They run on the evs stand-in with format 2 on, §11.8's 5d modeled and a committed push's staged segments and slots
 // kept, in a mailbox, whose records are slot-keyed, and in a group inbox, a general repo laid out as one.
@@ -71,10 +71,7 @@ func newMailIndexTestWorld(t *testing.T, kind protocol.RepoKind) *mailIndexTestW
 		repo.Admins = append(repo.Admins, &protocol.AclRepoAdminRow{SidecarId: signer, Signer: signer, At: 1})
 		writer.world.config.repo = repo
 	}()
-	writer.server.format2 = true
 	writer.server.indexEpochs = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	world := &mailIndexTestWorld{
 		t: t, writer: writer, kind: kind, deposits: newMailIngestTestRepo(),
 		authority:  &mailIngestTestAuthority{classes: map[Id]MailDepositorClass{}, maySend: map[string]bool{}},
@@ -343,18 +340,18 @@ func TestMailIngestIndexCommitsTheDeltaWithTheMessageInOnePush(t *testing.T) {
 	}
 }
 
-// i/ stays the message list whatever the index: outside the format2 gate, and with the index off by an admin's
+// i/ stays the message list whatever the index: in a build that writes format 1, and with the index off by an admin's
 // settings, an ingest writes m/ and its i/ row and no index file.
 func TestMailIngestIndexOffWritesNoIndexFileAndStillWritesI(t *testing.T) {
 	month := MailYearMonthOf(testMailIngestReceiveMillis)
 	ungated := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	ungated.writer.test.client.SetFormat2Source(func() bool { return false })
+	ungated.writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	_, path := ungated.deposit(testMailIngestMessage("Plain list", "kept in i/ alone"))
 	if pass := ungated.ingest(); pass.Ingested != 1 {
-		t.Fatalf("outside the gate: pass %+v", pass)
+		t.Fatalf("at format 1: pass %+v", pass)
 	}
 	if files := ungated.files(indexFileModePrefix); len(files) != 0 || ungated.commitVersion(path) == 0 || ungated.commitVersion(MailIndexPath(month, 0)) == 0 {
-		t.Fatalf("outside the gate: index files %v, m/ at %d, i/ at %d", files, ungated.commitVersion(path), ungated.commitVersion(MailIndexPath(month, 0)))
+		t.Fatalf("at format 1: index files %v, m/ at %d, i/ at %d", files, ungated.commitVersion(path), ungated.commitVersion(MailIndexPath(month, 0)))
 	}
 
 	off := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
@@ -528,10 +525,10 @@ func TestMailIngestIndexCutBetweenBuildAndPushRebuildsWithoutTheDocument(t *test
 	}
 }
 
-// One teach step of s/model's versioning: the gate and the lock as it runs, the verdict's move, the versioning its
+// One teach step of s/model's versioning: the build's format and the lock as it runs, the verdict's move, the versioning its
 // write must take.
 type mailSpamVersioningStep struct {
-	gate   bool
+	format int
 	locked bool
 	before MailSpamClass
 	after  MailSpamClass
@@ -544,8 +541,6 @@ func testMailSpamVersioning(t *testing.T, steps []mailSpamVersioningStep) {
 	t.Helper()
 	world := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	ctx := context.Background()
-	gate := false
-	world.writer.test.client.SetFormat2Source(func() bool { return gate })
 	world.writer.server.know(MailSpamModelPath)
 	parsed, err := MailParseMessage(bytes.NewReader(testMailIngestMessage("Prize claim", "claim your prize now")), DefaultMailParseSettings())
 	if err != nil {
@@ -563,7 +558,7 @@ func testMailSpamVersioning(t *testing.T, steps []mailSpamVersioningStep) {
 		world.writer.world.config.repo = repo
 	}
 	for index, step := range steps {
-		gate = step.gate
+		world.writer.test.client.settings.MaxFormat = step.format
 		lock(step.locked)
 		if err := scorer.Teach(ctx, parsed, step.before, step.after); err != nil {
 			t.Fatalf("step %d: %v", index, err)
@@ -589,9 +584,9 @@ func testMailSpamVersioning(t *testing.T, steps []mailSpamVersioningStep) {
 func TestMailSpamModelTurnsVersionlessInTheGate(t *testing.T) {
 	kept, versionless := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT), uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
 	testMailSpamVersioning(t, []mailSpamVersioningStep{
-		{gate: false, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
-		{gate: true, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: versionless},
-		{gate: true, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
+		{format: EvsRepoFormat1, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
+		{format: EvsRepoFormat2, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: versionless},
+		{format: EvsRepoFormat2, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
 	})
 }
 
@@ -600,9 +595,9 @@ func TestMailSpamModelTurnsVersionlessInTheGate(t *testing.T) {
 func TestMailSpamModelIsVersionedInALockedRepo(t *testing.T) {
 	kept, versionless := uint32(protocol.EvsVersioning_EVS_VERSIONING_KEPT), uint32(protocol.EvsVersioning_EVS_VERSIONING_VERSIONLESS)
 	testMailSpamVersioning(t, []mailSpamVersioningStep{
-		{gate: true, locked: true, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
-		{gate: true, locked: true, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: kept},
-		{gate: true, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
+		{format: EvsRepoFormat2, locked: true, before: MailSpamClassNone, after: MailSpamClassSpam, want: kept},
+		{format: EvsRepoFormat2, locked: true, before: MailSpamClassSpam, after: MailSpamClassNotSpam, want: kept},
+		{format: EvsRepoFormat2, before: MailSpamClassNotSpam, after: MailSpamClassSpam, want: versionless},
 	})
 }
 
@@ -623,8 +618,7 @@ func TestMailIndexFirstBuildCoversAFormat1GroupInboxsOldMail(t *testing.T) {
 func testMailIndexFirstBuildOfOldMail(t *testing.T, kind protocol.RepoKind) {
 	world := newMailIndexTestWorld(t, kind)
 	ctx := context.Background()
-	gate := false
-	world.writer.test.client.SetFormat2Source(func() bool { return gate })
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	clock := world.writer.test.clock
 	startDay := indexDayOf(clock.Now().UnixMilli())
 	windowStart := (startDay + 200) / 30 * 30
@@ -650,7 +644,7 @@ func testMailIndexFirstBuildOfOldMail(t *testing.T, kind protocol.RepoKind) {
 		t.Fatalf("format 1 wrote index files %v", files)
 	}
 
-	gate = true
+	world.writer.test.client.settings.MaxFormat = EvsRepoFormat2
 	result, err := MailIndexFirstBuild(ctx, &MailIndexBuildArgs{Repo: world.writer.repo})
 	if err != nil {
 		t.Fatal(err)

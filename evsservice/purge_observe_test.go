@@ -69,7 +69,7 @@ func (self *pushFixture) versionlessTwice() ([32]byte, [32]byte) {
 
 func TestPurgeObserveCleanOnAnHonestHistory(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	firstId, _ := fixture.versionlessTwice()
 	target := fixture.sweepTargetAt(2, nil)
 	if target.List == nil || len(target.List.GetCandidates()) != 1 || [32]byte(target.List.GetCandidates()[0].GetSegmentIds()[0]) != firstId {
@@ -91,7 +91,7 @@ func TestPurgeObserveCleanOnAnHonestHistory(t *testing.T) {
 // A seeded bug: the first record's list naming the second version's segment, which the retained newest version names.
 func TestPurgeObserveCatchesACandidateALaterVersionNames(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	_, secondId := fixture.versionlessTwice()
 	seeded := &protocol.EvsPurgeList{Candidates: []*protocol.EvsPurgeCandidate{{
 		TokenPath: checkTestPath("x").Components(), ReplacedVersion: 1, SegmentIds: [][]byte{secondId[:]},
@@ -112,7 +112,7 @@ func TestPurgeObserveCatchesACandidateALaterVersionNames(t *testing.T) {
 // A marked list names no ids: unchecked, its content kept.
 func TestPurgeObserveCountsAMarkedListUnchecked(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.versionlessTwice()
 	check, _ := fixture.observeCheck()
 	result := check.Check(fixture.ctx, fixture.cluster, fixture.sweepTargetAt(2, &protocol.EvsPurgeList{Marked: true}))
@@ -124,7 +124,7 @@ func TestPurgeObserveCountsAMarkedListUnchecked(t *testing.T) {
 // The sweep under purge: observe hands the list to the check and keeps every candidate: nothing is deleted.
 func TestSweepUnderObserveRunsTheCheckAndKeepsEverything(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	fixture.versionlessTwice()
 	check, _ := fixture.observeCheck()
 	sweep, err := NewSweep(fixture.host.ServiceHost(), &SweepDeps{

@@ -19,7 +19,7 @@
 //     closure upload exempt;
 //  5. the 32 B public header: "URvs", format 1 with no flags, this repo and a generation; a format-1 instance refuses
 //     a kind-5 header FORMAT_UNSUPPORTED {needs_format: 2}, and a format-2 one reads its push_id, answering 409
-//     VERSIONING for another push's or a network outside the format2 gate, and marks the receipt versionless
+//     VERSIONING for another push's, and marks the receipt versionless
 //     (upload_versionless.go).
 //
 // A stored segment answers 200 {EvsUploadReceipt} (upload_receipt.go), adds its size to the repo network's stored
@@ -313,7 +313,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
-		headerTail, refusal := self.readUploadKind5Header(request, header, byteCount, pushId, sidecar.Id(networkId))
+		headerTail, refusal := self.readUploadKind5Header(request, header, byteCount, pushId)
 		if refusal != nil {
 			request.Refuse(refusal)
 			return

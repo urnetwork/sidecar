@@ -4,8 +4,8 @@
 // in one push. Head mode cannot build a git tree, which needs every sibling's oid, so a git-mode ref answers
 // EVS_GIT_REF and is written through the local tier (§11.7). Write takes a versioning setting, "", "on" or "off"
 // (§18.5), which each plan decides the version's versioning from, and a removal of a directory lists the versionless
-// files below it (evs_write_versionless.go; EVS2-M10-16); outside §19.11's format2 gate every version is versioning 0
-// and "off" is ErrEvsFormatUnsupported. A write's content, its plans' reads of the paths' previous versions and its
+// files below it (evs_write_versionless.go; EVS2-M10-16); a build that writes format 1 gives every version versioning
+// 0 and answers "off" ErrEvsFormatUnsupported. A write's content, its plans' reads of the paths' previous versions and its
 // diffs share the write's one blob budget, EvsSettings.DeltaBaseMemoryByteCount, past which each goes to the sealed
 // local store, so a write holds about 1 MiB of blobs beside the delta encoder (owner decision 815).
 //
@@ -166,8 +166,8 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	switch args.Versioning {
 	case EvsVersioningKeepSetting, EvsVersioningOn:
 	case EvsVersioningOff:
-		if !self.client.Format2Admitted() {
-			return nil, fmt.Errorf("%w: versioning off is format 2's, outside this network's gate", ErrEvsFormatUnsupported)
+		if !self.client.WritesFormat2() {
+			return nil, fmt.Errorf("%w: versioning off is format 2's, which this build does not write", ErrEvsFormatUnsupported)
 		}
 	default:
 		return nil, fmt.Errorf("%w: versioning %q", ErrEvsWriteInvalid, args.Versioning)
@@ -447,7 +447,7 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		if err := checkListenersRepoWrite(view, self.repoId, identity.SidecarId, refName, args.Writes, flags, self.client.clock.Now()); err != nil {
 			return nil, nil, err
 		}
-		if !self.client.Format2Admitted() {
+		if !self.client.WritesFormat2() {
 			return nil, nil, fmt.Errorf("%w: the listeners repo requires versionless storage", ErrEvsFormatUnsupported)
 		}
 		write := *args.Writes[0]

@@ -81,21 +81,18 @@ func fs72Kind5Content(label string) []byte {
 
 // The world: writer2, a format-2 device on evs1 then evs2; writer1, the format-1 client, this code's client at
 // MaxFormat 1, on evs2 then evs1; reader2 and reader1, of format 2 and format 1, on evsr. Every instance runs format 2,
-// and the network is in the format2 gate with both modes observe.
+// both modes observe, and the repo stands at format 1 until a push raises it.
 func fs72WorldSettings() *EvsWorldSettings {
 	settings := DefaultEvsWorldSettings()
 	settings.Instances = []string{"evs1", "evs2", "evsr"}
 	settings.Devices = []*EvsWorldDeviceSettings{
-		{Name: "writer2", Instances: []string{"evs1", "evs2"}, Writer: true, Format2: true},
-		{Name: "writer1", Instances: []string{"evs2", "evs1"}, Writer: true, Format2: true},
-		{Name: "reader2", Instances: []string{"evsr"}, Format2: true},
-		{Name: "reader1", Instances: []string{"evsr"}, Format2: true},
+		{Name: "writer2", Instances: []string{"evs1", "evs2"}, Writer: true},
+		{Name: "writer1", Instances: []string{"evs2", "evs1"}, Writer: true},
+		{Name: "reader2", Instances: []string{"evsr"}},
+		{Name: "reader1", Instances: []string{"evsr"}},
 	}
-	settings.Format2 = DefaultEvsWorldFormat2Settings()
-	settings.InstanceFormats = map[string]uint32{}
-	for _, instance := range settings.Instances {
-		settings.InstanceFormats[instance] = sidecar.EvsRepoFormat2
-	}
+	settings.Format2 = ObservingEvsWorldFormat2Settings()
+	settings.RepoFormat = sidecar.EvsRepoFormat1
 	settings.AdjustClient = func(device string, clientSettings *sidecar.EvsSettings) {
 		if device == "writer1" || device == "reader1" {
 			clientSettings.MaxFormat = 1
@@ -277,13 +274,13 @@ func fs72RollbackSchedule(net *Net, rollBack bool) *Schedule {
 			{Actor: "reader2", Action: world.Verify("reader2", "a.txt", "u.bin")},
 			{Actor: "reader2", Action: world.VerifyNeedsFormat2("reader2", "k.bin", "v.bin")},
 			// rolled forward, with the purge back in observe so the forward run is evacuation's alone
-			{Actor: "admin", Action: world.SetFormat2Modes(DefaultEvsWorldFormat2Settings())},
+			{Actor: "admin", Action: world.SetFormat2Modes(ObservingEvsWorldFormat2Settings())},
 		}...)
 		steps = append(steps, fs72Restart(world, instances, sidecar.EvsRepoFormat2)...)
 	} else {
 		steps = append(steps, []*Step{
 			{Advance: 26 * time.Hour},
-			{Actor: "admin", Action: world.SetFormat2Modes(DefaultEvsWorldFormat2Settings())},
+			{Actor: "admin", Action: world.SetFormat2Modes(ObservingEvsWorldFormat2Settings())},
 		}...)
 	}
 	steps = append(steps, []*Step{

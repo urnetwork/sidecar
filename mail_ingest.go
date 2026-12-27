@@ -48,8 +48,7 @@
 //	          outside mark (EvsPathWrite.Outside) for every message MailEntryUntrusted marks, which its rows keep, so a
 //	          search hit on outside mail reads untrusted and taints the run that takes its text (I-9). A CUT landing
 //	          between the build and the push gets the push 409 INDEX_EPOCH, and the sender plans it again from a fresh
-//	          read, its head without what the erasure set lists (§11.14's epoch row). With the index off, outside the
-//	          format2 gate or in a format-1 repo the push is m/ and i/ alone: i/ stays the message list, which search
+//	          read, its head without what the erasure set lists (§11.14's epoch row). With the index off the push is m/ and i/ alone: i/ stays the message list, which search
 //	          never replaces
 //	receipt   the reader whose push wrote the message notes §16.8's reach receipt (RecordReach.Note), Used at for a
 //	          burner's recipient (MailVault.NoteUsedAt) and its caller's Message, in that order, before the CONSUME;

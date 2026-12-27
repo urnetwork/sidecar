@@ -8,7 +8,7 @@
 #
 # In a case, file is the text of sidecar.yml and expect what it answers. Whatever expect leaves out
 # is closed: a service not under services admits none of the bucket ids and neither takes writes nor
-# is enabled; format2 admits none and observes; every switch is off; place_new is "" (the first
+# is enabled; format2 observes; every switch is off; place_new is "" (the first
 # cluster); reseed is false; drained is empty; sockets_control_qps and urnetwork_edge are unset; and a
 # cluster under no_file_clusters has passed nothing. broken: true is a file neither reader can read,
 # which on a process's first read opens nothing (server) and which Set refuses (the fake).
@@ -37,12 +37,8 @@ cases:
     file: |
       sidecar:
         evs: {enabled: false, writes: true, networks: [], percent: 0}
-        format2: {enabled: false, networks: [], percent: 0, purge: observe, drop: observe}  # §11.6: networks whose
-                                   # pushes may carry format 2, each repo migrating at its first such push; purge: observe
-                                   # logs each candidate and deletes nothing, purge: on deletes, after D-TEST-12's soak (§22);
-                                   # drop: observe runs drop jobs through verify and deletes nothing (§11.13), drop: on
-                                   # deletes, after D-TEST-18's soak; until both are on and D-TEST-13's production check
-                                   # passes, the gate admits only listed internal networks and design partners (percent 0)
+        format2: {purge: observe, drop: observe}  # §11.13: purge: on deletes replaced versionless content, drop: on
+                                   # dropped history; observe logs each candidate and deletes nothing. On from release day
         gkm: {enabled: false, networks: [], percent: 0}   # sockets, tlsedge, mxedge, smtpedge alike
         dns: {enabled: false, writes: true}
         push: {enabled: false}     # §6 EnableSidecarPush
@@ -186,25 +182,31 @@ cases:
   - name: purge and drop delete only when exactly on
     file: |
       sidecar:
-        format2: {enabled: true, networks: [5ca1ab1e-0000-4000-8000-00000000000e], percent: 0, purge: "on", drop: On}
+        format2: {purge: "on", drop: On}
     expect:
       format2:
-        admits: [5ca1ab1e-0000-4000-8000-00000000000e]
-        refuses: [5ca1ab1e-0000-4000-8000-000000000004]
         purge: "on"
         drop: observe
-      gates_for:
-        5ca1ab1e-0000-4000-8000-00000000000e: [format2]
 
   - name: format2's modes absent observe
     file: |
       sidecar:
-        format2: {enabled: true, percent: 100}
+        format2: {}
     expect:
       format2:
-        admits: [5ca1ab1e-0000-4000-8000-000000000004]
         purge: observe
         drop: observe
+
+  - name: the format's old rollout keys say nothing, and core's answer never lists it
+    file: |
+      sidecar:
+        format2: {enabled: true, networks: [5ca1ab1e-0000-4000-8000-00000000000e], percent: 100, purge: "on", drop: "on"}
+    expect:
+      format2:
+        purge: "on"
+        drop: "on"
+      gates_for:
+        5ca1ab1e-0000-4000-8000-00000000000e: []
 
   - name: switches, placement, re-seed, drained, the control rate and the platform network
     file: |

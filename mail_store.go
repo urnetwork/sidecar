@@ -23,7 +23,7 @@
 // of the write's paths, evs refusing only a parent directory's delta that another writer's creation raced, moved
 // nothing the writer read, so the store plans the write again, at most DirectoryRetryCount times. A write carries
 // ingest's outside mark on m/, which the in-ref search index's rows take (MAIL-M10-01), and s/model's reserved writer,
-// whose versions are versionless in the format2 gate (reservedOptions).
+// whose versions are versionless (reservedOptions).
 //
 // On Community the outbox's store (mailOutboxStore; D-SMTP-24, D-MAIL-18, owner decision 816) is one a device that does
 // not hold the mailbox reaches through §11.11's cache and write queue (evs_queue.go), so a desktop sends its own mail
@@ -201,7 +201,7 @@ type mailStoreWrite struct {
 	// outside bit (EvsPathWrite.Outside; §11.14), which ingest sets on m/ for every message MailEntryUntrusted marks.
 	Outside bool
 	// The reserved writer the write is (§11.7's choose row): EvsReservedMailModel for s/model, whose versions are
-	// versionless in the format2 gate and versioned in a locked mailbox; EvsReservedNone, the rest, keeping each path's
+	// versionless, and versioned in a locked mailbox; EvsReservedNone, the rest, keeping each path's
 	// setting.
 	Reserved EvsReservedWriter
 	// Removes the path instead of writing it, Content and Source unread: an outbox entry once sent and an expired
@@ -1003,13 +1003,11 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 }
 
 // What a reserved writer's write asks of its version (§11.7's choose and refused rows). s/model's setting is 1 whatever
-// stands there, so in the format2 gate its write says "off" outright: a writer changes an existing path's setting only
-// explicitly, and an s/model a format-1 writer left versioned turns versionless at its next write. EvsVersioningFor
-// still writes 0 in a locked mailbox, and outside the gate the write asks nothing, since "off" there is
-// ErrEvsFormatUnsupported and every version is 0 anyway. Any other reserved writer keeps EvsVersioningFor's rule.
+// stands there, so its write says "off" outright: a writer changes an existing path's setting only explicitly.
+// EvsVersioningFor still writes 0 in a locked mailbox. Any other reserved writer keeps EvsVersioningFor's rule.
 func (self *mailEvsStore) reservedOptions(reserved EvsReservedWriter) *EvsWriteOptions {
 	options := &EvsWriteOptions{Reserved: reserved}
-	if reserved == EvsReservedMailModel && self.repo.client.Format2Admitted() {
+	if reserved == EvsReservedMailModel {
 		options.Versioning = EvsVersioningOff
 	}
 	return options

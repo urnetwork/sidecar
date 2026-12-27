@@ -66,7 +66,7 @@ type Format2Mode = operator.Format2Mode
 const (
 	// Logs each candidate, or runs a drop job through verify, and deletes nothing.
 	Format2Observe = operator.Format2Observe
-	// Deletes, after the mode's soak (D-TEST-12, D-TEST-18).
+	// Deletes.
 	Format2On = operator.Format2On
 )
 
@@ -75,12 +75,12 @@ func ParseFormat2Mode(mode string) Format2Mode {
 	return operator.ParseFormat2Mode(mode)
 }
 
-// §11.6's format 2 gate. The zero value admits nothing and deletes nothing.
+// Whether format 2's purge and its drops delete. The zero value deletes nothing.
 type Format2Gate = operator.Format2Gate
 
-// The gate as the file sets it, its modes read by ParseFormat2Mode.
-func NewFormat2Gate(gate ServiceGate, purge string, drop string) Format2Gate {
-	return operator.NewFormat2Gate(gate, purge, drop)
+// The modes as the file sets them, read by ParseFormat2Mode.
+func NewFormat2Gate(purge string, drop string) Format2Gate {
+	return operator.NewFormat2Gate(purge, drop)
 }
 
 // plan-EVSB-settle-gate's entry for one cluster. The zero value has passed nothing.
@@ -112,7 +112,7 @@ func (self ClosedServiceGates) Service(service string) ServiceGate {
 	return ServiceGate{}
 }
 
-// Admits nothing and deletes nothing.
+// Deletes nothing.
 func (self ClosedServiceGates) Format2() Format2Gate {
 	return Format2Gate{}
 }

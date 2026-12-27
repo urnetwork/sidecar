@@ -187,13 +187,12 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 }
 
-// Every client a move reads or fills a store with takes format 2 by its settings, and not only where the device's own
-// client does, so a repo that holds a versionless file moves whatever that client is doing; settings that hold it to
-// format 1 still do.
-func TestStorageMigrationClientReadsFormat2ByItself(t *testing.T) {
+// Every client a move reads or fills a store with reads format 2 as its settings have it, whatever the device's own client
+// is doing.
+func TestStorageMigrationClientReadsFormat2(t *testing.T) {
 	device := newStorageCurrentRemoteTestDevice(t, newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler()), nil)
 	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, `{}`))
-	for _, maxFormat := range []int{1, 2} {
+	for _, maxFormat := range []int{EvsRepoFormat1, EvsRepoFormat2} {
 		current := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
 		args := *current.args
 		settings := *args.Settings
@@ -203,15 +202,12 @@ func TestStorageMigrationClientReadsFormat2ByItself(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if held.format2Reader() != nil {
-			t.Fatal("the device's own client reads format 2 before its composition says so")
-		}
 		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{NewEvsComponent(held)}}
 		moving, err := device.storageMigrationClient(t.Context(), StorageStoreRef{Mode: StorageModeHosted})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if reads := moving.format2Reader() != nil; reads != (maxFormat == 2) {
+		if reads := moving.format2Reader() != nil; reads != (maxFormat == EvsRepoFormat2) {
 			t.Errorf("a move's client of settings for format %d reads format 2: %t", maxFormat, reads)
 		}
 	}

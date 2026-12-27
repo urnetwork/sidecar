@@ -179,7 +179,7 @@ func TestUrHarnessRunsSearchRefusesHookAndHarnessBeforeReading(t *testing.T) {
 
 // A confirmed native app call reaches the selected member's Sidecar and searches a held run.
 func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
-	world, running, _, record, vault, _ := hostedRecordNote(t, false)
+	world, running, _, record, vault, _ := hostedRecordNote(t)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	runs, err := running.Runs()
 	if err != nil {

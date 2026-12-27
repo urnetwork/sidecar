@@ -86,7 +86,6 @@ var (
 	// id, or a person's own definition off a desktop.
 	ErrConnectionService = errors.New("no definition this device may use")
 	// A network outside format 2's gate, where connection.json cannot be versionless.
-	errConnectionVersionless = errors.New("connection.json is versionless, which this network's evs does not take yet")
 )
 
 // What the store reads and writes of the member's repos in evs: the keeper's store, and the creation and deletion of a
@@ -98,11 +97,6 @@ type connectionRepos interface {
 	createRepo(ctx context.Context, memberId Id, confirmed bool) (Id, error)
 	// Deletes repoId now (DESIGN §11.12).
 	deleteRepo(ctx context.Context, repoId Id) error
-	// Whether this network's evs takes versionless files (format 2's gate).
-	versionlessAdmitted() bool
-	// versionlessAdmitted once this device knows, asked for at most timeout: ErrEvsFormat2GateUnknown past it. Each
-	// change to the network's core has a device ask for the gate again, and until the answer it knows none.
-	awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error)
 }
 
 // What builds a ConnectionStore.
@@ -571,16 +565,6 @@ func (self *ConnectionStore) draft(args *ConnectionSaveArgs, me *deviceSealSelf)
 	return connection, definition, token, clientSecret, nil
 }
 
-// nil once this device knows that its network can keep a connection. An answer still on its way is waited for, since a
-// login a service gave once is lost with a refused save (PlanStore.awaitKept).
-func (self *ConnectionStore) awaitKept(ctx context.Context) error {
-	admitted, err := self.repos.awaitVersionlessAdmitted(ctx, self.settings.ConnectionGateWaitMax)
-	if err == nil && !admitted {
-		err = errConnectionVersionless
-	}
-	return err
-}
-
 // Saves a new connection: see the file header. The saved entry, as read back once written, before which the caller
 // uses none of its tokens.
 func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs) (*ConnectionEntry, error) {
@@ -593,9 +577,6 @@ func (self *ConnectionStore) Save(ctx context.Context, args *ConnectionSaveArgs)
 	}
 	if me.Platform == DeviceSealPlatformPage {
 		return nil, ErrConnectionRefused
-	}
-	if err := self.awaitKept(ctx); err != nil {
-		return nil, err
 	}
 	if !ConnectionLabelValid(args.Label, self.settings) {
 		return nil, fmt.Errorf("%w: a label outside [a-z0-9][a-z0-9-]{0,%d}", ErrConnectionInvalid, max(0, self.settings.LabelMaxByteCount-1))
@@ -1236,19 +1217,4 @@ func (self *connectionSidecarRepos) createRepo(ctx context.Context, memberId Id,
 		return Id{}, err
 	}
 	return self.sidecar.createSecretRepo(ctx, client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: confirmed})
-}
-
-// See connectionRepos.
-func (self *connectionSidecarRepos) versionlessAdmitted() bool {
-	client, err := self.evs()
-	return err == nil && client.Format2Admitted()
-}
-
-// See connectionRepos.
-func (self *connectionSidecarRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
-	client, err := self.evs()
-	if err != nil {
-		return false, err
-	}
-	return client.awaitFormat2Admitted(ctx, timeout)
 }

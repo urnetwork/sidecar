@@ -702,7 +702,7 @@ func (self *MailWorld) putRepo(repoId sidecar.Id, kind protocol.RepoKind, ownerM
 	}
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
 		RepoId: repoId.Bytes(), Kind: kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: self.NetworkId.Bytes(), OwnerMemberId: ownerMemberIdBytes,
+		Format: sidecar.EvsRepoFormat2, NetworkId: self.NetworkId.Bytes(), OwnerMemberId: ownerMemberIdBytes,
 	})
 	if err != nil {
 		t.Fatal(err)

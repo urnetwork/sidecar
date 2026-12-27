@@ -309,6 +309,21 @@ func (self *Sidecar) offerStoreTake(ctx context.Context) {
 	}
 }
 
+// Whether the store this device's clients use now is one it holds itself.
+func (self *Sidecar) storeInUseOwn() bool {
+	tracker := self.storeTracker()
+	initialized, inUse := func() (bool, StorageStoreRef) {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		return tracker.initialized, tracker.inUse.clone()
+	}()
+	if !initialized {
+		inUse = self.currentStoreRef()
+	}
+	identity := self.currentIdentity()
+	return identity != nil && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
+}
+
 // Once the log of the network store this device holds is released to the device it names, has this device's own clients
 // follow it there (the file header's switch row). Nothing where no log was released; what fails is tried at the next
 // pass.

@@ -29,8 +29,7 @@
 // turn-on therefore never finishes under observe having deleted nothing, and one scheduled and then abandoned, purge
 // set back to observe, waits the same way until purge reads on again. So does each repo's run of it, which another
 // taskworker may take, one the config push has not reached: its pass would keep every candidate (sweep.go) and be done.
-// A held store drops such a run instead, since its purge is off by its person's word, which queues a start when it is on
-// again (local_jobs.go). A hold's end reads no gate: what it keeps under observe is the turn-on's.
+// A held store, whose purge is on, starts one at each open (local_jobs.go). A hold's end reads no gate: what it keeps under observe is the turn-on's.
 //
 // Safe for concurrent use.
 

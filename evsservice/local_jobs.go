@@ -137,9 +137,7 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		if err != nil {
 			return err
 		}
-		// The turn-on's own wait is for a hosted worker, which reads its gates again. A held store that observes at open
-		// has none to run, and one would only wake the device to say so: PurgeTurnedOn queues it when its person turns
-		// the purge on.
+		// Each open sweeps once what a lost queue left. A store whose gates observe, as a test's may, has none to run.
 		var turnOn *sidecar.TaskRequest
 		if self.format2.PurgeMode() == sidecar.Format2On {
 			turnOn = EvsSweepTurnOnTaskRequest()
@@ -150,7 +148,7 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
 				if errors.Is(err, errSweepPurgeOff) {
-					// turned off since its start: PurgeTurnedOn queues another once it is on again
+					// a store whose gates observe: nothing to delete
 					return nil
 				}
 				if !errors.Is(err, errSweepClockUnsure) {
@@ -196,17 +194,6 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		})
 	}
 	return nil
-}
-
-var _ sidecar.StorageFormat2Engine = (*LocalEvs)(nil)
-
-// Queues the pass that deletes what the purge kept while it observed, as the person who holds the store turns the purge
-// on (sidecar.StorageFormat2Engine). An instance that runs as format 1 has no such pass.
-func (self *LocalEvs) PurgeTurnedOn(ctx context.Context) error {
-	if self.settings.InstanceFormat != sidecar.EvsRepoFormat2 {
-		return nil
-	}
-	return self.host.Tasks.Schedule(ctx, EvsSweepTurnOnTaskRequest())
 }
 
 func localEvsJobStart(name string, runAt time.Time) *sidecar.TaskRequest {

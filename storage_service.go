@@ -62,8 +62,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/urnetwork/connect"
-
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -137,7 +135,7 @@ type StorageServiceTuning struct {
 	Quota   *StorageQuotaSettings
 	// The hint router's settings whole; nil takes them from the storage settings (StorageHintRouterSettingsOf).
 	Hints *StorageHintRouterSettings
-	// The gates' settings whole; nil takes format 2 from the storage settings (StorageGatesSettingsOf).
+	// The gates' settings whole; nil for the defaults.
 	Gates *StorageGatesSettings
 	Clock *StorageClockSettings
 	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
@@ -303,13 +301,11 @@ type StorageService struct {
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
-	stateLock sync.Mutex
-	closed    bool
-	streams   sync.WaitGroup
-	// the purge turned on and the pass that deletes what observing kept is not queued yet
-	purgeTurnOnOwed bool
-	migrations      map[Id]*storageServiceMigration
-	landed          func()
+	stateLock  sync.Mutex
+	closed     bool
+	streams    sync.WaitGroup
+	migrations map[Id]*storageServiceMigration
+	landed     func()
 	// the runs of a store removal's last step under way, which the log takes no naming of a store indexer beside
 	namingHolds atomic.Int32
 	closeOnce   sync.Once
@@ -451,11 +447,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		hintSettings = StorageHintRouterSettingsOf(self.settings)
 	}
 	self.hints = NewStorageHintRouter(self.clock, hintSettings)
-	gateSettings := tuning.Gates
-	if gateSettings == nil {
-		gateSettings = StorageGatesSettingsOf(self.settings)
-	}
-	self.gates = NewStorageGates(self.networkId, gateSettings)
+	self.gates = NewStorageGates(self.networkId, tuning.Gates)
 	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
 	self.metrics = NewStorageMetrics(tuning.Metrics)
 	if args.States != nil {
@@ -630,40 +622,6 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 	return nil
 }
 
-// Turns storage format 2 and its deletions on or off in the open store (storage.format2; storage_format2.go), for every
-// request and job from now on, and queues the purge's turn-on pass where this turned the purge on. A pass that was not
-// queued is owed while the purge is on, so the same act again queues it.
-func (self *StorageService) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
-	turnedOn := self.gates.SetFormat2(format2)
-	owed := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.purgeTurnOnOwed = format2.normalized().Purge && (self.purgeTurnOnOwed || turnedOn)
-		return self.purgeTurnOnOwed
-	}()
-	engine, ok := self.evs.(StorageFormat2Engine)
-	if !owed || !ok {
-		return nil
-	}
-	if err := engine.PurgeTurnedOn(ctx); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.purgeTurnOnOwed = false
-	return nil
-}
-
-// Storage format 2 as the store takes it now.
-func (self *StorageService) Format2() StorageFormat2 {
-	gate := self.gates.Format2()
-	return StorageFormat2{
-		On:    gate.Admits(connect.Id(self.networkId)),
-		Purge: gate.Purge() == Format2On,
-		Drop:  gate.Drop() == Format2On,
-	}.normalized()
-}
-
 // Starts and pauses the jobs of an app host's store as its app opens and closes; a daemon's store ignores nothing,
 // so a daemon host does not call it.
 func (self *StorageService) SetAppOpen(open bool) {
@@ -761,10 +719,6 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	}
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
-		if classified.Class == StoragePeerAdmitted {
-			// how the network's devices learn whether to write format 2 here (storage_format2.go)
-			w.Header().Set(StorageFormat2Header, self.Format2().headerValue())
-		}
 	}
 	route.handler.ServeHTTP(w, request)
 }

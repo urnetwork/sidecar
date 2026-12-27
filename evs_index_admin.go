@@ -872,11 +872,8 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 	}
 	refIds, companion := []Id(nil), args.Companion
 	if len(args.contents) == 0 {
-		switch {
-		case !repoIndexed(row):
+		if !repoIndexed(row) {
 			return nil, ErrEvsIndexNoText
-		case !self.client.Format2Admitted():
-			return nil, fmt.Errorf("%w: a repo's index needs storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
 		}
 		var git bool
 		if refIds, git, err = self.indexedRefs(ctx, args.RefName); err != nil {

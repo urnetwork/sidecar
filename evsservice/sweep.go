@@ -107,7 +107,7 @@ func (self *SweepSettings) Validate() error {
 
 // What a Sweep runs on beyond its host.
 type SweepDeps struct {
-	// §19.11's purge mode. nil reads observe: nothing deletes.
+	// §19.11's purge mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The path's newest version. nil reads it through a head store and record cache of the sweep's own.
 	Newest PurgeNewestReader
@@ -268,9 +268,9 @@ func NewSweep(host *sidecar.ServiceHost, deps *SweepDeps) (*Sweep, error) {
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	clock := host.ClockOrReal()
 	holds := deps.Holds

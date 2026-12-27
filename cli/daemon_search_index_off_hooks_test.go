@@ -42,7 +42,6 @@ func TestDaemonSearchReaderVerifiesIndexOffPastTheHeadCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 	writerRepo := writerEvs.Repo(repoId)
 	refId, err := writerRepo.RefIdOf(world.ctx, sidecar.EvsMainRefName)
 	if err != nil {

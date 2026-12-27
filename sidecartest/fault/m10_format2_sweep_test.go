@@ -732,9 +732,9 @@ func m10Format2GateItems() []*m10Format2Item {
 			external: "production, after the final freeze and before drop: on",
 		},
 		{
-			item: "purge and drops stay in observe by default: deletes on is a production soak's, then the owner's (§19.11; D-TEST-12, D-TEST-18)",
+			item: "purge and drops delete only where sidecar.yml says exactly on (§19.11)",
 			tests: []*GateTest{
-				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2GateTable", "TestFormat2GateFollowsTheHostAndFailsClosed"}},
+				{Repo: "sidecar", Package: "./evsservice", Names: []string{"TestFormat2ModesTable", "TestFormat2ModesFollowTheHostAndFailClosed"}},
 				{Repo: "server", Package: "./evshost", Names: []string{"TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed"}},
 			},
 		},

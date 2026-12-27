@@ -149,8 +149,8 @@ func (self *pushAttempt) commit() (*pushOutcome, bool) {
 	}
 }
 
-// §11.6's format row, between step 6's record and step 7: a push carrying a format-2 value, which 5c held to the
-// format2 gate, raises a format-1 repo/ to format 2 (repo_format.go), under the push's own grant. The raise reads
+// §11.6's format row, between step 6's record and step 7: a push carrying a format-2 value raises a format-1
+// repo/, which only an instance of format 1 makes (place.go), to format 2 (repo_format.go), under the push's own grant. The raise reads
 // repo/ from the cluster, so a sibling's raise, or this push's own on an earlier attempt, is found there and nothing
 // is written twice. A repo it finds in any state but active sends the attempt back to steps 4 and 5, where 5c
 // refuses by its own rule on a head read from the cluster; lost races past RepoTransitionRetryCount answer 429,

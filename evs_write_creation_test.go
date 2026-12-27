@@ -261,12 +261,7 @@ func TestEvsWriteCreationPlannedAgainRebuildsAndWaits(t *testing.T) {
 // write landing, where the 409 went back while every path the plan created counted, directories and hook files alike.
 func TestEvsWriteCreationLeavesTheHooksFilesToTheHook(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.server.format2 = true
 	other := writer.otherWriter(t, "indexing writer")
-	for _, each := range []*evsTestWriter{writer, other} {
-		each.test.client.SetFormat2Source(func() bool { return true })
-		each.test.client.EnableFormat2Reader()
-	}
 	writer.seed(t)
 	// a head's path, one of §11.14's, which a reader takes at versioning 2
 	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
@@ -322,7 +317,6 @@ func TestEvsWriteCreationLeavesTheHooksFilesToTheHook(t *testing.T) {
 // taken as lost, and its agent closed.
 func TestEvsWritePlannedAgainTakesTheIndexSlotThatStands(t *testing.T) {
 	writer := newEvsTestWriter(t)
-	writer.server.format2 = true
 	other := writer.otherWriter(t, "indexing writer")
 	// a head's path, one of §11.14's, which a reader takes at versioning 2
 	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
@@ -338,10 +332,6 @@ func TestEvsWritePlannedAgainTakesTheIndexSlotThatStands(t *testing.T) {
 		return state.newest, state.versions[state.newest].pushId
 	}
 	var plans atomic.Int64
-	for _, each := range []*evsTestWriter{writer, other} {
-		each.test.client.SetFormat2Source(func() bool { return true })
-		each.test.client.EnableFormat2Reader()
-	}
 	writer.seed(t)
 	for _, each := range []*evsTestWriter{writer, other} {
 		each.test.client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {

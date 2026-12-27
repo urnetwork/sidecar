@@ -13,8 +13,7 @@
 // appear in work_waits. Both use the same sealed file, writer and minute gate (QD-1862, QD-2082).
 //
 //	write     AgentsClient.WriteStatus, by the card's own sidecar alone (agentsReaderCheck's writer), its push sealing
-//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}, which format 2's gate makes
-//	          versionless and which outside the gate keeps every version. The card is kept from one write to the next and
+//	          the agent's id and the run's tainted bit; EvsWriteOptions{Versioning: off}. The card is kept from one write to the next and
 //	          read again once it moved (agents_cards_kept.go). A write that loses a versionless race
 //	          (ErrEvsVersionlessConflict) is never written again over the winner: the next note writes anew
 //	when      AgentStatusWriter, one a network, whose goroutine writes a noted status at most once a
@@ -575,7 +574,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Writes: []*EvsPathWrite{{
 			Path:    agentStatusPath(write.Name),
 			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: agentStatusVersioning(place.agentsRepo)},
+			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
 		}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
@@ -589,15 +588,6 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)
 	}
 	return true, err
-}
-
-// How repo keeps a status: only the newest where the network admits format 2, else every version. A held store takes
-// format 1 alone, and its members' agents still show what they do.
-func agentStatusVersioning(repo AgentsRepoAccess) string {
-	if repo, ok := repo.(*EvsRepo); ok && !repo.Client().Format2Admitted() {
-		return EvsVersioningKeepSetting
-	}
-	return EvsVersioningOff
 }
 
 // One status path as a reader judged it.

@@ -354,7 +354,7 @@ func newStorageExportTestStore(t *testing.T) *storageExportTestStore {
 	store.repoId, store.refId = sidecar.NewId(), sidecar.NewId()
 	repoObject, err := sidecar.MarshalEvsRepoObject(&protocol.EvsRepoObject{
 		RepoId: store.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE,
-		Format: sidecar.EvsRepoFormat1, NetworkId: store.networkId.Bytes(),
+		Format: sidecar.EvsRepoFormat2, NetworkId: store.networkId.Bytes(),
 	})
 	if err != nil {
 		t.Fatal(err)

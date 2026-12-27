@@ -47,8 +47,6 @@ func TestDaemonStorageMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 		DaemonMethodStorageCache:  false,
 		DaemonMethodStorageKeep:   false,
 		DaemonMethodStorageCap:    true,
-
-		DaemonMethodStorageFormat2: true,
 	} {
 		method := methods[name]
 		if method == nil || method.Confirm != confirm || !method.Network {
@@ -57,8 +55,7 @@ func TestDaemonStorageMethodsAreRegisteredPlainAndConfirm(t *testing.T) {
 	}
 }
 
-// storage.cap and storage.format2 from an unconfirmed control call, a hook and mcp are refused before they reach a
-// network or a handler.
+// storage.cap from an unconfirmed control call, a hook and mcp is refused before it reaches a network or a handler.
 func TestDaemonStorageCapRefusedUnconfirmedAndFromAHook(t *testing.T) {
 	daemon := newDispatchTestDaemon(t)
 	ran := 0
@@ -80,9 +77,6 @@ func TestDaemonStorageCapRefusedUnconfirmedAndFromAHook(t *testing.T) {
 		{mode: DaemonModeControl, line: `{"jsonrpc":"2.0","id":1,"method":"storage.cap","params":{"cap":"none"}}`},
 		{mode: DaemonModeHook, line: `{"jsonrpc":"2.0","id":2,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
 		{mode: DaemonModeMcp, line: `{"jsonrpc":"2.0","id":3,"method":"storage.cap","params":{"cap":"none"},"ur_confirmed":true}`},
-		{mode: DaemonModeControl, line: `{"jsonrpc":"2.0","id":4,"method":"storage.format2","params":{"format2":"on"}}`},
-		{mode: DaemonModeHook, line: `{"jsonrpc":"2.0","id":5,"method":"storage.format2","params":{"format2":"on"},"ur_confirmed":true}`},
-		{mode: DaemonModeMcp, line: `{"jsonrpc":"2.0","id":6,"method":"storage.format2","params":{"format2":"on"},"ur_confirmed":true}`},
 	} {
 		response := dispatchTest(daemon, c.mode, c.line)
 		if response.Error == nil || response.Error.Code != DaemonRpcConfirmationRequired {
@@ -91,38 +85,6 @@ func TestDaemonStorageCapRefusedUnconfirmedAndFromAHook(t *testing.T) {
 	}
 	if ran != 0 {
 		t.Fatalf("a refused method reached its handler %d times", ran)
-	}
-}
-
-// storage.format2 keeps the whole choice it names, and takes no other word.
-func TestDaemonStorageFormat2KeepsTheWholeChoice(t *testing.T) {
-	instance, _, _ := enrolledInstance(t)
-	sidecar := newTestStorageSidecar(t, instance, NewId())
-	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-	method := daemonStorageMethodsByName(newDispatchTestDaemon(t))[DaemonMethodStorageFormat2]
-	for _, c := range []struct {
-		params *DaemonStorageFormat2Params
-		want   StorageFormat2
-	}{
-		{params: &DaemonStorageFormat2Params{Format2: "on", Purge: true, Drop: true}, want: StorageFormat2{On: true, Purge: true, Drop: true}},
-		{params: &DaemonStorageFormat2Params{Format2: "on"}, want: StorageFormat2{On: true}},
-		{params: &DaemonStorageFormat2Params{Format2: "off"}},
-	} {
-		reply, err := callDaemonStorage(t, method, sidecar, c.params, true)
-		if err != nil || reply.Refusal != nil {
-			t.Fatalf("%+v: %+v %v", c.params, reply, err)
-		}
-		if record, err := sidecar.storageStateRecord(); err != nil || record.Format2 == nil || *record.Format2 != c.want {
-			t.Fatalf("%+v kept %+v %v", c.params, record, err)
-		}
-	}
-	for _, params := range []*DaemonStorageFormat2Params{{}, {Format2: "2"}, {Format2: "off", Purge: true}, {Format2: "off", Drop: true}} {
-		if _, err := callDaemonStorage(t, method, sidecar, params, true); !errors.Is(err, errDaemonStorageParams) {
-			t.Errorf("%+v: %v", params, err)
-		}
-	}
-	if _, err := callDaemonStorage(t, method, sidecar, &DaemonStorageFormat2Params{Format2: "on"}, false); !errors.Is(err, ErrSidecarActRefused) {
-		t.Fatalf("an unconfirmed choice: %v", err)
 	}
 }
 

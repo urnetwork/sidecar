@@ -42,10 +42,9 @@ func (self *recordingPurgeSink) all() []*PurgeCommit {
 	return slices.Clone(self.commits)
 }
 
-// The format2 gate open to the fixture's network with format 2's own rules, and a recording purge sink.
-func (self *pushFixture) openFormat2Checked() *recordingPurgeSink {
+// Format 2's own rules, and a recording purge sink.
+func (self *pushFixture) checkFormat2Pushes() *recordingPurgeSink {
 	self.t.Helper()
-	self.openFormat2()
 	self.engine.deps.Format2Rules = nil
 	sink := &recordingPurgeSink{}
 	self.engine.deps.Purge = sink
@@ -104,7 +103,7 @@ func (self *pushFixture) recordList(place *protocol.EvsPlace) *protocol.EvsPurge
 
 func TestPushPurgeHandsACertainCommitsListOnce(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	sink := fixture.openFormat2Checked()
+	sink := fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 	x := checkTestPath("x")
 
@@ -169,7 +168,7 @@ func TestPushPurgeHandsACertainCommitsListOnce(t *testing.T) {
 // alone (DESIGN-DETAILS 10.2.6). A part's list is never handed.
 func TestPushPurgeOfARenameAcrossPartsListsAtTheSeal(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	sink := fixture.openFormat2Checked()
+	sink := fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 
 	// x and y sorting first and last among 1,102 paths, so a push in parts holds them in its first and last parts
@@ -252,7 +251,7 @@ func TestPushPurgeOfARenameAcrossPartsListsAtTheSeal(t *testing.T) {
 // removes versionless files adds none and passes.
 func TestPushPurgeAtTheStorageLimit(t *testing.T) {
 	fixture := newPushFixture(t, nil)
-	fixture.openFormat2Checked()
+	fixture.checkFormat2Pushes()
 	token := fixture.token(fixture.check.signerId)
 	x := checkTestPath("x")
 	first := fixture.plan()

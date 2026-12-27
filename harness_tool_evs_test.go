@@ -292,10 +292,6 @@ func (self *harnessTestNetwork) EvsWriteEffect(repoId Id, effect *EvsWriteEffect
 	return recorded
 }
 
-func (self *harnessTestNetwork) EvsFormat2Admitted() bool {
-	return true
-}
-
 func (self *harnessTestNetwork) EvsRepoLocked(repoId Id) bool {
 	return false
 }

@@ -67,19 +67,14 @@ func fsDropWorldSettings(kind protocol.RepoKind, consented bool) *EvsWorldSettin
 	settings.Kind = kind
 	settings.Instances = []string{"evs1", "evs2", "evsr"}
 	settings.Devices = []*EvsWorldDeviceSettings{
-		{Name: "admin", Instances: []string{"evs1", "evs2"}, Writer: true, Admin: true, Format2: true, Consented: consented},
-		{Name: "writer", Instances: []string{"evs2", "evs1"}, Writer: true, Format2: true},
-		{Name: "reader", Instances: []string{"evsr"}, Format2: true},
+		{Name: "admin", Instances: []string{"evs1", "evs2"}, Writer: true, Admin: true, Consented: consented},
+		{Name: "writer", Instances: []string{"evs2", "evs1"}, Writer: true},
+		{Name: "reader", Instances: []string{"evsr"}},
 	}
 	if sidecar.EvsRepoKindOwnerBound(kind) {
 		settings.Devices = append(settings.Devices, &EvsWorldDeviceSettings{
-			Name: "owner", Instances: []string{"evs1", "evs2"}, Writer: true, Admin: true, Format2: true, Consented: true,
+			Name: "owner", Instances: []string{"evs1", "evs2"}, Writer: true, Admin: true, Consented: true,
 		})
-	}
-	settings.Format2 = &EvsWorldFormat2Settings{Purge: "on", Drop: "on"}
-	settings.InstanceFormats = map[string]uint32{}
-	for _, instance := range settings.Instances {
-		settings.InstanceFormats[instance] = sidecar.EvsRepoFormat2
 	}
 	settings.Drops = DefaultEvsWorldDropSettings()
 	return settings

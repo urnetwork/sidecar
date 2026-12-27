@@ -426,14 +426,14 @@ func TestGateM10ItemsSayWhatTheExitShows(t *testing.T) {
 	if len(tlc.Commands) != 1 || !slices.Equal(tlc.Commands[0].Command, gateM10OutTlcCommand()) || tlc.Commands[0].Repo != "sidecar" || tlc.External != "" || !strings.Contains(tlc.Item, "F2DropsEnd") {
 		t.Errorf("the TLC item: %+v", tlc)
 	}
-	observe := find("purge and drops stay in observe by default")
-	for _, name := range []string{"TestFormat2GateTable", "TestFormat2GateFollowsTheHostAndFailsClosed", "TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed", "TestSidecarConfigFilesAreDark"} {
+	observe := find("purge and drops delete only where sidecar.yml says exactly on")
+	for _, name := range []string{"TestFormat2ModesTable", "TestFormat2ModesFollowTheHostAndFailClosed", "TestHostFormat2GateReadsServersSidecarYml", "TestHostFormat2GateWithoutGatesIsClosed", "TestSidecarConfigFilesAreDark"} {
 		if !slices.Contains(gateRowNamesForTest(observe), name) {
 			t.Errorf("the observe item does not name %s", name)
 		}
 	}
 	if observe.External != "" {
-		t.Errorf("the observe item waits on %q, and deletes off by default is this tree's to show", observe.External)
+		t.Errorf("the observe item waits on %q, and the modes are this tree's to show", observe.External)
 	}
 	projection := find("D-TEST-13's projection")
 	if !strings.Contains(projection.Item, "never measured") || !strings.Contains(projection.Item, "reads open") || !strings.Contains(projection.External, "M2's nvme run") || len(projection.Tests) == 0 {

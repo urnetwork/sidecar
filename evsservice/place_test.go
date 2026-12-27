@@ -431,7 +431,7 @@ func (self *evsFixture) requireConfigRepoObject(clusterId string, repoId sidecar
 		self.t.Fatal(err)
 	}
 	if object.GetKind() != protocol.RepoKind_REPO_KIND_CONFIG || object.GetState() != protocol.EvsRepoState_EVS_REPO_KEYING ||
-		object.GetFormat() != sidecar.EvsRepoFormat1 || sidecar.Id(object.GetNetworkId()) != sidecar.Id(self.networkId) ||
+		object.GetFormat() != sidecar.EvsRepoFormat2 || sidecar.Id(object.GetNetworkId()) != sidecar.Id(self.networkId) ||
 		len(object.GetOwnerMemberId()) != 0 {
 		self.t.Fatalf("repo/ %v", object)
 	}
@@ -784,7 +784,7 @@ func TestRepoCacheKeepsAnAnswerAtMostItsTtl(t *testing.T) {
 	}
 	fixture.clock.Advance(time.Second)
 	read, err := repos.Read(fixture.ctx, cluster, repoId)
-	if err != nil || read.Object.GetFormat() != sidecar.EvsRepoFormat1 {
+	if err != nil || read.Object.GetFormat() != sidecar.EvsRepoFormat2 {
 		t.Fatalf("at 5 s: %v %v", read, err)
 	}
 	if _, err := repos.Read(fixture.ctx, cluster, repoId); err != nil {

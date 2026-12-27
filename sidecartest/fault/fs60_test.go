@@ -121,7 +121,7 @@ func newEvacuationWorld(t *testing.T) *evacuationWorld {
 func (self *evacuationWorld) putRepo(state protocol.EvsRepoState) {
 	self.t.Helper()
 	repoBytes, err := proto.Marshal(&protocol.EvsRepoObject{
-		RepoId: self.repoId.Bytes(), Kind: self.repoKind, State: state, Format: 1, NetworkId: self.networkId.Bytes(),
+		RepoId: self.repoId.Bytes(), Kind: self.repoKind, State: state, Format: sidecar.EvsRepoFormat2, NetworkId: self.networkId.Bytes(),
 	})
 	if err != nil {
 		self.t.Fatal(err)

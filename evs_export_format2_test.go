@@ -79,7 +79,6 @@ func TestEvsExportFormat2PointersAndStubs(t *testing.T) {
 		reader.client.args.Gkm = writer.gkm
 		reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 		reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-		reader.client.EnableFormat2Reader()
 		dir := filepath.Join(t.TempDir(), "format2.git")
 		result, err := reader.client.Repo(writer.world.repoId).Export(ctx, &EvsExportArgs{Dir: dir})
 		if err != nil {

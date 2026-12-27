@@ -87,11 +87,8 @@ func storageMergeListeners(ctx context.Context, args *StorageMergeArgs) (*Storag
 	if own == nil {
 		return result, nil
 	}
-	// as the publisher writes it (listenersSidecarFiles.WriteListenersFile): versionless where the store takes format 2
-	versioning := EvsVersioningKeepSetting
-	if args.Destination.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
+	// versionless, as the publisher writes it (listenersSidecarFiles.WriteListenersFile)
+	versioning := EvsVersioningOff
 	var outcome storageMergeOutcome
 	if args.Source.RepoId() == args.Destination.RepoId() && !args.KeepBoth {
 		outcome, err = listenersMergeExtension(ctx, args, source, own, versioning, settings)

@@ -211,7 +211,7 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 		return false, err
 	}
 	// an enclave of the member's agents joins the key and never makes or writes its record
-	writes := complete && !me.ReadOnly && !self.list.following.Load() && store.repos.versionlessAdmitted()
+	writes := complete && !me.ReadOnly && !self.list.following.Load()
 	if len(entries) == 0 {
 		if !complete {
 			return false, ErrRedactionKeyUnavailable

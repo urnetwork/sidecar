@@ -21,10 +21,7 @@ func storageOvertakenTestIndex(t *testing.T, writer *evsTestWriter, clients ...*
 	t.Helper()
 	indexPath := indexFileModePrefix + "i1/b/20340/w/aa/" + strings.Repeat("aa", 16) + "/0"
 	writer.server.know(indexPath)
-	storageSameIdAdmitFormat2(writer)
 	for i, client := range clients {
-		client.SetFormat2Source(func() bool { return true })
-		client.EnableFormat2Reader()
 		plans := 0
 		client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
 			writer.world.stateLock.Lock()

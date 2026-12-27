@@ -24,23 +24,18 @@ type daemonSearchReaderDevices struct {
 // On each network the reader can join the owner or a separately invited member.
 func newDaemonSearchReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
-	return newDaemonSearchReaderWorldInFormat(t, networkCount, separateMember, sidecar.EvsRepoFormat2)
-}
-
-func newDaemonSearchReaderWorldInFormat(t *testing.T, networkCount int, separateMember bool, format uint32) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
-	t.Helper()
-	return newDaemonReaderWorldComposed(t, networkCount, separateMember, format, false)
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, false)
 }
 
 // newDaemonSearchReaderWorld's world with each device composed as a daemon on a hosted network
 // (testUrHostedDaemonSettings, testUrHostedTier), for a test whose second device reads the writer's history.
 func newDaemonHostedReaderWorld(t *testing.T, networkCount int, separateMember bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
-	return newDaemonReaderWorldComposed(t, networkCount, separateMember, sidecar.EvsRepoFormat2, true)
+	return newDaemonReaderWorldComposed(t, networkCount, separateMember, true)
 }
 
 // The reader worlds above, each device a hosted daemon where hosted says.
-func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember bool, format uint32, hosted bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
+func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember bool, hosted bool) (*testUrFollowWorld, *enginenet.Engines, []daemonSearchReaderDevices) {
 	t.Helper()
 	settings := func() *sidecar.SidecarSettings {
 		settings := sidecar.DefaultSidecarSettings()
@@ -57,7 +52,6 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 		}
 	}
 	engineSettings := enginenet.DefaultEnginesSettings()
-	engineSettings.EvsInstanceFormat = format
 	engineSettings.FollowBeforeExchange = true
 	engines := enginenet.NewEngines(t, world.net, engineSettings)
 	quotedNetworkIds := make([]string, 0, networkCount)
@@ -67,7 +61,7 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 		quotedNetworkIds = append(quotedNetworkIds, fmt.Sprintf("%q", networkId.String()))
 	}
 	gateNetworks := strings.Join(quotedNetworkIds, ", ")
-	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n  format2: {enabled: %t, networks: [%s]}\n", gateNetworks, gateNetworks, format == sidecar.EvsRepoFormat2, gateNetworks)); err != nil {
+	if err := world.net.Fakes().Gates.Set(fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%s]}\n  gkm: {enabled: true, networks: [%s]}\n", gateNetworks, gateNetworks)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +130,6 @@ func TestDaemonSearchSecondReaderSyncsEditsAndRebuildsCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 
 	const path = "survey.txt"
 	const firstTerm, secondTerm = "whimbrel", "sanderling"
@@ -276,21 +269,6 @@ func TestDaemonSearchSecondReaderSyncsEditsAndRebuildsCache(t *testing.T) {
 	checkAbsent(firstTerm)
 }
 
-func waitDaemonSearchReaderFormat2(t *testing.T, world *testUrFollowWorld, writerEvs *sidecar.EvsClient) {
-	t.Helper()
-	for {
-		_, changed := world.net.Clock().WatchTimers()
-		if on, known := writerEvs.Format2Gate(); on && known {
-			break
-		}
-		select {
-		case <-changed:
-		case <-world.ctx.Done():
-			t.Fatalf("waiting for writer format-2 admission: %v", world.ctx.Err())
-		}
-	}
-}
-
 func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []daemonSearchReaderDevices, wrap ...func(*sidecar.DaemonMethod)) *sidecar.DaemonClient {
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -360,7 +338,6 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitDaemonSearchReaderFormat2(t, world, writerEvs)
 
 	cache, err := reader.SearchCache()
 	if err != nil {
@@ -639,7 +616,6 @@ func TestDaemonSearchAllReadsSyncedIndexesAcrossHostedNetworks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitDaemonSearchReaderFormat2(t, world, writerEvs)
 		writerRepo := writerEvs.Repo(repoId)
 		text := fmt.Sprintf("The %s survey recorded a %s.\n", term, []string{"whimbrel", "sanderling"}[index])
 		commit, err := writerRepo.Write(world.ctx, &sidecar.EvsWriteArgs{

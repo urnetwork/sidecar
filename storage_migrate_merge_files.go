@@ -17,8 +17,7 @@
 //	          destination holds already is touched where its newest version is LfsFreshAge old, as a push's tip check
 //	          touches what its tip needs (§11.11), so the destination's own prune, which may have listed it before the
 //	          tip came, loses to the merge; one that prune took is written again. The settings
-//	          stay the destination's where it holds some. A destination outside §19.11's format2 gate has no store for
-//	          them and refuses the merge. ur/index is no one's content: each store builds its own (§11.14)
+//	          stay the destination's where it holds some. ur/index is no one's content: each store builds its own (§11.14)
 //	mailcfg   the union of the records (addr/, burner/), each source record the destination lacks written
 //	          create-only with versioning on, one both hold keeping the destination's, as mailcfg's records are
 //	          created only if absent (§15.7). A record's first version counts only from its creator (mail_config.go's
@@ -204,8 +203,8 @@ func storageMergeLfsObject(ctx context.Context, args *StorageMergeArgs, filePath
 		}
 		if held := read.replies[0]; held != nil && !held.Absent && !held.Ignored && held.Entry != nil {
 			signedAt := time.UnixMilli(held.Statement.Push.GetTimeMs())
-			if client.clock.Now().Sub(signedAt) < client.settings.LfsFreshAge || !client.Format2Admitted() {
-				// too young for a prune to take, or in a repo of a network where none runs
+			if client.clock.Now().Sub(signedAt) < client.settings.LfsFreshAge {
+				// too young for a prune to take
 				result.Kept += 1
 				return nil
 			}

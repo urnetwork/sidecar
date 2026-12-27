@@ -41,7 +41,6 @@ const evsLfsPruneRecordPrefix = "lfs-prunes/"
 
 // Storage format 2, which alone keeps git-lfs objects versionless, does not stand on the network: a prune removes
 // nothing.
-var ErrEvsLfsPruneFormat = errors.New("evs: a git-lfs prune on a network without storage format 2")
 
 // What the newest verified state makes of this device's prunes.
 type EvsLfsPruneHostPlan struct {
@@ -525,12 +524,6 @@ func (self *EvsLfsPruneHost) prune(client *EvsClient, mount *EvsLocalRepo, prune
 
 // Why nothing of repo may be removed now, nil for nothing.
 func (self *EvsLfsPruneHost) refuse(client *EvsClient, repoId Id) error {
-	switch admitted, known := client.Format2Gate(); {
-	case !known:
-		return ErrEvsFormat2GateUnknown
-	case !admitted:
-		return ErrEvsLfsPruneFormat
-	}
 	return self.args.Refuse(repoId)
 }
 

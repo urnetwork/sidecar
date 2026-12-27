@@ -169,7 +169,7 @@ func (self *PurgerSettings) Validate() error {
 
 // What a Purger runs on beyond its host.
 type PurgerDeps struct {
-	// §19.11's purge mode. nil reads observe: nothing deletes on a gate nobody set.
+	// §19.11's purge mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// X's newest version at the reread. nil leaves every candidate to the sweep.
 	Newest PurgeNewestReader
@@ -277,9 +277,9 @@ func newPurger(ctx context.Context, host *sidecar.ServiceHost, deps *PurgerDeps)
 	if log == nil {
 		log = sidecar.NewNoopLogger()
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	clock := host.ClockOrReal()
 	holds := deps.Holds

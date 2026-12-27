@@ -186,7 +186,6 @@ func (self *EvsWorld) dropJobSettings() *evsservice.DropSettings {
 // taskworker's engine settings at format 2: the tier's where it names any, as EvacuateAt takes them.
 func (self *EvsWorld) dropEvsSettings(net *Net) (*evsservice.EvsSettings, error) {
 	settings := evsservice.DefaultEvsSettings()
-	settings.InstanceFormat = sidecar.EvsRepoFormat2
 	if tier := evsTierOf(net); tier != nil && tier.JobSettings != nil {
 		tierSettings, err := tier.JobSettings(sidecar.EvsRepoFormat2)
 		if err != nil {
