@@ -403,6 +403,17 @@ func runUrTunDown(ctx context.Context, cli *urCli) error {
 // Shows or claims this host's overlay address.
 func runUrTunIp(ctx context.Context, cli *urCli, network string, address string) error {
 	reply := &urTunIpReply{}
+	if address == urTunIpAuto {
+		// before the claim: the check that keeps ur from claiming one by itself found that pages see it (§22.9)
+		confirmed, err := confirmOnTty(cli, "Web pages that you open on this computer may see this address. Claim one?")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
+	}
 	// a claim is the person's own act, which typing the address confirms; showing needs none
 	if err := cli.callDaemon(ctx, urMethodTunIp, &urTunParams{Network: network, Address: address}, address != "", reply); err != nil {
 		return err
