@@ -136,6 +136,8 @@ type DaemonComputeStatementParams struct {
 	Network string `json:"network,omitempty"`
 	// YYYY-MM, UTC.
 	Month string `json:"month"`
+	// The credits alone, whole months back from the month, as the service answers them.
+	Lots bool `json:"lots,omitempty"`
 }
 
 // compute.budgets's params.
@@ -498,6 +500,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				client, err := open(call, params)
 				if err != nil {
 					return nil, err
+				}
+				if params.Lots {
+					return answer(client.StatementLots(ctx, params.Month))
 				}
 				return answer(client.Statement(ctx, params.Month))
 			},

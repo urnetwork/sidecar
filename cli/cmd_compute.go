@@ -21,6 +21,9 @@
 //	                                          recent UTC days, by provider, model, enclave or member, or by agent for
 //	                                          the recent days alone
 //
+// Where the network keeps its own storage, buy, plan, charges, statement, spend and refund ask the person to sign in for
+// the one command (cmd_compute_person.go).
+//
 // One command, compute, whose usage is its subcommands', each registered through registerUrComputeSubcommand from its
 // own file at init, so BAL-M13-03 adds terms in a file of its own. A refusal the server answers with a code prints the
 // code and its fix, never a message the server wrote. Amounts print to the cent, "< $0.01" below one; the days are
@@ -522,9 +525,11 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 
 // A page of charges, each named on the device.
 func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	view := &sidecar.ComputeChargesView{}
 	params := &sidecar.DaemonComputeChargesParams{Network: urOptionString(options, "--network"), Cursor: urOptionString(options, "--cursor")}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCharges, params, false, view); err != nil {
+	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeCharges, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeChargesView, error) {
+		return client.Charges(ctx, params.Cursor)
+	})
+	if err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -555,9 +560,11 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 
 // A UTC month's statement and its lots.
 func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	view := &sidecar.ComputeStatementView{}
 	params := &sidecar.DaemonComputeStatementParams{Network: urOptionString(options, "--network"), Month: urOptionString(options, "--month")}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeStatement, params, false, view); err != nil {
+	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeStatement, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeStatementView, error) {
+		return client.Statement(ctx, params.Month)
+	})
+	if err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -632,8 +639,16 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return errors.New("not confirmed: nothing was refunded")
 	}
 	refund := &sidecar.ComputeRefund{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}, true, refund); err != nil {
-		return err
+	params := &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, params, true, refund); err != nil {
+		err = runUrComputeRefusedAsPerson(ctx, cli, err, []string{"role_required"}, params.Network, urComputeRefundSignInWhy, func(client *sidecar.ComputePersonClient) error {
+			var refundErr error
+			refund, refundErr = client.Refund(ctx, lotId)
+			return refundErr
+		})
+		if err != nil {
+			return err
+		}
 	}
 	cli.printf("refunded   %s of lot %s to its card\n", sidecar.ComputeMoneyText(refund.RefundedNanoUsd), refund.LotId)
 	return nil
@@ -762,12 +777,15 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 
 // §9.13's spend view: see the file header.
 func runUrComputeSpend(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	by := urOptionString(options, "--by")
-	if _, err := sidecar.ParseComputeSpendBy(by); err != nil {
+	by, err := sidecar.ParseComputeSpendBy(urOptionString(options, "--by"))
+	if err != nil {
 		return fmt.Errorf("--by is provider, model, enclave, member or agent")
 	}
-	view := &sidecar.ComputeSpendView{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeSpend, &sidecar.DaemonComputeSpendParams{Network: urOptionString(options, "--network"), By: by}, false, view); err != nil {
+	params := &sidecar.DaemonComputeSpendParams{Network: urOptionString(options, "--network"), By: string(by)}
+	view, err := readUrComputeMoney(ctx, cli, sidecar.DaemonMethodComputeSpend, params, params.Network, func(client *sidecar.ComputePersonClient) (*sidecar.ComputeSpendView, error) {
+		return client.Spend(ctx, by)
+	})
+	if err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {

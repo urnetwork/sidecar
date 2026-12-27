@@ -172,7 +172,7 @@ func ParseComputeChargesCursor(text string) (*model.ComputeChargesCursor, error)
 // The member a caller's reads are filtered to: nil for one who sees the network's, theirs for a Member. The frame has
 // refused every other caller.
 func computeApiViewMember(caller *ComputeApiCaller) *operator.Id {
-	if caller.SeesNetwork() {
+	if caller.SeesNetwork() || caller.readsAsOwner() {
 		return nil
 	}
 	if memberId, ok := caller.SeesMember(); ok {
