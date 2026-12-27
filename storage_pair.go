@@ -382,6 +382,9 @@ type islandPairingEntry struct {
 	held          islandPairingHeld
 	// how far this island's admission of the peer came, once both persons confirmed
 	filing islandPairingFiling
+	// paired here, and the peer offered again since: its new run goes on until it confirms or cancels, or the window
+	// closes. A peer whose own admission never landed does so while its word of that is on its way (serveUnfiled)
+	peerRuns bool
 	// the peer's SSH key statement its confirmation brought, kept once the pairing is filed
 	peerSshKey []byte
 	since      time.Time
@@ -513,6 +516,7 @@ func (self *islandPairingEngine) openWithLock(now time.Time) bool {
 	}
 	self.openUntil = time.Time{}
 	for _, entry := range self.entries {
+		entry.peerRuns = false
 		if !entry.filed() && entry.state != IslandPairingEnded {
 			self.endWithLock(entry, now)
 		}
@@ -1625,8 +1629,11 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 	sameRun := entry != nil && entry.state != IslandPairingEnded && bytes.Equal(entry.peerKey, peer.identityPublicKey)
 	if request.Form == IslandPairingFormCancel {
 		// a cancel only narrows, so api is not asked
-		if sameRun && !entry.filed() {
-			self.endWithLock(entry, now)
+		if sameRun {
+			entry.peerRuns = false
+			if !entry.filed() {
+				self.endWithLock(entry, now)
+			}
 		}
 		self.stateLock.Unlock()
 		self.changed()
@@ -1690,6 +1697,7 @@ func (self *islandPairingEngine) serveOffer(peer *islandPairingPeer, admission i
 	case IslandPairingConfirming:
 		answer.State = IslandPairingAnswerConfirming
 	case IslandPairingPaired:
+		entry.peerRuns = true
 		answer.State = IslandPairingAnswerConfirmed
 	default:
 		answer.State = IslandPairingAnswerOffered
@@ -1720,6 +1728,7 @@ func (self *islandPairingEngine) serveConfirm(ctx context.Context, peer *islandP
 	}
 	if entry.filed() {
 		// filed already: the peer may have lost this side's answer
+		entry.peerRuns = false
 		self.stateLock.Unlock()
 		if request.Match {
 			self.takeSshKey(peer.sidecarId, peerKeySha256, request.SshKey, true)
