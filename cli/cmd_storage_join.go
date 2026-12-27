@@ -202,7 +202,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		}
 		fmt.Fprintf(tty, "There, or on another device that store admits, run: ur approve device %s\n", reply.SidecarId)
 		if along != "" {
-			fmt.Fprintf(tty, "Comes along: %s. Nothing is overwritten. If two things have the same name, both stay.\n", comes)
+			fmt.Fprintf(tty, "Comes along: %s. Nothing is overwritten. If two things have the same name, both stay.\n", along)
 		}
 		fmt.Fprintf(tty, "Compare every digit with the safety number it shows.\n%s\n", sidecar.FormatSafetyNumber(candidate.SafetyNumber))
 		tty.Close()

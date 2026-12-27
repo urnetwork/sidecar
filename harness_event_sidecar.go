@@ -473,13 +473,14 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 	return request
 }
 
-// A plan's reset time and the choices options, those this device can carry out, delivered to every view.
+// A plan's reset time, 0 where its company names none, when it is asked again, and the choices options, those this device
+// can carry out, delivered to every view.
 func NewHarnessPlanLimitEvent(limit *PlanLimit, options []string) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", options)
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "retryAtMs", limit.RetryAtMs, "wait", limit.Wait, "options", options)
 }
 
 // The same for a limit that stopped only the run's mentor, with the choices options: the worker goes on. Once the person
 // picked a model in the mentor's place the event comes again, with it as standIn and no choice left.
 func newHarnessMentorLimitEvent(limit *PlanLimit, options []string) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", options, "mentor", true)
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "retryAtMs", limit.RetryAtMs, "wait", limit.Wait, "options", options, "mentor", true)
 }

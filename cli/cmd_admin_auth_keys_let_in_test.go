@@ -189,7 +189,8 @@ func TestAdminAuthKeysEndWhatTheyLetIn(t *testing.T) {
 	daemon.names = []*sidecar.DaemonAuthKeyName{{AuthKeyId: named, Name: "CI runners", DelegationId: strings.Repeat("a", 64)}}
 	stranger := statement("c", 0)
 	stranger.TagIds = []sidecar.Id{{0x55}}
-	daemon.standing = []*urDelegationItem{statement("a", 0), statement("b", 10*time.Minute), stranger, {DelegationId: strings.Repeat("d", 64), EndedAt: 9, TagIds: []sidecar.Id{tag}, AdmissionsLeft: 1, NotAfter: expire.UnixMilli()}}
+	daemon.standing = []*urDelegationItem{statement("a", 0), statement("b", 10*time.Minute), stranger, {DelegationId: strings.Repeat("e", 64), GoApp: true, TagIds: []sidecar.Id{tag}, AdmissionsLeft: 1, NotAfter: expire.UnixMilli()},
+		{DelegationId: strings.Repeat("d", 64), EndedAt: 9, TagIds: []sidecar.Id{tag}, AdmissionsLeft: 1, NotAfter: expire.UnixMilli()}}
 	exit, output, _ := run(daemon)
 	if lines := strings.Split(strings.TrimSpace(output), "\n"); exit != urExitOk || len(lines) != 3 || !strings.HasPrefix(lines[0], named.String()+"  CI runners  made ") ||
 		strings.Count(output, "lets in 3 more without a question until ") != 3 || !strings.Contains(lines[2], "ur admin delegations revoke "+strings.Repeat("c", 64)) {

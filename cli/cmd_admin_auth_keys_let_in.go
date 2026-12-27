@@ -212,7 +212,7 @@ func (self *urCli) urAuthKeysKnown(ctx context.Context, network string, keys []*
 		return known
 	}
 	for _, item := range reply.Items {
-		if item == nil || item.ForwardSidecarId != nil || item.EndedAt != 0 || item.AdmissionsLeft == 0 || item.NotAfter <= time.Now().UnixMilli() {
+		if item == nil || item.ForwardSidecarId != nil || item.GoApp || item.EndedAt != 0 || item.AdmissionsLeft == 0 || item.NotAfter <= time.Now().UnixMilli() {
 			continue
 		}
 		if key := known.keyOf(item, keys); key != nil {

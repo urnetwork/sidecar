@@ -65,6 +65,9 @@ const (
 	HarnessSaveFactNetwork = "network"
 	// How many days an invite holds.
 	HarnessSaveFactDays = "days_valid"
+	// How many devices an auth key lets in, and what the Team calls it.
+	HarnessSaveFactKeyDevices = "key_devices"
+	HarnessSaveFactKeyName    = "key_name"
 	// The changed lines of the network's policy, and whom a name in it stands for from now on.
 	HarnessSaveFactPolicyLines = "policy_lines"
 	HarnessSaveFactStandsFor   = "stands_for"
@@ -123,16 +126,19 @@ const (
 	HarnessSaveWordMemberAdmitted  = "member_admitted"
 	HarnessSaveWordMemberRemoved   = "member_removed"
 	HarnessSaveWordMemberInvited   = "member_invited"
+	HarnessSaveWordKeyLetsIn       = "auth_key_lets_in"
 	HarnessSaveWordMemberSuspended = "member_suspended"
 	HarnessSaveWordMemberRestored  = "member_restored"
 	HarnessSaveWordClientsRemoved  = "clients_removed"
 	// HarnessSaveFactInboxKeys' own: which one, and where its keys stand.
 	HarnessSaveWordInboxGroup        = "inbox_group"
 	HarnessSaveWordInboxAdmin        = "inbox_admin"
+	HarnessSaveWordInboxMoved        = "inbox_moved"
 	HarnessSaveWordTeamRecord        = "team_record"
 	HarnessSaveWordKeysNobody        = "keys_nobody"
 	HarnessSaveWordKeysWaiting       = "keys_waiting"
 	HarnessSaveWordKeysMoved         = "keys_moved"
+	HarnessSaveWordKeysMovedWaiting  = "keys_moved_waiting"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordRoleFollows       = "role_follows"
@@ -492,8 +498,9 @@ func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
 	values := []*ApprovalNoteValue{}
 	switch loss.Kind() {
 	case "moved":
+		values = append(values, word(HarnessSaveWordInboxMoved, "a project"))
 		if loss.Name != "" {
-			values = approvalFactText(HarnessSaveFactInboxKeys, loss.Name)
+			values = append(values, approvalFactText(HarnessSaveFactInboxKeys, loss.Name)...)
 		}
 	case InboxKindRecord:
 		values = append(values, word(HarnessSaveWordTeamRecord, "the Team's record"))
@@ -504,6 +511,8 @@ func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
 	}
 	values = append(values, &ApprovalNoteValue{Id: HarnessSaveFactInboxKeys, Kind: ApprovalValueCode, Text: loss.RepoId.String()})
 	switch {
+	case loss.Moved && loss.Keys == InboxKeysWaiting:
+		values = append(values, word(HarnessSaveWordKeysMovedWaiting, "this device hasn't read what was moved into it yet, and nobody else can sign for that"))
 	case loss.Moved:
 		values = append(values, word(HarnessSaveWordKeysMoved, "what was moved into it can no longer be read on a device that starts or joins later"))
 	case loss.Keys == InboxKeysNobody:

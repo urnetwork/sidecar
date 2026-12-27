@@ -81,13 +81,13 @@ func DefaultTrainingPages() []TrainingPage {
 		},
 		{
 			Url:     "https://antigravity.google/docs/settings/",
-			TextIds: []string{"harness:agy", "plan:google"},
+			TextIds: []string{"harness:agy"},
 			Words:   []string{"Enable Telemetry", "Settings panel under the Account section", "always off for business accounts"},
 			Review:  "Check whether Google now states the telemetry default for an individual account.",
 		},
 		{
 			Url:     "https://antigravity.google/terms",
-			TextIds: []string{"harness:agy", "plan:google"},
+			TextIds: []string{"harness:agy"},
 			Words:   []string{"Google employees and contractors", "evaluate, develop, and improve"},
 		},
 		{

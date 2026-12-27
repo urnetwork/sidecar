@@ -273,6 +273,8 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		Reasoning: params.Reasoning,
 		Messages:  []*InferMessage{{Role: InferRoleUser, Parts: []*InferPart{{Kind: InferPartText, Text: params.Prompt}}}},
 		RunId:     &runId,
+		// asked for by its own model, and not under an agent (below)
+		planWork: &planWork{},
 		// one call a person asked for, run by no Harness
 		outsideHarness: true,
 	}
