@@ -6,8 +6,8 @@
 //
 //   - Codex's PostModelRequest hook, its one source (QD-835): ur install hooks it (harness_install_codex.go),
 //     the hook path reads it as any event (HookEventModelCall), and Ingest captures one entry per call beside it, with
-//     its request id, tokens and duration, the Coverage naming hooks. The payload's fields are the plan's names until
-//     the live conformance run in review pins them (hook_codex.go);
+//     its request id, tokens and duration, the Coverage naming hooks. The payload's fields are the plan's names and
+//     those of Codex 0.172.0 (hook_codex.go);
 //   - harness OpenTelemetry, Claude Code's one source (QD-822): OTLP/HTTP JSON log records POSTed to IngestTelemetry's
 //     handler, which the daemon serves on a loopback listener (ingest_telemetry.go). The handler authenticates its
 //     caller (I-17) by the bearer token the exporter's settings carry (harness_telemetry.go), compared in constant
@@ -82,7 +82,8 @@ type ingestModelCall struct {
 }
 
 // A Codex PostModelRequest's fields this version reads (§16.18), its usage under OpenAI's names: the plan's names
-// (MCP-M6-03), which MCP-M3-28's recorded session carries, until the live conformance run in review pins them.
+// (MCP-M6-03), which MCP-M3-28's recorded session carries, and those of Codex 0.172.0, whose request_id names a
+// generation over its retries, and whose response_id is the provider's own, which the gateway knows the call by.
 type codexModelRequestPayload struct {
 	Model      string `json:"model"`
 	Provider   string `json:"provider"`
@@ -93,6 +94,13 @@ type codexModelRequestPayload struct {
 		OutputTokens      uint64 `json:"output_tokens"`
 		CachedInputTokens uint64 `json:"cached_input_tokens"`
 	} `json:"usage"`
+	ResponseId string `json:"response_id"`
+	TokenUsage *struct {
+		InputTokens           uint64 `json:"input_tokens"`
+		OutputTokens          uint64 `json:"output_tokens"`
+		CachedInputTokens     uint64 `json:"cached_input_tokens"`
+		CacheWriteInputTokens uint64 `json:"cache_write_input_tokens"`
+	} `json:"token_usage"`
 }
 
 // The model call a Codex PostModelRequest reports, false for a payload that names no model.
@@ -101,7 +109,7 @@ func codexModelCall(payload []byte) (*ingestModelCall, bool) {
 	if json.Unmarshal(payload, read) != nil || read.Model == "" {
 		return nil, false
 	}
-	return &ingestModelCall{
+	call := &ingestModelCall{
 		model:           read.Model,
 		provider:        read.Provider,
 		requestId:       read.RequestId,
@@ -109,7 +117,15 @@ func codexModelCall(payload []byte) (*ingestModelCall, bool) {
 		outputTokens:    read.Usage.OutputTokens,
 		cacheReadTokens: read.Usage.CachedInputTokens,
 		durationMillis:  uint32(min(read.DurationMs, math.MaxUint32)),
-	}, true
+	}
+	if read.ResponseId != "" {
+		call.requestId = read.ResponseId
+	}
+	if usage := read.TokenUsage; usage != nil {
+		call.inputTokens, call.outputTokens = usage.InputTokens, usage.OutputTokens
+		call.cacheReadTokens, call.cacheWrite = usage.CachedInputTokens, usage.CacheWriteInputTokens
+	}
+	return call, true
 }
 
 // A network whose gateway records model calls (*sidecar.Sidecar; DESIGN-COMPUTE §8.9, §24.8): whether its gateway
