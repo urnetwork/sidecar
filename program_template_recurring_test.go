@@ -25,11 +25,11 @@ func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
 		},
 		Harness: func() (*Harness, error) {
 			t.Error("the ordinary launcher reached the Harness")
-			return nil, ErrProgramRunNotBuilt
+			return nil, ErrProgramTemplateUnavailable
 		},
 		Ceilings: func(context.Context) (*ProgramRunCeilings, error) {
 			t.Error("the ordinary launcher requested a budget")
-			return nil, ErrProgramRunNotBuilt
+			return nil, ErrProgramTemplateUnavailable
 		},
 	}, nil)
 	if err != nil {

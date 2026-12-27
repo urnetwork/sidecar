@@ -187,7 +187,7 @@ func (self *ProgramExport) Propose(ctx context.Context, args *ProgramEditorArgs,
 		}}
 	if tools.allowHistory {
 		if self.history == nil {
-			return nil, ErrProgramExportHistoryUnbuilt
+			return nil, ErrProgramExportHistoryUnavailable
 		}
 		history, err := self.history(ctx, held.parent)
 		if err != nil {

@@ -853,16 +853,16 @@ func TestShareNarrowedOnTwoDevicesApart(t *testing.T) {
 	}
 }
 
-// History is off by default and the share carries the manifest alone; asking for it, or for a goal's piece, is refused
-// as not built and files nothing.
+// History is off by default and the share carries the manifest alone; asking for it, or for an accepted piece, where
+// nothing reads the program's runs is refused and files nothing.
 func TestShareHistoryOffByDefault(t *testing.T) {
 	world := newTestShareWorld(t)
 	for _, c := range []struct {
 		args *sidecar.ProgramShareArgs
 		want error
 	}{
-		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, History: true}, want: sidecar.ErrProgramExportHistoryUnbuilt},
-		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Goal: "only the weekly summary"}, want: sidecar.ErrProgramShareGoalUnbuilt},
+		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, History: true}, want: sidecar.ErrProgramExportHistoryUnavailable},
+		{args: &sidecar.ProgramShareArgs{ProgramId: world.program.Id, Proposal: "synthetic-proposal"}, want: sidecar.ErrProgramExportHistoryUnavailable},
 		{args: &sidecar.ProgramShareArgs{}, want: sidecar.ErrProgramInvalid},
 		{args: &sidecar.ProgramShareArgs{ProgramId: sidecar.NewId()}, want: sidecar.ErrProgramNotFound},
 	} {

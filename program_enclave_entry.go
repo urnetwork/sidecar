@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One confirmed sponsor entry over an admitted management session (§29.12,
 // QD-2044). Neither an agent specification nor an origin can be supplied
@@ -85,6 +85,9 @@ func (self *Sidecar) runProgramInEnclave(ctx context.Context, version *ProgramVe
 		return nil, ErrProgramConfirmationRequired
 	}
 	if err := self.enclaveWorkAllowed(ctx, args.Enclave); err != nil {
+		return nil, err
+	}
+	if err := self.programPlaceIsFree(ctx, args.Enclave); err != nil {
 		return nil, err
 	}
 	digest, err := ProgramManifestSha256(version.Program)

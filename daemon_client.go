@@ -132,6 +132,8 @@ type DaemonRpcErrorData struct {
 	// device_limit's: how many devices the plan lets connect at once, and how many are in use.
 	Limit int64 `json:"limit,omitempty"`
 	Used  int64 `json:"used,omitempty"`
+	// program_run_refused's: why a program's run did not start.
+	ProgramRun *ProgramRunRefusedError `json:"program_run,omitempty"`
 }
 
 // DaemonRpcErrorData.Start's values.
@@ -145,6 +147,8 @@ const (
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
 	DaemonReasonTierOff            = "tier_off"
+	// A program's run that did not start: ProgramRun says why.
+	DaemonReasonProgramRunRefused = "program_run_refused"
 )
 
 // The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
@@ -179,6 +183,9 @@ func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 
 // The reason of err by its fixed id, with what goes with it, nil for none.
 func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
+	if refused := (*ProgramRunRefusedError)(nil); errors.As(err, &refused) {
+		return &DaemonRpcErrorData{Reason: DaemonReasonProgramRunRefused, ProgramRun: refused}
+	}
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
 		return &DaemonRpcErrorData{Reason: DaemonReasonDisclosureRequired, Disclosure: required.Id, Version: required.Version, Scope: required.Scope}
@@ -232,6 +239,10 @@ func (self *DaemonRpcError) Unwrap() error {
 		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
 	case DaemonReasonDisclosureRequired:
 		return &DisclosureRequiredError{Id: self.Data.Disclosure, Version: self.Data.Version, Scope: self.Data.Scope}
+	case DaemonReasonProgramRunRefused:
+		if self.Data.ProgramRun != nil {
+			return self.Data.ProgramRun
+		}
 	case DaemonReasonOwnStorage:
 		return ErrEnclaveOwnStorage
 	case DaemonReasonComputeHold:

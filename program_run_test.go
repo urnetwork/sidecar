@@ -445,16 +445,17 @@ func TestProgramRunEnclaveRefusesUncarriedDeadline(t *testing.T) {
 	world.nothingStarted(t, "a manual deadline on a remote target")
 }
 
-// A run in an enclave is not built: refused before the program is read, with nothing started.
-func TestProgramRunEnclaveNotBuilt(t *testing.T) {
+// On a device that opens no enclave, a run in one is refused before the program is read, with nothing started.
+func TestProgramRunNoEnclaveHere(t *testing.T) {
 	world := newTestProgramRunWorld(t, testRunProgram(true), nil)
 	_, err := world.run.Start(context.Background(), &ProgramRunArgs{Program: world.program.Id, Inputs: testRunInputs(),
 		Enclave: "build-box", Confirmed: true})
-	if !errors.Is(err, ErrProgramRunNotBuilt) || !strings.HasPrefix(err.Error(), "not_built:") {
+	refused := &ProgramRunRefusedError{}
+	if !errors.As(err, &refused) || refused.Code != ProgramRunRefusedPlace || refused.Place != "build-box" {
 		t.Fatalf("a run in an enclave: %v", err)
 	}
 	if world.reads != 0 {
-		t.Fatal("the program was read for a run that is not built")
+		t.Fatal("the program was read for a run that has no place")
 	}
 	world.nothingStarted(t, "a run in an enclave")
 }
