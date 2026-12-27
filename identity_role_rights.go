@@ -49,6 +49,9 @@ type SidecarRightsPlan struct {
 	NeedsOwner bool `json:"needs_owner,omitempty"`
 	// The waiting changes of the same role, in hex: the first to complete ends the others.
 	Waiting []string `json:"waiting,omitempty"`
+	// The group at the sign-in provider that the role follows, where the change gives somebody something, else "": whoever
+	// left it loses the role again.
+	FollowsGroup string `json:"follows_group,omitempty"`
 	// What SignRoleRights takes: SHA-256 of the rest, in hex.
 	Digest string `json:"digest"`
 
@@ -115,6 +118,9 @@ func (self *Sidecar) PlanRoleRights(roleId Id, rights MemberRights, memberIds []
 
 	plan := &SidecarRightsPlan{
 		RoleId: roleId, Before: MemberRights(row.GetRights()).Names(), After: rights.Names(), People: people, statement: statement,
+	}
+	if len(gainingIds) != 0 {
+		plan.FollowsGroup = self.followedGroupShown(state, ConfigFollowRole{RoleId: roleId})
 	}
 	plan.Needed, plan.NeedsOwner, err = self.teamSignatures(state, statement, changedIds)
 	switch {

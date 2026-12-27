@@ -73,6 +73,8 @@ type SidecarRolePlan struct {
 	NeededAfter  int `json:"needed_after,omitempty"`
 	// The waiting change this one replaces, in hex.
 	Replaces string `json:"replaces,omitempty"`
+	// The group at the sign-in provider that the role given follows, "" for none: whoever left it loses the role again.
+	FollowsGroup string `json:"follows_group,omitempty"`
 	// The admin inbox and the Team's record where their keys may go with the role, and the repos that may lose what was
 	// moved into them, as PlanRoleChangeWithKeys finds them; none in a plan read from the log alone, which can't tell. No
 	// part of Digest: a key that arrives meanwhile makes it no other change.
@@ -301,6 +303,7 @@ func (self *Sidecar) planRoleChange(memberId Id, role bridge.MemberRole, address
 		MemberId: memberId, Needed: 1, signedType: signedType, statement: body,
 		Roles: []*TeamAccessRoleChange{{MemberId: memberId, Before: teamAccessRoleName(state.Member(memberId).GetRole()), After: teamAccessRoleName(role)}},
 	}
+	plan.FollowsGroup = self.followedGroupShown(state, ConfigFollowRole{BuiltIn: role})
 	nowMs := self.statementTime().UnixMilli()
 	if configRoleGivesMore(state.Member(memberId).GetRole(), role) {
 		checked, err := self.checkTeamAddresses([]Id{memberId}, addresses)
