@@ -26,7 +26,7 @@ func (self *urProviderKeys) enclave(ctx context.Context, idText string, on bool,
 		question := fmt.Sprintf("Stop the agents on %s from using your provider keys?", name)
 		if on {
 			params.Warning = view.Warning
-			question = fmt.Sprintf("Let the agents on %s use your provider keys, up to each key's limit?", name)
+			question = fmt.Sprintf("%s keeps a copy of your provider keys, out of its agents' reach. Let its agents use them, up to each key's limit?", name)
 			if view.Warning != "" {
 				question = sidecar.HarnessSanitizeLine(view.Warning) + " " + question
 			}

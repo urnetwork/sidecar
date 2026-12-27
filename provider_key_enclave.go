@@ -278,7 +278,7 @@ func (self *ProviderKeyStore) confirmEnclave(ctx context.Context, view *Provider
 	}
 	gate.saving.content = content
 	gate.saving.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
-		facts.part(HarnessSaveWordKeyEnclave, "a cloud computer's agents may use your provider keys")
+		facts.part(HarnessSaveWordKeyEnclave, "a cloud computer keeps a copy of your provider keys, and its agents may use them")
 		facts.name(ApprovalLineDevice, view.Name)
 	})
 	return gate.confirm(ctx, Id{})
