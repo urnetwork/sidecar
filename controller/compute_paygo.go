@@ -108,6 +108,21 @@ func ComputePaygoRead(env operator.Env, ctx context.Context, networkId operator.
 	return row, err
 }
 
+// How many of the network's blocks no invoice has paid for, those of an ended subscription among them.
+func ComputePaygoUnpaid(env operator.Env, ctx context.Context, networkId operator.Id) (int64, error) {
+	db, err := env.Db()
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		var err error
+		_, count, err = model.ComputePaygoOutstandingInTx(ctx, tx, networkId)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
+	return count, err
+}
+
 // The state and effective limits for the current month.
 func ComputePaygoOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id) (*model.ComputePaygo, error) {
 	clock, err := env.Clock()

@@ -24,6 +24,7 @@ type fakeStripePaygo struct {
 	seats         int64
 	threshold     int64
 	usage         map[string]bool
+	ended         bool
 	invoice       map[string]any
 }
 
@@ -50,6 +51,19 @@ func (self *FakeStripe) PaygoUsage() (string, int64, int64, int) {
 	defer self.stateLock.Unlock()
 	m := self.paygo
 	return m.sub, m.seats, m.threshold, len(m.usage)
+}
+
+// The payer ends the subscription on Stripe's own page. The next setup may start another one.
+func (self *FakeStripe) EndPaygo() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	m := self.paygo
+	if m == nil || m.sub == "" {
+		return errors.New("no metered subscription")
+	}
+	m.ended = true
+	self.emitWithLock("customer.subscription.deleted", m.subscription())
+	return nil
 }
 
 // Whether Stripe names no fingerprint of the current payer's card.
@@ -114,7 +128,11 @@ func (self *fakeStripePaygo) subscription() map[string]any {
 	if self.item != "" {
 		items = append(items, map[string]any{"id": self.item, "price": map[string]string{"id": self.price}, "billing_thresholds": map[string]any{"usage_gte": self.threshold}})
 	}
-	return map[string]any{"id": self.sub, "customer": self.customer, "status": "active", "metadata": self.metadata,
+	status := "active"
+	if self.ended {
+		status = "canceled"
+	}
+	return map[string]any{"id": self.sub, "customer": self.customer, "status": status, "metadata": self.metadata,
 		"billing_cycle_anchor": self.anchor, "default_payment_method": self.method, "items": fakeStripeList(items, "/v1/subscription_items")}
 }
 
@@ -150,11 +168,11 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		if request.Header.Get("Idempotency-Key") == "" || form.Has("items[1][id]") {
 			return fakeStripeInvalid("meter must be a single idempotent item")
 		}
-		if m.sub == "" {
+		if m.sub == "" || m.ended && request.PathValue("id") == "" {
 			if form.Get("customer") != m.customer || form.Get("default_payment_method") != m.method {
 				return fakeStripeInvalid("wrong customer")
 			}
-			m.sub = self.newIdWithLock("sub")
+			m.sub, m.item, m.ended = self.newIdWithLock("sub"), "", false
 			m.metadata = fakeStripeMetadata(form, "metadata")
 		} else if request.PathValue("id") != m.sub || form.Get("items[0][id]") != m.item || m.seats > 0 && form.Has("default_payment_method") {
 			return fakeStripeInvalid("existing subscription changed")
