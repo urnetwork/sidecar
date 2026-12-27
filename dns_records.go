@@ -361,7 +361,7 @@ func ParseDnsApiError(status int, body []byte, retryAfter time.Duration) *DnsApi
 		if json.Unmarshal(body, refusal) == nil && refusal.LimitKey != "" {
 			apiError.Code = DnsApiCodeQuota
 			apiError.Refusal = refusal
-			apiError.Message = fmt.Sprintf("limit %s reached", refusal.LimitKey)
+			apiError.Message = QuotaRefusalTextOf(refusal, time.Now()).English(time.Local)
 			if apiError.RetryAfter <= 0 && 0 < refusal.RetryAfterMs {
 				apiError.RetryAfter = time.Duration(refusal.RetryAfterMs) * time.Millisecond
 			}
