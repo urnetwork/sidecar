@@ -391,14 +391,20 @@ func (self *Sidecar) beginStorePush(
 	if err != nil || migration.State != SidecarMigrationPending {
 		return migration, err
 	}
-	if migration, err = engine.beginWhole(migration.MigrationId, enclaveSidecarId, func(home *SidecarMigrationHome) {
-		home.Direction = StorageHomeToEnclave
-		home.Enclave = &SidecarMigrationEnclave{TagId: tagId, FirstId: enclaveSidecarId}
-	}); err != nil {
+	if migration, err = engine.BeginIntoEnclave(migration.MigrationId, enclaveSidecarId, tagId); err != nil {
 		return nil, err
 	}
 	self.wakeStorageMoves()
 	return migration, nil
+}
+
+// Records the start of a pending whole move into the enclave of tagId, whose start firstId the network's log names. The
+// runner makes the move, and nothing has moved.
+func (self *StorageMigrationEngine) BeginIntoEnclave(migrationId Id, firstId Id, tagId Id) (*SidecarMigration, error) {
+	return self.beginWhole(migrationId, firstId, func(home *SidecarMigrationHome) {
+		home.Direction = StorageHomeToEnclave
+		home.Enclave = &SidecarMigrationEnclave{TagId: tagId, FirstId: firstId}
+	})
 }
 
 // The open move into an enclave that is named again: by its next start, where it began again before the log was held for
