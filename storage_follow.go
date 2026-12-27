@@ -14,11 +14,13 @@
 //	         moving, and not that it does not exist, nor that this device's token or right is refused. A repo that the log
 //	         shows made after this device's admission never was in a store whose log has no such admission, so what the
 //	         hosted store says of it stands, as while the device that makes it has yet to place it there
-//	arrives  a log that names no store indexer came up from an island, which no other device can ask. Its mover reserves
-//	         each repo at the hosted store as it hands the log over, and gives back those that the move leaves behind
-//	         (storage_migrate_whole.go's reserve row). The hosted evs says of a repo so reserved that it is arriving, and a
-//	         call on it here, a lease in it or one on its keys says that the repo is still moving. The hosted gkm refuses
-//	         such a repo as any it does not serve, so evs is asked, once for each repo that it serves or refuses
+//	arrives  a log that names no store indexer came up from an island, which no other device can ask. A repo is placed at
+//	         the hosted store only as its own turn comes, which may be days after the log, as while a payment is awaited.
+//	         Until then the log itself says that it is still to come: the hosted designation of the device it comes from
+//	         stands until nothing is left there (storage_follow_island.go). From then on the hosted evs says that it is
+//	         arriving. Either way a call on it here, a lease in it or one on its keys says that the repo is still moving.
+//	         The hosted gkm refuses such a repo as any it does not serve, so evs is asked, once for each repo that it
+//	         serves or refuses
 //	reads    a call on a repo or a key group that the hosted store does not hold yet, 404, arriving, or moved there since an
 //	         earlier move down, goes to the old holder with no token on it, over evs/store as before the switch. The holder
 //	         judges it by its own log and answers what it still holds, and takes a write until the repo's cut. A repo that
@@ -518,7 +520,7 @@ func (self *storageFollowTransport) RoundTrip(request *http.Request) (*http.Resp
 		begins, came, err := self.beginsToFollow(sidecar, key, request, response)
 		if err == nil && !begins && !came {
 			var arriving bool
-			if arriving, err = self.stillArriving(sidecar, key, leases, request, response); err == nil && !arriving {
+			if arriving, came, err = self.stillArriving(sidecar, key, leases, request, response); err == nil && !arriving && !came {
 				return response, nil
 			}
 			if arriving {
@@ -747,32 +749,46 @@ func storageFollowedAgain(request *http.Request) (*http.Request, error) {
 
 // See the file header's arrives row: whether response, the hosted store's to a call that follows no move, is that of a repo
 // which the move of an island has yet to bring. evs's own answer, to a call on key's repo or for a lease, says so itself; a
-// refused call on a repo's keys has evs asked.
-func (self *storageFollowTransport) stillArriving(sidecar *Sidecar, key string, leases bool, request *http.Request, response *http.Response) (bool, error) {
+// refused call on a repo's keys has evs asked, and so has one that found nothing in a repo still to be placed there: came is
+// whether it stands there after all, whose own answer the call is to get.
+func (self *storageFollowTransport) stillArriving(
+	sidecar *Sidecar, key string, leases bool, request *http.Request, response *http.Response,
+) (arriving bool, came bool, err error) {
 	follow := sidecar.storageFollow()
 	if repoId, keys := gkmCallRepo(request.Context()); keys {
 		if !storageFollowedKeysRefused(response) || follow.isStanding(repoId) || !sidecar.logNamesRepo(repoId) || sidecar.logNamesStoreIndexer() {
-			return false, nil
+			return false, false, nil
 		}
 		// where evs cannot be asked now, the refusal stands and a later one has it asked again
 		arrives, stands := self.arrives(sidecar, request.Context(), repoId)
 		if stands {
 			follow.setStanding(repoId, true)
 		}
-		return arrives, nil
+		return arrives || !stands && sidecar.repoLeftOnIsland(repoId), false, nil
+	}
+	if key != "" && response.StatusCode == http.StatusNotFound {
+		repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath))
+		if err != nil || follow.isStanding(repoId) || sidecar.logNamesStoreIndexer() || !sidecar.repoLeftOnIsland(repoId) {
+			return false, false, nil
+		}
+		if _, stands := self.arrives(sidecar, request.Context(), repoId); stands {
+			follow.setStanding(repoId, true)
+			return false, true, nil
+		}
+		return true, false, nil
 	}
 	if key == "" && !leases || response.StatusCode != http.StatusConflict {
-		return false, nil
+		return false, false, nil
 	}
 	reply, err := self.refusalReply(response)
 	if err != nil || !storageFollowedArrives(reply) || sidecar.logNamesStoreIndexer() {
-		return false, err
+		return false, false, err
 	}
 	if repoId, err := ParseId(strings.TrimPrefix(key, storageFollowedRepoPath)); err == nil {
 		// it stood here once, moved down and comes back
 		follow.setStanding(repoId, false)
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // Whether evs's refusal says that the move of its whole store is to bring the repo there.
@@ -1016,14 +1032,19 @@ func (self *Sidecar) madeRepoHosted(repoId Id) bool {
 	if err != nil {
 		return false
 	}
+	return storageRepoMadeBy(state.Repo(repoId), identity.SidecarId)
+}
+
+// Whether the log's rows show that sidecarId made the repo.
+func storageRepoMadeBy(repo *protocol.AclRepo, sidecarId Id) bool {
 	// a repo's creation is its first admin row, its signer's own: an admin that another one added made nothing
 	var first *protocol.AclRepoAdminRow
-	for _, admin := range state.Repo(repoId).GetAdmins() {
+	for _, admin := range repo.GetAdmins() {
 		if first == nil || admin.GetAt() < first.GetAt() {
 			first = admin
 		}
 	}
-	return first != nil && bytes.Equal(first.GetSidecarId(), identity.SidecarId.Bytes()) && bytes.Equal(first.GetSigner(), first.GetSidecarId())
+	return first != nil && bytes.Equal(first.GetSidecarId(), sidecarId.Bytes()) && bytes.Equal(first.GetSigner(), first.GetSidecarId())
 }
 
 // Whether the log shows the repo made after this device's admission. Asked of a repo that a store refuses this device for its
