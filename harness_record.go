@@ -1136,7 +1136,7 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 		if receipt != nil {
 			self.writeTurnReceiptWithLock(ctx, runId, run, receipt, now, true)
 		} else if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
-			self.writeModelCallWithLock(ctx, runId, run, message, event.localModelCall, now)
+			self.writeModelCallWithLock(ctx, runId, run, message, event, now)
 		}
 	case HarnessEventAgentStart:
 		run.running = true
@@ -1155,12 +1155,13 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 }
 
 // A finished call's model_call: InferModelCall's body of the call as its message names it, with its context, the
-// response's node its output. A call the record cannot hold is the run's gap.
-func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId Id, run *harnessRecordRun, message *HarnessPiMessage, localModelCall bool, now time.Time) {
+// response's node its output, and the id event says it was sent under (§6.8). A call the record cannot hold is the run's
+// gap.
+func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId Id, run *harnessRecordRun, message *HarnessPiMessage, event *HarnessEvent, now time.Time) {
 	model := message.Model()
 	var entry *InferCatalogEntry
 	if self.args.Catalog != nil {
-		if localModelCall {
+		if event.localModelCall {
 			entry = &InferCatalogEntry{Provider: computeLocalProvider, Kind: InferCatalogKindLocal}
 		} else if catalog, err := self.args.Catalog(ctx); err == nil {
 			if resolution, err := catalog.Resolve(model, ""); err == nil {
@@ -1177,7 +1178,7 @@ func (self *harnessRecorder) writeModelCallWithLock(ctx context.Context, runId I
 		usage = response.Call
 	}
 	args := &InferModelCallArgs{Call: &InferCall{Entry: entry, Name: model}, Usage: usage, Attestation: run.attestation,
-		StartedAt: run.callStarted}
+		ownRequestId: event.callRequestId, StartedAt: run.callStarted}
 	if !run.callStarted.IsZero() {
 		args.Duration = now.Sub(run.callStarted)
 	}
