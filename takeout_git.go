@@ -9,7 +9,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -31,10 +30,13 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 	if err != nil {
 		return err
 	}
+	for _, repoId := range list.unsure {
+		walk.unknown((&takeoutRepo{repoId: repoId}).key(TakeoutPartRepositories))
+	}
 	names := newTakeoutNames()
 	begun := false
 	for _, repo := range list.repos {
-		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{walk})
+		standing, ok, err := repo.refs(ctx, takeoutQuietWalk{walk}, TakeoutPartRepositories)
 		if err != nil {
 			return err
 		}
@@ -47,10 +49,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 				return err
 			}
 		}
-		walk.leave(TakeoutLeftDrafts, int64(standing.OwnedCount))
-		for index := range standing.UnreadCount {
-			walk.unread(fmt.Sprintf("%s (%d)", repo.title, index+1), errors.New("its name doesn't open on this device"))
-		}
+		repo.leaveRefs(walk, standing)
 		base := takeoutPartFolder(TakeoutPartRepositories) + "/" + strings.ReplaceAll(repo.title, "/", "_")
 		heads := sha256.New()
 		for _, ref := range standing.Refs {
@@ -59,7 +58,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 		refNames := standing.names()
 		stamp := fmt.Sprintf("%x", heads.Sum(nil)[:16])
 		item := &takeoutItem{
-			key: takeoutKey(TakeoutPartRepositories, fmt.Sprintf("%x/0", repo.repoId[:])), name: names.path(base + ".bundle"), packed: true,
+			key: repo.key(TakeoutPartRepositories) + "0", name: names.path(base + ".bundle"), packed: true,
 			stamp: stamp, erased: standing.erased(), byteCount: self.byteCount(ctx, repo, stamp),
 			write: func(ctx context.Context, out io.Writer) error {
 				result, err := repo.repo.ExportBundle(ctx, &EvsExportBundleArgs{RefNames: refNames}, out)
@@ -79,7 +78,7 @@ func (self *takeoutGitSection) walk(ctx context.Context, walk takeoutWalk) error
 		if standing.Lfs != nil {
 			files := &takeoutRefFiles{
 				repo: repo.repo, refName: EvsLfsRefName, erased: standing.erased(), walk: takeoutLfsWalk{walk}, names: names,
-				folder: base + ".lfs/objects", key: takeoutKey(TakeoutPartRepositories, fmt.Sprintf("%x/1/", repo.repoId[:])),
+				folder: base + ".lfs/objects", key: repo.key(TakeoutPartRepositories) + "1/",
 			}
 			if err := files.directory(ctx, ""); err != nil {
 				return err
@@ -112,7 +111,9 @@ type takeoutQuietWalk struct {
 	takeoutWalk
 }
 
-func (self takeoutQuietWalk) unread(string, error) {}
+func (self takeoutQuietWalk) missing(below string, name string, count int64, err error) {
+	self.takeoutWalk.unknown(below)
+}
 
 // The large files' walk: the store's own settings beside them aren't the person's.
 type takeoutLfsWalk struct {

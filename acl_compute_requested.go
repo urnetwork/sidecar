@@ -77,6 +77,11 @@ func (self *AclState) harnessRequestOwner(rule *protocol.AclRequestRule, ask *Ac
 	member := self.harnessDeviceMember(AclSidecarSubject(ask.Subject), now.UnixMilli())
 	target := AclSidecarSubject(id)
 	owner := self.harnessDeviceMember(target, now.UnixMilli())
+	if owner != (Id{}) && ask.agent == nil && features.AuthFeatureOn(AuthFeatureAgentRequests) {
+		// where people ask for one session at a time, nobody asks for all of a person's device: such a grant has no
+		// spending limit, and what the sessions answer would go out unread
+		return Id{}
+	}
 	if owner == (Id{}) {
 		owner = self.harnessEnclaveMember(target, now)
 	}

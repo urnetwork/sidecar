@@ -124,6 +124,11 @@ type GatewayHandler func(writer http.ResponseWriter, request *http.Request, call
 // Registers a front's route behind the guard and the token: a request without a token of a standing grant is refused
 // before handler runs, and handler acts for that grant alone.
 func (self *GatewayServer) Handle(pattern string, handler GatewayHandler) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.patterns = append(self.patterns, pattern)
+	}()
 	self.mux.Handle(pattern, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		caller, status, err := self.authenticate(request)
 		if err != nil {

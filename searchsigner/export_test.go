@@ -174,6 +174,13 @@ func (self *memorySearchSignerStore) Cursor() (uint64, bool) {
 	return cursor.blockNumber, true
 }
 
+// Makes one of the store's calls fail, by its name, or none for "".
+func (self *memorySearchSignerStore) FailCall(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failingCall = name
+}
+
 // The stop's reason as search_signer_cursor holds it, zero where none.
 func (self *memorySearchSignerStore) StopReason() int {
 	self.stateLock.Lock()

@@ -40,6 +40,12 @@ type takeoutEntry struct {
 	Done    bool `json:"d,omitempty"`
 	// it couldn't be read, and why: it isn't in the copy
 	Unread string `json:"u,omitempty"`
+	// what was left out of it
+	Note string `json:"x,omitempty"`
+	// takeoutItem's aside and holds
+	Aside bool  `json:"i,omitempty"`
+	Holds int64 `json:"h,omitempty"`
+	Table bool  `json:"l,omitempty"`
 }
 
 // The directory of the runs in the takeout's store.

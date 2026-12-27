@@ -40,8 +40,11 @@ func TestSchemaGuardCommunityPassesTheTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the spec read is api's: it serves the client removal a Community revocation calls (owner decision 816's answer 15)
-	if !slices.Contains(routes, "/network/remove-client") {
-		t.Errorf("%s holds %d paths and no /network/remove-client", guard.sources.OpenApiPath, len(routes))
+	// and it is both specs, Sidecar's own beside connect's
+	for path, want := range map[string]string{guard.sources.OpenApiPaths[0]: "/network/remove-client", guard.sources.OpenApiPaths[1]: "/sidecar/bind"} {
+		if !slices.Contains(routes[path], want) {
+			t.Errorf("%s holds %d paths and no %s", path, len(routes[path]), want)
+		}
 	}
 }
 
@@ -90,7 +93,8 @@ func TestSchemaGuardCommunityRefusesTheStoreRowsInTheList(t *testing.T) {
 // A path of api's spec at or under either refused route fails; one that only begins alike does not.
 func TestSchemaGuardCommunityRefusesARouteInTheSpec(t *testing.T) {
 	tree := newTestGuardTree(t)
-	tree.spec += "  /network/store:\n    get: {}\n  /mail/receiver/{sidecar_id}:\n    put: {}\n  /network/storefront:\n    get: {}\n"
+	tree.spec += "  /network/store:\n    get: {}\n  /network/storefront:\n    get: {}\n"
+	tree.sidecarSpec += "  /mail/receiver/{sidecar_id}:\n    put: {}\n"
 	guard, err := tree.open()
 	if err != nil {
 		t.Fatal(err)
@@ -113,10 +117,15 @@ func TestSchemaGuardCommunityNeedsTheSpec(t *testing.T) {
 		name string
 		edit func(tree *testGuardTree, sources *SchemaGuardSources)
 	}{
-		{name: "none named", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPath = "" }},
-		{name: "a missing file", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPath += ".missing" }},
+		{name: "none named", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPaths = nil }},
+		{name: "one with no name", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPaths[1] = "" }},
+		{name: "a missing file", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPaths[0] += ".missing" }},
+		{name: "a missing second file", edit: func(tree *testGuardTree, sources *SchemaGuardSources) { sources.OpenApiPaths[1] += ".missing" }},
 		{name: "no paths", edit: func(tree *testGuardTree, sources *SchemaGuardSources) {
 			tree.write(testGuardSpecPath, "openapi: 3.0.0\n")
+		}},
+		{name: "no paths in the second", edit: func(tree *testGuardTree, sources *SchemaGuardSources) {
+			tree.write(testGuardSidecarSpecPath, "openapi: 3.0.0\n")
 		}},
 	} {
 		tree := newTestGuardTree(t)

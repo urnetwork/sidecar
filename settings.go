@@ -209,6 +209,9 @@ type SidecarSettings struct {
 	// The same after a join that api did not take: 1 min, which doubles up to 1 h while nobody looks (JoinState).
 	// Non-positive is the default.
 	MemberJoinRetryInterval time.Duration
+	// How often a device that its network's number of connected devices holds off asks whether there is room again
+	// (sidecar_device_limit.go): 1 min.
+	DeviceLimitRoomInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -1554,6 +1557,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,
 		MemberJoinRetryInterval:    1 * time.Minute,
+		DeviceLimitRoomInterval:    1 * time.Minute,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

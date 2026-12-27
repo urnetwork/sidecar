@@ -97,7 +97,9 @@ const (
 	TlsNameEndTaken = "taken"
 	// No certificate came.
 	TlsNameEndCertificate = "certificate"
-	TlsNameEndFailed      = "failed"
+	// The plan's limit of public addresses, or a new network's: TlsName.Limit has the numbers.
+	TlsNameEndLimit  = "limit"
+	TlsNameEndFailed = "failed"
 )
 
 // Why a name can't be asked for as it stands. Nothing was filed.
@@ -222,6 +224,8 @@ type TlsName struct {
 	// A TlsNameAsking to TlsNameEnded id, and for an ended one a TlsNameEnd* id.
 	State string `json:"state"`
 	Ended string `json:"ended,omitempty"`
+	// With TlsNameEndLimit: which limit, and how much of it is used.
+	Limit *QuotaRefusal `json:"limit,omitempty"`
 	// The approval it waits for while it asks.
 	ApprovalId *Id `json:"approval_id,omitempty"`
 	// Its own address, nil for a name of ours alone. Host and Url stay those of the name of ours.

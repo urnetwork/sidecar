@@ -74,9 +74,13 @@ const (
 	TakeoutLeftTeam TakeoutLeftKind = "team"
 	// What other members of the Team keep to themselves, where this member could open it.
 	TakeoutLeftMembers TakeoutLeftKind = "members"
+	// The Team's things that no Owner can open, or this one can't. Whoever made them has them in their copy.
+	TakeoutLeftTeamClosed TakeoutLeftKind = "team_closed"
+	// The mail of a Team's groups that this person isn't in, which goes into its members' copies.
+	TakeoutLeftGroups TakeoutLeftKind = "groups"
 	// Branches that single devices keep to themselves, with work that may not be on a shared one.
 	TakeoutLeftDrafts TakeoutLeftKind = "drafts"
-	// What can't be read now.
+	// Single things that can't be read now. More than one at once is a TakeoutMissing.
 	TakeoutLeftUnread TakeoutLeftKind = "unread"
 )
 
@@ -184,6 +188,19 @@ type TakeoutPart struct {
 	About bool `json:"about,omitempty"`
 	// The copy that runs or stopped has it whole.
 	Done bool `json:"done,omitempty"`
+	// It can't be read whole now, so Count and ByteCount are of what could be.
+	Unread bool `json:"unread,omitempty"`
+}
+
+// What was looked for and can't be read whole: a part, or a folder or a repository in one. A copy goes on without it and
+// says so.
+type TakeoutMissing struct {
+	PartKind TakeoutPartKind `json:"part_kind"`
+	// As the person knows it, "" for the part itself.
+	Name string `json:"name,omitempty"`
+	// About how much of it isn't there, 0 where that was never known.
+	Count     int64 `json:"count,omitempty"`
+	ByteCount int64 `json:"byte_count,omitempty"`
 }
 
 // One line of what isn't in the copy.
@@ -210,7 +227,7 @@ type TakeoutCopy struct {
 	PartKind TakeoutPartKind `json:"part_kind,omitempty"`
 }
 
-// A copy that is whole.
+// A copy that is whole, but for Missing and what couldn't be read of it.
 type TakeoutFinished struct {
 	CopyId    Id     `json:"copy_id"`
 	PlaceName string `json:"place_name"`
@@ -219,7 +236,11 @@ type TakeoutFinished struct {
 	ByteCount   int64  `json:"byte_count"`
 	FileCount   int64  `json:"file_count"`
 	UnreadCount int64  `json:"unread_count,omitempty"`
-	EndedMillis int64  `json:"ended_ms"`
+	// Whole parts first. The first ones where there are very many: MissingCount says how many there are, and index.csv has
+	// them all.
+	Missing      []*TakeoutMissing `json:"missing,omitempty"`
+	MissingCount int64             `json:"missing_count,omitempty"`
+	EndedMillis  int64             `json:"ended_ms"`
 }
 
 // All that a page or a command shows. Read-only.
@@ -229,9 +250,11 @@ type TakeoutStanding struct {
 	ReadOnly bool `json:"read_only,omitempty"`
 	// What was counted, none before it was. While it is counted they come one after another. The logins are among them
 	// where there are any, also for a copy that leaves them out.
-	Parts      []*TakeoutPart `json:"parts,omitempty"`
-	Left       []*TakeoutLeft `json:"left,omitempty"`
-	LoginCount int64          `json:"login_count,omitempty"`
+	Parts []*TakeoutPart `json:"parts,omitempty"`
+	Left  []*TakeoutLeft `json:"left,omitempty"`
+	// What can't be read whole now, as far as it was counted: as TakeoutFinished has it.
+	Missing    []*TakeoutMissing `json:"missing,omitempty"`
+	LoginCount int64             `json:"login_count,omitempty"`
 	// Whether a copy made here can have the saved logins.
 	CanLogins bool `json:"can_logins,omitempty"`
 	// The word to type, TakeoutWord, once this computer was found without an unlock to ask for. "" for none.

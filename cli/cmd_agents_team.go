@@ -528,6 +528,9 @@ func urAgentsUseLines(use *sidecar.TeamAgentUse, person string) []string {
 		lines = append(lines, "it uses an AI model on a plan that may serve only the person it belongs to; ask them to choose another model")
 	case sidecar.TeamAgentHeldTool:
 		lines = append(lines, "it needed something that it can't do for you, for example a shell command")
+	case "":
+	default:
+		lines = append(lines, "it stopped and does no more for you now")
 	}
 	if use.Answer == nil {
 		return lines
@@ -549,14 +552,15 @@ func urAgentsUseLines(use *sidecar.TeamAgentUse, person string) []string {
 func urAgentsTeamLines(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		lines[i] = "    " + urSearchSafe(line)
+		lines[i] = "    " + urSearchSafe(strings.ReplaceAll(line, "\t", "    "))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Whether urAgentsTeamLines shows text to the letter.
+// Whether urAgentsTeamLines shows all of text: to the letter, but a tab as the spaces that a terminal makes of it.
 func urAgentsTeamShowsAll(text string) bool {
-	return !slices.ContainsFunc(strings.Split(text, "\n"), func(line string) bool { return urSearchSafe(line) != line })
+	seen := strings.NewReplacer("\n", "", "\t", "").Replace(text)
+	return urSearchSafe(seen) == seen
 }
 
 // ur agents answers [<answer>].
@@ -684,8 +688,10 @@ func runUrAgentsShare(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		switch {
 		case page.NotShown == sidecar.TeamAgentNotShownHarness:
 			return fmt.Errorf("a session of %s can't be shared yet, because what a teammate's tasks cost there can't be limited", urAgentsTeamHarness(page.HarnessName))
-		case page.NotShown != "" || !page.Offered:
-			return errors.New("your team's rules don't allow asking for sessions yet; an administrator has to allow it first")
+		case page.NotShown != "":
+			return errors.New("this session isn't open now; open it first, then share it")
+		case !page.Offered:
+			return errors.New("sessions can't be shared from here")
 		}
 		question = "Show " + urSearchSafe(name) + " to your team? They see its name and the device it runs on, and can ask to use it. You decide."
 		done = "your team sees this session now"

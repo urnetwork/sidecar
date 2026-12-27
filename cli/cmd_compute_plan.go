@@ -154,7 +154,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			if plans.NotForSale == sidecar.ComputeRefusalOwnStorage {
 				return &urComputeRefusalError{code: plans.NotForSale}
 			}
-			return &urComputeRefusalError{code: "sales_closed"}
+			return &urComputeRefusalError{code: sidecar.ComputeRefusalPlansClosed}
 		}
 		sale := &urComputeSale{network: network, plans: plans, args: &sidecar.ComputeCheckoutArgs{Tier: tier}}
 		if signedIn {
@@ -206,6 +206,9 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			if plan.Plan == "team" {
 				description += " for each seat"
 			}
+		}
+		if plan.Tier != "" && plan.Plan != current && !plans.SalesOpen && plans.NotForSale == "" {
+			description += ". " + urComputeRefusalFix(sidecar.ComputeRefusalPlansClosed)
 		}
 		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)
 	}

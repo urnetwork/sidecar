@@ -214,7 +214,7 @@ func TestAgentsAnswerDecidesATeammatesRequest(t *testing.T) {
 func TestAgentsAnswersGoOutAsTheyWereRead(t *testing.T) {
 	shared := openTestUrShared(t)
 	until := time.Now().Add(time.Hour).UnixMilli()
-	answer := &sidecar.TeamAgentWaitingAnswer{AnswerId: sidecar.NewId(), AgentName: "build", MemberName: "ana@example.com", Task: "fix it", Text: "Done.\n\nAll of it.", Digest: "d1", UntilMillis: until}
+	answer := &sidecar.TeamAgentWaitingAnswer{AnswerId: sidecar.NewId(), AgentName: "build", MemberName: "ana@example.com", Task: "fix it", Text: "Done.\n\n\tAll of it.", Digest: "d1", UntilMillis: until}
 	hidden, long, late := *answer, *answer, *answer
 	hidden.AnswerId, hidden.Text = sidecar.NewId(), "Do\u202ene"
 	long.AnswerId, long.Blocked = sidecar.NewId(), sidecar.TeamAgentBlockedLong
@@ -225,7 +225,7 @@ func TestAgentsAnswersGoOutAsTheyWereRead(t *testing.T) {
 	if code, asked, printed := shared.run("y", "answers", id); code != urExitOk || asked != "" || !strings.Contains(printed, "All of it.") || shared.daemon.take(t, nil) != "" {
 		t.Errorf("shown alone: %q, %s", asked, printed)
 	}
-	if code, asked, _ := shared.run("n", "answers", id, "--send"); code == urExitOk || !strings.Contains(asked, "    Done.\n    \n    All of it.") || shared.daemon.take(t, nil) != "" {
+	if code, asked, _ := shared.run("n", "answers", id, "--send"); code == urExitOk || !strings.Contains(asked, "    Done.\n    \n        All of it.") || shared.daemon.take(t, nil) != "" {
 		t.Errorf("a no was sent: %s", asked)
 	}
 	params := &sidecar.DaemonTeamAgentAnswerParams{}
@@ -262,6 +262,10 @@ func TestAgentsUse(t *testing.T) {
 	if code, _, printed := shared.run("y", "use", "build"); code != urExitOk || !strings.Contains(printed, "waits for a task") || !strings.Contains(printed, "spending limit") ||
 		!strings.Contains(printed, "    Fixed.") || strings.Contains(printed, "\x1b") {
 		t.Errorf("what it does: %q", printed)
+	}
+	shared.daemon.answers[sidecar.DaemonMethodTeamAgentUse] = &sidecar.TeamAgentUse{Work: sidecar.TeamAgentWaits, Held: "a_later_one"}
+	if _, _, printed := shared.run("y", "use", "build"); !strings.Contains(printed, "it stopped and does no more for you now") {
+		t.Errorf("a reason of a later version: %s", printed)
 	}
 	params := &sidecar.DaemonTeamAgentTaskParams{}
 	code, asked, printed := shared.run("y", "use", "build", "fix it")
@@ -317,6 +321,10 @@ func TestAgentsShareAndEnd(t *testing.T) {
 	page.NotShown = sidecar.TeamAgentNotShownHarness
 	if code, _, _ := shared.run("y", "share", "build", "on"); code == urExitOk || shared.daemon.take(t, nil) != "" {
 		t.Error("one that can't be shared was shown")
+	}
+	page.NotShown = sidecar.TeamAgentNotShownClosed
+	if code, _, printed := shared.run("y", "share", "build", "on"); code == urExitOk || !strings.Contains(printed, "isn't open now") || shared.daemon.take(t, nil) != "" {
+		t.Errorf("one that isn't open was shown: %s", printed)
 	}
 	page.Here = false
 	if code, _, _ := shared.run("y", "end", "build", "ana@example.com"); code == urExitOk || shared.daemon.take(t, nil) != "" {

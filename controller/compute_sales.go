@@ -10,10 +10,12 @@
 // closed for it, and sales open on any other that says yes.
 //
 // Two questions, and no other way to ask before a sale: ComputeSalesOpen before anything that starts a payment, and
-// ComputeSalesShown for a page that shows prices. Closed stops what is new. What was paid, or was opened while sales
-// stood open, is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here. A
-// third question, ComputeSpendableNow, sells nothing: it keeps apart no from not known, for how long credit couldn't be
-// spent (compute_credit_closed.go).
+// ComputeSalesShown for a page that shows prices. The Compute plans have their own pair, ComputePlanSalesOpen and
+// ComputePlanSalesShown (owner decision 1533): a plan promises its network an enclave for its mail, so it is sold once
+// an enclave can run, and not while only a remote model or web search can spend credit. Pay as you go goes with credit. Closed stops what is new. What was paid, or was opened while sales
+// stood open, is credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
+// A payment by x402 asks ComputeX402SalesRefusal instead, since no person may be there. ComputeSpendableNow sells
+// nothing: it keeps apart no from not known, for how long credit couldn't be spent (compute_credit_closed.go).
 
 package controller
 
@@ -43,6 +45,14 @@ const (
 	// A price page: an older answer too, while a newer one is asked for.
 	ComputeSalesShow ComputeSalesUse = 1
 )
+
+// A service that a Compute plan promises, the enclaves (DESIGN-COMPUTE §48.5).
+type ComputePlanService interface {
+	ComputeSpendableService
+	// Whether it can run for networkId once the network holds a plan, as far as use allows. What only the network's own
+	// rules or its missing plan keep from running does not count against it.
+	RunsWithPlan(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) (bool, error)
+}
 
 // Where several services' answers stand together, read once for a question.
 type ComputeSpendableSource interface {
@@ -100,20 +110,11 @@ func ComputeSpendableServiceNames() []string {
 	return slices.Sorted(maps.Keys(computeSpendableServices))
 }
 
-// The registered services, by name in name order.
-func computeSpendableServicesRegistered() []ComputeSpendableService {
+// The registered services, by name.
+func computeSpendableServicesRegistered() map[string]ComputeSpendableService {
 	computeSpendableServicesLock.Lock()
 	defer computeSpendableServicesLock.Unlock()
-	names := []string{}
-	for name := range computeSpendableServices {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	services := []ComputeSpendableService{}
-	for _, name := range names {
-		services = append(services, computeSpendableServices[name])
-	}
-	return services
+	return maps.Clone(computeSpendableServices)
 }
 
 // Whether credits are on sale for networkId (Q-BAL-13), for a payment that starts now: open once any registered service
@@ -133,15 +134,57 @@ func ComputeSalesShown(env operator.Env, ctx context.Context, networkId operator
 // them, so whoever asks without an account asks one question.
 var ComputeSalesNewNetworkId = operator.Id{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
 
-// ComputeSalesOpen for a payment that makes its network, an agent's without an account: whether a personal network with
-// nothing yet could spend credit now. A service that can't say it of such a network says no.
-func ComputeSalesOpenForNew(env operator.Env, ctx context.Context) bool {
-	return ComputeSalesOpen(env, ctx, ComputeSalesNewNetworkId)
+// Whether the Compute plans are on sale for networkId, for a plan that is bought or changed now: once a service that a
+// plan promises says that it can run for the network, and closed while none is registered or its answer fails. A plan
+// that already runs goes on and renews whatever the answer is: nothing that renews one asks.
+func ComputePlanSalesOpen(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computePlanSales(env, ctx, networkId, ComputeSalesPay)
 }
 
-// ComputeSalesShown for a page that offers it.
+// Whether a price page shows networkId the plans on sale, as ComputeSalesShown does credit. For a page without an
+// account networkId is ComputeSalesNewNetworkId.
+func ComputePlanSalesShown(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computePlanSales(env, ctx, networkId, ComputeSalesShow)
+}
+
+func computePlanSales(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) bool {
+	if networkId == (operator.Id{}) {
+		return false
+	}
+	for _, service := range computeSpendableServicesRegistered() {
+		if promised, ok := service.(ComputePlanService); ok {
+			if runs, err := promised.RunsWithPlan(env, ctx, networkId, use); err == nil && runs {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Why no credit is sold to networkId by x402 now, empty where it is: sales_closed while nothing can spend it, and
+// agent_sales_closed while web search alone can. x402 is how an agent or another program pays, and web search takes a
+// person, who accepts its terms, so what a program bought then might be credit that nobody can spend. Once a remote model
+// or an enclave can spend credit too, it is sold again.
+func ComputeX402SalesRefusal(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) ComputeCheckoutRefusal {
+	needsNoPerson := func(name string) bool { return name != ComputeSpendableWebSearch }
+	switch {
+	case computeSpendableOn(env, ctx, networkId, use, needsNoPerson) == ComputeSpendableYes:
+		return ""
+	case computeSales(env, ctx, networkId, use):
+		return ComputeCheckoutRefusalAgentSalesClosed
+	}
+	return ComputeCheckoutRefusalSalesClosed
+}
+
+// Whether x402 sells credit in a payment that makes its network, an agent's without an account: whether a personal
+// network with nothing yet could spend it now. A service that can't say it of such a network says no.
+func ComputeSalesOpenForNew(env operator.Env, ctx context.Context) bool {
+	return ComputeX402SalesRefusal(env, ctx, ComputeSalesNewNetworkId, ComputeSalesPay) == ""
+}
+
+// ComputeSalesOpenForNew for a page that offers it.
 func ComputeSalesShownForNew(env operator.Env, ctx context.Context) bool {
-	return ComputeSalesShown(env, ctx, ComputeSalesNewNetworkId)
+	return ComputeX402SalesRefusal(env, ctx, ComputeSalesNewNetworkId, ComputeSalesShow) == ""
 }
 
 // Whether networkId can spend credit on anything now, by an answer as fresh as a payment's.
@@ -154,8 +197,14 @@ func computeSales(env operator.Env, ctx context.Context, networkId operator.Id, 
 	return computeSpendable(env, ctx, networkId, use) == ComputeSpendableYes
 }
 
-// Asks the services for networkId, each source once. No network is none's.
+// On any of the services.
 func computeSpendable(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) ComputeSpendable {
+	return computeSpendableOn(env, ctx, networkId, use, func(name string) bool { return true })
+}
+
+// Asks the services for networkId in name order, each source once; a yes counts where counts says so of the service.
+// No network is none's.
+func computeSpendableOn(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse, counts func(name string) bool) ComputeSpendable {
 	if networkId == (operator.Id{}) {
 		return ComputeSpendableUnknown
 	}
@@ -166,7 +215,8 @@ func computeSpendable(env operator.Env, ctx context.Context, networkId operator.
 	services := computeSpendableServicesRegistered()
 	unknown := len(services) == 0
 	sourceAnswers := map[ComputeSpendableSource]*answer{}
-	for _, service := range services {
+	for _, serviceName := range slices.Sorted(maps.Keys(services)) {
+		service := services[serviceName]
 		var spendable bool
 		var err error
 		if sourced, ok := service.(ComputeSpendableSourced); ok {
@@ -182,7 +232,7 @@ func computeSpendable(env operator.Env, ctx context.Context, networkId operator.
 			spendable, err = service.Spendable(env, ctx, networkId)
 		}
 		switch {
-		case err == nil && spendable:
+		case err == nil && spendable && counts(serviceName):
 			return ComputeSpendableYes
 		case err != nil && !errors.Is(err, ErrComputeSpendableNowhere):
 			unknown = true

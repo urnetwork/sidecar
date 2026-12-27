@@ -141,12 +141,17 @@ func (self *harnessAgent) callBudgetChain() []*ComputeBudget {
 	return append(self.runBudgetChain(), self.guestBudgets(self.currentWork())...)
 }
 
+// The guest's limit, which counts for as long as their grant stands.
+func (self harnessGuest) budget() *ComputeBudget {
+	return &ComputeBudget{Name: ComputeBudgetNameGuest, SubjectId: self.Grant, Period: ComputeBudgetPeriodRun,
+		CapNanoUsd: self.LimitNanoUsd, DeviceCounts: true, Ends: time.UnixMilli(self.EndsMs)}
+}
+
 // The limits that work's guests may spend with the agent, nothing where a grant doesn't stand any more.
 func (self *harnessAgent) guestBudgets(work *harnessWork) []*ComputeBudget {
 	budgets := []*ComputeBudget{}
 	for _, guest := range work.guests {
-		budget := &ComputeBudget{Name: ComputeBudgetNameGuest, SubjectId: guest.Grant, Period: ComputeBudgetPeriodRun,
-			CapNanoUsd: guest.LimitNanoUsd, DeviceCounts: true, Ends: time.UnixMilli(guest.EndsMs)}
+		budget := guest.budget()
 		if !self.guestsStand([]harnessGuest{guest}) {
 			budget.CapNanoUsd = 0
 		}

@@ -179,6 +179,8 @@ type urNetworkStatus struct {
 	// Not connected because the network had as many devices connected as its plan allows: when this one tries again, in ms
 	// since the epoch; 0 for not so.
 	DeviceLimitRetryMs int64 `json:"device_limit_retry_ms,omitempty"`
+	// That limit with how many devices are connected of how many, once it is known.
+	DeviceLimit *sidecar.QuotaRefusal `json:"device_limit,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -313,8 +315,10 @@ type urDaemonNetwork struct {
 	// daemon.end was called (cmd_install_daemon.go)
 	endedForGood atomic.Bool
 	// the URnetwork app started this daemon (--app-started), and its erase was asked for (app_daemon_left.go)
-	appStarted   bool
-	erasesLeft   atomic.Pointer[[]sidecar.Id]
+	appStarted bool
+	erasesLeft atomic.Pointer[[]sidecar.Id]
+	// when a signed-in app of this computer last read the status (cmd_login_app.go)
+	appLookTime  atomic.Pointer[time.Time]
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -463,7 +467,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
 		if !status.DeviceLimitRetryAt.IsZero() {
-			networkStatus.DeviceLimitRetryMs = status.DeviceLimitRetryAt.UnixMilli()
+			networkStatus.DeviceLimitRetryMs, networkStatus.DeviceLimit = status.DeviceLimitRetryAt.UnixMilli(), status.DeviceLimit
 		}
 		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
@@ -576,6 +580,25 @@ var errUrTeamUnpaid = errors.New("this team isn't paid for yet, so nothing was s
 // words follow it.
 var errUrAtLimit = errors.New("this device isn't set up, because your network is at one of its limits")
 
+// The hosted Sidecar that an enrollment takes: the network's named, else the only one where it waits to re-enroll or is an
+// app's. Nil for a further network's.
+func (self *urDaemonNetwork) enrollTarget(network string) (*sidecar.Sidecar, error) {
+	if network != "" {
+		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
+		if err != nil {
+			return nil, err
+		}
+		target, _ := self.daemon.SidecarForNetwork(networkId)
+		return target, nil
+	}
+	hosted := self.hosted()
+	if len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()) {
+		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
+		return hosted[0].Sidecar, nil
+	}
+	return nil, nil
+}
+
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
@@ -602,18 +625,10 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			}
 		}()
 	}
-	var target *sidecar.Sidecar
-	switch {
-	case network != "":
-		networkId, err := self.daemon.ResolveNetwork(&sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, network)
-		if err != nil {
-			credential.Erase()
-			return nil, err
-		}
-		target, _ = self.daemon.SidecarForNetwork(networkId)
-	case len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()):
-		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
-		target = hosted[0].Sidecar
+	target, err := self.enrollTarget(network)
+	if err != nil {
+		credential.Erase()
+		return nil, err
 	}
 	further := target == nil
 	if further {
@@ -834,12 +849,15 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urStatusParams{}
 				if err := decodeUrParams(call, params); err == nil && params.AppReached {
-					if host, ok := target.(*urDaemonNetwork); ok && host.supportLog != nil {
-						// The remote app can report a failed contact only after this daemon answers again.
-						if params.AppWasOffline {
-							host.supportLog.Event(sidecar.SupportLogCodeAppDaemonUnreachable)
+					if host, ok := target.(*urDaemonNetwork); ok {
+						host.appLooked()
+						if host.supportLog != nil {
+							// The remote app can report a failed contact only after this daemon answers again.
+							if params.AppWasOffline {
+								host.supportLog.Event(sidecar.SupportLogCodeAppDaemonUnreachable)
+							}
+							host.supportLog.Event(sidecar.SupportLogCodeAppDaemonReached)
 						}
-						host.supportLog.Event(sidecar.SupportLogCodeAppDaemonReached)
 					}
 				}
 				reply := &urStatusReply{Version: sidecar.Version, Instance: instance}

@@ -446,7 +446,7 @@ _INTRO6 = {
           "Services 0x11 (§8), 0x18 (§16) and 0x19 (§17) define no messages. Each statement carried in `Signed` has a "
           "`SignedType` in §6.11's registry, service << 8 \\| n, which the signature covers."),
     'E': ("Compiled from the sections' Interfaces subsections, §4.6, §19.4, §19.5 and §19.7. Routes are documented in "
-          "connect/api/bringyour.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
+          "sidecar/api/sidecar.yml and classified in server/api/route_authz.go (§7); migrations continue from 926, each "
           "group pending under `sidecar_pending` until its own milestone's Gn-out registers it (§19.7). evs and gkm keep no "
           "Postgres rows: their durable state is objects in the file cluster (owner decision 2), placed per repo on one "
           "metadata cluster (owner decision 145), and Redis holds only their soft state (owner decision 136)."),

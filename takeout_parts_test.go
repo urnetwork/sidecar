@@ -9,13 +9,18 @@ import (
 	"cmp"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A walk that keeps what it is given.
@@ -227,5 +232,251 @@ func TestTakeoutJournalReadsTwoRunsAsOne(t *testing.T) {
 	}
 	if entry, err := reader.nextUpTo("a"); err != nil || entry == nil || entry.Stamp != "3" {
 		t.Errorf("the first: %+v, %v", entry, err)
+	}
+}
+
+// Whose the folders of a Team are, over the Team's own log: an Owner's copy has what is the Team's and what that Owner can
+// open, and names the rest; a member's has what they made for themselves, on a device that was removed since too, and what
+// they made for the Team and no Owner can open. Nobody's has what others keep to themselves.
+func TestTakeoutOfATeam(t *testing.T) {
+	net := newTestConfigNet(t)
+	ann, bob := net.admitMemberDevice("ann"), net.admitMemberDevice("bob")
+	annOld := net.device("ann's old laptop", ann.memberId)
+	net.admitDevice(net.owner, annOld, 0)
+	made := map[string]Id{}
+	make := func(device testConfigDevice, name string, readers ...Id) {
+		repoId := testConfigId(name)
+		made[name] = repoId
+		net.mustPost(device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+		for _, reader := range readers {
+			net.mustPost(device, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+				Header: net.header(), RepoId: repoId.Bytes(), Subject: reader.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+			})
+		}
+	}
+	make(net.owner, "the Owner's own")
+	make(net.owner, "the Owner's for the Team", ann.memberId)
+	make(ann, "ann's own")
+	make(annOld, "ann's from the old laptop", ann.memberId)
+	make(ann, "ann's for the Team", net.ownerMemberId)
+	make(ann, "ann's that no Owner opens")
+	make(bob, "bob's own, which ann may read", ann.memberId, net.ownerMemberId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(annOld, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+
+	state, now := net.log.State(), time.UnixMilli(net.timeMs)
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := map[Id]string{}
+	for _, name := range []string{"the Owner's for the Team", "ann's for the Team", "ann's that no Owner opens"} {
+		shown[made[name]] = name
+	}
+	source := func(device testConfigDevice, shown map[Id]string, shownErr error) *takeoutRepoSource {
+		names := map[Id]string{}
+		for name, repoId := range made {
+			names[repoId] = name
+		}
+		return &takeoutRepoSource{
+			state: state, repoIds: acl.RepoIds(), memberId: device.memberId, team: true, owner: device.memberId == net.ownerMemberId, names: names, shown: shown, shownErr: shownErr,
+			readable: func(repoId Id) bool { return slices.Contains(acl.RepoReaders(repoId, now), device.sidecarId) },
+			ownerMay: func(repoId Id) bool { return takeoutOwnerMay(state, acl, repoId, now) },
+			repoOf:   func(Id) *EvsRepo { return nil },
+		}
+	}
+	titles := func(list *takeoutRepoList) []string {
+		titles := []string{}
+		for _, repo := range list.repos {
+			titles = append(titles, repo.title)
+		}
+		slices.Sort(titles)
+		return titles
+	}
+	for _, c := range []struct {
+		device              testConfigDevice
+		repos, team, closed []string
+		members             int64
+	}{
+		{device: net.owner, repos: []string{"ann's for the Team", "the Owner's for the Team", "the Owner's own"}, closed: []string{"ann's that no Owner opens"}, members: 1},
+		{device: ann, repos: []string{"ann's from the old laptop", "ann's own", "ann's that no Owner opens"}, team: []string{"ann's for the Team", "the Owner's for the Team"}, members: 1},
+		{device: bob, repos: []string{"bob's own, which ann may read"}},
+	} {
+		list := source(c.device, shown, nil).list()
+		if got := titles(list); !slices.Equal(got, c.repos) || !slices.Equal(list.team, c.team) || !slices.Equal(list.teamClosed, c.closed) || list.members != c.members || len(list.closed) != 0 {
+			t.Errorf("the copy of %v has %q, says of the Team %q, of what no Owner opens %q and of %d others", c.device.memberId, got, list.team, list.teamClosed, list.members)
+		}
+	}
+	// while the directory doesn't answer, what others made is no more taken for theirs alone than for the Team's
+	list := source(net.owner, nil, errors.New("the directory doesn't open")).list()
+	if got := titles(list); !slices.Equal(got, []string{"the Owner's for the Team", "the Owner's own"}) || len(list.unsure) != 5 || list.members != 0 || list.unsureErr == nil {
+		t.Errorf("without the directory the copy has %q, is unsure of %d and says that %d are others'", got, len(list.unsure), list.members)
+	}
+}
+
+// A mailbox's messages and this device's drafts, and nothing of what is erased, also where that comes between the list and
+// the read.
+func TestTakeoutMailHasNothingErased(t *testing.T) {
+	world := newMailReadTestWorldOf(t, testMailFileMessage())
+	client, ctx := world.client, t.Context()
+	answer, fresh := testMailDraft("answer"), testMailDraft("Notes for Lee")
+	answer.About = MailMessageRef{Month: world.month, Id: world.id}.String()
+	for _, draft := range []*MailDraft{answer, fresh} {
+		if err := client.KeepDraft(ctx, draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := client.AttachDraftFile(ctx, fresh.Id, "list.txt", strings.NewReader("one\ntwo\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.Files = []*MailDraftFile{file, {Id: NewId(), Name: "gone.txt", Type: "text/plain", ByteCount: 1, Sha256: bytes.Repeat([]byte{1}, 32)}}
+	if err := client.KeepDraft(ctx, fresh); err != nil {
+		t.Fatal(err)
+	}
+	walked := func() []*takeoutItem {
+		view, err := client.view()
+		if err != nil {
+			t.Fatal(err)
+		}
+		walk, unreadable := newTestTakeoutWalk(), 0
+		if err := takeoutMailEach(ctx, view, &unreadable, func(folder MailFolder, entry *MailViewEntry) error {
+			return walk.visit(takeoutMailItem(view, folder, entry))
+		}); err != nil || unreadable != 0 {
+			t.Fatalf("%d records don't read: %v", unreadable, err)
+		}
+		if err := takeoutDrafts(ctx, client, walk); err != nil {
+			t.Fatal(err)
+		}
+		return walk.items
+	}
+	items := walked()
+	if len(items) != 3 {
+		t.Fatalf("%d things", len(items))
+	}
+	out := &bytes.Buffer{}
+	if err := items[0].write(ctx, out); err != nil || !bytes.Equal(out.Bytes(), testMailFileMessage()) {
+		t.Errorf("the message isn't as it was received: %v", err)
+	}
+	for _, item := range items[1:] {
+		if !strings.Contains(item.name, "/bo@acme.root.example/Drafts/") {
+			t.Errorf("a draft is at %q", item.name)
+		}
+		if !strings.Contains(item.name, "Notes for Lee") {
+			continue
+		}
+		out := &bytes.Buffer{}
+		if err := item.write(ctx, out); err != nil {
+			t.Fatal(err)
+		}
+		if note := item.note(); !strings.Contains(note, "gone.txt") || !strings.Contains(note, "Lease.pdf") || strings.Contains(note, "list.txt") {
+			t.Errorf("its files that aren't there: %q", note)
+		}
+		message, err := mail.ReadMessage(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if to := message.Header.Get("To"); message.Header.Get("Subject") != "Notes for Lee" || to != "lee@post.example, not one yet" || message.Header.Get("Bcc") != "c@x.example" || message.Header.Get("X-Unsent") != "1" {
+			t.Errorf("its header is %v", message.Header)
+		}
+		_, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts, contents := multipart.NewReader(message.Body, params["boundary"]), []string{}
+		for {
+			part, err := parts.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := io.ReadAll(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contents = append(contents, string(content))
+		}
+		if len(contents) != 2 || strings.TrimSpace(strings.ReplaceAll(contents[0], "\r\n", "\n")) != fresh.Text {
+			t.Errorf("it has %q", contents)
+		}
+	}
+	world.store.erase(world.month, world.id)
+	for _, item := range items {
+		if erased := !strings.Contains(item.name, "Notes for Lee"); erased {
+			// a draft goes at the next read of them, which the walk is
+			client.Drafts(ctx)
+			if err := item.write(ctx, io.Discard); !takeoutGone(err) {
+				t.Errorf("%q is still read: %v", item.name, err)
+			}
+		}
+	}
+	if items := walked(); len(items) != 1 || !strings.Contains(items[0].name, "Notes for Lee") {
+		t.Errorf("%d things after the erasure", len(items))
+	}
+}
+
+// What the file of a program lacks is said by rule and number, and never by what was taken out.
+func TestTakeoutProgramNote(t *testing.T) {
+	review := &ProgramExportReview{Removed: []ProgramExportRemoved{{Rule: "credential", Count: 2}, {Rule: "email", Count: 1}}, RemovedCount: 3}
+	if note := takeoutProgramNote(review, nil); !strings.Contains(note, "3 keys") || !strings.Contains(note, "credential: 2") || strings.Contains(note, "history") {
+		t.Errorf("it says %q", note)
+	}
+	if note := takeoutProgramNote(&ProgramExportReview{}, errors.New("a session\nthat doesn't open")); note != "its history isn't in it: a session that doesn't open" {
+		t.Errorf("it says %q", note)
+	}
+	if note := takeoutProgramNote(&ProgramExportReview{}, nil); note != "" {
+		t.Errorf("a whole one says %q", note)
+	}
+}
+
+// The page says that a plan has ended where it has, and not on a free network that keeps its own storage.
+func TestTakeoutPlanEnded(t *testing.T) {
+	end, with, own := time.Now().Add(time.Hour), true, false
+	for _, c := range []struct {
+		limits *QuotaLimits
+		ended  bool
+	}{
+		{},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &own}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 100}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}, ended: true},
+		{limits: &QuotaLimits{Tier: storageTierPro, StorageHosted: &with, StorageIncluded: 100, StoredByteCount: 101}},
+		{limits: &QuotaLimits{Tier: storageTierCommunity, GraceEndTime: &end}, ended: true},
+	} {
+		if ended := takeoutPlanEnded(c.limits); ended != c.ended {
+			t.Errorf("%+v: %t", c.limits, ended)
+		}
+	}
+}
+
+// A program's file is made anew once a session that its history has lost text, and not for a session that began or for one of
+// another program.
+func TestTakeoutProgramErased(t *testing.T) {
+	program, other := testConfigId("program"), testConfigId("other program")
+	agent, stranger := testConfigId("agent"), testConfigId("stranger")
+	cards := []*ProgramListAgent{{Program: program, AgentId: agent}, {Program: other, AgentId: stranger}}
+	first, second := testConfigId("first run"), testConfigId("second run")
+	runs := func(erased int, dropped int, strangers int) []*SessionRunSize {
+		return []*SessionRunSize{
+			{RunId: second, AgentId: &agent, FirstMillis: 2, ErasedCount: erased, DroppedCount: dropped}, {RunId: first, AgentId: &agent, FirstMillis: 1},
+			{RunId: testConfigId("stranger's run"), AgentId: &stranger, ErasedCount: strangers}, {RunId: testConfigId("no program's"), ErasedCount: 1},
+		}
+	}
+	whole := takeoutProgramErased(program, cards, runs(0, 0, 0))
+	for _, c := range []struct {
+		says string
+		runs []*SessionRunSize
+		same bool
+	}{
+		{says: "another program's session", runs: runs(0, 0, 3), same: true},
+		{says: "one that began", runs: append(runs(0, 0, 0), &SessionRunSize{RunId: testConfigId("third run"), AgentId: &agent, FirstMillis: 3}), same: true},
+		{says: "an erased text", runs: runs(1, 0, 0)},
+		{says: "a dropped text", runs: runs(0, 1, 0)},
+		{says: "a first session that is gone", runs: runs(0, 0, 0)[:1]},
+	} {
+		if now := takeoutProgramErased(program, cards, c.runs); (now == whole) != c.same {
+			t.Errorf("%s: %q, before it %q", c.says, now, whole)
+		}
 	}
 }

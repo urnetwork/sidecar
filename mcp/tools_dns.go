@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -221,6 +222,9 @@ func mcpDnsRefusal(err error) error {
 	var apiError *sidecar.DnsApiError
 	if !errors.As(err, &apiError) {
 		return errMcpDnsRefused
+	}
+	if apiError.Refusal != nil {
+		return NewMcpError(McpCodeRefused, "nothing was written: "+sidecar.QuotaRefusalTextOf(apiError.Refusal, time.Now()).English(time.Local), false)
 	}
 	switch apiError.Code {
 	case sidecar.DnsApiCodeInvalid:
