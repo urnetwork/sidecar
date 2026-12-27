@@ -144,9 +144,11 @@ type fakeComputeSearchLedger struct {
 	settings  *model.ComputeLedgerSettings
 	accounts  map[sidecar.Id]*fakeSearchAccount
 	clauses   map[sidecar.Id]bool
-	caps      map[sidecar.Id]int64
-	ops       map[sidecar.Id]*fakeSearchOp
-	charges   []*fakeSearchCharge
+	// whether the clause is published at all
+	clausePublished bool
+	caps            map[sidecar.Id]int64
+	ops             map[sidecar.Id]*fakeSearchOp
+	charges         []*fakeSearchCharge
 	// what each subject was charged or holds today, by subject and UTC day
 	spentNanoUsds map[string]int64
 	// every move in order: "hold <op>", "release <op>", "settle <op>"
@@ -186,6 +188,12 @@ func (self *fakeComputeSearchLedger) setClause(networkId sidecar.Id, accepted bo
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.clauses[networkId] = accepted
+}
+
+func (self *fakeComputeSearchLedger) setClausePublished(published bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.clausePublished = published
 }
 
 func (self *fakeComputeSearchLedger) setCap(networkId sidecar.Id, searchCap int64) {
@@ -260,6 +268,12 @@ func (self *fakeComputeSearchLedger) ClauseAccepted(ctx context.Context, network
 		return false, errors.New("the ledger did not answer")
 	}
 	return self.clauses[networkId], nil
+}
+
+func (self *fakeComputeSearchLedger) ClausePublished() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.clausePublished
 }
 
 func (self *fakeComputeSearchLedger) SearchCap(ctx context.Context, networkId sidecar.Id) (int64, error) {

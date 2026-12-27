@@ -582,7 +582,19 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		}
 		cli.printf("%s\n", line)
 	}
+	for _, extension := range view.Extensions {
+		cli.printf("%s\n", urComputeExtensionText(extension))
+	}
 	return nil
+}
+
+// A statement's line for a time in which nothing could spend the credit.
+func urComputeExtensionText(extension *sidecar.ComputeCreditExtension) string {
+	days := "1 day"
+	if extension.DayCount != 1 {
+		days = fmt.Sprintf("%d days", extension.DayCount)
+	}
+	return fmt.Sprintf("%s  Extended by %s while compute was unavailable", extension.EndTime.UTC().Format(time.DateOnly), days)
 }
 
 // A lot's kind, as §9.4 names it.

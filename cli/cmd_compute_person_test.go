@@ -141,6 +141,32 @@ func TestUrComputeBuysNothingAsThePerson(t *testing.T) {
 	}
 }
 
+// A plan whose answer was lost may have been changed and charged, which ur says; credit is paid on a page that never
+// opened, so nothing is said of a charge.
+func TestUrComputeSaysWhenAPlansAnswerIsLost(t *testing.T) {
+	const lost = "the card may have been charged"
+	for _, test := range []struct {
+		name    string
+		args    []string
+		typed   string
+		charged bool
+	}{
+		{name: "a plan", args: []string{"compute", "plan", "pro"}, typed: "yes", charged: true},
+		{name: "credit", args: []string{"compute", "buy", "25"}},
+	} {
+		cli, out := testUrComputeCli(t, newTestUrComputeOwnStorageStand())
+		api := newTestUrPersonApi(testUrComputePersonAnswers())
+		api.drop = testUrComputePersonCheckout
+		startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, test.typed)
+		if code := cli.main(t.Context(), append([]string{"ur"}, test.args...)); code == urExitOk || len(api.sent(testUrComputePersonCheckout)) != 1 {
+			t.Errorf("%s: exit %d after %d purchases", test.name, code, len(api.sent(testUrComputePersonCheckout)))
+		}
+		if said := out.stdout.String() + out.stderr.String(); strings.Contains(said, lost) != test.charged {
+			t.Errorf("%s: %s", test.name, said)
+		}
+	}
+}
+
 // An agent's program never makes ur ask for the sign-in, nor send anything: it is refused before a word is written.
 func TestUrComputeAgentNeverAsksForTheSignIn(t *testing.T) {
 	for _, args := range [][]string{{"compute", "buy", "25"}, {"compute", "buy", "25", "--crypto=btc"}, {"compute", "plan", "pro"}, {"compute", "buy", "--tier=pro"}} {

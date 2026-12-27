@@ -125,11 +125,22 @@ type ComputeStatementLotBody struct {
 	RefundUntilMs     *int64 `json:"refund_until_ms,omitempty"`
 }
 
+// A time in which nothing could spend the network's credit, which made it last longer (§48.7).
+type ComputeStatementExtensionBody struct {
+	// The days by which the end of the credit moved.
+	DayCount    int   `json:"day_count"`
+	StartTimeMs int64 `json:"start_time_ms"`
+	EndTimeMs   int64 `json:"end_time_ms"`
+}
+
 // GET /compute/statement's answer.
 type ComputeStatementAnswer struct {
 	Month string                     `json:"month"`
 	Rows  []*ComputeStatementRowBody `json:"rows"`
 	Lots  []*ComputeStatementLotBody `json:"lots"`
+	// The times that ended in the month, newest first; with part=lots, since the last month before those answered.
+	// For whoever is shown the lots.
+	Extensions []*ComputeStatementExtensionBody `json:"extensions,omitempty"`
 	// With part=lots, the last month before those answered in which a lot was made, YYYY-MM; empty for none.
 	PreviousLotMonth *string `json:"previous_lot_month,omitempty"`
 }
@@ -368,12 +379,25 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 			}
 			return err
 		}
+		var extensions []*model.ComputeCreditClosed
+		readExtensions := func(tx operator.DbTx, start time.Time) (err error) {
+			extensions, err = model.ComputeCreditExtensionsInTx(env, ctx, tx, caller.NetworkId, start, month.AddDate(0, 1, 0))
+			return err
+		}
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			var err error
-			lots, refundable = lots[:0], nil
+			lots, refundable, extensions = lots[:0], nil, nil
 			if lotsAlone {
 				lots, monthBefore, err = model.ComputeLotsToMonthInTx(env, ctx, tx, caller.NetworkId, month, settings.LotsPageRowCount, settings.AnswerMaxRowCount)
 				if err != nil {
+					return err
+				}
+				start := time.Time{}
+				if monthBefore != nil {
+					// a month without lots is on this page too
+					start = monthBefore.AddDate(0, 1, 0)
+				}
+				if err := readExtensions(tx, start); err != nil {
 					return err
 				}
 				return readRefundable(tx)
@@ -390,6 +414,9 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 			if err != nil {
 				return err
 			}
+			if err := readExtensions(tx, month); err != nil {
+				return err
+			}
 			return readRefundable(tx)
 		}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
 		if errors.Is(err, model.ErrComputeAnswerTooLarge) {
@@ -399,6 +426,11 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 			return nil, err
 		}
 		answer := ComputeStatementAnswerOf(month, days, lots)
+		for _, extension := range extensions {
+			answer.Extensions = append(answer.Extensions, &ComputeStatementExtensionBody{
+				DayCount: extension.ExtendedDayCount, StartTimeMs: extension.StartTime.UnixMilli(), EndTimeMs: extension.EndTime.UnixMilli(),
+			})
+		}
 		for _, lot := range answer.Lots {
 			if back := refundable[lot.LotId]; back != nil {
 				until := back.UntilTime.UnixMilli()
