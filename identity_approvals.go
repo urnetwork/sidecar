@@ -379,7 +379,7 @@ func (self *sidecarApprovalRecord) admissionRequest() (*SidecarAdmissionRequest,
 
 // Signs an admission's or an OwnerConfirm's statement as an act of origin's, the presence check where the log covers it.
 // When it admits or confirms a page Worker, workerId, the act also carries §7.10's stale revocations of that member's
-// other Workers this device sees as stale, posted first (identity_act_stale.go). A group view that cannot answer
+// other Workers this device reads as stale, posted first (identity_act_stale.go). A read of their last use that fails
 // revokes nothing, and the admission goes on: no revocation is signed without the evidence.
 func (self *Sidecar) runAdmissionAct(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, memberId Id,
 	workerId *Id, signedType bridge.SignedType, statement proto.Message, confirm *protocol.OwnerConfirm) error {
@@ -415,7 +415,7 @@ func (self *Sidecar) runWorkerAct(ctx context.Context, act *sidecarAct, check Si
 	return err
 }
 
-// Whether the device is a page Worker: admitted, or to be admitted, read_only (§18.8).
+// Whether the device is a page that only reads: admitted, or to be admitted, read_only (§18.8).
 func sidecarIsPageWorker(capabilities uint32) bool {
 	return capabilities&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0
 }
@@ -446,10 +446,10 @@ func sidecarDecideAdmissionAlarm(ctx context.Context, self *Sidecar, authority S
 		if item.SidecarId == nil {
 			return ErrSidecarApprovalUnknown
 		}
-		// the member's OwnerConfirm of an admin-admitted page Worker carries §7.10's stale revocations its groups show
+		// the member's OwnerConfirm of an admin-admitted page Worker carries §7.10's stale revocations
 		var workerId *Id
 		if admission := authority.Admission(*item.SidecarId); item.MemberId != nil && admission != nil && admission.Row != nil &&
-			sidecarIsPageWorker(admission.Row.GetCapabilities()) {
+			sidecarRunsInPage(admission.Row.GetCapabilities()) {
 			workerId = item.SidecarId
 		}
 		memberId := Id{}

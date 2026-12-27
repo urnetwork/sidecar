@@ -294,6 +294,11 @@ type SidecarAlarmSettings struct {
 	AdmissionNameTimeout time.Duration
 	// How long after a name that didn't come, or is empty, it is asked for again: 1 min.
 	AdmissionNameRetryTimeout time.Duration
+	// How long a read of when a member's browsers last ran stands before a list of the devices has it read again
+	// (identity_worker_use.go): 1 h, since a browser becomes stale over days.
+	WorkerUseReadInterval time.Duration
+	// How long one such read may take: 30 s. The list doesn't wait for it.
+	WorkerUseReadTimeout time.Duration
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
@@ -1693,6 +1698,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 
 			AdmissionNameTimeout:      2 * time.Second,
 			AdmissionNameRetryTimeout: 1 * time.Minute,
+			WorkerUseReadInterval:     1 * time.Hour,
+			WorkerUseReadTimeout:      30 * time.Second,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,
