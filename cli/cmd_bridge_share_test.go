@@ -309,7 +309,7 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 		"target 0   192.168.7.0/24, every protocol on host " + host.String() + ", alias .129.0/24 of that network's block",
 		"target 1   192.168.9.9/32 tcp 443,8000-8080 on host " + host.String() + ", alias .128.1/32 of that network's block",
 		"share key  " + fingerprint, "targets    sha256 " + targetSha256 + ", version 1", "aliases    sha256 " + aliasSha256 + ", version 1",
-		"Activate this share for 7d? Network " + accepting.String(),
+		"Activate this share for 7d? Network " + accepting.String(), "servers learn that the two networks share", "never what is shared",
 	} {
 		if !strings.Contains(shown, want) {
 			t.Fatalf("the terminal lacks %q:\n%s", want, shown)

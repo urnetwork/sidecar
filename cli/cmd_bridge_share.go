@@ -314,7 +314,7 @@ func runUrBridgeActivate(ctx context.Context, cli *urCli, network string, shareI
 	if preview.AcceptingNetworkId == nil {
 		return errors.New("the daemon answered an active share with no accepting network")
 	}
-	question := fmt.Sprintf("Activate this share for %s? Network %s then reaches each target above through its alias, until then or until you end it. If the share key is not the one its admin reads to you, answer no.", lifetimeText, preview.AcceptingNetworkId)
+	question := fmt.Sprintf("Activate this share for %s? Network %s then reaches each target above through its alias, until then or until you end it. URnetwork's servers learn that the two networks share, which of your devices take part and until when, never what is shared. If the share key is not the one its admin reads to you, answer no.", lifetimeText, preview.AcceptingNetworkId)
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
@@ -517,7 +517,7 @@ func runUrBridgeUse(ctx context.Context, cli *urCli, network string, shareIdText
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "Let this device reach what the other network shares? The other network can't reach this device.")
+	confirmed, err := confirmOnTty(cli, "Let this device reach what the other network shares? The other network can't reach this device. URnetwork's servers learn that this device uses it and until when, never what is shared.")
 	if err != nil {
 		return err
 	}
