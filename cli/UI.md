@@ -1005,6 +1005,32 @@ ur admin changes sign <change> [--network=<name>] [--device]
 - A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
 - A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
+## ur admin group-roles (§7.5, §7.6; DESIGN-UI TM8)
+
+```text
+ur admin group-roles [list] [--network=<name>]
+                                        the groups at the team's sign-in provider, the role each stands for, who waits
+                                        for one, and who left a group and still has its role
+ur admin group-roles follow <role> <group> [--network=<name>]
+                                        the role follows the group from then on
+ur admin group-roles unfollow <role> [--network=<name>]
+                                        it follows none any more; whoever has it keeps it
+ur admin group-roles give (--all | <person>...) [--network=<name>]
+                                        gives the people named the role of their group
+ur admin group-roles take <person>... [--network=<name>]
+                                        takes it from somebody who left, where that takes a person's word
+```
+
+- `<role>` is a role's name or an own role's id, `<group>` the provider's name for it or the access rules', and `<person>`
+  an address or a member_id. Owner follows no group.
+- Nobody gets a role by a group alone, since what the provider says comes through the server. Each person is named with
+  their member_id and devices before the question on /dev/tty.
+- Whoever leaves the group loses the role by themselves, with no command. `take` is for an Admin without whom the team
+  would ask fewer signatures.
+- A change may be several steps: the access rules, then what is signed. Each is planned again just before it is made, and
+  the first that isn't as it was shown ends it. What was made stays, and the list shows what is left.
+- A warning of the access rules takes a yes of its own, as with `ur acl`.
+
 ## ur admin team (§20.4)
 
 ```text

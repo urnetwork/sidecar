@@ -5,7 +5,8 @@
 //	plan   every step (directory_roles_steps.go) is planned at the newest state, and the change says whom it is about, the
 //	       most signatures that one step takes, and what else the policy's save would do. Nothing is signed
 //	sign   step by step. Each is planned again just before, and signed only while it does what was shown
-//	stop   at the first step that can't be made. What was made stays, and what is left can be asked again
+//	stop   at the first step that can't be made, and at one whose post got no answer: what comes next would be planned
+//	       without it. What was made stays, and what is left can be asked again
 //	Admin  the list of the admins changes whole, so while one change of it waits for signatures no second one is begun.
 //	       Where it takes more than one signature, one person becomes an Admin by one change, and the rest wait
 //
@@ -35,12 +36,21 @@ type DirectoryRolesActor interface {
 	DirectoryRoles(ctx context.Context) (*DirectoryRoles, error)
 	PlanDirectoryPolicy(ctx context.Context, editing *AclPolicyEditing) (*AclPolicyEditPlan, error)
 	SaveDirectoryPolicy(ctx context.Context, editing *AclPolicyEditing, digest string) error
+	// each signature's answer is never nil without an error
 	PlanDirectoryFollow(ctx context.Context, step *DirectoryRolesStep) (*SidecarFollowPlan, error)
-	SignDirectoryFollow(ctx context.Context, step *DirectoryRolesStep, digest string) (waits bool, err error)
+	SignDirectoryFollow(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error)
 	PlanDirectoryRights(ctx context.Context, step *DirectoryRolesStep) (*SidecarRightsPlan, error)
-	SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (waits bool, err error)
+	SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error)
 	PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error)
-	SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (waits bool, err error)
+	SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error)
+}
+
+// What the signature of one step did.
+type DirectoryRolesStepSigned struct {
+	// it waits for the signatures of others
+	Waits bool
+	// signed and kept, and its post goes again (SidecarRoleResult.Pending)
+	Pending bool
 }
 
 // A change as it is shown to the person who makes it.
@@ -77,6 +87,8 @@ type directoryRolesPlannedStep struct {
 type DirectoryRolesSigned struct {
 	// a step waits for the signatures of others
 	Waits bool
+	// the last one was signed, and whether it arrived isn't known. Those after it weren't begun
+	Pending bool
 	// how many steps were made
 	StepCount int
 }
@@ -274,23 +286,27 @@ func SignDirectoryRoles(ctx context.Context, actor DirectoryRolesActor, plan *Di
 		if planned.digest != shown.digest && (i == 0 || planned.effect != shown.effect) {
 			return signed, ErrSidecarApprovalChanged
 		}
-		waits := false
+		made := &DirectoryRolesStepSigned{}
 		switch step := shown.step; step.Kind {
 		case DirectoryRolesStepPolicy:
 			err = actor.SaveDirectoryPolicy(ctx, step.editing(), planned.digest)
 		case DirectoryRolesStepFollow:
-			waits, err = actor.SignDirectoryFollow(ctx, step, planned.digest)
+			made, err = actor.SignDirectoryFollow(ctx, step, planned.digest)
 		case DirectoryRolesStepRights:
-			waits, err = actor.SignDirectoryRights(ctx, step, planned.digest)
+			made, err = actor.SignDirectoryRights(ctx, step, planned.digest)
 		case DirectoryRolesStepRole:
-			waits, err = actor.SignDirectoryRole(ctx, step, planned.digest)
+			made, err = actor.SignDirectoryRole(ctx, step, planned.digest)
 		}
 		if err != nil {
 			return signed, err
 		}
 		signed.StepCount += 1
-		signed.Waits = signed.Waits || waits
-		if waits && shown.step.Kind == DirectoryRolesStepRole && slices.ContainsFunc(plan.steps[i+1:], func(later *directoryRolesPlannedStep) bool {
+		signed.Waits = signed.Waits || made.Waits
+		if made.Pending {
+			signed.Pending = true
+			return signed, nil
+		}
+		if made.Waits && shown.step.Kind == DirectoryRolesStepRole && slices.ContainsFunc(plan.steps[i+1:], func(later *directoryRolesPlannedStep) bool {
 			return later.step.Kind == DirectoryRolesStepRole
 		}) {
 			// a second change of the admins would take the place of the one that waits
@@ -332,8 +348,8 @@ func (self *directoryRolesCoreActor) PlanDirectoryFollow(ctx context.Context, st
 	return self.PlanRoleFollow(step.RoleKey, step.Group)
 }
 
-func (self *directoryRolesCoreActor) SignDirectoryFollow(ctx context.Context, step *DirectoryRolesStep, digest string) (bool, error) {
-	return directoryRolesWaits(self.SignRoleFollow(ctx, step.RoleKey, step.Group, digest, SidecarActConfirmed, self.presence()))
+func (self *directoryRolesCoreActor) SignDirectoryFollow(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
+	return directoryRolesStepSigned(self.SignRoleFollow(ctx, step.RoleKey, step.Group, digest, SidecarActConfirmed, self.presence()))
 }
 
 func (self *directoryRolesCoreActor) PlanDirectoryRights(ctx context.Context, step *DirectoryRolesStep) (*SidecarRightsPlan, error) {
@@ -344,24 +360,26 @@ func (self *directoryRolesCoreActor) PlanDirectoryRights(ctx context.Context, st
 	return self.PlanRoleRights(*step.RoleId, rights, step.MemberIds, step.Addresses)
 }
 
-func (self *directoryRolesCoreActor) SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (bool, error) {
+func (self *directoryRolesCoreActor) SignDirectoryRights(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
 	rights, err := step.memberRights()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return directoryRolesWaits(self.SignRoleRights(ctx, *step.RoleId, rights, step.MemberIds, step.Addresses, digest, SidecarActConfirmed, self.presence()))
+	return directoryRolesStepSigned(self.SignRoleRights(ctx, *step.RoleId, rights, step.MemberIds, step.Addresses, digest, SidecarActConfirmed, self.presence()))
 }
 
 func (self *directoryRolesCoreActor) PlanDirectoryRole(ctx context.Context, step *DirectoryRolesStep) (*SidecarRolePlan, error) {
 	return self.PlanRoleChange(step.MemberIds[0], TeamAccessRoleOf(step.Role), step.Addresses[step.MemberIds[0]])
 }
 
-func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (bool, error) {
+func (self *directoryRolesCoreActor) SignDirectoryRole(ctx context.Context, step *DirectoryRolesStep, digest string) (*DirectoryRolesStepSigned, error) {
 	memberId := step.MemberIds[0]
-	return directoryRolesWaits(self.SignRoleChange(ctx, memberId, TeamAccessRoleOf(step.Role), step.Addresses[memberId], digest, SidecarActConfirmed, self.presence()))
+	return directoryRolesStepSigned(self.SignRoleChange(ctx, memberId, TeamAccessRoleOf(step.Role), step.Addresses[memberId], digest, SidecarActConfirmed, self.presence()))
 }
 
-// Whether what was signed waits for others.
-func directoryRolesWaits(result *SidecarRoleResult, err error) (bool, error) {
-	return result != nil && result.ProposalId != "", err
+func directoryRolesStepSigned(result *SidecarRoleResult, err error) (*DirectoryRolesStepSigned, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &DirectoryRolesStepSigned{Waits: result.ProposalId != "", Pending: result.Pending}, nil
 }
