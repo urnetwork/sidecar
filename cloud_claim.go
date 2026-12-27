@@ -426,6 +426,9 @@ func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead
 	if err != nil {
 		return nil, err
 	}
+	if err := self.storeGone(ctx, read.Claim.Record, erased); err != nil {
+		return nil, err
+	}
 	erased.IndexerStands = indexerStands
 	gone := *facts
 	gone.isGone = true

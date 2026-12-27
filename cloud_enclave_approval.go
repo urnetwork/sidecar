@@ -71,11 +71,13 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, ErrCloudEnclaveInvalid
 	}
 	id := "enclave:" + record.Cloud
+	reopens := wizard.reopensStore(record)
 	verdict, err := wizard.enclaveDisclosure(ctx, id)
-	if err != nil {
+	if err != nil && !reopens {
 		return nil, err
 	}
-	if verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version {
+	// what the person acknowledged as they made the enclave lies in the storage that is to open again
+	if !reopens && (verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version) {
 		if verdict != nil && verdict.Id == id && !verdict.Covered {
 			return nil, verdict.Required("")
 		}
@@ -201,6 +203,10 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", err
 	}
 	read = persisted
+	if wizard.reopensStore(record) {
+		// its card would lie in the storage that is closed: the person's yes at the opening stands in its place
+		return read, "", nil
+	}
 	action, err := NewSidecarAction(stored, SidecarRiskHigh, SidecarRiskNormal, nil, nil)
 	if err != nil {
 		return read, "", err

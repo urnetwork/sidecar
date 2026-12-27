@@ -1014,6 +1014,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"storage.copies.finish":                   methodConfirm,
 	"storage.copies.page":                     methodPlain,
 	"storage.designate":                       methodConfirm,
+	"storage.enclave":                         methodPlain,
+	"storage.enclave.unlock":                  methodConfirm,
 	"storage.export":                          methodPlain,
 	"storage.go_on_without":                   methodConfirm,
 	"storage.import":                          methodConfirm,

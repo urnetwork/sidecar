@@ -69,12 +69,19 @@ type testCloudEnclaveDaemonWorld struct {
 	// the member's record of the enclave as this device wrote it, and what the next appends answer
 	entries   []*RecordReadEntry
 	appendErr error
+	// answers the calls about the storage on its disk, nil for an enclave that has none
+	store func(ctx context.Context, verified *CloudEnclaveVerified, messageType protocol.MessageType, body []byte) ([]byte, error)
 }
 
 // The world of an enclave of role (the type's comment).
 func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveDaemonWorld {
 	t.Helper()
-	cloud := newTestCloudEnclaveWorld(t, role)
+	return newTestCloudEnclaveDaemonWorldOn(t, newTestCloudEnclaveWorld(t, role))
+}
+
+// newTestCloudEnclaveDaemonWorld's over cloud.
+func newTestCloudEnclaveDaemonWorldOn(t *testing.T, cloud *testCloudEnclaveWorld) *testCloudEnclaveDaemonWorld {
+	t.Helper()
 	sidecar := cloud.admit.sidecar
 	identity := sidecar.currentIdentity()
 	func() {
@@ -261,6 +268,9 @@ func (self *testCloudEnclaveDaemonWorld) call(ctx context.Context, verified *Clo
 		}()
 		if refusal != nil {
 			return nil, refusal
+		}
+		if self.store != nil && (messageType == protocol.MessageType_ENCLAVE_STORE_LOOK || messageType == protocol.MessageType_ENCLAVE_STORE_OPEN) {
+			return self.store(ctx, verified, messageType, body)
 		}
 		return server.handle(ctx, &SubprotocolRequest{Peer: maker, MessageType: messageType, Body: body})
 	}, nil
