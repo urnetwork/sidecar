@@ -1199,23 +1199,6 @@ message ProgramShareBody {
   uint32 audience = 13;  // 1 any URnetwork account, 2 the network's members
 }
 
-// sidecar/protocol/git_host.proto
-// DESIGN-COMPUTE.md §57: the ask of an agents' enclave to a device of its sponsor, for git on an outside host by SSH
-// (owner decisions 1146, 1147, 1593). The section does not tell of the ask yet: numbered as git_host.proto writes it.
-message GitHostRequest { string address = 1; GitHostRead read = 2; GitHostSign sign = 3; GitHostAllow allow = 4; }
-message GitHostRead { bool person_wanted = 1; }
-message GitHostSign {
-  bytes key_id = 1; bytes data = 2; string algorithm = 3; bytes host_key = 4; bytes host_signature = 5;
-  string program = 6; GitHostApproval approval = 7;
-}
-message GitHostAllow { GitHostApproval approval = 1; }
-message GitHostApproval { bytes request = 1; repeated bytes decisions = 2; }
-message GitHostResult { string refusal = 1; GitHostSetUp set_up = 2; bytes signature = 3; }
-message GitHostSetUp {
-  bytes repository = 1; bytes host = 2; bytes public_key = 3; string not_ready = 4; string person_name = 5;
-  string person_email = 6;
-}
-
 // sidecar/protocol/acl.proto
 // How far a grant to use one agent of a teammate goes (decision 1490)
 enum AclAgentLevel { ACL_AGENT_LEVEL_UNSPECIFIED = 0; ACL_AGENT_LEVEL_LOOK = 1; ACL_AGENT_LEVEL_PROMPT = 2; }

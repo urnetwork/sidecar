@@ -487,9 +487,9 @@ func computeTierPurchaseNanoUsd(settings *model.ComputeLedgerSettings, product *
 
 // Whether tier, which row renews as, waits for the end of period, which was paid at another one (compute_tier_renewal.go):
 // asked for today, it isn't on.
-func computeMonthlyWaits(row *model.ComputeAutoRenew, period *model.ComputeTier, tier sidecar.ComputeTier) bool {
+func computeMonthlyWaits(row *model.ComputeAutoRenew, period *model.ComputeTier, tier sidecar.ComputeTier, now time.Time) bool {
 	return row.MonthlyStartTime != nil && period != nil && period.Market == model.ComputeMarketStripe && row.StripeSubscriptionId != nil &&
-		period.MarketRef == *row.StripeSubscriptionId && period.Tier != ComputeTierLevelOf(tier)
+		period.MarketRef == *row.StripeSubscriptionId && period.Tier != ComputeTierLevelOf(tier) && now.Before(period.PeriodEnd)
 }
 
 // Opens request's tier (see ComputeTierCheckout), in this order: no Stripe on the host, or no payer key, refused
@@ -556,7 +556,7 @@ func (self computeTierCheckoutTaker) TierCheckout(env operator.Env, ctx context.
 	}
 	replaces := ""
 	if row != nil && row.Enabled && !row.Market.Store() {
-		if row.MonthlyCredits != nil && *row.MonthlyCredits == product.ComputeCredits && !computeMonthlyEnds(row, period) && !computeMonthlyWaits(row, period, product.Tier) {
+		if row.MonthlyCredits != nil && *row.MonthlyCredits == product.ComputeCredits && !computeMonthlyEnds(row, period) && !computeMonthlyWaits(row, period, product.Tier, clock.Now()) {
 			return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusalMonthlyOn}, nil
 		}
 		if row.StripeSubscriptionId != nil {

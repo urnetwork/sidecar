@@ -25431,6 +25431,62 @@ The compute policy has a key `git`: `enabled`, `egress` and `exit`, as `calendar
 
 An SSH client asks for a signature over the session, the user and the key. It names no repository, so a socket that signs for a container would open everything the key opens. The container therefore gets no socket. The git tool of an agent there runs in the daemon outside the container, so it can use `gitHostOpen` as a phone does. The daemon reads the host's pinned key from the person's device, opens the connection by the computer's own way out, and asks a device of its sponsor for the signature of that login over GIT_HOST. The device takes nothing on the daemon's word that it can check: that the enclave stands and is its person's; the team's policy, the list and the repository's switch for cloud computers, off at first; the host's signature over this session, by the confirmed key, which binds the login to this host and this connection; and for a push the person's own signed approval, read again, which is good for three logins at most. A yes to a change of the list changes it once. The signature names no repository, program or ref: those are held by the measured daemon, and a deploy key holds them at the host. Where no device answers, the person gets a card that says so, and the command waits as for any approval. ([owner decision 1593](DESIGN.md#od-1593))
 
+The ask is one peer RPC, `GIT_HOST` and `GIT_HOST_RESULT` (DESIGN.md §6.11), on the control class. One of the asks is set, and a device refuses a request with none or several.
+
+```proto
+// git_host.proto: from an agents' enclave's daemon to a device of its sponsor
+// One ask about one repository.
+message GitHostRequest {
+  string address = 1;           // the repository, as ssh://<user>@<host>[:<port>]/<path>
+  GitHostRead read = 2;         // one of these three
+  GitHostSign sign = 3;
+  GitHostAllow allow = 4;
+}
+
+// What the person set up for the repository; without an address the name and email on their commits alone.
+message GitHostRead {
+  bool person_wanted = 1;       // an agent's commit there waits for that name and email, so their app asks for them
+}
+
+// One signature that opens one connection to the repository's host.
+message GitHostSign {
+  bytes key_id = 1;             // the key the repository's row names
+  bytes data = 2;               // what an SSH client signs to log in (RFC 4252 §7): the connection's id, the user, the key
+  string algorithm = 3;         // the signature's, an SSH name
+  bytes host_key = 4;           // the host's key, and its signature over the connection's id (RFC 4253 §8)
+  bytes host_signature = 5;
+  string program = 6;           // git-upload-pack or git-receive-pack
+  GitHostApproval approval = 7; // for git-receive-pack: the person's yes to this push
+}
+
+// Puts the repository on the person's list, or opens it to their cloud computers, by their yes to it.
+message GitHostAllow {
+  GitHostApproval approval = 1;
+}
+
+// A person's yes, as the enclave has it.
+message GitHostApproval {
+  bytes request = 1;            // ApprovalRequest, as stored
+  repeated bytes decisions = 2; // each Signed ApprovalDecision the use spends, as stored
+}
+
+message GitHostResult {
+  string refusal = 1;           // why nothing was done, one of the git hosts' own codes; "" for done
+  GitHostSetUp set_up = 2;      // read's
+  bytes signature = 3;          // sign's: the signature's blob alone
+}
+
+// What the person set up for one repository.
+message GitHostSetUp {
+  bytes repository = 1;         // its row, git_host_access.go's JSON; empty for one that isn't on the list
+  bytes host = 2;               // the row of the host's keys, the same; empty for none, as for a host of the release
+  bytes public_key = 3;         // the public half of the key that opens it, as SSH writes it
+  string not_ready = 4;         // why a yes to it would not open it, one of the codes; "" where it would
+  string person_name = 5;       // the name and email on the person's commits, "" for none set
+  string person_email = 6;
+}
+```
+
 ### 57.10 Alternatives considered
 
 | Option | For | Against | Verdict |

@@ -189,7 +189,7 @@ func mailFillLoginOf(id Id, entry *protocol.VaultEntry, origins []string) *fill.
 			login.Secrets.Totp, login.HasTotp = totp, true
 		}
 	}
-	if passkey := entry.GetPasskey(); passkey != nil && mailPasskeySiteHolds(entry, passkey.GetRpId()) {
+	if passkey := entry.GetPasskey(); passkey != nil && mailPasskeyCheckRpId(passkey.GetRpId()) == nil && mailPasskeySiteHolds(entry, passkey.GetRpId()) {
 		if credentialId, err := IdFromBytes(passkey.GetCredentialId()); err == nil && 0 < len(passkey.GetPrivateKey()) {
 			login.Passkey = &fill.LoginPasskey{
 				RpId: passkey.GetRpId(), Id: fill.Id(credentialId), UserHandle: passkey.GetUserHandle(), UserName: passkey.GetUserName(),
