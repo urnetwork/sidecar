@@ -112,7 +112,8 @@ func TestRgWalkWorkspaceTypeFiltersPreserveFilter(t *testing.T) {
 	}
 }
 
-// Followable aliases keep their existing visibility policy during file-type selection.
+// Followed links under a file type list what ripgrep 15.2.0 lists: a file that a link leads to has the type of the link's
+// name, not of its target's, which also shows a hidden link of that type, and a directory that one leads to has none.
 func TestRgWalkWorkspaceTypeFiltersPreserveLinks(t *testing.T) {
 	if !rgWalkWorkspaceLinksSupported {
 		t.Skip("rooted link traversal is unavailable")
@@ -150,8 +151,10 @@ func TestRgWalkWorkspaceTypeFiltersPreserveLinks(t *testing.T) {
 		t.Errorf("unexpected issue: %+v", issue)
 		return false
 	})
-	if err != nil || result.Stop != rgWalkComplete || !slices.Equal(files, []string{".probed-dir./nested.sh", "alias.txt", "script.sh"}) ||
-		!slices.Equal(classified, []string{"nested.sh", ".rgignore", "script.sh", "target.txt"}) {
+	if err != nil || result.Stop != rgWalkComplete || !slices.Equal(files, []string{".hidden-alias.sh", ".probed-dir./nested.sh", "script.sh"}) ||
+		!slices.Equal(classified, []string{
+			".broken-alias.", ".hidden-alias.", ".hidden-alias.sh", ".hidden-alias.sh", "nested.sh", ".probed-file.", ".rgignore", "alias.txt", "script.sh", "target.txt",
+		}) {
 		t.Fatalf("files %q, classified %q, walk %+v, error %v", files, classified, result, err)
 	}
 }

@@ -536,8 +536,15 @@ func (self *rgGnuPatternParser) bracketItem(depth int) (rgPatternAtomValue, erro
 		// Named class expansion has its own range cost. Fold the combined bracket once.
 		foldCase := self.flags.foldCase
 		self.flags.foldCase = false
-		ranges, err := self.posixClass(start)
+		ranges, named, err := self.posixClass()
 		self.flags.foldCase = foldCase
+		if !named {
+			reason := "unrecognized ASCII character class"
+			if !strings.Contains(name, ":]") {
+				reason = "unclosed ASCII character class"
+			}
+			return rgPatternAtomValue{}, self.failure(rgPatternSyntaxError, start, reason)
+		}
 		return rgPatternAtomValue{ranges: ranges}, err
 	case '.', '=':
 		delimiter := self.text[self.pos]

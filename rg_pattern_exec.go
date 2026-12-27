@@ -30,6 +30,9 @@ const (
 	rgAssertEndLine
 	rgAssertBeginCrLf
 	rgAssertEndCrLf
+	// A line's ends in a text that has NUL and LF in each other's place (rgSwapLineEnds).
+	rgAssertBeginSwappedLine
+	rgAssertEndSwappedLine
 
 	rgAssertWordUnicode
 	rgAssertNotWordUnicode
@@ -533,6 +536,10 @@ func (self rgPatternAssertion) matches(text []byte, pos int) bool {
 		return !hasBefore || before == '\n' || before == '\r' && after != '\n'
 	case rgAssertEndCrLf:
 		return !hasAfter || after == '\r' || after == '\n' && before != '\r'
+	case rgAssertBeginSwappedLine:
+		return !hasBefore || before == 0
+	case rgAssertEndSwappedLine:
+		return !hasAfter || after == 0
 	}
 	beforeValid, afterValid := true, true
 	leftWord, rightWord := false, false

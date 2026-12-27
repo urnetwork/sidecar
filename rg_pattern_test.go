@@ -523,7 +523,7 @@ func TestRgPatternRefusals(t *testing.T) {
 		{pattern: "(?=a)", kind: rgPatternSyntaxError, message: "look-around"},
 		{pattern: "a\\1", kind: rgPatternSyntaxError, offset: 1, message: "backreferences"},
 		{pattern: "\u03b1\\q", kind: rgPatternSyntaxError, offset: 2, message: "unrecognized escape"},
-		{pattern: "\\u{D800}", kind: rgPatternSyntaxError, message: "Unicode scalar value"},
+		{pattern: "\\u{D800}", kind: rgPatternSyntaxError, offset: 3, message: "Unicode scalar value"},
 		{pattern: "a\\nb", kind: rgPatternSyntaxError, offset: 1, message: "not allowed in a regex"},
 		{pattern: "(?-u:\\xFF)", kind: rgPatternUnsupportedByte, offset: 5, message: "\\xFF"},
 		{pattern: "\\p{NotAProperty=Whatever}", kind: rgPatternSyntaxError, message: rgUnicodePropertyNotFound},
