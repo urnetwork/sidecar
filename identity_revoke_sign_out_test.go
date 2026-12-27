@@ -170,6 +170,34 @@ func TestTheApprovalsSayWhatTheirRevokeSignsOut(t *testing.T) {
 	}
 }
 
+// A page that would have a lost device removed on the way says the same as the removal's plan, and asks for it once in a while.
+// A device that is out already has nothing to lose.
+func TestAPageThatRemovesALostDeviceSaysWhatItSignsOut(t *testing.T) {
+	world, api, state := newSignOutTestWorld(t)
+	want := func(name string, signOut string, asks int) {
+		t.Helper()
+		if got := world.sidecar.lostDeviceSignOut(t.Context(), world.otherId); got != signOut || api.askCount() != asks {
+			t.Errorf("%s: %q, asked %d times", name, got, api.askCount())
+		}
+	}
+	api.say(true, true, true)
+	want("our servers are away", DeviceSignOutUnless, 1)
+	api.say(false, true, false)
+	want("asked just now", DeviceSignOutUnless, 1)
+	world.clock.advance(deviceSignOutRetryTimeout)
+	want("asked again", DeviceSignOutEnds, 2)
+	want("an answer is kept", DeviceSignOutEnds, 2)
+	api.say(false, false, true)
+	world.clock.advance(deviceSignOutKeepTimeout)
+	want("the person started over there", DeviceSignOutNone, 3)
+
+	state.sidecars[world.otherId].RevokedAt = 9
+	want("a device that is out", DeviceSignOutNone, 3)
+	if signOut := world.sidecar.lostDeviceSignOut(t.Context(), NewId()); signOut != DeviceSignOutNone || api.askCount() != 3 {
+		t.Errorf("a device that nobody let in: %q", signOut)
+	}
+}
+
 func TestSidecarApiAsksWhatARemovalSignsOut(t *testing.T) {
 	phoneId, nextId := NewId(), NewId()
 	transport := answerWith(http.StatusOK, `{"signs_out":false,"signs_out_compromise":true}`)

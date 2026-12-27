@@ -270,6 +270,8 @@ type DaemonStorageMigration struct {
 	HolderPhone bool  `json:"holder_phone,omitempty"`
 	Lost        bool  `json:"lost,omitempty"`
 	LostChanges bool  `json:"lost_changes,omitempty"`
+	// What going on without it does to its app: a DeviceSignOut* value (StorageMoves.LostSignOut).
+	SignOut string `json:"sign_out,omitempty"`
 	// Each device that brings a storage in, this one first where it has a part.
 	Devices []*StorageMoveDevice `json:"devices,omitempty"`
 	// The app itself is the daemon, so the move goes on only while the app is open.
