@@ -813,6 +813,7 @@ const (
 	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
 	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
 	indexerStoreRefusedMove     = "another device is the store indexer: the store moves to no enclave, from none, and to no paired device"
+	indexerStoreRefusedPulls    = "an enclave can't take the network's storage over, so the storage stays with the device that has it"
 	indexerStoreRefusedTaker    = "the network's storage goes only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedMover    = "another device is the store indexer: the store moves only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur indexer rm --store, then ur storage migrate)"
@@ -1171,7 +1172,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			return err
 		}
 		// the one that is the store indexer already is only confirmed
-		_, stands := state.StoreIndexer()
+		holder, stands := state.StoreIndexer()
+		if _, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(subjectId)); enclave && (!stands || holder.SidecarId != subjectId) {
+			// it administers no folder, so it pulls none: every other device would wait for a store that never fills
+			return indexerStoreRefused(indexerStoreRefusedPulls)
+		}
 		if !stands && designation.thisDeviceAlone && subjectId != identity.SidecarId {
 			return indexerStoreRefused(indexerStoreRefusedElsewhere)
 		}
