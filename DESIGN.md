@@ -21597,7 +21597,11 @@ retry       the same action, through a fresh MCP session too, returns the record
             unverified-TLS allowances, a program's schedule and a run's use of a git repository say so. Where
             it doesn't stand, or that isn't known, the use is passed over, the approval it was under is not
             taken for this action, and the action goes on as one never asked; an effect without the question
-            answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
+            answers as recorded. A mail stands for good once anybody may have it, or where that isn't known,
+            and doesn't where each recipient's domain ended without it. Where somebody may have it all the same
+            or may still get it (unconfirmed, too_large, or several recipients at a domain that ended
+            tls_refused or failed), only the person's own press goes on as one never asked. A not_done
+            outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
             the callers that waited with it. Neither gives a use back, and the newest denial still refuses. An
             answer from a done outcome says that it was not done now and when it was: the harness before the
             tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
