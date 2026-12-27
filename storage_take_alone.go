@@ -8,6 +8,10 @@
 //	asked    the copy's device then asks each other device that is named for a copy. It kept its own yes before (storage.copies),
 //	         so of two that ask, at least one hears of the other. One that is past this step goes first, and of two that
 //	         aren't the one whose yes has the smaller id
+//	again    a yes can come to another copy after this one asked it, and be past the question before this one said that it is.
+//	         So once this device's record says so, and before its log takes anything, it asks once more, and there the smaller id
+//	         goes first however far each is. One with the larger id that is past this second question can't be there: it was past
+//	         the first one before this device's yes came, so the first question met it
 //
 // A device that answers neither the listing nor the question can't be heard of: of two copies that don't reach each other, each
 // with an Owner beside it, both take over, as nothing between them could say so.
@@ -73,8 +77,9 @@ func (self *Sidecar) storageTakenOverBy(ctx context.Context, inUse StorageStoreR
 	return taken, err
 }
 
-// Refuses take where another copy took the same log over, or is to do it before this one. Any other error is no answer yet.
-func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTake) error {
+// Refuses take where another copy took the same log over, or is to do it before this one. again is the second question. Any
+// other error is no answer yet.
+func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTake, again bool) error {
 	inUse, network := self.storageCopiesOf()
 	identity := self.currentIdentity()
 	state, err := self.verifiedConfigState()
@@ -107,7 +112,7 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 			if err != nil || answer.TakeOverId == nil || !bytes.Equal(answer.GenesisSha256, take.Ask.GenesisSha256) {
 				return
 			}
-			if answer.TakeOverAlone || answer.TakeOverId.Cmp(take.Ask.TakeOverId) < 0 {
+			if answer.TakeOverAlone && !again || answer.TakeOverId.Cmp(take.Ask.TakeOverId) < 0 {
 				firstLock.Lock()
 				defer firstLock.Unlock()
 				first = true
@@ -116,7 +121,8 @@ func (self *Sidecar) checkStorageTakeAlone(ctx context.Context, take *storageTak
 	}
 	group.Wait()
 	if first {
-		return errStorageTakenAlready
+		// that one may be refused too, so nobody is told that it took over
+		return errStorageTakeSecond
 	}
 	return ctx.Err()
 }

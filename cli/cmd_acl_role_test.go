@@ -186,7 +186,8 @@ func TestUrAclRoleListsWhoHoldsEach(t *testing.T) {
 	role.People = append(role.People, &sidecar.TeamAccessPerson{Email: "gone@team.example"})
 	world.stand.access.RoleRights = []*sidecar.TeamAccessRoleRights{{RoleId: rights.role, Rights: []string{"read"}, MemberIds: []sidecar.Id{world.ana}}}
 	world.stand.access.Devices = append(world.stand.access.Devices, &sidecar.TeamAccessDevice{SidecarId: inside, Name: "studio", RangeRole: role.Key},
-		&sidecar.TeamAccessDevice{SidecarId: outside, Name: "attic", RangeRole: role.Key, OutsideRange: true})
+		&sidecar.TeamAccessDevice{SidecarId: outside, Name: "attic", RangeRole: role.Key, OutsideRange: true,
+			LetIn: &sidecar.DeviceLetIn{Way: sidecar.DeviceLetInKey, KeyName: "build machines", Person: "ana@team.example"}})
 	if code := world.run(nil, "role", "list"); code != urExitOk || !strings.Contains(world.out.String(), "Design ("+rights.role.String()+")  2 people, 2 devices, addresses 80.0/24, rights: read\n") {
 		t.Errorf("the list: exit %d,\n%s%s", code, world.out, world.errs)
 	}
@@ -194,7 +195,7 @@ func TestUrAclRoleListsWhoHoldsEach(t *testing.T) {
 		t.Fatalf("exit %d, %s", code, world.errs)
 	}
 	for _, want := range []string{"  group: group:design\n", "  tag: tag:design\n", "  addresses: 80.0/24", "see the team's settings", "gone@team.example  (not in the team)",
-		"studio", "attic", "its address is from before the role had its range", "group:ops may dial on ip:10.1.0.0/16"} {
+		"studio", "attic", "its address is from before the role had its range", "let in by the key build machines of ana@team.example", "group:ops may dial on ip:10.1.0.0/16"} {
 		if !strings.Contains(world.out.String(), want) {
 			t.Errorf("the role doesn't say %q:\n%s", want, world.out)
 		}

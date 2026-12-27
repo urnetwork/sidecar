@@ -60,7 +60,7 @@ const (
 	ThreadBlockedNoSession = "no_session"
 	// its run is not open here, or is at work
 	ThreadBlockedRunBusy = "run_busy"
-	// no harness with sidecar is open on the device that holds the repository, Text
+	// no harness with sidecar is open on the device Text, which holds the repository; "" where that device has no name here
 	ThreadBlockedOpenHarness = "open_harness"
 	// merge into the branch Text, or open a pull request
 	ThreadBlockedPractice = "practice"

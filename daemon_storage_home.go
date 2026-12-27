@@ -39,6 +39,8 @@ type DaemonStoragePlace struct {
 	Phone    bool   `json:"phone,omitempty"`
 	Browser  bool   `json:"browser,omitempty"`
 	Enclave  bool   `json:"enclave,omitempty"`
+	// The move makes it an admin of what only the person's other devices administer, for good.
+	JoinsAdmins bool `json:"joins_admins,omitempty"`
 	// Why it can't be chosen now, "" for it can.
 	Blocked string `json:"blocked,omitempty"`
 	// When it was last heard from, in unix milliseconds, 0 for not known.
@@ -123,7 +125,7 @@ func (self *daemonStorageJobs) lookHome(ctx context.Context, running *Sidecar, d
 	for _, place := range look.Places {
 		row := &DaemonStoragePlace{
 			ClientId: place.ClientId, Name: place.Name, This: place.This, Phone: place.Phone, Browser: place.Browser,
-			Enclave: place.Enclave, Blocked: place.Blocked,
+			Enclave: place.Enclave, JoinsAdmins: place.JoinsAdmins, Blocked: place.Blocked,
 		}
 		if !place.HeardAt.IsZero() {
 			row.HeardAtMs = place.HeardAt.UnixMilli()

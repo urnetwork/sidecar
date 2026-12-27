@@ -61,9 +61,11 @@ func init() {
 		name string
 		new  func(harness *Harness) HarnessTool
 	}{
-		{name: "read", new: func(harness *Harness) HarnessTool { return &harnessReadTool{settings: harness.settings} }},
-		{name: "write", new: func(harness *Harness) HarnessTool { return &harnessWriteTool{} }},
-		{name: "edit", new: func(harness *Harness) HarnessTool { return &harnessEditTool{} }},
+		{name: "read", new: func(harness *Harness) HarnessTool {
+			return &harnessReadTool{settings: harness.settings, documents: harness.documents}
+		}},
+		{name: "write", new: func(harness *Harness) HarnessTool { return &harnessWriteTool{documents: harness.documents} }},
+		{name: "edit", new: func(harness *Harness) HarnessTool { return &harnessEditTool{documents: harness.documents} }},
 		{name: "ls", new: func(harness *Harness) HarnessTool { return &harnessLsTool{settings: harness.settings} }},
 	} {
 		construct := tool.new
@@ -152,7 +154,8 @@ type harnessReadArgs struct {
 
 // Pi's read.
 type harnessReadTool struct {
-	settings *HarnessSettings
+	settings  *HarnessSettings
+	documents FileDocuments
 }
 
 // read.
@@ -219,7 +222,11 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	// stream the file: count every line as Pi's split does, keep what read returns and no more
 	maxLines, maxBytes := self.settings.ReadLineCount, self.settings.OutputByteCount
 	digest := sha256.New()
-	reader := bufio.NewReader(io.TeeReader(file, digest))
+	content, note, err := harnessReadableFile(self.documents, held, io.TeeReader(file, digest))
+	if err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(content)
 	totalLines := 0
 	selectedCount := 0
 	kept := []string{}
@@ -284,6 +291,9 @@ func (self *harnessReadTool) Execute(ctx context.Context, callId string, args []
 	default:
 		text = strings.Join(kept, "\n")
 	}
+	if note != "" {
+		text += "\n\n" + note
+	}
 	// every line was counted, so the whole file has passed
 	workspace.names.noteDigest(held, info, digest.Sum(nil))
 	workspace.names.localActivity(ctx, callId, held, 2)
@@ -318,7 +328,7 @@ type harnessWriteArgs struct {
 }
 
 // Pi's write.
-type harnessWriteTool struct{}
+type harnessWriteTool struct{ documents FileDocuments }
 
 // write.
 func (self *harnessWriteTool) Name() string {
@@ -375,8 +385,19 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		if err := harnessFileSyntax(ctx, held, write.Content); err != nil {
 			return err
 		}
+		content := []byte(write.Content)
+		if kind == 3 && self.documents != nil {
+			// new lines for a document that is there; anything else is replaced as it is
+			if data, _, err := workspace.ReadFile(held, fileDocumentByteCount); err == nil {
+				if _, isDocument, err := harnessDocumentLines(self.documents, held, data); err == nil && isDocument {
+					if content, err = harnessDocumentWith(self.documents, held, data, write.Content); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		harnessKeepReviewBase(ctx, workspace, held)
-		if err := harnessSaveFile(ctx, workspace, held, []byte(write.Content)); err != nil {
+		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, kind)
@@ -397,9 +418,10 @@ type harnessEditReplacement struct {
 // edit's arguments, read as Pi's prepareEditArguments does: edits as an array, a JSON string holding one, or a single
 // edit object, and the legacy oldText and newText appended.
 type harnessEditArgs struct {
-	patch bool
-	Path  string
-	Edits []*harnessEditReplacement
+	patch     bool
+	documents FileDocuments
+	Path      string
+	Edits     []*harnessEditReplacement
 }
 
 // The arguments of an edit call.
@@ -531,7 +553,7 @@ func harnessEditDiff(before string, after string) (string, int) {
 }
 
 // Pi's edit.
-type harnessEditTool struct{}
+type harnessEditTool struct{ documents FileDocuments }
 
 // edit.
 func (self *harnessEditTool) Name() string {
@@ -565,6 +587,7 @@ func (self *harnessEditTool) Execute(ctx context.Context, callId string, args []
 	if err != nil {
 		return nil, err
 	}
+	edit.documents = self.documents
 	return edit.execute(ctx, callId)
 }
 
@@ -585,7 +608,14 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err != nil {
 			return fmt.Errorf("Could not edit file: %s. %v.", edit.Path, harnessMissingFile(ctx, workspace, held, err))
 		}
+		lines, isDocument, err := harnessDocumentLines(edit.documents, held, data)
+		if err != nil {
+			return err
+		}
 		raw := string(data)
+		if isDocument {
+			raw = lines
+		}
 		bom := ""
 		if strings.HasPrefix(raw, "\uFEFF") {
 			bom = "\uFEFF"
@@ -622,8 +652,14 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
 			return err
 		}
+		content := []byte(bom + written)
+		if isDocument {
+			if content, err = harnessDocumentWith(edit.documents, held, data, written); err != nil {
+				return err
+			}
+		}
 		harnessKeepReviewBase(ctx, workspace, held)
-		if err := harnessSaveFile(ctx, workspace, held, []byte(bom+written)); err != nil {
+		if err := harnessSaveFile(ctx, workspace, held, content); err != nil {
 			return err
 		}
 		workspace.names.localActivity(ctx, callId, held, 3)

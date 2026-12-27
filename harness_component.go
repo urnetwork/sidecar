@@ -442,6 +442,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Settings:     settings,
 		Log:          sidecar.log,
 		Clock:        clock,
+		Documents:    sidecar.settings.FileDocuments,
 		Router:       &harnessSidecarRouter{sidecar: sidecar},
 		Journal:      sources.Journal,
 		Skill:        sources.Skill,

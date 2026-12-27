@@ -10,7 +10,8 @@
 //	         them, and where it begins after them the ref's log page does, at log/ or in a container that pidx/ names
 //	else     anything that can't be found there counts as missing
 //
-// A repo that the log deleted is nobody's loss, and the listeners' is every device's own to write again. A copy that is ahead
+// A repo that the log deleted is nobody's loss, and the listeners' is every device's own to write again. A repo that the log at
+// the storage never heard of is another matter: the log's own newest entries were lost with it, so it counts. A copy that is ahead
 // stays as it is (storageCopyState.Ahead) until a pass finds all of it in the storage, or it takes the holder's place itself.
 
 package sidecar
@@ -40,10 +41,14 @@ const (
 	storageCopyIndexMaxByteCount = 4 << 20
 )
 
-// Whether state counts repoId among the repos that a storage of its network must have.
+// Whether state counts repoId among the repos that a storage of its network must have, if a copy of that storage does.
 func storageCopyRepoStands(state *ConfigState, repoId Id) bool {
-	row := state.Repo(repoId)
-	return row != nil && aclRepoRowStands(row) && row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS
+	return storageCopyRepoRowStands(state.Repo(repoId))
+}
+
+// nil is a repo that the log never heard of, or a log whose repos don't read: a deleted repo's row stays in the log's state.
+func storageCopyRepoRowStands(row *protocol.AclRepo) bool {
+	return row == nil || aclRepoRowStands(row) && row.GetKind() != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
 // ErrStorageCopyAhead where the copy, whose record is last, holds what source doesn't have. stands says which repos the log at

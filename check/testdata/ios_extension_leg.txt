@@ -125,6 +125,7 @@ config_client_veto.go
 config_compile.go
 config_coverage.go
 config_delegation.go
+config_direct_links.go
 config_enclave.go
 config_enclave_mail.go
 config_forwarding.go
@@ -460,6 +461,7 @@ request_pause.go
 rpc_admission.go
 rpc_call.go
 rpc_contract_class.go
+rpc_direct_links.go
 rpc_features.go
 rpc_guard.go
 rpc_handle.go

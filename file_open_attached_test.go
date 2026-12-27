@@ -462,7 +462,7 @@ func TestFileEditorTransferLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := fileSessionSaveText(command, settings); err == nil {
+	if _, err := fileSessionSaveText(command, "notes.md", settings); err == nil {
 		t.Fatal("oversized text")
 	}
 	if err := command.SetField("text_encoding", "base64"); err != nil {
@@ -472,7 +472,7 @@ func TestFileEditorTransferLimits(t *testing.T) {
 		if err := command.SetField("text", bad); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := fileSessionSaveText(command, settings); err == nil {
+		if _, err := fileSessionSaveText(command, "notes.md", settings); err == nil {
 			t.Fatal("accepted an invalid save encoding")
 		}
 	}

@@ -49,9 +49,7 @@ var closedInTheCore = map[string]string{
 	"computeservice ComputeBrokerSettings.BeaconEnabled":        "a passing look at a seller that answers through beacons; a nonce for each device serves until then",
 	"computeservice ComputeChutesProviderSettings.UsdcFallback": "nobody: Chutes is paid through its deposit, and the two ways exclude each other",
 	"evsservice EvacuatorSettings.SetAsideDeletedRepos":         "counsel, who says whether a copy is as good as the original",
-
-	// another change turns it on or takes it out before the release
-	". BridgeComponentSettings.AutoAddressEnabled": "the check of what an open web page can read of the address (§22.9)",
+	". BridgeComponentSettings.AutoAddressEnabled":              "nobody: an open web page may read the address, so one is claimed only after the person's yes (owner decision 1616)",
 }
 
 func TestEverythingClosedInTheCoreHasItsReason(t *testing.T) {

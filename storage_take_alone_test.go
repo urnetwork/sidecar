@@ -30,21 +30,32 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 	for name, test := range map[string]struct {
 		// what the other copy's device says of its own taking over
 		answer func(genesis []byte) (*storageCopyAnswer, error)
+		// and what it says once this one's record is past the first question, nil for the same
+		again  func(genesis []byte) (*storageCopyAnswer, error)
 		goesOn bool
 	}{
-		"it takes nothing over": {func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, true},
-		"it can't be reached":   {func([]byte) (*storageCopyAnswer, error) { return nil, errors.New("away") }, true},
+		"it takes nothing over": {func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, nil, true},
+		"it can't be reached":   {func([]byte) (*storageCopyAnswer, error) { return nil, errors.New("away") }, nil, true},
 		"its yes is the later one": {func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &high, GenesisSha256: genesis}, nil
-		}, true},
+		}, nil, true},
 		"its yes is the first one": {func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, GenesisSha256: genesis}, nil
-		}, false},
+		}, nil, false},
 		"it asked before this did": {func(genesis []byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
-		}, false},
+		}, nil, false},
 		"it takes another log over": {func([]byte) (*storageCopyAnswer, error) {
 			return &storageCopyAnswer{TakeOverId: &low, TakeOverAlone: true, GenesisSha256: otherLog[:]}, nil
+		}, nil, true},
+		"its yes came after the question, and is the first one": {func([]byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+			return &storageCopyAnswer{TakeOverId: &low, GenesisSha256: genesis}, nil
+		}, false},
+		"it is past the question too, and is the first one": {func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+			return &storageCopyAnswer{TakeOverId: &low, TakeOverAlone: true, GenesisSha256: genesis}, nil
+		}, false},
+		"it is past the question too, and is the later one": {func(genesis []byte) (*storageCopyAnswer, error) { return &storageCopyAnswer{}, nil }, func(genesis []byte) (*storageCopyAnswer, error) {
+			return &storageCopyAnswer{TakeOverId: &high, TakeOverAlone: true, GenesisSha256: genesis}, nil
 		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,9 +69,12 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 					t.Errorf("%s was asked for %q", sidecarId, copyAsk.Ask)
 				}
 				asked += 1
-				if answer := sidecar.takePartAnswer(); answer.TakeOverId == nil || *answer.TakeOverId != ask.TakeOverId || answer.TakeOverAlone {
-					// the other one would not hear of this one, or take it for one that is past the question
-					t.Errorf("while it asks, this device says %+v", answer)
+				if answer := sidecar.takePartAnswer(); answer.TakeOverId == nil || *answer.TakeOverId != ask.TakeOverId || answer.TakeOverAlone != (asked == 2) {
+					// the other one would not hear of this one, or not know how far it is
+					t.Errorf("while it asks for time %d, this device says %+v", asked, answer)
+				}
+				if asked == 2 && test.again != nil {
+					return test.again(ask.GenesisSha256)
 				}
 				return test.answer(ask.GenesisSha256)
 			}
@@ -71,8 +85,15 @@ func TestOfTwoCopiesOneTakesTheStorageOver(t *testing.T) {
 				t.Fatal(err)
 			}
 			kept := take.record().Take
-			if asked != 1 || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakenAlready.Message {
+			times := 1
+			if test.goesOn || test.again != nil {
+				times = 2
+			}
+			if asked != times || test.goesOn != (kept.Stage == storageTakeSwitch) || !test.goesOn && kept.RefusalMessage != errStorageTakeSecond.Message {
 				t.Fatalf("asked %d times: %+v", asked, kept)
+			}
+			if !test.goesOn && !equalConfigAdoptionPin(take.log().Pin(), take.world.net.statesAt[take.copiedThrough].Pin()) {
+				t.Error("the refused copy's log changed")
 			}
 			if answer := sidecar.takePartAnswer(); test.goesOn && !answer.TakeOverAlone {
 				t.Errorf("past the question it says %+v", answer)

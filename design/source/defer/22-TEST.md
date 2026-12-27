@@ -35,5 +35,5 @@ Stage: v1 (M6, M10)
 - **Launch instead:** v0's rows: T1 to T4, the M2 storage benchmark with D-TEST-11's gate, and each FS at its gate through M9.
 - **Lost:** Nothing: a test waits with what it tests.
 - **Dark in code:** Built in the same run; the fault catalog holds each row to its gate.
-- **Held:** Nothing here. TEST-M6-03 is held with the prefix write rules, under §8's entry.
+- **Held:** Nothing here.
 - **To bring back:** Nothing to bring back: each runs at its milestone's gate (§23.6).

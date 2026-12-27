@@ -121,7 +121,7 @@ func (self *fileMountedTarget) read(ctx context.Context, name string) (*fileEdit
 	link := &protocol.FileLink{Kind: 7, Who: 1, Where: 3, SidecarId: self.folder.deviceId.Bytes(), FileId: held.file.FileId.Bytes(), Path: relative, Written: relative}
 	opened := &fileEditorVersion{path: name, link: link, data: data, location: "This device", size: uint64(info.Size()), changedSeconds: info.ModTime().Unix()}
 	if err == ErrFileEditorReadOnly {
-		opened.viewOnly = "Can't be edited here yet"
+		opened.viewOnly = fileTooLargeReason
 		return opened, nil
 	}
 	sum := sha256.Sum256(data)
