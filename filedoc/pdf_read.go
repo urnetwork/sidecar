@@ -889,7 +889,8 @@ func (self *pdfObjects) written(changed map[int]any) []byte {
 		out.Write(appendPdf(nil, &pdfStream{dict: dict, data: table}))
 		out.WriteString("\nendobj\n")
 	} else {
-		out.WriteString("xref\n")
+		// some readers take a table that doesn't begin with object 0 for one whose numbers are wrong
+		out.WriteString("xref\n0 1\n0000000000 65535 f\r\n")
 		for i := 0; i < len(numbers); {
 			end := i + 1
 			for end < len(numbers) && numbers[end] == numbers[end-1]+1 {
