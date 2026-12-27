@@ -115,7 +115,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	},
 	daemonNeedsNoYesPersonAlone: {
 		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
-		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
+		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "evs.folders", "evs.folders.names", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",

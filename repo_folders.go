@@ -206,7 +206,9 @@ type RepoFolders struct {
 	CanPutBack  bool                `json:"can_put_back,omitempty"`
 	Changes     []*RepoFolderChange `json:"changes"`
 	Roles       string              `json:"roles,omitempty"`
-	Full        bool                `json:"full,omitempty"`
+	// this person can make a repo, for files that not everybody may read
+	CanMakeRepo bool `json:"can_make_repo,omitempty"`
+	Full        bool `json:"full,omitempty"`
 }
 
 type RepoFoldersArgs struct {
@@ -279,6 +281,10 @@ func (self *Sidecar) RepoFolders(ctx context.Context, args *RepoFoldersArgs) (*R
 				return nil, err
 			}
 		}
+	}
+	if setup, err := self.GitHostSetup(); err == nil {
+		_, err = setup.member(gitHostActName)
+		folders.CanMakeRepo = err == nil
 	}
 	for i := len(status.Sets) - 1; 0 <= i; i -= 1 {
 		folders.Changes = append(folders.Changes, view.change(status.Sets[i], status.InForce))
