@@ -4,7 +4,7 @@
 //	             [--file=<path>] [--attach=<path>]... [--network=<net>]
 //	ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
 //	ur mail forward <message> [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>]
-//	                [--subject=<text>] [--file=<path>] [--attach=<path>]... [--network=<net>]
+//	                [--subject=<text>] [--file=<path>] [--attach=<path>]... [--no-files] [--network=<net>]
 //
 // The text is --file's, else what stdin holds: typed at a terminal, or piped in. ur then asks on /dev/tty, naming who
 // gets it, and sends nothing without a yes. Mail to an address outside the network waits for a person on another device
@@ -13,11 +13,11 @@
 //
 // An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
 // with its text quoted below, and in its conversation. Where the Reply-To isn't the sender's own address, the question
-// names both. Mail to a category can't be answered, since an answer from any other address would tell its
-// sender who the person is.
+// names both. An answer to a category's mail goes out from that category's current address and no other, since any
+// other would tell its sender who the person is.
 //
 // A message sent on starts as the apps start one too: from the address it arrived at, where that is no category's, with
-// its text below what the person writes, which may be nothing. Its files stay behind, which ur says.
+// its text below what the person writes, which may be nothing. Its files go along, --no-files leaves them.
 
 package cli
 
@@ -51,7 +51,7 @@ var (
 	errUrMailNoRecipient = errors.New("name who gets it with --to, --cc or --bcc")
 	errUrMailNoText      = errors.New("the message has no text: nothing was sent")
 	errUrMailTextLong    = errors.New("the text is too long to send")
-	errUrMailCategory    = errors.New("mail to a category can't be answered: from any other address, an answer would tell its sender who you are")
+	errUrMailCategory    = errors.New("an answer to a category's mail goes out from the category's address: from any other, it would tell the sender who you are")
 	errUrMailNoReplyFrom = errors.New("this message didn't arrive at an address you can answer from: write one with ur mail send")
 	errUrMailNoSender    = errors.New("this message names no address to answer")
 	// Something in an address would not show, so the question could not name who gets the message.
@@ -79,6 +79,8 @@ type urMailWriting struct {
 	path string
 	// the files to attach
 	attach []string
+	// the files of the message sent on that go along
+	from []*urMailAttachment
 	// what goes below the person's text, "" for nothing
 	quote string
 	// a sentence the question starts with, "" for none
@@ -104,7 +106,10 @@ func runUrMailReply(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return err
 	}
 	draft.Network = network
-	if from := urOptionString(options, "--from"); from != "" {
+	if from := urOptionString(options, "--from"); from != "" && !strings.EqualFold(from, draft.From) {
+		if draft.Category {
+			return errUrMailCategory
+		}
 		draft.From = from
 	}
 	if subject := urOptionString(options, "--subject"); subject != "" {
@@ -132,16 +137,18 @@ func runUrMailForward(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err != nil {
 		return err
 	}
-	if draft.From == "" && message.BurnerLabel == "" && message.CategoryLabel == "" {
+	if draft.From == "" && !urMailOfCategory(message) {
 		draft.From = message.ReplyFrom
 	}
 	if draft.Subject == "" {
 		draft.Subject = urMailMarkedSubject("Fwd:", message.Subject)
 	}
-	if 0 < len(message.Attachments) {
-		fmt.Fprintf(cli.stderr, "The files of this message don't go with it. ur mail save saves them, and --attach adds them.\n")
-	}
 	writing := urMailWritingOf(options)
+	if withoutFiles, _ := options.Bool("--no-files"); 0 < message.AttachmentCount && !withoutFiles {
+		if writing.from, err = urMailMessageAttachmentsOf(ctx, cli, network, message.Id); err != nil {
+			return err
+		}
+	}
 	writing.quote, writing.mayBeEmpty = urMailForwardOf(message), true
 	return writeUrMail(ctx, cli, draft, writing)
 }
@@ -168,9 +175,6 @@ func urMailHeader(message *sidecar.MailInboxRead, name string) []string {
 
 // Whom an answer to message goes to, from where, and its subject.
 func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftParams, error) {
-	if message.BurnerLabel != "" || message.CategoryLabel != "" {
-		return nil, errUrMailCategory
-	}
 	if message.ReplyFrom == "" {
 		return nil, errUrMailNoReplyFrom
 	}
@@ -183,7 +187,7 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 	if len(to) == 0 {
 		return nil, errUrMailNoSender
 	}
-	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, To: to, Subject: urMailMarkedSubject("Re:", message.Subject)}
+	draft := &sidecar.DaemonMailDraftParams{From: message.ReplyFrom, Category: urMailOfCategory(message), To: to, Subject: urMailMarkedSubject("Re:", message.Subject)}
 	settings := sidecar.DefaultMailSendSettings()
 	draft.InReplyTo, draft.References = urMailThreadOf(message, settings)
 	if subject := sidecar.HarnessSanitizeLine(message.Subject); draft.InReplyTo != "" && len(subject) <= settings.SubjectMaxByteCount {
@@ -191,6 +195,11 @@ func urMailReplyOf(message *sidecar.MailInboxRead) (*sidecar.DaemonMailDraftPara
 		draft.ReplySubject = subject
 	}
 	return draft, nil
+}
+
+// Whether message came to a category's address, which a person's other addresses are never told of.
+func urMailOfCategory(message *sidecar.MailInboxRead) bool {
+	return message.BurnerLabel != "" || message.CategoryLabel != ""
 }
 
 // The message ids of a header field's value (RFC 5322 section 3.6.4) that a send may name, in order.
@@ -345,6 +354,9 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 	if err != nil {
 		return err
 	}
+	if files = append(files, writing.from...); checkUrMailAttachments(files) != nil {
+		return checkUrMailAttachments(files)
+	}
 	if draft.From == "" {
 		from, err := urMailOwnAddress(ctx, cli, draft.Network)
 		if err != nil {
@@ -453,7 +465,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	reply := &sidecar.DaemonMailOnApprovalReply{}
 	err = call(ctx, sidecar.DaemonMethodMailOnApprovalSend, &sidecar.DaemonMailOnApprovalSendParams{
 		DaemonMailOnApprovalParams: sidecar.DaemonMailOnApprovalParams{MemberReviewScope: *scope, WhenApproved: true},
-		From:                       draft.From, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
+		From:                       draft.From, Category: draft.Category, To: draft.To, Cc: draft.Cc, Bcc: draft.Bcc, Subject: draft.Subject, Text: draft.Text,
 		InReplyTo: draft.InReplyTo, References: draft.References, ReplySubject: draft.ReplySubject, DraftId: draft.DraftId, Files: draft.Files,
 	}, true, reply)
 	if err != nil {
