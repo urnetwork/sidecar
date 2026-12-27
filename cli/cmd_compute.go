@@ -232,6 +232,8 @@ func urComputeRefusalFix(code string) string {
 		return "the plan's price, or the plan it replaces, changed since you confirmed: nothing was charged; run it again and read it"
 	case "monthly_on":
 		return "the network is on this plan already, or another member pays for its plan and changes it: nothing was charged"
+	case "plan_paid":
+		return "a plan was just paid for on another page, so nothing more was charged; look at it with ur compute"
 	case "card_declined":
 		return "the card your plan renews with was declined: nothing was charged and the plan stays as it was; check the card, then run it again"
 	case "sales_closed":
