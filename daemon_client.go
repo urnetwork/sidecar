@@ -127,6 +127,9 @@ type DaemonRpcErrorData struct {
 	Disclosure string                 `json:"disclosure,omitempty"`
 	Version    uint32                 `json:"version,omitempty"`
 	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
+	// device_limit's: how many devices the plan lets connect at once, and how many are in use.
+	Limit int64 `json:"limit,omitempty"`
+	Used  int64 `json:"used,omitempty"`
 }
 
 // DaemonRpcErrorData.Start's values.
@@ -184,6 +187,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	if reason == "" && errors.Is(err, ErrEnclaveOwnStorage) {
 		reason = DaemonReasonOwnStorage
 	}
+	if full := (*EnclaveDeviceLimitError)(nil); reason == "" && errors.As(err, &full) {
+		return &DaemonRpcErrorData{Reason: DaemonReasonDeviceLimit, Limit: full.Limit, Used: full.Used}
+	}
 	if reason == "" && errors.Is(err, ErrEnclaveCreditFirst) {
 		reason = DaemonReasonCreditFirst
 	}
@@ -225,6 +231,8 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrEnclaveOwnStorage
 	case DaemonReasonCreditFirst:
 		return ErrEnclaveCreditFirst
+	case DaemonReasonDeviceLimit:
+		return &EnclaveDeviceLimitError{Limit: self.Data.Limit, Used: self.Data.Used}
 	case DaemonReasonTierOff:
 		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: self.Message}
 	case SidecarAccountStands:

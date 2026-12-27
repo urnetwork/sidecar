@@ -77,6 +77,9 @@ type ComputeServiceError struct {
 	Reason string
 	// When to ask again; zero where the broker gave no time.
 	RetryAfter time.Duration
+	// device_limit's: how many devices the network's plan lets connect at once, and how many are in use.
+	DeviceLimit int64
+	DevicesUsed int64
 }
 
 // See error.
@@ -86,6 +89,14 @@ func (self *ComputeServiceError) Error() string {
 		text += " (" + self.Reason + ")"
 	}
 	return text
+}
+
+// What a caller tells apart from any other refusal: the plan's devices, all in use.
+func (self *ComputeServiceError) Unwrap() error {
+	if self.Code == enclaveDeviceLimitCode {
+		return &EnclaveDeviceLimitError{Limit: self.DeviceLimit, Used: self.DevicesUsed}
+	}
+	return nil
 }
 
 // A *ComputeServiceError target matches one of its code.
