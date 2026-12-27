@@ -197,6 +197,8 @@ type AgentsToolCaller struct {
 	// The card's harness and model, where a call registers the agent.
 	Harness string
 	Model   string
+	// Which session of another harness calls, nil for none.
+	Session *SharedSession
 	// A Harness run's id and the call's id, a message id's key (§20.7); zero over MCP, whose ids are random.
 	RunId      Id
 	ToolCallId string
@@ -372,7 +374,18 @@ func (self *AgentsTools) agent(ctx context.Context, client *AgentsClient, caller
 		// a session with no agent acts as this one from now on
 		caller.Registered(resolved)
 	}
+	if caller.Session != nil && self.args.attached != nil {
+		self.args.attached.noteSharedSession(client, resolved, caller.Session)
+	}
 	return resolved, nil
+}
+
+// Notes which run the session of another harness has that acts as the agent of name, as a call of its tools does.
+func (self *AgentsTools) NoteSession(name string, session *SharedSession) {
+	client, err := self.client()
+	if err == nil && self.args.attached != nil {
+		self.args.attached.noteSharedSession(client, AgentName(name), session)
+	}
 }
 
 // Whether name's card stands, unretired, for the agent this sidecar keeps for the name.

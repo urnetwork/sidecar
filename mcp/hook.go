@@ -605,6 +605,10 @@ func (self *McpServer) noteHookStatus(network McpNetwork, hello *sidecar.DaemonH
 			tainted = runs.Tainted(runId)
 		}
 	}
+	if event.Kind != HookEventPreToolUse {
+		// a tool's call says nothing new of the session, and waits for its hook
+		noteHookSession(network, hello, string(name), runId)
+	}
 	settings := writer.Settings()
 	writer.Note(&sidecar.AgentStatusNote{
 		Name: name,
