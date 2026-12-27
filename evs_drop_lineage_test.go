@@ -346,11 +346,9 @@ func TestEvsDropPreviewStopsOnMismatchOrUnlinked(t *testing.T) {
 	}
 }
 
-// In a repo whose rows hold a prefix rule set, which only a log that runs the rules gives it, a client whose rules are
-// dark, the launch default (QD-1032), judges nothing: the command is not held by the set and its dry run is sent.
-// Before the deferral a client with no judge stopped here with EVS_PREFIX_RULE pending, a branch the defaults now
-// leave to the rules' return.
-func TestEvsDropPreviewIsNotHeldByDarkPrefixRules(t *testing.T) {
+// In a repo whose rows hold a rule set, a client that nothing gave a judge can't tell which version its rules allow: the
+// command stops with EVS_PREFIX_RULE pending, and no dry run is sent.
+func TestEvsDropPreviewStopsWithoutAJudgeOfTheRules(t *testing.T) {
 	writer, server := newEvsTestDropWriter(t)
 	for i := 0; i < 2; i += 1 {
 		if _, err := writer.write(t, "a.txt", evsTestEdited("a", 1000, i)); err != nil {
@@ -362,15 +360,15 @@ func TestEvsDropPreviewIsNotHeldByDarkPrefixRules(t *testing.T) {
 	repo.PrefixRules = []*protocol.AclRepoPrefixRulesRow{{}}
 	writer.world.config.repo = repo
 	writer.world.config.stateLock.Unlock()
-	if writer.test.client.PrefixRulesEnabled() {
-		t.Fatal("a client with no composition's judge runs the prefix rules")
+	if writer.test.client.prefixJudge() != nil {
+		t.Fatal("the client has a judge")
 	}
-	server.expectPath(t, "a.txt")
-	if _, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}}); errors.Is(err, ErrEvsPrefixRule) {
-		t.Fatalf("a dark set held the preview: %v", err)
+	var ruleErr *EvsPrefixRuleError
+	if _, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}}); !errors.As(err, &ruleErr) || ruleErr.Detail != EvsPrefixDetailPending {
+		t.Fatalf("a preview that nothing judged: %v", err)
 	}
-	if len(server.requests) == 0 {
-		t.Fatal("the dry run was not sent")
+	if len(server.requests) != 0 {
+		t.Fatal("the dry run was sent")
 	}
 }
 

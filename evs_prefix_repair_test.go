@@ -48,7 +48,7 @@ func newEvsPrefixWriterTest(t *testing.T) *evsPrefixWriterTest {
 			}
 			return AclPrefixWriteDecision{AclDecision: AclDecision{Allowed: true, Reason: AclReasonPrefixRule}}
 		},
-		Settings: testAclPrefixSettingsOn(),
+		Settings: DefaultAclPrefixSettings(),
 	})
 	return test
 }
@@ -94,7 +94,7 @@ func TestEvsPrefixWriteRefusedBeforeAnyRequest(t *testing.T) {
 	bare.client.args.Gkm, bare.client.args.Sign = writer.gkm, writer.world.signer.sign
 	bare.client.args.Config = func() GkmAuthView { return writer.world.config }
 	bare.client.args.Identity = writer.test.client.args.Identity
-	bare.client.EnablePrefixRules(&EvsPrefixRulesArgs{Settings: testAclPrefixSettingsOn()})
+	bare.client.EnablePrefixRules(&EvsPrefixRulesArgs{Settings: DefaultAclPrefixSettings()})
 	_, err := bare.client.Repo(writer.world.repoId).Write(context.Background(), &EvsWriteArgs{Path: "src/bare.go", Content: bytes.NewReader([]byte("x")), Size: 1})
 	if evsPrefixTestDetail(err) != EvsPrefixDetailPending {
 		t.Errorf("a device with no seam: %v", err)
@@ -245,10 +245,8 @@ func TestEvsPrefixFollowAfterAClosedGateMeetsTheNewerSet(t *testing.T) {
 	}
 }
 
-// Enables the rules on the writer again with settings and the repair runner on, as a desktop's composition does, the
-// settings' switch turned on, which keeps them dark at launch (QD-1032).
+// Enables the rules on the writer again with settings and the repair runner on, as a desktop's composition does.
 func (self *evsPrefixWriterTest) enableRepairs(settings *AclPrefixSettings) *evsPrefixJudge {
-	settings.Enabled = true
 	self.writer.test.client.EnablePrefixRules(&EvsPrefixRulesArgs{
 		Sets: func(ctx context.Context, repoId Id) ([]*AclPrefixRuleSet, error) { return slices.Clone(self.sets), nil },
 		AllowWrite: func(write *AclPrefixWrite) AclPrefixWriteDecision {
@@ -790,6 +788,10 @@ func TestEvsPrefixSubjectsReadAgainstTheHead(t *testing.T) {
 		{text: "autogroup:member", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)},
 		{text: "autogroup:tagged", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED)},
 		{text: "autogroup:ephemeral", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_EPHEMERAL)},
+		{text: "group:eng", want: group},
+		{text: "autogroup:owner", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_OWNER)},
+		{text: "autogroup:admin", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN)},
+		{text: "autogroup:auditor", want: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_AUDITOR)},
 	} {
 		if got, err := evsPrefixSubjectOf(state, local, c.text); err != nil || got != c.want {
 			t.Errorf("%s: %s %v", c.text, got, err)
@@ -798,12 +800,10 @@ func TestEvsPrefixSubjectsReadAgainstTheHead(t *testing.T) {
 			t.Errorf("%s prints as %q", c.want, text)
 		}
 	}
-	var groupErr *EvsPrefixGroupSubjectError
-	if _, err := evsPrefixSubjectOf(state, local, "group:eng"); !errors.As(err, &groupErr) || !errors.Is(err, ErrEvsPrefixSubject) ||
-		groupErr.Group != "eng" || !slices.Equal(groupErr.Members, []string{"user:laptop@example.com"}) {
-		t.Errorf("a group: %v", err)
+	if got, err := evsPrefixSubjectOf(state, local, "member:"+laptop.memberId.String()); err != nil || got != laptop.memberId {
+		t.Errorf("a member by id: %s %v", got, err)
 	}
-	for _, text := range []string{"tag:nope", "user:nobody@example.com", "autogroup:admin", "role:admin", "sidecar:nope", "nocolon", "tag:"} {
+	for _, text := range []string{"tag:nope", "group:nope", "user:nobody@example.com", "autogroup:editor", "member:nope", "role:admin", "sidecar:nope", "nocolon", "tag:"} {
 		if _, err := evsPrefixSubjectOf(state, local, text); !errors.Is(err, ErrEvsPrefixSubject) {
 			t.Errorf("%q: %v", text, err)
 		}

@@ -29,13 +29,10 @@ var (
 // The first entry's time, ms since the epoch.
 const testConfigStartMs = int64(1_800_000_000_000)
 
-// The defaults with a logger that keeps refusals and forks out of the test's output, and with the client-checked prefix
-// rules on, which launch keeps dark (QD-1032): every test net and every reader it starts runs them alike, so the rules'
-// own tests run on the log as written. The launch tests (acl_prefix_settings_test.go) run DefaultConfigLogSettings'.
+// The defaults with a logger that keeps refusals and forks out of the test's output.
 func testConfigLogSettings() *ConfigLogSettings {
 	settings := DefaultConfigLogSettings()
 	settings.Log = NewNoopLogger()
-	settings.AclPrefix = testAclPrefixSettingsOn()
 	// every test log keeps the keys it applies in one store, as api answers any key of the network by its hash
 	// (GET /sidecar/signing-key), so a reader started at a base finds the keys its rows name by hash
 	settings.SigningKeys = testConfigSigningKeys
@@ -167,8 +164,7 @@ func newTestConfigNetOf(t testing.TB, networkLabel string) *testConfigNet {
 	return newTestConfigNetWith(t, networkLabel, testConfigLogSettings())
 }
 
-// newTestConfigNetOf's network whose reader under test runs a log of settings: the prefix rules' tests, say, which run
-// the log with the rules on (acl_prefix_dark_test.go).
+// newTestConfigNetOf's network whose reader under test runs a log of settings.
 func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLogSettings) *testConfigNet {
 	return newTestConfigNetAt(t, networkLabel, settings, testConfigStartMs)
 }

@@ -4,7 +4,7 @@
 //
 // ACL-M2-18's half, the first bullet: RepoPrefixRules' id-level rule on the fake view, one case for each row of 16.2.2's
 // table beside its positive twin: the signer, each refused repo kind and a deleted repo, a body of 47, 48, 303 and 304 B
-// and one past the cap, the 256th and 257th set. The fold: a row per set in position order and nothing else moved,
+// and one past the cap, the last set that fits and the one after it. The fold: a row per set in position order and nothing else moved,
 // ReapplyStatement giving the rows ApplyStatement gave. Then through TEAM's ConfigLog: a set no format-1 reader refuses
 // as unknown, a base's tail re-applied, the base's compile, a new device and a rows-only reader holding one list, and
 // the rows half of the base-independence test on generated logs, against the list the log's own verdicts give; and
@@ -31,6 +31,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -210,7 +211,7 @@ func TestAclRepoPrefixRulesBodyByteCounts(t *testing.T) {
 	}
 }
 
-// 16.2.2's count row: the 256th set lands and the 257th is refused, naming the limit; a set in another repo still lands.
+// 16.2.2's count row: the 1,024th set lands and the 1,025th is refused, naming the limit; a set in another repo still lands.
 func TestAclRepoPrefixRulesStopsAtSetMaxCount(t *testing.T) {
 	cast := newAclStatementCast()
 	fixture := cast.fixture
@@ -223,11 +224,11 @@ func TestAclRepoPrefixRulesStopsAtSetMaxCount(t *testing.T) {
 	state := fixture.state(t)
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, aclTestPrefixRules(repoId), cast.laptop))
 	if count := len(state.Repo(repoId).GetPrefixRules()); count != setMaxCount {
-		t.Fatalf("the 256th set leaves %d rows", count)
+		t.Fatalf("the last set that fits leaves %d rows", count)
 	}
 	_, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, aclTestPrefixRules(repoId), cast.adminDevice), nil)
-	if !errors.Is(err, ErrConfigRule) || !strings.Contains(err.Error(), "SetMaxCount") || !strings.Contains(err.Error(), "256") {
-		t.Errorf("the 257th set: %v", err)
+	if !errors.Is(err, ErrConfigRule) || !strings.Contains(err.Error(), "SetMaxCount") || !strings.Contains(err.Error(), strconv.Itoa(setMaxCount)) {
+		t.Errorf("one set more: %v", err)
 	}
 	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, aclTestPrefixRules(otherId), cast.laptop), nil); err != nil {
 		t.Errorf("a set in another repo: %v", err)
@@ -607,11 +608,11 @@ func TestAclRowsCheckLimitsCountsThePrefixRuleRows(t *testing.T) {
 	} {
 		bare := repoRows(c.at, 0)
 		if got := proto.Size(repoRows(c.at, setMaxCount)) - proto.Size(bare); got != c.byteCount {
-			t.Errorf("256 rows at %d take %d bytes, want %d", c.at, got, c.byteCount)
+			t.Errorf("%d rows at %d take %d bytes, want %d", setMaxCount, c.at, got, c.byteCount)
 		}
 	}
 
-	// a projection whose rows hold the repo's 256 sets and filler to exactly 4 MiB
+	// a projection whose rows hold the repo's most sets and filler to exactly 4 MiB
 	rows := &protocol.AclRows{Repos: []*protocol.AclRepo{repoRows(1<<21-1, setMaxCount)}}
 	projectionByteCount := func() int {
 		return proto.Size(&bridge.ProjectionRows{Acl: testConfigMarshal(t, rows)})
@@ -2172,13 +2173,14 @@ func aclTestFiledSet(t *testing.T, net *testConfigNet, n uint64, key *EvsRepoKey
 	return OpenPrefixRuleSet(statement.GetSealedRules(), NewConfigSealContext(bridge.SignedType_SIGNED_REPO_PREFIX_RULES, statement.GetHeader()), testConfigSealKeyAt(key), nil, entry.GetTimeMs(), nil)
 }
 
-// 16.2.9 through AclPrefixRulesFiler and a real Sidecar's act on the test log (QD-792): an Allow builds the next set from
-// the none in force with each standing admin written in for every path, sealed to the repo's own generation and folded
-// at the position it answers; a Deny takes a subject's rules from the set in force; a Lift files the one rule naming
-// autogroup:sidecar, which already names every admin; a Set --as-written files its rules alone and names the admins it
-// leaves unable to write. Refused before anything is posted: a subject that names nobody (a group's atom, a role's,
-// autogroup:admin, an unknown id), a repo that is not general, an MCP origin, a set no reader would open, and an Allow
-// where the device holds the set in force pending.
+// 16.2.9 through AclPrefixRulesFiler and a real Sidecar's act on the test log (QD-792; owner decision 1595): an Allow over
+// no set names its subject and leaves everybody else, the admins too, to write everywhere; a Limit replaces a subject's
+// paths and writes an admin of theirs in; a Free takes them away; a Lift files a set that holds nobody; where nobody else
+// writes, each standing admin is written in for every path; a Set --as-written files its rules alone and names the admins
+// it leaves unable to write; a role carries the people that the state has in it. Each set is sealed to the repo's own
+// generation and folded at the position it answers. Refused before anything is posted: a subject that names nobody (a
+// role of no kind, an unknown id), a repo that is not general, an MCP origin, a set no reader would open, a change built
+// on rules that are no longer the newest, and an Allow where the device holds the set in force pending.
 func TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins(t *testing.T) {
 	ctx := context.Background()
 	net, ci, _ := newTestConfigTagNet(t)
@@ -2205,7 +2207,7 @@ func TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins(t *testing.T) {
 			}
 			return sets.Sets(ctx, &AclPrefixSetsArgs{State: state, RepoId: repoId, EntryAt: AclPrefixLogEntries(net.log), Keys: keys})
 		},
-		Settings: testAclPrefixSettingsOn(),
+		Settings: DefaultAclPrefixSettings(),
 	})
 	admins := []Id{net.owner.sidecarId, hostId, laptop.sidecarId}
 	adminRules := func() []*protocol.PrefixRule {
@@ -2215,7 +2217,7 @@ func TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins(t *testing.T) {
 		}
 		return rules
 	}
-	file := func(request *AclPrefixRulesRequest, want []*protocol.PrefixRule) *AclPrefixRulesFiled {
+	file := func(request *AclPrefixRulesRequest, others bool, want []*protocol.PrefixRule, roles ...*protocol.PrefixRole) *AclPrefixRulesFiled {
 		t.Helper()
 		filed, err := filer.File(ctx, request, SidecarActConfirmed, nil)
 		if err != nil {
@@ -2226,36 +2228,41 @@ func TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins(t *testing.T) {
 			t.Fatalf("filed at %d, the newest row %v, the tip %d", filed.Pin.GetVersion(), row, net.n)
 		}
 		opened := aclTestFiledSet(t, net, net.n, key)
-		wantSet := &protocol.PrefixRuleSet{Rules: AclPrefixSortRules(want)}
-		if opened.State != AclPrefixSetOpened || !proto.Equal(&protocol.PrefixRuleSet{Rules: opened.Rules}, wantSet) || !proto.Equal(filed.Set, wantSet) {
-			t.Fatalf("filed %s: %v, want %v", opened.State, opened.Rules, wantSet.GetRules())
+		wantSet := &protocol.PrefixRuleSet{Rules: AclPrefixSortRules(want), Roles: roles, OthersWrite: others}
+		if opened.State != AclPrefixSetOpened || !proto.Equal(opened.asFiled(), wantSet) || !proto.Equal(filed.Set, wantSet) {
+			t.Fatalf("filed %s: %v, want %v", opened.State, opened.asFiled(), wantSet)
 		}
 		return filed
 	}
 
-	// an Allow over no set: the admins written in
+	// an Allow over no set: whoever it doesn't name writes on, the admins with them
 	filed := file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: ci, Paths: [][][]byte{aclTestNames("agents/build")}},
-		append(adminRules(), aclTestPrefixRule(ci, "agents/build")))
+		true, []*protocol.PrefixRule{aclTestPrefixRule(ci, "agents/build")})
 	if len(filed.UnnamedAdmins) != 0 {
-		t.Errorf("an Allow leaves admins unnamed: %v", filed.UnnamedAdmins)
+		t.Errorf("an Allow leaves admins unable to write: %v", filed.UnnamedAdmins)
 	}
 	// a second Allow builds on the set in force
 	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: laptop.memberId, Paths: [][][]byte{aclTestNames("docs"), nil}},
-		append(adminRules(), aclTestPrefixRule(ci, "agents/build"), aclTestPrefixRule(laptop.memberId, "docs"), aclTestPrefixRule(laptop.memberId, "")))
-	// a Deny takes the tag's rule away
-	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesDeny, Subject: ci},
-		append(adminRules(), aclTestPrefixRule(laptop.memberId, "docs"), aclTestPrefixRule(laptop.memberId, "")))
-	// a Lift is the one rule
-	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLift}, []*protocol.PrefixRule{aclTestPrefixRule(AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR), "")})
-	// a Set as written: its rules alone, every admin unnamed
+		true, []*protocol.PrefixRule{aclTestPrefixRule(ci, "agents/build"), aclTestPrefixRule(laptop.memberId, "docs"), aclTestPrefixRule(laptop.memberId, "")})
+	// a Limit replaces the subject's; the person's device that administers the repo stays able to
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLimit, Subject: laptop.memberId, Paths: [][][]byte{aclTestNames("docs")}},
+		true, []*protocol.PrefixRule{aclTestPrefixRule(ci, "agents/build"), aclTestPrefixRule(laptop.memberId, "docs"), aclTestPrefixRule(laptop.sidecarId, "")})
+	// a Free takes the tag's rule away
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesFree, Subject: ci},
+		true, []*protocol.PrefixRule{aclTestPrefixRule(laptop.memberId, "docs"), aclTestPrefixRule(laptop.sidecarId, "")})
+	// a Lift holds nobody
+	if filed := file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLift}, true, nil); !AclPrefixSetFree(filed.Set) {
+		t.Errorf("a Lift holds somebody: %v", filed.Set)
+	}
+	// a Set as written: its rules alone, and nobody else writes, every admin among them
 	filed = file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesSet, AsWritten: true, Rules: []*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")}},
-		[]*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")})
+		false, []*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")})
 	if !slices.Equal(filed.UnnamedAdmins, slices.SortedFunc(slices.Values(admins), Id.Cmp)) {
 		t.Errorf("as written, the unnamed admins %v", filed.UnnamedAdmins)
 	}
 	// a Set not as written gains the admins
 	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesSet, Rules: []*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")}},
-		append(adminRules(), aclTestPrefixRule(ci, "docs")))
+		false, append(adminRules(), aclTestPrefixRule(ci, "docs")))
 	// a standing admin whose sidecar the state holds no row for signs nothing: no rule is written for it, it is named
 	// among no unnamed admins, and no filing is refused for it
 	ghost := testConfigId("prefix filer ghost admin")
@@ -2270,27 +2277,63 @@ func TestAclPrefixRulesFilerFilesTheNextSetWithTheAdmins(t *testing.T) {
 		t.Fatal("the rows hold no ghost admin")
 	}
 	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: ci, Paths: [][][]byte{aclTestNames("tools")}},
-		append(adminRules(), aclTestPrefixRule(ci, "docs"), aclTestPrefixRule(ci, "tools")))
+		false, append(adminRules(), aclTestPrefixRule(ci, "docs"), aclTestPrefixRule(ci, "tools")))
 	filed = file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesSet, AsWritten: true, Rules: []*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")}},
-		[]*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")})
+		false, []*protocol.PrefixRule{aclTestPrefixRule(ci, "docs")})
 	if !slices.Equal(filed.UnnamedAdmins, slices.SortedFunc(slices.Values(admins), Id.Cmp)) {
 		t.Errorf("as written with a ghost admin, the unnamed admins %v", filed.UnnamedAdmins)
 	}
 
-	posts := api.postCount()
+	// a role is filed with the people that the state has in it, once, and Roles brings them up to date and changes nothing else
 	group := testConfigId("prefix filer group")
-	net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: group.Bytes(), MemberIds: [][]byte{laptop.memberId.Bytes()}})
-	})
+	inGroup := func(memberIds ...Id) {
+		net.withAclRows(func(rows *protocol.AclRows) {
+			rows.Atoms = slices.DeleteFunc(rows.Atoms, func(atom *protocol.AclAtom) bool { return bytes.Equal(atom.GetAtom(), group[:]) })
+			row := &protocol.AclAtom{Atom: group.Bytes()}
+			for _, memberId := range memberIds {
+				row.MemberIds = append(row.MemberIds, memberId.Bytes())
+			}
+			rows.Atoms = append(rows.Atoms, row)
+		})
+	}
+	role := func(paths []string, memberIds ...Id) *protocol.PrefixRole {
+		made := &protocol.PrefixRole{Role: group.Bytes()}
+		for _, memberId := range slices.SortedFunc(slices.Values(memberIds), Id.Cmp) {
+			made.MemberIds = append(made.MemberIds, memberId.Bytes())
+		}
+		for _, path := range paths {
+			made.Paths = append(made.Paths, &protocol.PrefixRolePath{Path: aclTestNames(path)})
+		}
+		return made
+	}
+	inGroup(laptop.memberId)
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLift}, true, nil)
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLimit, Subject: group, Paths: [][][]byte{aclTestNames("notes"), aclTestNames("design"), aclTestNames("notes")}},
+		true, []*protocol.PrefixRule{aclTestPrefixRule(laptop.sidecarId, "")}, role([]string{"design", "notes"}, laptop.memberId))
+	if _, err := filer.File(ctx, &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesRoles}, SidecarActConfirmed, nil); !errors.Is(err, ErrAclPrefixRulesSame) {
+		t.Errorf("a role that is up to date: %v", err)
+	}
+	guest := net.admitMemberDevice("prefix filer guest")
+	inGroup(guest.memberId, laptop.memberId)
+	saw := uint64(1)
+	if _, err := filer.File(ctx, &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesRoles, SawAt: &saw}, SidecarActConfirmed, nil); !errors.Is(err, ErrAclPrefixRulesMoved) {
+		t.Errorf("a change over rules that are not the newest: %v", err)
+	}
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesRoles},
+		true, []*protocol.PrefixRule{aclTestPrefixRule(laptop.sidecarId, "")}, role([]string{"design", "notes"}, laptop.memberId, guest.memberId))
+	file(&AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: ci, Paths: [][][]byte{aclTestNames("docs")}},
+		true, []*protocol.PrefixRule{aclTestPrefixRule(laptop.sidecarId, ""), aclTestPrefixRule(ci, "docs")}, role([]string{"design", "notes"}, laptop.memberId, guest.memberId))
+
+	posts := api.postCount()
 	for _, c := range []struct {
 		name    string
 		request *AclPrefixRulesRequest
 		origin  SidecarActOrigin
 		refusal error
 	}{
-		{name: "a group's atom", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: group, Paths: [][][]byte{nil}}, refusal: ErrAclPrefixSetInvalid},
 		{name: "a role's atom", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: AclDerivedAtom(AclDerivedAtomRole, []byte("admin")), Paths: [][][]byte{nil}}, refusal: ErrAclPrefixSetInvalid},
-		{name: "autogroup:admin", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN), Paths: [][][]byte{nil}}, refusal: ErrAclPrefixSetInvalid},
+		{name: "no folder", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLimit, Subject: ci}, refusal: ErrAclPrefixSetInvalid},
+		{name: "a device's own word for more than its roles' people", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesLift}, origin: SidecarActStanding, refusal: ErrSidecarActMode},
 		{name: "an unknown id", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: testConfigId("nobody at all"), Paths: [][][]byte{nil}}, refusal: ErrAclPrefixSetInvalid},
 		{name: "a path with a slash", request: &AclPrefixRulesRequest{RepoId: repoId, Change: AclPrefixRulesAllow, Subject: ci, Paths: [][][]byte{{[]byte("a/b")}}}, refusal: ErrAclPrefixSetInvalid},
 		{name: "the config repo", request: &AclPrefixRulesRequest{RepoId: net.configRepoId(), Change: AclPrefixRulesLift}, refusal: ErrAclPrefixRepo},
