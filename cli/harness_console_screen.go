@@ -8,13 +8,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
 )
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
+	fileCommand string
+	// the text of a message that the last line took back, for the draft
+	returned       string
 	settings       urHarnessConsoleSettings
 	view           *urHarnessView
 	input          urHarnessConsoleInputView
@@ -200,8 +203,9 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		if err := self.submit(ctx, intent.text); err != nil {
 			input.frame.hint = err.Error()
 		} else {
-			input.frame.draft = ""
-			input.frame.draftCursor = 0
+			// a message taken back is there to edit, and to send again or not
+			input.frame.draft, self.returned = self.returned, ""
+			input.frame.draftCursor = utf8.RuneCountInString(input.frame.draft)
 			self.scrollback = urHarnessConsoleScrollback{}
 		}
 	case urHarnessIntentOpenPill:
@@ -234,6 +238,10 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	view := self.view
 	line := strings.TrimSpace(text)
 	mode := sidecar.HarnessPromptModePrompt
+	if handled, returned, err := view.runAct(ctx, view.agent.Agent, line); handled {
+		self.returned = returned
+		return err
+	}
 	switch {
 	case line == "":
 		return nil
@@ -265,7 +273,7 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 		_, err := self.transcript.WriteString("\n" + urHarnessConsoleFullGuide)
 		return err
 	case line == "/help":
-		view.notice("/guide · /redact · /threads · /templates · /skills · /model <name> · /follow <text> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
+		view.notice("/guide · /redact · /threads · /templates · /skills · /model <name> · /follow <text> · /queued · /back [message] · /jobs · /stop <job> · /open <path or words> · /read · ↓ pills · Ctrl-D leave")
 		return nil
 	case line == "/read":
 		return view.markRead(ctx)
@@ -330,7 +338,7 @@ func (self *urHarnessLiveScreen) complete(ctx context.Context) {
 	var candidates []string
 	switch {
 	case token == before && strings.HasPrefix(token, "/") && !strings.Contains(token[1:], "/"):
-		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/open ", "/read", "/redact", "/threads", "/templates", "/skills"}
+		candidates = []string{"/guide", "/help", "/model ", "/follow ", "/queued", "/back", "/jobs", "/stop ", "/open ", "/read", "/redact", "/threads", "/templates", "/skills"}
 	case strings.HasPrefix(token, "@"):
 		var list sidecar.AgentList
 		if self.view.call(ctx, sidecar.DaemonMethodAgentsList, &sidecar.DaemonAgentsListParams{Network: self.view.network}, &list) != nil {

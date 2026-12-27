@@ -703,6 +703,12 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		params := &sidecar.HarnessPromptParams{Network: self.network, Agent: agentId, Text: text, Mode: mode}
 		return self.call(ctx, sidecar.HarnessDaemonMethodPrompt, params, &sidecar.HarnessPromptReply{})
 	}
+	if handled, text, err := self.runAct(ctx, agentId, trimmed); handled {
+		if text != "" {
+			self.notice("back with you: " + text)
+		}
+		return urHarnessContinue, err
+	}
 	switch {
 	case trimmed == "":
 		return urHarnessContinue, nil
@@ -726,6 +732,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		}
 		if self.person {
 			help += "\n/redact reads a string with echo off and asks once before redacting it"
+			help += "\n/jobs lists the running jobs, /stop <job> stops one\n/queued lists the messages that wait, /back [message] takes one of yours back"
 			help += "\n/threads shows open work and questions\n/read marks the last mail summary's messages read"
 		}
 		self.notice(help)
