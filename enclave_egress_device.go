@@ -31,9 +31,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The prefix of a choice that names an exit tag.
-const enclaveEgressTagPrefix = "tag:"
-
 // What NewEnclaveDeviceEgress takes.
 type EnclaveDeviceEgressArgs struct {
 	Device *Sidecar

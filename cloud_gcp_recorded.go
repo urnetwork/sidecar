@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The machine at Google that the release's builder records a boot of the enclave image on (enclave_recorded_boot.go;
 // cmd/ur-enclave-record): the very one that the apps make, from the same function, since Google's firmware measures how
