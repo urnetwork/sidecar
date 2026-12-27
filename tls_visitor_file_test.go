@@ -13,13 +13,43 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A new folder by its name without links: the front follows none, and a Mac's own temporary folder is named through one.
+func testTlsVisitorStateDirectory(t *testing.T) string {
+	t.Helper()
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// Whether every folder above path belongs to this user or to root and nobody else writes to it, but for root's own sticky
+// ones: the front keeps no private file below any other.
+func testTlsVisitorAncestorsProtected(t *testing.T, path string) bool {
+	t.Helper()
+	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
+		var info unix.Stat_t
+		if err := unix.Lstat(parent, &info); err != nil {
+			t.Fatal(err)
+		}
+		if info.Uid != 0 && info.Uid != uint32(os.Geteuid()) || info.Mode&0022 != 0 && (info.Uid != 0 || info.Mode&unix.S_ISVTX == 0) {
+			return false
+		}
+		if parent == filepath.Dir(parent) {
+			return true
+		}
+	}
+}
 
 // Only the publisher's real private directory can enable desktop delivery. The ordinary suite also runs
 // on volumes without enforced ownership. There it must prove refusal through the same entry point.
 func TestTlsVisitorPrivateFileHandoff(t *testing.T) {
-	state := t.TempDir()
+	state := testTlsVisitorStateDirectory(t)
 	if err := os.Chmod(state, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +57,7 @@ func TestTlsVisitorPrivateFileHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	supported := tlsVisitorPrivateVolume(int(root.Fd()))
+	supported := tlsVisitorPrivateVolume(int(root.Fd())) && testTlsVisitorAncestorsProtected(t, state)
 	root.Close()
 	networkId := NewId()
 	directory := filepath.Join(state, "tls", networkId.String())
@@ -46,9 +76,9 @@ func TestTlsVisitorPrivateFileHandoff(t *testing.T) {
 	if !supported {
 		tlsVisitorAssertNoDelivery(t, fixture, session)
 		if _, err := os.Lstat(filepath.Join(state, "tls")); !os.IsNotExist(err) {
-			t.Fatal("created a private subtree on a volume without ownership")
+			t.Fatal("created a private subtree on a volume without ownership or under a folder others may write to")
 		}
-		t.Log("Private desktop publication refused on this volume. Positive receipt requires local enforced ownership.")
+		t.Log("Private desktop publication refused here. Positive receipt requires local enforced ownership and parent folders that only their owner writes to.")
 		return
 	}
 	service := &TlsVisitorService{Directory: directory, Name: tlsFrontTestName, LocalAddress: fixture.target.LocalAddress, Origin: tlsFrontTestOrigin}
@@ -135,7 +165,7 @@ func TestTlsVisitorPrivateFileHandoff(t *testing.T) {
 
 // A substituted directory never becomes a delivery path, even if the target is private and owned by us.
 func TestTlsVisitorPrivateFileRefusesLinks(t *testing.T) {
-	state := t.TempDir()
+	state := testTlsVisitorStateDirectory(t)
 	if err := os.Chmod(state, 0700); err != nil {
 		t.Fatal(err)
 	}
