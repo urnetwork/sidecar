@@ -28,7 +28,7 @@ has been fetched or checked. A format that differs fails closed. Fields not list
 | `VMGoldenMeasurement` | `timestamp` | 1 | `google.protobuf.Timestamp`, seconds at 1 |
 | | `cert` | 4 | the signer's certificate, DER, once |
 | | `digest` | 5 | the firmware's SHA-384, once |
-| | `ca_bundle` | 6 | concatenated DER certificates, once. **Google's file says PEM**, root first: still open |
+| | `ca_bundle` | 6 | PEM certificates one after the other, the root first, as Google's file says; the same in DER is read too. Once |
 | | `sev_snp` | 7 | `VMSevSnp`, once |
 | | `tdx` | 8 | `VMTdx`, once |
 | `VMSevSnp` | `measurements` | 2 | `map<uint32, bytes>`: vCPU count to a 48-byte launch measurement |
