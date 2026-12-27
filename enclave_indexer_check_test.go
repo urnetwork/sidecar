@@ -128,6 +128,9 @@ func TestEveryMemberIsToldOfTheNetworksIndexer(t *testing.T) {
 		notice.StarterId != net.owner.sidecarId || notice.StarterMemberId != ownerId || notice.SidecarId != host.sidecarId {
 		t.Fatalf("who set it up: %+v", notice)
 	}
+	if notice.Mine || notice.Administrator || notice.Restarted || notice.Key() != enclaveId.String() {
+		t.Fatalf("what a member is told: %+v", notice)
+	}
 	if notice.ReadAt.Sub(notice.Designated) != 24*time.Hour || notice.Receiving || !notice.Answered.IsZero() {
 		t.Fatalf("when it begins: %+v", notice)
 	}
