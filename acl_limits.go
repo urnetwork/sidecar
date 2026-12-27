@@ -148,9 +148,9 @@ func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit
 }
 
 // The writer's tls_endpoints check before it signs a GrantActivate at state, the position it files at, timeMs its
-// time: limits as GET /sidecar/limits gave them, a key they lack reading 0, which refuses, so a limit this build
-// does not know fails closed, as nil limits, an answer that did not come, do. The check applies the limit only while
-// the answer's enforced is true, so while enforce_sidecar_limits is off the writer signs what api's verifier then
+// time: limits as GET /sidecar/limits gave them. An answer that did not come, nil, or lacks the key refuses nothing
+// here, since api's verifier counts again (quotaLocalPlanLimit; owner decision 1496). The check applies the limit only
+// while the answer's enforced is true, so while enforce_sidecar_limits is off the writer signs what api's verifier then
 // passes, its refusal dark as the verifier's is (§20.5; owner decision 520). An activation whose canonical action
 // does not read is an error whatever the switch says.
 func AclCheckGrantActivateQuota(state *AclState, activate *protocol.GrantActivate, timeMs int64, limits *QuotaLimits) (*QuotaRefusal, error) {
@@ -162,5 +162,5 @@ func AclCheckGrantActivateQuota(state *AclState, activate *protocol.GrantActivat
 	if limits != nil {
 		upgrade = limits.Tier != "team"
 	}
-	return AclCheckTlsEndpoints(state, ask, timeMs, quotaLocalLimit(limits, AclTlsEndpointsLimitKey), upgrade), nil
+	return AclCheckTlsEndpoints(state, ask, timeMs, quotaLocalPlanLimit(limits, AclTlsEndpointsLimitKey), upgrade), nil
 }
