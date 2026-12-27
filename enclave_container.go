@@ -112,6 +112,8 @@ var (
 	ErrEnclaveContainerStartTimeout = errors.New("the enclave container did not start in time")
 	// The container's runtime exited.
 	ErrEnclaveContainerExited = errors.New("the enclave container's runtime exited")
+	// The container was told to end and something in it may still run, so nothing may be started in its place.
+	ErrEnclaveContainerLeft = errors.New("the enclave container did not end whole")
 	// This build runs no containers: only the enclave's (linux && ur_enclave) has a system for them.
 	ErrEnclaveContainerUnsupported = errors.New("this build runs no enclave containers")
 	// A call the container refuses: an Exec with no program or a malformed environment, a listener off loopback.
@@ -726,7 +728,8 @@ type EnclaveContainerProcess interface {
 	Signal(signal os.Signal) error
 	// Asks it to end: SIGTERM, which nspawn turns into the container's poweroff.
 	Terminate() error
-	// Ends it and everything it started, wherever they went: its cgroup's every process (cgroup.kill).
+	// Ends it and everything it started, wherever they went: its cgroup's every process (cgroup.kill). A container's own
+	// answers nil only once none of them is left.
 	Kill() error
 }
 
@@ -847,6 +850,8 @@ type EnclaveContainer struct {
 	supervisorDone chan struct{}
 	leaderPid      int
 	root           *os.File
+	// Why a stop, or a start that failed, could not end all of it. Such a container never starts again.
+	left error
 }
 
 // A container of args.Role, stopped. The plan is made and checked here, so a container that cannot run is refused
@@ -906,6 +911,9 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		defer self.stateLock.Unlock()
 		if self.state != enclaveContainerStopped {
 			return fmt.Errorf("%w: it is not stopped", ErrEnclaveContainerState)
+		}
+		if self.left != nil {
+			return self.left
 		}
 		self.state = enclaveContainerStarting
 		return nil
@@ -972,7 +980,7 @@ func (self *EnclaveContainer) Start(ctx context.Context) error {
 		}
 	}()
 	fail := func(err error) error {
-		self.kill(supervisor, supervisorDone)
+		err = errors.Join(err, self.kill(supervisor, supervisorDone))
 		withdraw()
 		return err
 	}
@@ -1044,8 +1052,8 @@ func (self *EnclaveContainer) waitLeader(ctx context.Context, supervisorDone <-c
 }
 
 // Asks the supervisor to stop the container, and kills the container's scope whole at StopTimeout, or once the
-// supervisor exits leaving any of it behind.
-func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, supervisorDone <-chan struct{}) {
+// supervisor exits leaving any of it behind. An error says that something of it may still run, and is kept.
+func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, supervisorDone <-chan struct{}) error {
 	if err := supervisor.Terminate(); err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[enclave]the %s container's runtime took no stop: %s", self.plan.MachineName, err)
 	}
@@ -1053,10 +1061,18 @@ func (self *EnclaveContainer) kill(supervisor EnclaveContainerProcess, superviso
 	case <-supervisorDone:
 	case <-self.clock.After(self.settings.StopTimeout):
 	}
-	if err := supervisor.Kill(); err != nil {
+	err := supervisor.Kill()
+	if err != nil {
 		self.log.Warningf("[enclave]the %s container could not be killed: %s", self.plan.MachineName, err)
+		err = fmt.Errorf("%w: %w", ErrEnclaveContainerLeft, err)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.left = err
+		}()
 	}
 	<-supervisorDone
+	return err
 }
 
 // Removes the veth's rules, logging a failure: the veth is gone with the container, so its rules match nothing.
@@ -1078,21 +1094,21 @@ func (self *EnclaveContainer) releaseRoot() {
 
 // Stops the container: its runtime asked to power it off and killed at StopTimeout, its veth's rules withdrawn, its
 // root closed and unmounted. Its upper layer stays for a start later in the incarnation. A stopped container answers
-// nil.
+// nil, and one that could not be ended whole answers ErrEnclaveContainerLeft, this time and each later one.
 func (self *EnclaveContainer) Stop(ctx context.Context) error {
-	supervisor, supervisorDone, root, running := func() (EnclaveContainerProcess, chan struct{}, *os.File, bool) {
+	supervisor, supervisorDone, root, left, running := func() (EnclaveContainerProcess, chan struct{}, *os.File, error, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.state != enclaveContainerRunning {
-			return nil, nil, nil, false
+			return nil, nil, nil, self.left, false
 		}
 		self.state = enclaveContainerStopping
-		return self.supervisor, self.supervisorDone, self.root, true
+		return self.supervisor, self.supervisorDone, self.root, nil, true
 	}()
 	if !running {
-		return nil
+		return left
 	}
-	self.kill(supervisor, supervisorDone)
+	left = self.kill(supervisor, supervisorDone)
 	self.withdraw(ctx)
 	root.Close()
 	self.releaseRoot()
@@ -1103,7 +1119,7 @@ func (self *EnclaveContainer) Stop(ctx context.Context) error {
 	self.leaderPid = 0
 	self.root = nil
 	self.state = enclaveContainerStopped
-	return nil
+	return left
 }
 
 // A channel that closes as soon as this start's supervisor exits, including an unexpected exit.

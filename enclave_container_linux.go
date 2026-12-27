@@ -47,6 +47,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/net/bpf"
@@ -301,6 +302,12 @@ func (self *enclaveContainerLinuxSystem) ReleaseRoot(plan *EnclaveContainerPlan)
 	return nil
 }
 
+// How long a killed scope may take to be empty, and how often that is looked at.
+const (
+	enclaveContainerEmptyTimeout = 10 * time.Second
+	enclaveContainerEmptyPoll    = 5 * time.Millisecond
+)
+
 // A process the system started.
 type enclaveContainerLinuxProcess struct {
 	cmd *exec.Cmd
@@ -308,6 +315,8 @@ type enclaveContainerLinuxProcess struct {
 	cgroupPath string
 	// whether cgroupPath is this process's own leaf, removed once it exits
 	cgroupLeaf bool
+	// how long a kill of a whole scope waits for the kernel to say that nothing of it is left
+	emptyTimeout time.Duration
 	// what the leaf said of its memory, read by Wait before the leaf goes
 	memoryPeak   int64
 	memoryKilled bool
@@ -358,7 +367,8 @@ func (self *enclaveContainerLinuxProcess) Terminate() error {
 	return self.cmd.Process.Signal(unix.SIGTERM)
 }
 
-// Writes its cgroup's cgroup.kill, then kills the process itself.
+// Writes its cgroup's cgroup.kill, then kills the process itself. A whole scope's kill ends once the scope is empty,
+// since the kernel only sends the signal: a process that is slow to die would still run beside what starts next.
 func (self *enclaveContainerLinuxProcess) Kill() error {
 	errs := []error{}
 	if self.cgroupPath != "" {
@@ -370,7 +380,33 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 	if err := self.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		errs = append(errs, err)
 	}
+	if self.cgroupPath != "" && !self.cgroupLeaf {
+		if err := enclaveCgroupEmptied(self.cgroupPath, self.emptyTimeout); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
+}
+
+// Waits until no process is in the cgroup at cgroupPath or beneath it, which one that is gone says too.
+func enclaveCgroupEmptied(cgroupPath string, timeout time.Duration) error {
+	clock := RealClock{}
+	deadline := clock.After(timeout)
+	for {
+		idle, err := enclaveCgroupIdle(cgroupPath)
+		// a cgroup removed between the open and the read answers ENODEV
+		if idle || errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ENODEV) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		select {
+		case <-deadline:
+			return fmt.Errorf("%w: a process of its scope is still there %s after its kill", ErrEnclaveContainerState, timeout)
+		case <-clock.After(enclaveContainerEmptyPoll):
+		}
+	}
 }
 
 // Makes a leaf beneath cgroupPath and has process start in it. The answer closes the leaf's descriptor, once the process
@@ -421,7 +457,7 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGKILL}
 	}
-	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath}
+	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath, emptyTimeout: enclaveContainerEmptyTimeout}
 	if command.CgroupLeaf && command.CgroupPath != "" {
 		closeLeaf, err := self.execLeaf(command.CgroupPath, process)
 		if err != nil {
@@ -505,7 +541,12 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 
 // The kernel's own count of the Exec cgroup and every cgroup beneath it: cgroup.events' populated line.
 func (self *enclaveContainerLinuxSystem) ExecIdle(plan *EnclaveContainerPlan) (bool, error) {
-	events, err := os.ReadFile(filepath.Join(plan.ExecCgroupPath, "cgroup.events"))
+	return enclaveCgroupIdle(plan.ExecCgroupPath)
+}
+
+// Whether the kernel says that no process is in the cgroup at cgroupPath or beneath it.
+func enclaveCgroupIdle(cgroupPath string) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(cgroupPath, "cgroup.events"))
 	if err != nil {
 		return false, err
 	}
