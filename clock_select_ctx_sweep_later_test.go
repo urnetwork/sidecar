@@ -266,7 +266,7 @@ func TestGkmWaitsAnswerTheEndOfTheirContext(t *testing.T) {
 // passed on the dead context, which removes from the sealed journal what it settles with no read, whatever its reads
 // meet.
 func TestEvsPrefixRepairPassesNothingAfterItsContextEnds(t *testing.T) {
-	settings := testAclPrefixSettingsOn()
+	settings := DefaultAclPrefixSettings()
 	test := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
 	test.client.EnablePrefixRules(&EvsPrefixRulesArgs{Repair: true, Settings: settings})
 	component := &EvsComponent{client: test.client}

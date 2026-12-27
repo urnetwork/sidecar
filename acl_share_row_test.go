@@ -51,6 +51,9 @@ func TestAclShareWithDevicesPolicyIsTheRowsToDecide(t *testing.T) {
 			if !verdict.NeedsShareRow() || verdict.Shared() || verdict.Outcome != c.outcome || verdict.Reason != c.reason {
 				t.Errorf("%s, head standing %t: %+v", c.name, headStands, verdict)
 			}
+			if source, destination := verdict.ShareRowHalves(); source != (c.name != "x") || destination != (c.name != "y") {
+				t.Errorf("%s, head standing %t: the halves no policy holds: %t, %t", c.name, headStands, source, destination)
+			}
 			if unbound := verdict.ShareRow(false); unbound.NeedsShareRow() || unbound.Shared() || unbound.Outcome != c.outcome || unbound.Reason != c.reason {
 				t.Errorf("%s, head standing %t, no row: %+v", c.name, headStands, unbound)
 			}

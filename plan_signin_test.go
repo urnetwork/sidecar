@@ -1,15 +1,17 @@
 //go:build !ios_extension && !sidecar_http && !js
 
-// Sign-in on a synthetic company and the same encrypted connection store as renewals.
+// Sign-in on a synthetic company that answers as OpenAI documents its own, and the same store on the device as renewals.
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,8 +24,7 @@ import (
 // A fixture account used only for the second-account confirmation.
 const testPlanSecondPerson = "second-person"
 
-// The issuer's browser registration fixture takes the signed-in person as an extra
-// input. Attach it at the fixture boundary, never in the device's form.
+// The route to the synthetic companies, with one optional scripted revocation refusal, and the person whose browser it is.
 type testSigninTransport struct {
 	base             http.RoundTripper
 	issuer           *computetest.FakePlanIssuer
@@ -32,24 +33,8 @@ type testSigninTransport struct {
 	beforeRevoke     func()
 }
 
-// Synthetic requests only, with one optional scripted revocation refusal.
+// Synthetic requests only.
 func (self *testSigninTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.URL.String() == self.issuer.RegistrationEndpoint() {
-		body, err := io.ReadAll(request.Body)
-		request.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		form, err := url.ParseQuery(string(body))
-		if err != nil || form.Has("person") || form.Get("client_name") != "Test Client" || form.Get("client_id") != "synthetic-browser-registration" {
-			return nil, errors.New("unexpected registration form")
-		}
-		form.Set("person", self.person)
-		encoded := form.Encode()
-		request = request.Clone(request.Context())
-		request.Body = io.NopCloser(strings.NewReader(encoded))
-		request.ContentLength = int64(len(encoded))
-	}
 	if request.URL.String() == self.issuer.RevocationEndpoint() {
 		if self.beforeRevoke != nil {
 			self.beforeRevoke()
@@ -142,8 +127,10 @@ func newTestSigninWorld(t *testing.T) *testSigninWorld {
 		"id": "chatgpt", "name": "ChatGPT", "on": true, "disclosure": "plan:chatgpt",
 		"hosts": map[string]string{"issuer": "https://" + testPlanIssuerHost(t, browser), "api": "https://api.chatgpt.plan.example"},
 		"api":   definitions[0]["api"], "errors": definitions[0]["errors"],
-		"signin":  map[string]any{"kind": "browser", "client_id": "synthetic-browser-registration", "name_hint": "Test Client", "register_at_first_use": true, "pkce": "S256", "scopes": []string{"openid", "email", "offline_access", "fixture_plan"}},
-		"renewal": map[string]any{"kind": "strict", "grace_seconds": 0, "access_token_seconds": 3600},
+		"signin": map[string]any{"kind": "browser", "client_id": computetest.FakePlanDynamicClient, "name_hint": "URnetwork", "register_at_first_use": true, "pkce": "S256",
+			"scopes": []string{"openid", "email", "offline_access", "fixture_plan"}, "plan_scope": "fixture_plan", "resource": browser.Resource()},
+		"model_defaults": map[string]any{"context_window": 8192, "max_output": 4096},
+		"renewal":        map[string]any{"kind": "strict", "grace_seconds": 0, "access_token_seconds": 3600},
 	}
 	line, err = json.Marshal(append(definitions, chat))
 	if err != nil {
@@ -156,7 +143,6 @@ func newTestSigninWorld(t *testing.T) *testSigninWorld {
 	base.transport.base = route
 	clock := &testSigninClock{Clock: base.world.Clock(), world: base.world}
 	settings := sidecar.DefaultPlanSettings()
-	settings.SignInOn = true
 	device := base.device(nil)
 	signin, end := device.TestSignin(settings, clock, false)
 	return &testSigninWorld{testPlanFixture: base, browser: browser, route: route, clock: clock, settings: settings, deviceA: device, signin: signin, end: end}
@@ -167,7 +153,7 @@ func testPlanBrowserArgs() *sidecar.PlanSigninArgs {
 	return &sidecar.PlanSigninArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt}
 }
 
-// Begin a sign-in through the actual registration and loopback.
+// Begin a sign-in on the actual loopback.
 func (self *testSigninWorld) begin(signin *sidecar.PlanSignin) *sidecar.PlanSigninBrowser {
 	self.t.Helper()
 	self.clock.polling = false
@@ -254,24 +240,6 @@ func TestPlanBrowserWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
 	}
 }
 
-// Off by default, even on an approval-capable device with a valid policy.
-func TestPlanSignInDark(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	signin, end := fixture.deviceA.TestSignin(sidecar.DefaultPlanSettings(), fixture.clock, false)
-	if _, err := signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninDark) {
-		t.Fatal(err)
-	}
-	if _, err := signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); !errors.Is(err, sidecar.ErrPlanSigninDark) {
-		t.Fatal(err)
-	}
-	if _, err := end.Replace(t.Context(), &sidecar.PlanReplaceArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt}); !errors.Is(err, sidecar.ErrPlanSigninDark) {
-		t.Fatal(err)
-	}
-	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
-		t.Fatal("a dark build sent a request")
-	}
-}
-
 // Neither a caller's assertion nor using a non-personal device can start sign-in.
 func TestPlanConnectRefusedToAgentMcpEnclaveAndTagged(t *testing.T) {
 	fixture := newTestSigninWorld(t)
@@ -293,7 +261,46 @@ func TestPlanConnectRefusedToAgentMcpEnclaveAndTagged(t *testing.T) {
 	}
 }
 
-// Disclosure acknowledgment precedes discovery, registration and any code.
+// A sign-in on a device whose own store does not answer ends before the company is asked: a login it gave would be lost
+// with the save. The person is told why, and one they ended themselves says so.
+func TestPlanConnectAsksTheDevicesStoreBeforeTheCompany(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	device := fixture.deviceA
+	device.FailLoginLists(errors.New("test: the disk does not answer"))
+	for name, begin := range map[string]func(ctx context.Context) error{
+		"browser": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginBrowser(ctx, testPlanBrowserArgs())
+			return err
+		},
+		"code": func(ctx context.Context) error {
+			_, err := fixture.signin.BeginDeviceCode(ctx, testPlanCodeArgs())
+			return err
+		},
+	} {
+		if err := begin(t.Context()); sidecar.PlanControlError(err) != sidecar.ErrPlanDeviceStore {
+			t.Errorf("a %s sign-in on a device whose store does not answer: %v", name, err)
+		}
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := begin(ended); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanDeviceStore) {
+			t.Errorf("a %s sign-in the person ended: %v", name, err)
+		}
+	}
+	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
+		t.Error("the company was asked for a login this device may not keep")
+	}
+	device.FailLoginLists(nil)
+	fixture.begin(fixture.signin)
+	// a disk that takes no write names itself too
+	flow := fixture.code("approve")
+	device.FailLoginWrites(errors.New("test: the disk is full"))
+	if _, err := flow.Wait(t.Context()); sidecar.PlanControlError(err) != sidecar.ErrPlanDeviceStore {
+		t.Errorf("a login a full disk does not take: %v", err)
+	}
+	device.FailLoginWrites(nil)
+}
+
+// Disclosure acknowledgment precedes discovery and any code.
 func TestPlanConnectDisclosureFirst(t *testing.T) {
 	fixture := newTestSigninWorld(t)
 	fixture.world.Disclosures().AcknowledgeAll(false)
@@ -308,81 +315,6 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	}
 	fixture.world.Disclosures().Acknowledge("plan:chatgpt", 1)
 	fixture.begin(fixture.signin)
-}
-
-// A network that cannot keep the login yet says so before the person is sent to either company.
-func TestPlanConnectAsksWhetherTheLoginCanBeKept(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	fixture.deviceA.Device.AdmitVersionlessForTest(false)
-	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-		t.Fatal(err)
-	}
-	if _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-		t.Fatal(err)
-	}
-	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
-		t.Fatal("the company was asked for a login the network cannot keep")
-	}
-	fixture.deviceA.Device.AdmitVersionlessForTest(true)
-	fixture.begin(fixture.signin)
-}
-
-// A device asks core again after each change to the network and knows no answer until it comes. A sign-in waits for it
-// before it asks the company and before it saves what the company gave, so no login is lost to another device's change.
-func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	device, waitMax := fixture.deviceA.Device, sidecar.DefaultPlanSettings().SignInGateWaitMax
-	// what asking once answers meanwhile
-	device.AdmitVersionlessForTest(false)
-	waits := 0
-	device.AwaitVersionlessForTest(func(_ context.Context, timeout time.Duration) (bool, error) {
-		waits++
-		if timeout != waitMax || timeout <= 0 {
-			t.Errorf("a sign-in waits %v for the answer, want %v", timeout, waitMax)
-		}
-		return true, nil
-	})
-	fixture.connect()
-	if waits != 2 {
-		t.Errorf("the sign-in waited for the answer %d times, want once before the company and once before the save", waits)
-	}
-
-	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
-	// the gate is not known yet, or no client of the network's store runs that would ask for it
-	for _, unheard := range []error{sidecar.ErrEvsFormat2GateUnknown, errors.New("no client runs")} {
-		device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, unheard })
-		for name, begin := range map[string]func() error{
-			"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
-			"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
-		} {
-			// no answer is not a no: the person is told to try again, not that their network cannot
-			if err := begin(); sidecar.PlanControlError(err) != sidecar.ErrPlanSigninUnheard || errors.Is(err, sidecar.ErrPlanSigninUnkept) {
-				t.Errorf("a %s sign-in with no answer from core, %v: %v", name, unheard, err)
-			}
-		}
-	}
-	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, context.Canceled })
-	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanSigninUnheard) {
-		t.Errorf("a sign-in the person ended while it waited: %v", err)
-	}
-	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
-		t.Error("the company was asked for a login the network may not keep")
-	}
-}
-
-// The company has answered while another device of the person's is making a repo for a login of its own: this device waits
-// for that repo to settle before it says whether a login stands, so the person's sign-in is not lost to it.
-func TestPlanSigninBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	flow := fixture.code("approve")
-	reads := fixture.deviceA.HalfMadeRepoForTest(1, fixture.clock)
-	result, err := flow.Wait(t.Context())
-	if err != nil || result == nil || result.How != sidecar.PlanSigninNew || fixture.world.Connection(result.Entry.RepoId).State != sidecar.ConnectionStateActive {
-		t.Fatalf("the sign-in beside a repo that settled answered %+v, %v", result, err)
-	}
-	if reads() < 2 {
-		t.Errorf("the other device's repo was read %d times", reads())
-	}
 }
 
 // A policy change after authorization stops the exchange on every device.
@@ -406,33 +338,78 @@ func TestPlanSigninChecksPolicyOnEveryDevice(t *testing.T) {
 	}
 }
 
-// A per-person client survives a new sign-in.
-func TestPlanRegistersOncePerPerson(t *testing.T) {
+// The company issues one client for the person at the first sign-in, under this app's own name; the next one names that
+// client alone, with the account as a hint, also after the person signed out.
+func TestPlanOneClientPerPerson(t *testing.T) {
 	fixture := newTestSigninWorld(t)
+	query := func(flow *sidecar.PlanSigninBrowser) url.Values {
+		t.Helper()
+		parsed, err := url.Parse(flow.AuthorizationUrl())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed.Query()
+	}
+	first := fixture.begin(fixture.signin)
+	if asked := query(first); asked.Get("client_id") != computetest.FakePlanDynamicClient || asked.Get("agent_name_hint") != "URnetwork" || asked.Has("login_hint") {
+		t.Fatalf("a first sign-in asked %v", asked)
+	}
+	first.Close()
 	a := fixture.connect()
-	b := fixture.connect()
 	registration, ok := fixture.browser.Registration(testPlanPerson)
-	if !ok || a.Entry.Connection.Tokens[0].ClientId != registration.ClientId || b.Entry.Connection.Tokens[0].ClientId != registration.ClientId || b.How != sidecar.PlanSigninAgain {
+	if !ok || registration.ClientId == computetest.FakePlanDynamicClient || !slices.Equal(registration.Names, []string{"URnetwork"}) || a.Entry.Connection.Tokens[0].ClientId != registration.ClientId {
+		t.Fatalf("the issued client: %+v", registration)
+	}
+	again := fixture.begin(fixture.signin)
+	if asked := query(again); asked.Get("client_id") != registration.ClientId || asked.Has("agent_name_hint") || asked.Get("login_hint") != testPlanPerson+"@oauth.example" {
+		t.Fatalf("a later sign-in asked %v", asked)
+	}
+	again.Close()
+	b := fixture.connect()
+	if b.Entry.Connection.Tokens[0].ClientId != registration.ClientId || b.How != sidecar.PlanSigninAgain {
 		t.Fatal("new client on a repeat sign-in")
+	}
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil {
+		t.Fatal(err)
+	}
+	if c := fixture.connect(); c.Entry.Connection.Tokens[0].ClientId != registration.ClientId || c.How != sidecar.PlanSigninNew {
+		t.Fatal("a sign-in after a sign-out took another client")
+	}
+	args := testPlanBrowserArgs()
+	args.Another = true
+	other, err := fixture.signin.BeginBrowser(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if asked := query(other); asked.Get("client_id") != computetest.FakePlanDynamicClient || asked.Has("login_hint") {
+		t.Fatalf("a sign-in for another account asked %v", asked)
 	}
 }
 
-// The same device after restart presents its own saved host id. A second device makes another.
+// A device names one install at the company, a UUID it made once and keeps when the person signs out or the app restarts.
+// A second device makes another.
 func TestPlanHostIdKeptAndPerDevice(t *testing.T) {
 	fixture := newTestSigninWorld(t)
-	fixture.begin(fixture.signin).Close()
+	fixture.connect()
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil {
+		t.Fatal(err)
+	}
 	fixture.deviceA.Restart()
-	again, _ := fixture.deviceA.TestSignin(fixture.settings, fixture.clock, false)
-	fixture.begin(again).Close()
+	fixture.signin, fixture.end = fixture.deviceA.TestSignin(fixture.settings, fixture.clock, false)
+	fixture.connect()
 	registration, _ := fixture.browser.Registration(testPlanPerson)
-	if len(registration.HostIds) != 1 || len(registration.HostIds[0]) != 32 {
-		t.Fatal("host id changed")
+	if len(registration.HostIds) != 1 || !strings.HasPrefix(registration.HostIds[0], "urn:uuid:") {
+		t.Fatalf("the device's install changed: %v", registration.HostIds)
 	}
 	other, _ := fixture.device(nil).TestSignin(fixture.settings, fixture.clock, false)
-	fixture.begin(other).Close()
+	flow := fixture.begin(other)
+	if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); err != nil {
+		t.Fatal(err)
+	}
 	registration, _ = fixture.browser.Registration(testPlanPerson)
 	if len(registration.HostIds) != 2 {
-		t.Fatal("two devices shared a host id")
+		t.Fatal("two devices shared an install")
 	}
 }
 
@@ -495,21 +472,27 @@ func TestPlanRedirectOnDeviceOnly(t *testing.T) {
 	}
 }
 
-// A second device can immediately use the saved credential without another exchange.
+// The saved login serves at once with no other exchange, and nothing of it is in the clear on the device or in any repo
+// the person's other devices and our servers can read.
 func TestPlanSavedBeforeFirstUse(t *testing.T) {
 	fixture := newTestSigninWorld(t)
-	other := fixture.device(nil)
 	result := fixture.connect()
-	other.Device.Sync(result.Entry.RepoId)
-	fixture.deviceA.Device.Sync(result.Entry.RepoId)
 	count := len(fixture.browser.Requests())
-	access, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt)
+	access, err := fixture.deviceA.Renewal.PlanToken(t.Context(), sidecar.PlanIdChatGpt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer access.Clear()
 	if result.How != sidecar.PlanSigninNew || !fixture.browser.CheckAccessToken(string(access.AccessToken())) || count != len(fixture.browser.Requests()) {
 		t.Fatal("the saved token was not reused")
+	}
+	if len(fixture.world.Files()) != 0 {
+		t.Fatal("a sign-in wrote to a repo")
+	}
+	for _, content := range fixture.deviceA.Everything() {
+		if bytes.Contains(content, access.AccessToken()) {
+			t.Fatal("the token stands in the clear")
+		}
 	}
 }
 
@@ -524,11 +507,11 @@ func TestPlanSecondAccountNamesBoth(t *testing.T) {
 	if !errors.As(err, &asks) || asks.Standing != testPlanPerson+"@oauth.example" || asks.New != testPlanSecondPerson+"@oauth.example" || strings.Contains(err.Error(), asks.New) {
 		t.Fatal(err)
 	}
-	if _, err := second.ConfirmReplace(t.Context(), sidecar.SidecarActMcp); !errors.Is(err, sidecar.ErrPlanSigninRefused) || fixture.world.Deleted(first.Entry.RepoId) {
+	if _, err := second.ConfirmReplace(t.Context(), sidecar.SidecarActMcp); !errors.Is(err, sidecar.ErrPlanSigninRefused) || fixture.deviceA.Login(first.Entry.RepoId) == nil {
 		t.Fatal(err)
 	}
 	result, err := second.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || result.How != sidecar.PlanSigninReplaced || !result.Ended.Revoked || !fixture.world.Deleted(first.Entry.RepoId) {
+	if err != nil || result.How != sidecar.PlanSigninReplaced || !result.Ended.Revoked || fixture.deviceA.Login(first.Entry.RepoId) != nil {
 		t.Fatal(err)
 	}
 }
@@ -551,25 +534,24 @@ func TestPlanReplaceStaleConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := len(fixture.browser.Requests())
-	if _, err := old.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanAccountMismatch) || fixture.world.Deleted(result.Entry.RepoId) || len(fixture.browser.Requests()) != count {
+	if _, err := old.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanAccountMismatch) || fixture.deviceA.Login(result.Entry.RepoId) == nil || len(fixture.browser.Requests()) != count {
 		t.Fatal("revoked the wrong account", err)
 	}
 }
 
-// Overlap two sign-ins before either completes.
-func TestPlanTwoDevicesSignInOneLoginStays(t *testing.T) {
+// Two sign-ins of the same account overlap on one device: one login stays, with the later one's tokens.
+func TestPlanTwoSignInsOneLoginStays(t *testing.T) {
 	fixture := newTestSigninWorld(t)
-	other, _ := fixture.device(nil).TestSignin(fixture.settings, fixture.clock, false)
 	a := fixture.begin(fixture.signin)
-	b := fixture.begin(other)
+	b := fixture.begin(fixture.signin)
 	for _, flow := range []*sidecar.PlanSigninBrowser{a, b} {
 		if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	entries, err := fixture.deviceA.Plans.List(t.Context())
-	if err != nil || len(entries) != 1 || len(entries[0].Connection.Plan.Hosts) != 2 || entries[0].Connection.Plan.AccessGeneration != 2 {
-		t.Fatal("two devices did not converge", err)
+	if err != nil || len(entries) != 1 || len(entries[0].Connection.Plan.Hosts) != 1 || entries[0].Connection.Plan.AccessGeneration != 2 {
+		t.Fatal("two sign-ins did not converge", err)
 	}
 }
 
@@ -623,24 +605,28 @@ func TestPlanSecondAccountRetriesFailedRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.route.refuseRevocation = true
-	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanNotRevoked) || fixture.world.Deleted(first.Entry.RepoId) {
+	if _, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrPlanNotRevoked) || fixture.deviceA.Login(first.Entry.RepoId) == nil {
 		t.Fatal(err)
 	}
 	fixture.route.refuseRevocation = false
 	result, err := flow.ConfirmReplace(t.Context(), sidecar.SidecarActConfirmed)
-	if err != nil || !result.Ended.Revoked || !fixture.world.Deleted(first.Entry.RepoId) {
+	if err != nil || !result.Ended.Revoked || fixture.deviceA.Login(first.Entry.RepoId) != nil {
 		t.Fatal(err)
 	}
 }
 
-// Each phone completes through the apps' own private-use URI, network.ur:/cb/chatgpt (the sdk's SidecarPlanAppScheme). A
-// callback with a different authority or an escaped path is never handed to the exchange.
-func TestPlanAppRedirectStaysOnThePhone(t *testing.T) {
+// A phone's sign-in lands on the phone's own loopback, the one address the company takes, and the page there goes on to the
+// app's private-use scheme with nothing of the sign-in in it. The scheme itself completes nothing.
+func TestPlanPhoneReturnsThroughItsLoopback(t *testing.T) {
 	for _, platform := range []sidecar.DeviceSealPlatform{sidecar.DeviceSealPlatformIos, sidecar.DeviceSealPlatformAndroid} {
 		fixture := newTestSigninWorld(t)
 		phone := fixture.device(&sidecar.ConnectDeviceArgsForTest{Platform: platform})
 		signin, _ := phone.TestSignin(fixture.settings, fixture.clock, false)
-		for _, target := range []string{"network.ur://other.example/cb/chatgpt", "network.ur:/cb%2Fchatgpt", "network.ur:///cb/chatgpt", "network.ur:/cb/chatgpt"} {
+		if _, err := signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninPlatform) {
+			t.Fatalf("a phone with no app to come back to: %v", err)
+		}
+		begin := func() *sidecar.PlanSigninBrowser {
+			t.Helper()
 			args := testPlanBrowserArgs()
 			args.AppScheme = "network.ur"
 			flow, err := signin.BeginBrowser(t.Context(), args)
@@ -648,19 +634,169 @@ func TestPlanAppRedirectStaysOnThePhone(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(flow.Close)
-			if flow.Loopback() != nil || flow.RedirectUri() != "network.ur:/cb/chatgpt" {
-				t.Fatal("not the app callback")
-			}
-			redirect := fixture.authorize(flow, nil)
-			sent := len(fixture.browser.Requests())
-			result, err := flow.Complete(t.Context(), strings.Replace(redirect, flow.RedirectUri(), target, 1))
-			if target == flow.RedirectUri() {
-				if err != nil || result.How != sidecar.PlanSigninNew {
-					t.Fatal(err)
-				}
-			} else if !errors.Is(err, sidecar.ErrPlanSigninRedirect) || len(fixture.browser.Requests()) != sent {
-				t.Fatalf("%s: %v", target, err)
-			}
+			return flow
+		}
+		stolen := begin()
+		redirect := fixture.authorize(stolen, nil)
+		sent := len(fixture.browser.Requests())
+		if _, err := stolen.Complete(t.Context(), strings.Replace(redirect, stolen.RedirectUri(), "network.ur:/cb/chatgpt", 1)); !errors.Is(err, sidecar.ErrPlanSigninRedirect) || len(fixture.browser.Requests()) != sent {
+			t.Fatalf("the app's scheme completed a sign-in: %v", err)
+		}
+		flow := begin()
+		if !flow.Loopback().Address().Addr().IsLoopback() || !strings.HasPrefix(flow.RedirectUri(), "http://127.0.0.1:") {
+			t.Fatal("the redirect is not the phone's own")
+		}
+		redirect = fixture.authorize(flow, nil)
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, redirect, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		received, err := url.Parse(redirect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(page, []byte("network.ur:/cb/chatgpt")) || bytes.Contains(page, []byte(received.Query().Get("code"))) || bytes.Contains(page, []byte(received.Query().Get("state"))) {
+			t.Fatalf("what the phone's browser goes on to: %s", page)
+		}
+		if result, err := flow.Wait(t.Context()); err != nil || result.How != sidecar.PlanSigninNew {
+			t.Fatal(err)
 		}
 	}
+}
+
+// A company that takes no sign-in from this app is said to, and the next sign-in asks for a new client. Nothing is kept.
+func TestPlanCompanyRefusesTheApp(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.connect()
+	registration, _ := fixture.browser.Registration(testPlanPerson)
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil {
+		t.Fatal(err)
+	}
+	fixture.browser.RefuseApp(true)
+	for _, client := range []string{registration.ClientId, computetest.FakePlanDynamicClient} {
+		flow := fixture.begin(fixture.signin)
+		if asked, err := url.Parse(flow.AuthorizationUrl()); err != nil || asked.Query().Get("client_id") != client {
+			t.Fatalf("this sign-in should name %s: %s", client, flow.AuthorizationUrl())
+		}
+		redirect, err := fixture.browser.SignIn(t.Context(), flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testPlanPerson})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := flow.Complete(t.Context(), redirect.Url); !errors.Is(err, sidecar.ErrPlanCompanyRefused) {
+			t.Fatalf("an app the company does not take: %v", err)
+		}
+	}
+	if _, err := fixture.deviceA.Plans.Get(t.Context(), sidecar.PlanIdChatGpt); !errors.Is(err, sidecar.ErrPlanNotConnected) {
+		t.Fatal(err)
+	}
+	fixture.browser.RefuseApp(false)
+	fixture.connect()
+}
+
+// A person who leaves the use of the plan off at the company's page has no login here, only the words for it.
+func TestPlanWithoutItsPermissionIsNotKept(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	flow := fixture.begin(fixture.signin)
+	redirect, err := fixture.browser.SignIn(t.Context(), flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testPlanPerson, Withheld: []string{"fixture_plan"}})
+	if err != nil || redirect.Code == "" {
+		t.Fatal(err)
+	}
+	if _, err := flow.Complete(t.Context(), redirect.Url); !errors.Is(err, sidecar.ErrPlanNoPermission) {
+		t.Fatalf("a sign-in without the plan's permission: %v", err)
+	}
+	if fixture.deviceA.LoginCount() != 0 {
+		t.Fatal("it was kept")
+	}
+}
+
+// While an account is at its limit no other account takes its place, nor after the person signed it out; the same account
+// may sign in again, at its limit still, and another one may once the limit has passed.
+func TestPlanNoSecondAccountAtALimit(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	api, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.browser, Models: testPlanCatalog()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := fixture.deviceA.RouterForTest(t, testPlanPolicyVersion, fixture.signin)
+	id := fixture.connect().Entry.RepoId
+	if err := api.Script(computetest.FakePlanTurn{Model: "plain", Status: http.StatusTooManyRequests}); err != nil {
+		t.Fatal(err)
+	}
+	limited := testPlanAsk(t, router)
+	if limited == nil || limited.Code != sidecar.InferErrorPlanLimit || limited.RetryAtMs <= fixture.clock.Now().UnixMilli() || !strings.Contains(limited.Message, "gives no reset time") {
+		t.Fatalf("a limit without a reset time: %+v", limited)
+	}
+	if login := fixture.deviceA.Login(id); login.State != sidecar.ConnectionStateLimited || !login.Plan.LimitUnknown {
+		t.Fatalf("the login at its limit: %s", login.State)
+	}
+	sent := len(api.Requests())
+	if again := testPlanAsk(t, router); again == nil || again.Code != sidecar.InferErrorPlanLimit || len(api.Requests()) != sent {
+		t.Fatalf("a call at the limit left the device: %+v", again)
+	}
+
+	another := testPlanBrowserArgs()
+	another.Another = true
+	refusedAnother := func(when string) {
+		t.Helper()
+		if _, err := fixture.signin.BeginBrowser(t.Context(), another); !errors.Is(err, sidecar.ErrPlanAnotherAtLimit) {
+			t.Fatalf("%s, another account was offered a sign-in: %v", when, err)
+		}
+		fixture.route.person = testPlanSecondPerson
+		flow := fixture.begin(fixture.signin)
+		if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); !errors.Is(err, sidecar.ErrPlanAnotherAtLimit) {
+			t.Fatalf("%s, another account signed in: %v", when, err)
+		}
+		fixture.route.person = testPlanPerson
+	}
+	refusedAnother("at the limit")
+	if result := fixture.connect(); result.How != sidecar.PlanSigninAgain || fixture.deviceA.Login(id).State != sidecar.ConnectionStateLimited {
+		t.Fatal("signing in again ended the account's limit")
+	}
+	if _, err := fixture.end.Disconnect(t.Context(), testPlanEndArgs()); err != nil {
+		t.Fatal(err)
+	}
+	refusedAnother("after signing out")
+	fixture.deviceA.Restart()
+	fixture.signin, fixture.end = fixture.deviceA.TestSignin(fixture.settings, fixture.clock, false)
+	refusedAnother("after a restart")
+	fixture.world.Advance(fixture.settings.AccountHoldMax)
+	fixture.route.person = testPlanSecondPerson
+	flow, err := fixture.signin.BeginBrowser(t.Context(), another)
+	if err != nil {
+		t.Fatalf("another account once the limit has passed: %v", err)
+	}
+	defer flow.Close()
+	if _, err := flow.Complete(t.Context(), fixture.authorize(flow, nil)); err != nil {
+		t.Fatalf("another account once the limit has passed: %v", err)
+	}
+}
+
+// One question on the browser plan: how it was refused, nil for an answer.
+func testPlanAsk(t *testing.T, router *sidecar.PlanRouterForTest) *sidecar.InferError {
+	t.Helper()
+	stream, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: "chatgpt-plain-off",
+		Messages: []*sidecar.InferMessage{{Role: sidecar.InferRoleUser, Parts: []*sidecar.InferPart{{Kind: sidecar.InferPartText, Text: "hello"}}}}})
+	var refused *sidecar.InferError
+	if errors.As(err, &refused) {
+		return refused
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for event := range stream {
+		if event.Error != nil {
+			refused = event.Error
+		}
+	}
+	return refused
 }

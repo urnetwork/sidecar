@@ -8,14 +8,16 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/urnetwork/sidecar/fill"
 	"github.com/urnetwork/sidecar/protocol"
 	"golang.org/x/net/idna"
 )
@@ -77,30 +79,9 @@ type MailFillCredential struct {
 // never matches. Normalize IDNs and one trailing root dot before comparing.
 func mailFillOrigin(value string, stored bool) string {
 	if stored {
-		value = strings.TrimSpace(value)
-		if !strings.Contains(value, "://") {
-			value = "https://" + value
-		}
+		return fill.StoredOrigin(value)
 	}
-	if strings.Contains(value, "\\") || !stored && strings.ContainsAny(value, "#?") {
-		return ""
-	}
-	u, err := url.Parse(value)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" || !stored && (u.RawPath != "" || u.Path != "" && u.Path != "/") {
-		return ""
-	}
-	if strings.Contains(u.Host, ":") && u.Port() != "443" {
-		return ""
-	}
-	host, err := idna.Lookup.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
-	if err != nil || strings.HasSuffix(host, ".") {
-		return ""
-	}
-	host = strings.ToLower(host)
-	if _, ok := mailRegistrableDomain(host); !ok {
-		return ""
-	}
-	return "https://" + host
+	return fill.Origin(value)
 }
 
 // Reject broad or ambiguous searches before opening the local or paired vault.
@@ -238,7 +219,7 @@ func (self *MailVault) fillLogins(ctx context.Context, query *MailFillQuery) (*M
 			}
 			sites = []string{"https://" + query.RpId}
 		} else {
-			sites = mailFillSites(entry, origin, self.settings.FillSiteMaxCount)
+			sites = self.fillSites(ctx, entry, origin)
 		}
 		if len(sites) == 0 || query.WithCode && len(entry.GetTotp().GetSecret()) == 0 || !mailFillMatches(words, entry, sites) {
 			continue
@@ -281,7 +262,7 @@ func (self *MailVault) fillCredential(ctx context.Context, request *MailFillSele
 	if err != nil {
 		return nil, err
 	}
-	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || len(mailFillSites(entry, origin, self.settings.FillSiteMaxCount)) == 0 {
+	if entry.GetState() != protocol.VaultEntryState_VAULT_ENTRY_LIVE || len(self.fillSites(ctx, entry, origin)) == 0 {
 		return nil, ErrMailVaultEntryAbsent
 	}
 	answer := &MailFillCredential{EntryId: request.EntryId, Origin: origin}
@@ -404,4 +385,10 @@ func (self *MailClient) FillCredential(ctx context.Context, request *MailFillSel
 		return nil, err
 	}
 	return vault.fillCredential(ctx, request)
+}
+
+// The key of this process's marks, made at the first use.
+type mailFillMark struct {
+	once sync.Once
+	key  [sha256.Size]byte
 }

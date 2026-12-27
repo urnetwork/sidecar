@@ -33,8 +33,7 @@ type EvsSettings struct {
 	Drop *DropSettings
 
 	// The storage format this instance runs as (§11.6's format row, EVS-FORMAT.md; format1_guard.go): 2, which
-	// takes format-2 values from networks in §19.11's format2 gate and raises their repos, refusing them 409
-	// VERSIONING outside it; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
+	// places every repo at format 2; or 1, a format-1 instance as a rolled-back binary is (FS-72), which refuses every
 	// format-2 construct 409 FORMAT_UNSUPPORTED {needs_format: 2}, answers a format-2 repo's pushes 503 and writes
 	// nothing to it. Validate holds it to 1 or 2; it is a fact of the binary a test stands in for, not a knob.
 	InstanceFormat uint32
@@ -317,6 +316,9 @@ type EvsSettings struct {
 	// §11.12's Migration: the objects one page of GET .../objects or GET /evs/v1/store/objects lists, 1,000.
 	// Positive, at most ObjectListMaxCount.
 	ObjectListPageCount int
+	// The bytes that one page of either list reads and hashes before it ends, 256 MiB: a page of large objects would else
+	// take longer than its caller waits for an answer. An object that is larger is a page of its own. Positive.
+	ObjectListHashByteCount int64
 	// The list and store rows' bound on one page (§11.12's Migration), 1,000: the most a page holds, whatever
 	// ObjectListPageCount says. Positive.
 	ObjectListMaxCount int
@@ -531,6 +533,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ShredListPageCount:       1000,
 
 		ObjectListPageCount:        1000,
+		ObjectListHashByteCount:    256 << 20,
 		ObjectListMaxCount:         1000,
 		StoreObjectKeyMaxByteCount: sidecar.DefaultStorageFormatSettings().KeyMaxByteCount,
 		StoreSnapshotIdleTimeout:   10 * time.Minute,
@@ -725,8 +728,8 @@ func (self *EvsSettings) Validate() error {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
 	}
 	if self.ObjectListMaxCount <= 0 || self.ObjectListPageCount <= 0 || self.ObjectListMaxCount < self.ObjectListPageCount ||
-		self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 || self.StoreSnapshotIdleTimeout <= 0 {
-		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk, a store key bound or a snapshot's life not positive", ErrEvsSettings, self.ObjectListMaxCount)
+		self.ObjectListHashByteCount <= 0 || self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 || self.StoreSnapshotIdleTimeout <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or its bytes, a stream chunk, a store key bound or a snapshot's life not positive", ErrEvsSettings, self.ObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)

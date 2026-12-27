@@ -127,13 +127,6 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
-	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
-	// back online: 1 min.
-	ImportGateWaitTimeout time.Duration
-	// How long a write of a sealed secret waits to know whether its network takes versionless files, which a device does
-	// not for a moment after each change to the network, the creation of the secret's own repo included: 10 s, as
-	// OauthSettings.ConnectionGateWaitMax. It goes versioned after that. Zero asks once.
-	SealGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -456,8 +449,7 @@ type EvsSettings struct {
 	LookupVersionCount int
 	// The newest storage format this client reads (§11.6's format row; D-EVS-39): 2. At 1 it reads as a format-1
 	// client does, answering every format-2 construct FORMAT_UNSUPPORTED, which a rollback and FS-72's tests run
-	// (EVS2-M10-30). Reading format 2 also needs its reader installed (EvsClient.EnableFormat2Reader), and writing it
-	// §19.11's format2 gate (Format2Admitted).
+	// (EVS2-M10-30), and it writes format 1 (WritesFormat2).
 	MaxFormat int
 	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
 	// IndexStatus. Default 3. Zero leaves each read with one attempt.
@@ -554,9 +546,6 @@ type EvsSettings struct {
 	// The most keys one ERASE names where a file erasure has evs finish the slots of its committed ERASEs, 512, as a
 	// record's erasure names at most (RecordEraserSettings.EraseKeyCount). 0 or less names all at once.
 	FileEraseKeyCount int
-	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
-	// not yet: 30 s.
-	FileEraseGateWaitTimeout time.Duration
 	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
 	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
 	// at most four of a day's dry runs. 0 runs none by itself.
@@ -674,8 +663,6 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
-		ImportGateWaitTimeout:    1 * time.Minute,
-		SealGateWaitTimeout:      10 * time.Second,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
@@ -828,7 +815,6 @@ func DefaultEvsSettings() *EvsSettings {
 		FileEraseDocumentMaxCount:      256,
 		FileErasePartMaxCount:          64,
 		FileEraseKeyCount:              512,
-		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,

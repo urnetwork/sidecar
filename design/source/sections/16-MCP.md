@@ -56,7 +56,7 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 | `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_find`, `evs_rg`, `evs_drop_preview` | R | §11; `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` (owner decision 819); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; owner decision 816). `evs_rg` searches only `ur://` paths and applies the same `private` mark as `evs_read`. It withholds untrusted writers' paths and lines unless `--ur-untrusted=include` is set, in which case it taints the run before returning them (DESIGN-COMPUTE.md §32.4). |
 | `evs_write`, `evs_delete` | W; O for agent-config files in shared repos (CLAUDE.md, AGENTS.md, GEMINI.md, `.github/copilot-instructions.md`, `.mcp.json`, hooks, and any file in a `skills/`, `rules/` or `instructions/` directory under `.claude/`, `.agents/`, `.gemini/`, `.grok/`, `.cursor/` or `.github/`, at any depth, in any case and in any spelling that a member's disk opens as one, as Windows does `CLAUDE.md.`: each instructs other members' harnesses; sidecar/design/pitch5.html:737; owner decision 819) | a signed push on either ref mode (below), this sidecar as committer (owner decision 81), its sealed provenance carrying the writing run's `tainted` bit (owner decision 245) and, where the session has an agent, its `agent_id` (owner decision 470); a conflict → FAILED_PRECONDITION; refuses repos of kind `config`, `mailcfg`, `secret` and `directory`, the search index's files (§11.14) and the vault’s daemon-owned `harness/`, `offers/` and `hosts/` paths (16.7); versioning off where §11.7 or a repo's lock refuses it → FAILED_PRECONDITION; on Community the push queues while the store's holder is unreachable, the result saying so (offline, below; owner decision 816) |
 | `mail_list`, `mail_read` | R | outside mail taints (§15) |
-| `mail_send` | W only when every non-member recipient has an approval record (§15.10's `rcpt/`; owner decision 280) and the run is untainted; else O | an entry listing every recipient, BCC included; quota (§14, §20) |
+| `mail_send` | W only when every non-member recipient has an approval record (§15.10's `rcpt/`; owner decision 280), the run is untainted and the person didn't take this very mail back (owner decision 1562); else O | an entry listing every recipient, BCC included; quota (§14, §20) |
 | `mail_aliases`; `mail_alias_create`, `mail_alias_delete` | R; O | a signed `mailcfg` record, written only after the decision (§15.8); public address (§8 `mail:`) |
 | `socket_list`, `socket_status`; `socket_listen`; `socket_unlisten` | R; O, or W under a covering grant; W | §9.9 |
 | `tls_publish`; `tls_unpublish` | O; W | expiry per §13.9; the key stays in the sidecar (X1); refuses agent control UIs (MCP Inspector, OpenClaw; sidecar/design/market2.md:504) by a small versioned table of their response fingerprints, recording a match, and the daemon's own API and MCP ports |
@@ -758,7 +758,15 @@ retry       the same action, through a fresh MCP session too, returns the record
             unverified-TLS allowances, a program's schedule and a run's use of a git repository say so. Where
             it doesn't stand, or that isn't known, the use is passed over, the approval it was under is not
             taken for this action, and the action goes on as one never asked; an effect without the question
-            answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
+            answers as recorded. A mail stands for good once anybody may have it, or where that isn't known,
+            and doesn't where each recipient's domain ended without it. Where somebody may have it all the same
+            or may still get it (unconfirmed, too_large, or several recipients at a domain that ended
+            tls_refused or failed), only the person's own press goes on as one never asked. One that the
+            person took back asks an agent also where its recipients are approved, a template has uses left or
+            a schedule covers it (SidecarEffectTakenBack; owner decision 1562): its request is for this very mail
+            alone, and only a yes to one filed since counts, by the ledger's time of the request. Where nobody
+            knows when it was taken back, this very mail is enough. A not_done
+            outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
             the callers that waited with it. Neither gives a use back, and the newest denial still refuses. An
             answer from a done outcome says that it was not done now and when it was: the harness before the
             tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
@@ -1563,6 +1571,9 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
   SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;  // an agent's use of an outside repository (DESIGN-COMPUTE.md §57.3)
   SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (DESIGN-COMPUTE.md §57.3)
+  SIDECAR_ACTION_KIND_ASSISTANT_USE = 35;     // an outside assistant's use of the person's private tools
+  SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE = 36;  // an agent replaces or deletes a file it didn't make, in a folder the
+                                              // person gave it
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }

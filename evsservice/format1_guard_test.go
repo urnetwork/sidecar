@@ -113,12 +113,12 @@ func TestFormat2RefusalCodesAnswerRecordedAtAFormat1Instance(t *testing.T) {
 }
 
 // FS-72's M2 case and its rolling one (plan-EVS1-format-unsupported#5): a format-1 instance refuses a push carrying
-// a format-2 value 409 FORMAT_UNSUPPORTED {needs_format: 2}, recorded, whatever the gate says, and writes nothing
-// of it; the same process run as format 2, its network in the gate, then meets the retry and answers the recorded
+// a format-2 value 409 FORMAT_UNSUPPORTED {needs_format: 2}, recorded, and writes nothing of it; the same process
+// run as format 2 then meets the retry and answers the recorded
 // refusal rather than committing it.
 func TestFormat1InstanceRefusesFormat2PushesRecorded(t *testing.T) {
 	fixture := newFormat1PushFixture(t)
-	fixture.openFormat2()
+	fixture.passFormat2Rules()
 	token := fixture.token(fixture.check.signerId)
 	_, etag := fixture.repo()
 	plan := fixture.plan()

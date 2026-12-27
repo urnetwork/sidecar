@@ -2,6 +2,10 @@
 // server can't tell there whose device asks, so no device buys: ur asks the person to sign in for this one purchase, as
 // ur compute paygo and ur pro do, and ends the sign-in when the page is open. The daemon never sees it, and a command
 // that an agent's program runs is refused before anything is asked (signInUrPerson).
+//
+// The same holds there for the network's charges, statement and spending, and for a refund, each of which takes a sign-in
+// for its one command (cmd_compute_sign_in.go). The server shows them to a device that the owner's own sign-in added, as
+// the apps' are; ur's computer was added with a key, which may be a server's or an agent's.
 
 package cli
 
@@ -15,7 +19,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-const urComputeSignInWhy = "This network's files are kept on your own devices, so the server can't tell whose device this is. Sign in to buy: only you can, never an agent."
+const urComputeSignInWhy = urComputeWhoseDevice + " Sign in to buy: only you can, never an agent."
 
 // The person who buys, signed in to the network of the sale.
 type urComputePerson struct {
@@ -47,6 +51,7 @@ func runUrComputeSaleAsPerson(ctx context.Context, cli *urCli, sale *urComputeSa
 
 // See sidecar.ComputePersonSend.
 func (self *urPersonSignIn) computeSend(ctx context.Context, method string, path string, body []byte) (int, []byte, error) {
+	self.asks(method, path)
 	if method == http.MethodGet {
 		return urApiGet(ctx, self.client, self.apiUrl, path, self.byJwt, nil)
 	}
@@ -59,14 +64,18 @@ func (self *urComputePerson) checkout(ctx context.Context, cli *urCli, review *s
 		return nil, errors.New("the plan or its price changed since it was shown. Nothing was bought: run it again to see it as it is now")
 	}
 	var refused *sidecar.SidecarApiError
-	if err != nil && sent && self.sale.args.Tier != 0 && (!errors.As(err, &refused) || refused.Code == "") {
-		// a plan in force is changed at once, on the card that pays for it
-		return nil, fmt.Errorf("the answer got lost. If you already pay for a plan by card, it may have changed and the card may have been charged: run `ur compute plan` to see it before you try again (%w)", err)
+	if err != nil && sent && self.sale.args.Tier != 0 && !self.sale.args.AtRenewal && (!errors.As(err, &refused) || refused.Code == "") {
+		return nil, urComputePlanAnswerLost(err)
 	}
 	if err != nil {
 		return nil, urComputePersonRefusal(err)
 	}
 	return checkout, nil
+}
+
+// What a plan's lost answer may have done: a plan in force is changed at once, on the card that pays for it.
+func urComputePlanAnswerLost(err error) error {
+	return fmt.Errorf("the answer got lost. If you already pay for a plan by card, it may have changed and the card may have been charged: run `ur compute plan` to see it before you try again (%w)", err)
 }
 
 func (self *urComputePerson) invoice(ctx context.Context, cli *urCli) (*sidecar.ComputeInvoice, error) {

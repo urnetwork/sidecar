@@ -650,6 +650,15 @@ func TestEvsLocalReceivePrefixRefusesOverStockGit(t *testing.T) {
 	receiver.commit(dir, map[string]string{"README/inner": "x\n"})
 	out, _ = receiver.push(dir, "origin", "HEAD:refs/heads/feature")
 	refusedClean("a directory over a file", out, "refs/heads/feature", "prefix rule: README")
+	// a merge that brings somebody else's file into a branch that stands says what to do instead
+	evsTestGit(t, dir, "reset", "-q", "--hard", c1.String())
+	evsTestGit(t, dir, "checkout", "-q", "-b", "theirs")
+	receiver.commit(dir, map[string]string{"README": "theirs\n"})
+	evsTestGit(t, dir, "checkout", "-q", "feature")
+	receiver.commit(dir, map[string]string{"agents/build/out": "built beside\n"})
+	evsTestGit(t, dir, "merge", "-q", "--no-edit", "theirs")
+	out, _ = receiver.push(dir, "origin", "HEAD:refs/heads/feature")
+	refusedClean("a merge", out, "refs/heads/feature", "prefix rule: a merge brings README into this branch: push it as a new branch or to a branch of your own, or merge this branch into main")
 	// two refs in one push: main refused, feature landing with a change under the prefix
 	evsTestGit(t, dir, "reset", "-q", "--hard", c1.String())
 	under := receiver.commit(dir, map[string]string{"agents/build/out": "built two\n"})

@@ -20,30 +20,22 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The erasure in EVS format 1, which the format-2 case is read against.
-func TestDaemonSearchRechecksSignedVaultAcrossErasureInFormat1(t *testing.T) {
-	runDaemonSignedVaultSearch(t, sidecar.EvsRepoFormat1, false)
-}
-
-// The erasure in EVS format 2, through its companion index cut.
-func TestDaemonSearchRechecksSignedVaultAcrossErasureInFormat2(t *testing.T) {
-	runDaemonSignedVaultSearch(t, sidecar.EvsRepoFormat2, false)
+// An ordinary person erasure takes one entry's key and cuts its companion index, expires the reader's open search and
+// leaves the other signed entry searchable.
+func TestDaemonSearchRechecksSignedVaultAcrossErasure(t *testing.T) {
+	runDaemonSignedVaultSearch(t, false)
 }
 
 // Distinct terms against the same held vault must produce different local results
 // without calling either origin. The queries must still stay local after a signed
 // erasure ends the earlier cursor and removes only its target.
 func TestDaemonHostedVaultQueriesStayLocalAcrossSignedErasure(t *testing.T) {
-	runDaemonSignedVaultSearch(t, sidecar.EvsRepoFormat2, true)
+	runDaemonSignedVaultSearch(t, true)
 }
 
-// The same two logical entries are written and read in each EVS format. An
-// ordinary person erasure takes one entry's key, expires the reader's open
-// search and leaves the other signed entry searchable. One format a test: a
-// test holds one Net.
-func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) {
+func runDaemonSignedVaultSearch(t *testing.T, checkPrivacy bool) {
 	t.Helper()
-	world, engines, devices := newDaemonSearchReaderWorldInFormat(t, 1, false, format)
+	world, engines, devices := newDaemonSearchReaderWorld(t, 1, false)
 	var traffic *daemonVaultSearchTraffic
 	if checkPrivacy {
 		traffic = observeDaemonVaultSearchTraffic(t, world, engines)
@@ -58,22 +50,6 @@ func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) 
 		t.Fatal(err)
 	}
 	readerRepo := testDaemonGkmRepoReader(t, world, writer, reader, vault).Repo(vault)
-	writerEvs, err := urDaemonEvsClient(writer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		_, changed := world.net.Clock().WatchTimers()
-		if admitted, known := writerEvs.Format2Gate(); known && admitted == (format == sidecar.EvsRepoFormat2) {
-			break
-		}
-		select {
-		case <-changed:
-		case <-world.ctx.Done():
-			t.Fatalf("waiting for format %d admission: %v", format, world.ctx.Err())
-		}
-	}
-
 	record, err := writer.Record()
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +87,8 @@ func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) 
 		t.Fatal("distinct notes have the same entry ID")
 	}
 	listing, err := readerRepo.ListRefs(world.ctx, nil)
-	if err != nil || listing == nil || (listing.Format != sidecar.EvsRepoFormat1 && listing.Format != format) {
-		t.Fatalf("unexpected storage format before erasure in format-%d fixture: %+v, %v", format, listing, err)
+	if err != nil || listing == nil || listing.Format != sidecar.EvsRepoFormat2 {
+		t.Fatalf("the vault's storage before the erasure: %+v, %v", listing, err)
 	}
 
 	replica, err := reader.Record()
@@ -262,19 +238,13 @@ func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) 
 		!slices.Equal(result.Erased, []sidecar.Id{target.EntryId}) || len(result.Missing) != 0 {
 		t.Fatalf("the writer did not erase the requested fixture note: %+v, %v", result, err)
 	}
-	if format == sidecar.EvsRepoFormat2 {
-		if result.Index == nil || !result.Index.Fenced || !result.Index.Completed || result.Index.Unproven ||
-			result.Index.DocumentCount != 1 {
-			t.Fatalf("format 2 did not complete the target document's index cut: %+v", result.Index)
-		}
-	} else if result.Index != nil {
-		t.Fatalf("format 1 unexpectedly used a companion index cut: %+v", result.Index)
+	if result.Index == nil || !result.Index.Fenced || !result.Index.Completed || result.Index.Unproven ||
+		result.Index.DocumentCount != 1 {
+		t.Fatalf("the target document's index cut did not complete: %+v", result.Index)
 	}
-	// Ordinary kept stream writes can leave the repo at format 1.
-	// The format-2 CUT itself must raise it before the reader resumes.
 	listing, err = readerRepo.ListRefs(world.ctx, nil)
-	if err != nil || listing == nil || listing.Format != format {
-		t.Fatalf("storage after erasure did not use EVS format %d: %+v, %v", format, listing, err)
+	if err != nil || listing == nil || listing.Format != sidecar.EvsRepoFormat2 {
+		t.Fatalf("the vault's storage after the erasure: %+v, %v", listing, err)
 	}
 	erasures, err := readerRepo.ReadErasures(world.ctx, 0)
 	if err != nil {
@@ -334,7 +304,7 @@ func runDaemonSignedVaultSearch(t *testing.T, format uint32, checkPrivacy bool) 
 		}
 		t.Log("both distinct vault searches completed with zero foreground EVS and GKM requests before and after signed erasure")
 	}
-	t.Logf("format %d verified the target ERASE, expired the old cursor and kept the control document", format)
+	t.Log("verified the target ERASE, expired the old cursor and kept the control document")
 }
 
 // Marks foreground calls only. The real Record ingester also reads EVS while

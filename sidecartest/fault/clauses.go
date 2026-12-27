@@ -81,6 +81,18 @@ var registeredClauses = []*ClauseRegistration{
 	RegisterClause("FS-62", "", "lease holder resync", Fs62LeaseHolderResync, ClauseOnT3("./evshost")),
 	RegisterClause("FS-62", "", "acl gate", Fs62AclGate, ClauseOnT3("./sidecart3")),
 
+	// the versionless purge with real deletion (purge_cases.go; owner decision 1586)
+	RegisterClause("FS-64", "", "cached head", Fs64CachedHead),
+	RegisterClause("FS-64", "", "cited elsewhere", Fs64CitedElsewhere),
+	RegisterClause("FS-65", "", "killed at the certainty", Fs65KilledAtTheCertainty),
+	RegisterClause("FS-65", "", "killed before the first delete", Fs65KilledBeforeTheFirstDelete),
+	RegisterClause("FS-65", "", "killed after half its deletes", Fs65KilledAfterHalfItsDeletes),
+	RegisterClause("FS-65", "", "a delete's answer lost", Fs65DeleteAnswerLost),
+	RegisterClause("FS-65", "", "a clock ahead", Fs65ClockAhead),
+	RegisterClause("FS-65", "", "two sweeps at once", Fs65TwoSweeps),
+	RegisterClause("FS-66", "", "the replacement pending", Fs66ReplacementPending),
+	RegisterClause("FS-67", "", "a removal racing a write", Fs67RemovalRacesAWrite),
+
 	RegisterClause("FS-68", "", "rules", Fs68Rules, ClauseOnT3("./evshost")),
 	RegisterClause("FS-68", "", "platform rule", Fs68PlatformRule, ClauseOnT3("./evshost")),
 	RegisterClause("FS-68", "", "config", Fs68Kind(protocol.RepoKind_REPO_KIND_CONFIG), ClauseOnT3("./evshost")),

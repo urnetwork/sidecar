@@ -292,8 +292,9 @@ var testUnlockKinds = map[SidecarActionKind]bool{
 	// one plan alone: TestUnlockTakesOneFinishAndNoStandingOne
 	SidecarActionThreadsFinish: false,
 	// by why it is asked: TestUnlockTakesARepositoryOfTheListForOneSession
-	SidecarActionGitRepositoryUse: false,
-	SidecarActionGitPush:          true,
+	SidecarActionGitRepositoryUse:  false,
+	SidecarActionGitPush:           true,
+	SidecarActionGivenFolderChange: true,
 }
 
 // A push of updates to one repository, as its request carries it.
@@ -322,6 +323,9 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 		action := &protocol.CanonicalAction{Kind: uint32(kind), Recipients: []string{"dana@example.com"}}
 		if kind == SidecarActionGitPush {
 			action = testUnlockPush(t, GitHostRefUpdate{Ref: "refs/heads/main", New: strings.Repeat("2", 40)})
+		}
+		if kind == SidecarActionGivenFolderChange {
+			action = testGivenFolderAction(t, true).Action
 		}
 		if act := approvalUnlockAct(action); takes && act == "" {
 			t.Errorf("kind %d has no words for a prompt", kind)

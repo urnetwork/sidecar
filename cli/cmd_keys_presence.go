@@ -66,6 +66,17 @@ func (self *urDaemonNetwork) presenceKeys(network string) ([]*sidecar.SidecarPre
 	return keys, provider != nil, err
 }
 
+// A target that knows whether the person is asked for a recovery code before their first key.
+type urKeysRecoveryTarget interface {
+	asksRecoveryCodeFirst(network string) bool
+}
+
+// See urKeysRecoveryTarget.
+func (self *urDaemonNetwork) asksRecoveryCodeFirst(network string) bool {
+	running, err := self.namedSidecar(network)
+	return err == nil && running.AsksRecoveryCodeFirst()
+}
+
 // An authenticator that can say beforehand why no key can be made on it.
 type urPresenceReasoner interface {
 	// See urKeysPresenceTarget.
@@ -170,6 +181,8 @@ type urPresenceKeysReply struct {
 	Authenticator bool `json:"authenticator,omitempty"`
 	// why none can be made on it now, an id of presence_refusal.go
 	Reason string `json:"reason,omitempty"`
+	// the person has this device alone and no recovery code: they are asked for one before their first key
+	AsksRecoveryCode bool `json:"asks_recovery_code,omitempty"`
 	// the key_ids this device registered, and removed, and the network's log does not have yet
 	Adding   []string `json:"adding,omitempty"`
 	Removing []string `json:"removing,omitempty"`
@@ -268,6 +281,9 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					Keys: []*urPresenceKeyItem{}, Authenticator: authenticator, Reason: keys.presenceReason(),
 					Adding: urKeyIdsHex(adding), Removing: urKeyIdsHex(removing),
 				}
+				if recovery, ok := target.(urKeysRecoveryTarget); ok {
+					reply.AsksRecoveryCode = recovery.asksRecoveryCodeFirst(params.Network)
+				}
 				for _, key := range presenceKeys {
 					reply.Keys = append(reply.Keys, urPresenceKeyItemOf(key))
 				}
@@ -328,7 +344,17 @@ func urPresenceCheckTimeout() time.Duration {
 
 // ur keys add-presence: after the person's yes on /dev/tty, a new key on this host's authenticator.
 func runUrKeysAddPresence(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	confirmed, err := confirmOnTty(cli, "Register a presence key on this host? The authenticator asks for biometry, a passcode or a touch.")
+	network := urOptionString(options, "--network")
+	question := "Register a presence key on this host? The authenticator asks for biometry, a passcode or a touch."
+	listed := &urPresenceKeysReply{}
+	if err := cli.callDaemon(ctx, urMethodKeysList, &urNetworkParams{Network: network}, false, listed); err != nil {
+		return err
+	}
+	if listed.AsksRecoveryCode {
+		question = "This is your only device, and you have no recovery code. If you lose it, only a code brings you back: " +
+			"ur keychain recovery-rotate makes one. Register a presence key without a code?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -336,7 +362,7 @@ func runUrKeysAddPresence(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	return urAddPresenceKey(ctx, cli, urOptionString(options, "--network"))
+	return urAddPresenceKey(ctx, cli, network)
 }
 
 // The confirmed call that registers a key in network, and its line.

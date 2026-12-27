@@ -326,10 +326,6 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 		ConfigWait: sidecar.evsConfigWait, ConfigFollow: sidecar.evsConfigFollow, Clock: sidecar.clock, Log: sidecar.log, Settings: &settings}); err != nil {
 		return err
 	}
-	if host.format2Reader() != nil {
-		self.evs.EnableFormat2Reader()
-		self.evs.format2Source = host.Format2Gate
-	}
 	self.evs.EnablePrefixRules(sidecar.EvsPrefixRulesArgs())
 	return self.evs.StartSubscriptions()
 }

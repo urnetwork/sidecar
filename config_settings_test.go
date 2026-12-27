@@ -153,7 +153,7 @@ func TestAHeadsVersioningRulesAndDirectoryApplyNothing(t *testing.T) {
 // them on; and a Team once the config names a directory.
 func TestServiceSettingsFieldsDefaultsAndClosedValues(t *testing.T) {
 	net := newTestConfigNet(t)
-	if honored := net.log.State().TeamSettings(); *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true}) {
+	if honored := net.log.State().TeamSettings(); *honored != (ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true, DirectLinks: true}) {
 		t.Fatalf("the defaults: %+v", honored)
 	}
 	cases := []struct {
@@ -162,17 +162,17 @@ func TestServiceSettingsFieldsDefaultsAndClosedValues(t *testing.T) {
 	}{
 		{
 			settings: &protocol.ServiceSettings{WitnessBoundHours: 48},
-			want:     ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true},
+			want:     ConfigTeamSettings{Known: true, RecordCost: true, GoApps: true, DirectLinks: true},
 		},
 		{
 			settings: &protocol.ServiceSettings{MailStrict: true, RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_OFF, RecordRequired: true,
-				GoApps: protocol.GoAppsMode_GO_APPS_MODE_OFF},
+				GoApps: protocol.GoAppsMode_GO_APPS_MODE_OFF, DirectLinks: protocol.DirectLinksMode_DIRECT_LINKS_MODE_OFF},
 			want: ConfigTeamSettings{Known: true, MailStrict: true, RecordRequired: true},
 		},
 		{
 			settings: &protocol.ServiceSettings{RecordCost: protocol.RecordCostMode_RECORD_COST_MODE_ON, RecordRequired: true,
-				GoApps: protocol.GoAppsMode_GO_APPS_MODE_ON},
-			want: ConfigTeamSettings{Known: true, RecordCost: true, RecordRequired: true, GoApps: true},
+				GoApps: protocol.GoAppsMode_GO_APPS_MODE_ON, DirectLinks: protocol.DirectLinksMode_DIRECT_LINKS_MODE_ON},
+			want: ConfigTeamSettings{Known: true, RecordCost: true, RecordRequired: true, GoApps: true, DirectLinks: true},
 		},
 	}
 	configVersion := uint64(1)

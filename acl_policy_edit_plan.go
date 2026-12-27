@@ -363,6 +363,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 	if err := self.aclPolicyEditEffects(state, save, plan); err != nil {
 		return nil, nil, nil, err
 	}
+	plan.Warnings = append(plan.Warnings, aclPolicyFollowWarnings(state, policy, plan)...)
 	if len(plan.Failed) == 0 {
 		if plan.Digest, err = aclPolicyEditDigest(save, plan.Warnings); err != nil {
 			return nil, nil, nil, err

@@ -292,6 +292,8 @@ func importSetupFailure(reference *ProgramImportReference, step string, err erro
 		return code, "The installed import is too large to keep."
 	case errors.Is(err, ErrProgramImportLink):
 		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
+	case errors.Is(err, ErrProgramImportPackage):
+		return code, cmp.Or(programImportHarnessNames[reference.Fields.GetHarness()], "The harness") + " could not be downloaded, or was not the version this release names."
 	case errors.Is(err, ErrProgramImportNoDriver):
 		return code, "This enclave's release cannot run an import's harness."
 	case errors.Is(err, ErrProgramImportBudgetHeld):

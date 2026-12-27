@@ -11,7 +11,11 @@
 //	                            network it joins the hosted store the same way, once another of the network's stores
 //	                            moved there (storage_join_hosted.go)
 //
-// The daemon goes on joining after ur ends, so an interrupted wait loses nothing and the command may be run again.
+// What this device kept of its own comes along, by the same yes (sidecar's storage_join_page.go, owner decision 1593): before the
+// question ur says what that is, and afterwards how far it is, which names changed, who could read something there who can't
+// here, which the person answers for each, and what stays. The page's act answers wherever the page has the question.
+//
+// The daemon goes on joining and bringing after ur ends, so an interrupted wait loses nothing and the command may be run again.
 
 package cli
 
@@ -121,6 +125,10 @@ func urStorageJoinWait(ctx context.Context, cli *urCli, network string, done fun
 
 // ur storage join.
 func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device string) error {
+	bring := newUrStorageBring(cli, network)
+	if goesOn, err := bring.begin(ctx); !goesOn || err != nil {
+		return err
+	}
 	before := &urStorageJoinReply{}
 	if err := cli.callDaemon(ctx, urMethodStorageJoinStatus, &urStorageJoinParams{Network: network, Refresh: true}, false, before); err != nil {
 		return err
@@ -153,7 +161,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 	}
 	if reply.Joined != nil {
 		cli.printf("%s\n", urStorageJoinUses(reply))
-		return nil
+		return bring.follow(ctx, false)
 	}
 	if candidate == nil {
 		offline := false
@@ -175,7 +183,14 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		}
 		return errors.New("no store to join: its device is offline, or the network has none (`ur indexer add --store` on a daemon makes one)")
 	}
+	comes := false
 	if !candidate.Confirmed {
+		page, err := bring.page(ctx)
+		if err != nil {
+			return err
+		}
+		along := urStorageBroughtText(page.Parts, page.ByteCount)
+		comes = along != ""
 		tty, err := cli.openTty()
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -186,17 +201,16 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 			fmt.Fprintf(tty, "Join the network's store on device %s.\n", candidate.Holder)
 		}
 		fmt.Fprintf(tty, "There, or on another device that store admits, run: ur approve device %s\n", reply.SidecarId)
+		if along != "" {
+			fmt.Fprintf(tty, "Comes along: %s. Nothing is overwritten. If two things have the same name, both stay.\n", along)
+		}
 		fmt.Fprintf(tty, "Compare every digit with the safety number it shows.\n%s\n", sidecar.FormatSafetyNumber(candidate.SafetyNumber))
 		tty.Close()
 		confirmed, err := confirmOnTty(cli, "Do the numbers match?")
 		if err != nil {
 			return err
 		}
-		params := &urStorageJoinParams{Network: network, Holder: &candidate.Holder, Number: candidate.SafetyNumber}
-		if !confirmed {
-			params.Number, params.Decline = "", true
-		}
-		if err := cli.callDaemon(ctx, urMethodStorageJoin, params, true, &urStorageJoinReply{}); err != nil {
+		if err := bring.answer(ctx, page, candidate, confirmed); err != nil {
 			return err
 		}
 		if !confirmed {
@@ -214,13 +228,13 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return err
 	}
 	cli.printf("%s\n", urStorageJoinUses(joined))
-	return nil
+	return bring.follow(ctx, comes)
 }
 
 // What a device that joined says of the store it uses.
 func urStorageJoinUses(join *urStorageJoinReply) string {
 	if join.Hosted {
-		return "This device uses the network's hosted storage. What it kept itself waits to move: ur storage migrate"
+		return "This device uses the network's hosted storage."
 	}
 	return fmt.Sprintf("This device uses the network's store on %s.", *join.Joined)
 }

@@ -58,8 +58,8 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
-// What stands in place of what the daemon can't do yet, as run a template.
-const urNotYet = "This isn't available yet."
+// What stands in place of a template's review while the daemon can't run one.
+const urNoCloudComputer = "No cloud computer is on offer for this right now. Try again later."
 
 // What a card says of its price, with every digit, as its preview says it. A device with no enclave provider has none to
 // show.

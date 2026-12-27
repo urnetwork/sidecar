@@ -37,8 +37,6 @@ func init() {
 // The plans component on one Sidecar: its support log, the report its plan sources share, and its plan store, made
 // at first use, since the connection store it reads may construct after this component.
 type sidecarPlans struct {
-	// A managed task link owns no plan credentials.
-	google atomic.Pointer[googlePlanRegistration]
 	// Active only for the full, enrolled ur.io Worker.
 	page atomic.Pointer[PlanPageHost]
 	// A native device that a test has stand in for that Worker: its calls leave as a page's do.
@@ -66,7 +64,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 	if self.store != nil {
 		return self.store, nil
 	}
-	connections, err := sidecarComputeComponent[ConnectionStore](sidecar, planConnectionComponentName)
+	connections, err := newPlanConnectionStore(sidecar)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +77,9 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 		Definitions: definitions,
 		Settings:    sidecar.planSettings(),
 		Enclave:     func() bool { return webSearchSidecarEnclave(sidecar) },
+		Notes: func() (SidecarStore, error) {
+			return sidecar.LocalStore().Directory(connectionNotesDirectory, connectionNotesClass)
+		},
 	})
 	if err != nil {
 		return nil, err

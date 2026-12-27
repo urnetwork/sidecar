@@ -352,7 +352,7 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
-	// What the network's rules want before this device's person can have an address (mail_rules.go), nil for nothing.
+	// Why this device's person can have no address (mail_rules.go), nil where they can.
 	// Each device tells it of its own person, so a paired device's receiver never does.
 	Rules *MailRulesStatus `json:"-"`
 	// What another device began of turning mail on here and never finished, which a person may have this device start
@@ -429,16 +429,20 @@ type MailClient struct {
 	blocks mailBlockCache
 	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
 	blockPublishTurn chan struct{}
+	fillMark         mailFillMark
 	listRules        mailListRuleParts
+	spam             mailSpamParts
 	networkId        Id
 	sidecarId        Id
 	store            SidecarStore
 	// the files of messages that are being written (mail_draft_file.go)
 	draftFiles SidecarStore
-	secrets    SidecarSecrets
-	settings   *MailSettings
-	clock      Clock
-	log        Logger
+	// the files of paired devices' messages (mail_remote_files_server.go)
+	remoteFiles mailRemoteFiles
+	secrets     SidecarSecrets
+	settings    *MailSettings
+	clock       Clock
+	log         Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -1483,6 +1487,8 @@ type MailAliasCreateArgs struct {
 	// A group address this mailcfg holds, whose repo the alias delivers to, for mail_alias_create's group; empty
 	// delivers to this device's member's mailbox.
 	Group string
+	// The address is an agent's own, LocalPart its name (CreateAgentAddress): never beside Group.
+	Agent bool
 	// What the outward action carries to the gate (I-8).
 	Action MailConfigActionArgs
 }
@@ -1493,6 +1499,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if args.Agent && args.Group != "" {
+		return nil, fmt.Errorf("%w: an agent's address in a group", ErrMailClientInvalid)
+	}
 	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
 		return nil, err
 	}
@@ -1501,6 +1510,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 			return nil, err
 		}
 		return remote.createAlias(ctx, args)
+	}
+	if args.Agent {
+		return self.CreateAgentAddress(ctx, &MailAgentAddressArgs{Agent: args.LocalPart, Action: args.Action})
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
@@ -1517,7 +1529,7 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 		create.MailboxRepoId = mailboxId
 	}
 	lookup, err := config.CreateAddress(ctx, create)
-	return lookup, self.rulesRefusal(err)
+	return lookup, err
 }
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
@@ -1561,27 +1573,25 @@ func (self *MailClient) deleteAlias(ctx context.Context, localPart string, expec
 type MailAgentAddressArgs struct {
 	// The agent's name, the address's local part: <agent>@<net>.<root>.
 	Agent string
-	// The member who sponsors the agent, whose mailbox the address delivers to (§15.8's agent row).
+	// The member who sponsors the agent, whose mailbox the address delivers to (§15.8's agent row); zero for this
+	// device's own.
 	SponsorMemberId Id
 	Action          MailConfigActionArgs
 }
 
-// An agent's address, made at its registration in its sponsor's mailbox ([R:product] §2.2 N2): an outward action as
-// an alias is.
+// An agent's address, made in its sponsor's mailbox once a person decides on it (§15.8's agent row; 1593): an outward
+// action as an alias is, and removed as one (DeleteAlias). The agent's mail is the sponsor's to read, and is untrusted
+// input to the agent as any mail is. ErrMailConfigAddressTaken where the name is another address of the network.
 func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentAddressArgs) (*MailAddressLookup, error) {
-	if args == nil || args.SponsorMemberId == (Id{}) {
-		return nil, fmt.Errorf("%w: no agent or sponsor", ErrMailClientInvalid)
+	if args == nil {
+		return nil, fmt.Errorf("%w: no agent", ErrMailClientInvalid)
 	}
 	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
 		return nil, err
 	}
-	repos, _, err := self.mailRepos()
+	mailboxId, err := self.sponsorMailboxId(args.SponsorMemberId)
 	if err != nil {
 		return nil, err
-	}
-	mailboxId, ok := repos.Mailbox(args.SponsorMemberId)
-	if !ok {
-		return nil, ErrMailNoMailbox
 	}
 	config, err := self.syncedConfig(ctx)
 	if err != nil {
@@ -1593,7 +1603,35 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 		MailboxRepoId: mailboxId,
 		Action:        args.Action,
 	})
-	return lookup, self.rulesRefusal(err)
+	if err != nil {
+		return nil, err
+	}
+	return mailAgentAddressOf(lookup)
+}
+
+// The mailbox of memberId, a zero one this device's own member.
+func (self *MailClient) sponsorMailboxId(memberId Id) (Id, error) {
+	if memberId == (Id{}) {
+		return self.mailboxId()
+	}
+	repos, _, err := self.mailRepos()
+	if err != nil {
+		return Id{}, err
+	}
+	mailboxId, ok := repos.Mailbox(memberId)
+	if !ok {
+		return Id{}, ErrMailNoMailbox
+	}
+	return mailboxId, nil
+}
+
+// lookup as an agent's address: ErrMailConfigAddressTaken where the use that a decision let run before made the person's
+// own address of that name, since the action names the address and not whose it is.
+func mailAgentAddressOf(lookup *MailAddressLookup) (*MailAddressLookup, error) {
+	if lookup.Kind != protocol.MailAddressKind_MAIL_ADDRESS_AGENT {
+		return nil, ErrMailConfigAddressTaken
+	}
+	return lookup, nil
 }
 
 // A group's creation on a device paired with the Community receiver (the file header's remote row), which a paired
@@ -1634,7 +1672,7 @@ func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupAr
 	}
 	defer self.lookAgain()
 	repo, err := repos.FiledBy(fileStatement).CreateGroup(ctx, config, args)
-	return repo, self.rulesRefusal(err)
+	return repo, err
 }
 
 // A member joined to a group (`ur id group-add`, the only way in, §16.11): the mailcfg record and the RepoGrant.
@@ -1684,7 +1722,7 @@ func (self *MailClient) networkRow() NetworkLabelRow {
 	if row.Label == "" {
 		row = self.sidecar.networkLabelTableRow()
 	}
-	return networkLabelRowAt(row, self.clock.Now())
+	return networkLabelRowAt(row, self.clock.Now()).forMail()
 }
 
 // The domain whose mail a receiver of socketName takes, smtp/25/mx or a Team scope's beneath it, by the network's alias

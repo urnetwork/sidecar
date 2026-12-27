@@ -1842,10 +1842,10 @@
       "tier": "O",
       "group": "agent_only",
       "milestone": "M14",
-      "local": "not_available_yet",
+      "local": "person",
       "hosted": "needs_enclave",
       "agent_only": true,
-      "description": "In an agent-only network only, the agent's answer to an approval its own run asked for (approval_pending), recorded in the audit.",
+      "description": "Answers an approval that a run asked for (approval_pending). In a network with a person only the person answers it, on a device of theirs, and this says so. In an agent-only network, at its enclave, the agent answers its own run's, which the audit records.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2687,14 +2687,14 @@
     },
     {
       "name": "buy",
-      "title": "Buy with x402",
-      "tier": "O",
+      "title": "How to buy",
+      "tier": "R",
       "group": "control_plane",
       "milestone": "M4",
-      "local": "not_available_yet",
+      "local": "person",
       "hosted": "control_plane",
       "hosted_milestone": "M4",
-      "description": "Buy one x402 SKU for this network, within the agent key's payment cap: called without payment, it answers the SKU's x402 terms; called again with the signed payment, it settles and applies the purchase.",
+      "description": "How something is bought for this network. No tool pays: it buys nothing, and says where the person buys it themself, or where an agent-only network's agent pays with its own wallet.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -2702,23 +2702,16 @@
             "type": "string",
             "description": "the network to act on, by id or name; omitted, the project's or the only one"
           },
-          "payment": {
-            "type": "string",
-            "description": "the signed x402 payment payload, base64, for the terms an earlier call answered"
-          },
           "sku": {
             "type": "string",
-            "description": "the SKU's id, as GET /x402/skus lists it"
+            "description": "what to buy, as GET /x402/skus lists it"
           }
         },
-        "required": [
-          "sku"
-        ],
         "additionalProperties": false
       },
       "annotations": {
-        "readOnlyHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "openWorldHint": false
       }
     },
     {
@@ -3729,8 +3722,7 @@
       "group": "compute",
       "milestone": "M12",
       "local": "served",
-      "hosted": "control_plane",
-      "hosted_milestone": "M12a",
+      "hosted": "needs_enclave",
       "description": "Your compute budget, its caps and what is left where this device knows them, and whether your person's network can pay for remote models and web searches now. It never shows the network's balance.",
       "input_schema": {
         "type": "object",
@@ -5519,14 +5511,13 @@
     },
     {
       "name": "disclosure_ack",
-      "title": "Acknowledge a disclosure",
-      "tier": "O",
-      "group": "agent_only",
+      "title": "Read a disclosure to acknowledge",
+      "tier": "R",
+      "group": "disclosures",
       "milestone": "M14",
-      "local": "not_available_yet",
+      "local": "served",
       "hosted": "needs_enclave",
-      "agent_only": true,
-      "description": "In an agent-only network only, the agent's own signed acknowledgment of a disclosure: called without version, it returns the disclosure's whole text and version; called with that version, it acknowledges it. Nothing is acknowledged by any other call.",
+      "description": "What a service or provider can see, whole, with the version that is acknowledged. It acknowledges nothing: the person does that on their own device, and the answer says how.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -5537,10 +5528,6 @@
           "network": {
             "type": "string",
             "description": "the network to act on, by id or name; omitted, the project's or the only one"
-          },
-          "version": {
-            "type": "string",
-            "description": "the version the earlier call returned with the whole text"
           }
         },
         "required": [
@@ -5549,8 +5536,8 @@
         "additionalProperties": false
       },
       "annotations": {
-        "readOnlyHint": false,
-        "openWorldHint": true
+        "readOnlyHint": true,
+        "openWorldHint": false
       }
     },
     {
@@ -10315,7 +10302,7 @@
       "tier": "R",
       "group": "control_plane",
       "milestone": "M4",
-      "local": "not_available_yet",
+      "local": "served",
       "hosted": "control_plane",
       "hosted_milestone": "server main",
       "description": "Get available URnetwork VPN provider locations",
@@ -10394,7 +10381,7 @@
       "tier": "O",
       "group": "control_plane",
       "milestone": "M4",
-      "local": "not_available_yet",
+      "local": "hosted",
       "hosted": "control_plane",
       "hosted_milestone": "server main",
       "description": "Create an HTTPS and SOCKS5 proxy for this network that leaves the network at a chosen location. The result holds the proxy's URLs and its credential, which anyone holding it can use until the proxy is released; it opens a client billed to the network, within the agent key's caps and locations.",
@@ -10423,7 +10410,7 @@
       "tier": "W",
       "group": "control_plane",
       "milestone": "M4",
-      "local": "not_available_yet",
+      "local": "hosted",
       "hosted": "control_plane",
       "hosted_milestone": "server main",
       "description": "Release a proxy proxy_create made, ending its client; its credential stops working.",
@@ -14745,7 +14732,7 @@
       "tier": "R",
       "group": "control_plane",
       "milestone": "M12a",
-      "local": "not_available_yet",
+      "local": "hosted",
       "hosted": "control_plane",
       "hosted_milestone": "M12a",
       "description": "Usage per agent key per UTC day, counts only: bytes through its proxies and exits, enclave hours, model calls and their charges, searches, and purchases with their x402 settlement ids. Never sites, destinations, content, DNS queries or IP addresses.",

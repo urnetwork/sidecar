@@ -85,7 +85,6 @@ func TestEvsExportFormat2PointersAndStubs(t *testing.T) {
 		reader.client.args.Gkm = writer.gkm
 		reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 		reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-		reader.client.EnableFormat2Reader()
 		dir := filepath.Join(t.TempDir(), "format2.git")
 		result, err := reader.client.Repo(writer.world.repoId).Export(ctx, &EvsExportArgs{Dir: dir})
 		if err != nil {
@@ -142,9 +141,6 @@ func TestEvsExportFormat2DropListsAVersionTheRulesPassOver(t *testing.T) {
 	test, server := newEvsPrefixDropTest(t)
 	writer := test.writer
 	ctx := context.Background()
-	writer.server.format2 = true
-	writer.test.client.SetFormat2Source(func() bool { return true })
-	writer.test.client.EnableFormat2Reader()
 	writer.world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: test.admin.sidecarId.Bytes()}}
 	if _, err := writer.write(t, "src/main.go", evsTestEdited("src/main.go", 2000, 0)); err != nil {
 		t.Fatal(err)
@@ -166,7 +162,6 @@ func TestEvsExportFormat2DropListsAVersionTheRulesPassOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := test.ruledReader("exporter")
-	reader.client.EnableFormat2Reader()
 	dir := filepath.Join(t.TempDir(), "ruled.git")
 	result, err := reader.client.Repo(writer.world.repoId).Export(ctx, &EvsExportArgs{Dir: dir})
 	if err != nil {
@@ -232,7 +227,6 @@ func TestEvsExportFormat2CountsACancelOnlyOfOneWhoMayDrop(t *testing.T) {
 		reader.client.args.Gkm = writer.gkm
 		reader.client.args.Transport = &evsTestTransport{handler: writer.server}
 		reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
-		reader.client.EnableFormat2Reader()
 		reader.clock.advance(pushed.NotBefore.Sub(reader.clock.Now()) + time.Hour)
 		dir := filepath.Join(t.TempDir(), "cancelled.git")
 		if _, err := reader.client.Repo(writer.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: dir}); err != nil {

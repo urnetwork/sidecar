@@ -145,6 +145,17 @@ func (self *logHandoffWorld) prune(holder *sidecar.ConfigSequencer) {
 	self.t.Helper()
 	ctx, id := self.t.Context(), self.world.NetworkId()
 	first := self.log(holder).Tip.GetVersion() + 1
+	self.fold(holder)
+	retention, err := holder.Retain(ctx, id, self.world.Clock().Now().Add(31*24*time.Hour), nil)
+	if err != nil || retention.Point != first || retention.DeletedCount == 0 {
+		self.t.Fatalf("the retention pass: %+v %v, want entries from %d", retention, err, first)
+	}
+}
+
+// Two bases at holder that fold what stands before them.
+func (self *logHandoffWorld) fold(holder *sidecar.ConfigSequencer) {
+	self.t.Helper()
+	ctx, id := self.t.Context(), self.world.NetworkId()
 	for range 2 {
 		state, err := holder.State(ctx, id)
 		if err != nil {
@@ -157,10 +168,6 @@ func (self *logHandoffWorld) prune(holder *sidecar.ConfigSequencer) {
 		if _, err := self.world.PostFold(sidecartest.ConfigSequencerAdmission{Core: holder}, rows); err != nil {
 			self.t.Fatal(err)
 		}
-	}
-	retention, err := holder.Retain(ctx, id, self.world.Clock().Now().Add(31*24*time.Hour), nil)
-	if err != nil || retention.Point != first || retention.DeletedCount == 0 {
-		self.t.Fatalf("the retention pass: %+v %v, want entries from %d", retention, err, first)
 	}
 }
 

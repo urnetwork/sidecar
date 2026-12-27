@@ -16,8 +16,8 @@
 //	          keys, down to the roots the policy pins by hash: they grant nothing by themselves
 //
 // A Google incarnation passes only where its machine type's row and the profile its evidence matched say the same of
-// every register (cloudReleaseHoldsGoogle). No release publishes the file yet, so in production every Google incarnation
-// that needs it is refused.
+// every register (cloudReleaseHoldsGoogle). build/cloud/gcpmeasure writes the file from the image and one recorded boot
+// of it on each machine type; a release without it is refused by build/cloud/release-check.zsh.
 
 package sidecar
 
@@ -155,7 +155,7 @@ func parseCloudReleaseMeasurements(document []byte, manifest *CloudReleaseManife
 }
 
 // Whether the row holds the registers of its CPU type and no other's: RTMR0-3 on TDX; on SEV-SNP vTPM PCRs, each once
-// with its events, the binding one among them.
+// with its events, the binding one among them, which the boot itself measures nothing into.
 func (self *CloudReleaseGcpMachine) registersOfCpu() bool {
 	rtmrs := []string{self.Rtmr0, self.Rtmr1, self.Rtmr2, self.Rtmr3}
 	switch self.Cpu {
@@ -168,7 +168,7 @@ func (self *CloudReleaseGcpMachine) registersOfCpu() bool {
 		registers := []string{}
 		for _, replayed := range self.Replayed {
 			if replayed == nil || !cloudReleasePcrPattern.MatchString(replayed.Register) || slices.Contains(registers, replayed.Register) ||
-				len(replayed.Events) == 0 || slices.ContainsFunc(replayed.Events, func(event string) bool { return !cloudReleaseSha256Pattern.MatchString(event) }) {
+				len(replayed.Events) == 0 && replayed.Register != computePolicyBindingRegister || slices.ContainsFunc(replayed.Events, func(event string) bool { return !cloudReleaseSha256Pattern.MatchString(event) }) {
 				return false
 			}
 			registers = append(registers, replayed.Register)

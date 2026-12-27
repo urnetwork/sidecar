@@ -1,32 +1,28 @@
-// §19.11's format2 gate as evs reads it (§11.6's format row, D-OPS-10, D-PHASE-10; EVS2-M10-05): the networks
-// whose pushes may carry format 2, each repo migrating at its first such push (repo_format.go), and the purge and drop
-// modes EVSB-M10-01, -02, -03, -05 and -06 read before they delete anything. The host reads config/<env>/sidecar.yml
-// every 60 s (ServiceHost.Gates, host_gates.go), so an engine asks on each request and keeps no answer: a network is
-// in when the gate is enabled and the network is listed or its bucket is under the percent, an absent or unparsable
-// file reads as off, and a purge or drop mode that is not exactly `on` reads observe, so every failure keeps content.
-//
-// Every answer here fails closed: a host with no gates admits nothing and observes, as a missing file does.
+// Format 2's purge and drop modes as evs reads them (§19.11's format2 line, D-OPS-10; EVS2-M10-05), which EVSB-M10-01,
+// -02, -03, -05 and -06 read before they delete anything. Format 2 itself has no gate: it is the format of every store,
+// so a new repo's repo/ carries it (place.go) and evs takes it from every network. The host reads
+// config/<env>/sidecar.yml every 60 s (ServiceHost.Gates, host_gates.go), so an engine asks on each request and each
+// deletion and keeps no answer. A mode that is not exactly `on` reads observe, an absent or unparsable file's too, so
+// every failure keeps content.
 
 package evsservice
 
 import (
-	"github.com/urnetwork/connect"
+	"errors"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// The format2 gate as the engine reads it. Safe for concurrent use; no method does I/O, so each may be called on a
+// Format 2's modes as the engine reads them. Safe for concurrent use; no method does I/O, so each may be called on a
 // request's path.
 type Format2Gate interface {
-	// Whether the network's pushes may carry format 2, and so raise its repos to format 2.
-	Admits(networkId sidecar.Id) bool
 	// Whether the purge deletes replaced versionless content, or only logs its candidates (D-TEST-12).
 	PurgeMode() sidecar.Format2Mode
 	// Whether drop jobs delete dropped history, or only run through verify (D-TEST-18).
 	DropMode() sidecar.Format2Mode
 }
 
-// The gate over a host's ServiceGates, read on each call so a reread moves it within the host's interval. A nil
+// The modes over a host's ServiceGates, read on each call so a reread moves it within the host's interval. A nil
 // host, or one that set no gates, answers closed.
 type hostFormat2Gate struct {
 	host *sidecar.ServiceHost
@@ -44,10 +40,6 @@ func (self *hostFormat2Gate) gate() sidecar.Format2Gate {
 	return self.host.GatesOrClosed().Format2()
 }
 
-func (self *hostFormat2Gate) Admits(networkId sidecar.Id) bool {
-	return self.gate().Admits(connect.Id(networkId))
-}
-
 func (self *hostFormat2Gate) PurgeMode() sidecar.Format2Mode {
 	return self.gate().Purge()
 }
@@ -56,14 +48,21 @@ func (self *hostFormat2Gate) DropMode() sidecar.Format2Mode {
 	return self.gate().Drop()
 }
 
-// Every network out and every mode observe: what an absent file answers, and what a job reads when it is given no
-// gate, so nothing is deleted on a gate nobody set.
-type ClosedFormat2Gate struct{}
-
-// No.
-func (self ClosedFormat2Gate) Admits(networkId sidecar.Id) bool {
-	return false
+// The modes a deleting job on host reads: given, or the host's own where its composition named none, as the engine reads
+// them. A host with no gates is refused, so a composition that forgot them fails to start and does not keep everything in
+// silence.
+func jobFormat2Gate(host *sidecar.ServiceHost, given Format2Gate) (Format2Gate, error) {
+	if given != nil {
+		return given, nil
+	}
+	if host == nil || host.Gates == nil {
+		return nil, errors.New("evs needs its host's gates, which say whether the purge and the drops delete")
+	}
+	return NewFormat2Gate(host), nil
 }
+
+// Every mode observe: what an absent file answers.
+type ClosedFormat2Gate struct{}
 
 // Observe.
 func (self ClosedFormat2Gate) PurgeMode() sidecar.Format2Mode {

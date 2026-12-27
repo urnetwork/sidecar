@@ -389,11 +389,16 @@ func TestUrStorageMoveOfAnotherDevice(t *testing.T) {
 		changes bool
 		acts    int
 	}{{answer: "n"}, {answer: "", changes: true}, {answer: "y", changes: true, acts: 1}} {
-		lost.LostChanges = test.changes
+		lost.LostChanges, lost.SignOut = test.changes, sidecar.DeviceSignOutNone
+		says := "It will be removed from your network.\nWhat was only on sam-phone is gone: "
+		if test.changes {
+			lost.SignOut = sidecar.DeviceSignOutEnds
+			says = "It will be removed from your network.\nIt's also signed out of URnetwork. Its VPN and providing stop until you sign in there again.\nWhat was only on sam-phone is gone: "
+		}
 		migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{lost}}, acts: []*sidecar.DaemonStorageMigrateReply{{}}}
 		out, asked := testUrMove(t, startTestUrMoveDaemon(t, migrations, nil), test.answer)
 		acts := migrations.actsTaken()
-		if asked != "Continue without sam-phone? [y/N] " || !strings.Contains(out, "It will be removed from your network.\nWhat was only on sam-phone is gone: ") ||
+		if asked != "Continue without sam-phone? [y/N] " || !strings.Contains(out, says) ||
 			strings.Contains(out, "Changes made after 2027-01-15T08:00:00Z could be missing too") != test.changes || len(acts) != test.acts {
 			t.Errorf("%+v: %d acts, asked %q, said:\n%s", test, len(acts), asked, out)
 		}

@@ -180,6 +180,24 @@ func evsSealPurge(view *PushView, partLists []*protocol.EvsPurgeList, roomByteCo
 	return purge
 }
 
+// Counts the ids the replaced versions name, whatever the push's own versions name again and before any list is made of
+// them: what people replaced or removed, beside which the monitor reads what was deleted (owner decision 1586). A push
+// refused after its record counts as well, and one whose parts were recorded again, so the count only ever reads high.
+func (self *EvsEngine) countReplaced(purge *pushPurge) {
+	idCount := 0
+	for _, replaced := range purge.replaced {
+		idCount += len(replaced.Version.GetSlotIds())
+		for _, locator := range replaced.Version.GetChain() {
+			if len(locator.GetId()) != 0 {
+				idCount += 1
+			}
+		}
+	}
+	if 0 < idCount {
+		self.metrics.versionlessReplaced.Add(float64(idCount))
+	}
+}
+
 // The PurgeCommit step 8 hands PurgeSink for this attempt's commit at version, nil when its record lists nothing the
 // purge takes (none, or marked: the sweep's).
 func (self *pushAttempt) purgeCommit(version uint64) *PurgeCommit {

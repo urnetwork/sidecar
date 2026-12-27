@@ -329,7 +329,7 @@ func (self *AclState) publishDecision(subject AclSubject, socketName string, app
 		return aclDeny(AclReasonNoGrant)
 	}
 	nowMs := now.UnixMilli()
-	resolved := self.resolve(&subject, nowMs)
+	resolved := self.resolvePublisher(&subject, nowMs)
 	if resolved.deny != 0 {
 		return aclDeny(resolved.deny)
 	}
@@ -391,14 +391,14 @@ func (self *AclState) edgeFindDecision(socketName string, memberId Id, nowMs int
 	}
 	for i := range self.sidecars {
 		sidecar := &self.sidecars[i]
-		if sidecar.hardDeny(nowMs) != 0 {
+		if sidecar.hardDeny(nowMs) != 0 && !sidecar.publishes {
 			continue
 		}
-		if memberId != (Id{}) && (sidecar.memberId != memberId || !self.sidecarConsented(sidecar)) {
+		if memberId != (Id{}) && (sidecar.memberId != memberId || !sidecar.publishes && !self.sidecarConsented(sidecar)) {
 			continue
 		}
 		subject := AclSidecarSubject(sidecar.id)
-		resolved := self.resolve(&subject, nowMs)
+		resolved := self.resolvePublisher(&subject, nowMs)
 		if resolved.deny != 0 {
 			continue
 		}

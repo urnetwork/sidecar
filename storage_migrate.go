@@ -55,8 +55,8 @@ var (
 	ErrStorageMigrationState = errors.New("storage: the migration is not in a state that takes this")
 	// The migration's run is under way in this process.
 	ErrStorageMigrationRunning = errors.New("storage: the migration is running")
-	// A part this track does not build, failing closed.
-	ErrStorageMigrationIncomplete = errors.New("storage: this migration step is not built")
+	// The step can't be made from this device or not to that store, failing closed.
+	ErrStorageMigrationIncomplete = errors.New("storage: the move can't go on from here")
 	// A clash waits for the person's answer: §18's STORAGE_CLASH_OPEN, which Start answers until every clash is
 	// answered.
 	ErrStorageClashOpen = errors.New("storage: a clash waits for an answer")
@@ -187,8 +187,6 @@ type SidecarMigrationRepo struct {
 	CopyBegan bool `json:"copy_began,omitempty"`
 	// A whole move's repo that its log names and of which its source holds nothing (emptyAtSource).
 	Unplaced bool `json:"unplaced,omitempty"`
-	// The destination of a whole move keeps a place for the repo, which this move opened there and has to fill or give back.
-	Reserved bool `json:"reserved,omitempty"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and
@@ -222,6 +220,10 @@ type SidecarMigrationRepo struct {
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
 	MismatchKey string `json:"mismatch_key,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Whom the person let read the repo in the destination who can't read it in the source (storage_bring_readers.go).
+	ReaderIds []Id `json:"reader_ids,omitempty"`
+	// Why a merge left the repo in its source with no question asked, a StorageStays* value (storage_bring_rest.go).
+	Stayed string `json:"stayed,omitempty"`
 }
 
 // Whether this device moves the repo without a question: it is an admin of it, or joins the admins of its own member's.
@@ -276,6 +278,9 @@ type SidecarMigrationClash struct {
 	Reviewed    bool                       `json:"reviewed,omitempty"`
 	// Why an answer's effect reopened the clash: a merge that refused, its choice taken away.
 	Error string `json:"error,omitempty"`
+	// A readers clash's: who could read the repo in the destination and can't in the source, by device and by name.
+	ReaderIds   []Id     `json:"reader_ids,omitempty"`
+	ReaderNames []string `json:"reader_names,omitempty"`
 }
 
 // The answers the clash takes: a detected one's own choices, and a raised one's retry and skip, a required repo's retry
@@ -303,6 +308,8 @@ const (
 	SidecarMigrationClashMismatch = "mismatch"
 	SidecarMigrationClashNoRoom   = "no_room"
 	SidecarMigrationClashRefused  = "refused"
+	// somebody could read the repo in the destination who can't in the source: retry is the person's yes to them
+	SidecarMigrationClashReaders = "readers"
 	// Detection's (storage_migrate_clash.go): a repo of the destination's of the same kind and display name, a
 	// singleton the destination holds its one of, and a repo the destination holds by id whose history diverged.
 	SidecarMigrationClashName      = "name"
@@ -363,6 +370,9 @@ type SidecarMigration struct {
 	Whole bool `json:"whole,omitempty"`
 	// Where a move to a Team's storage is, "" for every other migration (storage_move_run.go).
 	Stage StorageMoveStage `json:"stage,omitempty"`
+	// A move of the storage that the person chose, home from our servers or to another device, nil for every other
+	// migration (storage_home.go).
+	Home *SidecarMigrationHome `json:"home,omitempty"`
 	// Such a move's own (storage_upgrade.go), nil for every other migration.
 	Upgrade *SidecarMigrationToHosted `json:"upgrade,omitempty"`
 	// What stays on this device because it couldn't be read or compared.
@@ -422,6 +432,7 @@ func (self *SidecarMigration) clone() *SidecarMigration {
 	}
 	copied.Readmit = cloneStorageMigrateReadmit(self.Readmit)
 	copied.Upgrade = self.Upgrade.clone()
+	copied.Home = self.Home.clone()
 	copied.TrashNames, copied.ReconnectNames = slices.Clone(self.TrashNames), slices.Clone(self.ReconnectNames)
 	copied.DepositingNames = slices.Clone(self.DepositingNames)
 	copied.ReaderNames = slices.Clone(self.ReaderNames)
@@ -448,6 +459,7 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	copied.ReaderIds = slices.Clone(self.ReaderIds)
 	copied.RefsSha256, copied.GroupFormSha256 = bytes.Clone(self.RefsSha256), bytes.Clone(self.GroupFormSha256)
 	if self.Closed != nil {
 		closed := *self.Closed
@@ -472,6 +484,7 @@ func (self *SidecarMigrationClash) clone() *SidecarMigrationClash {
 	copied.WithRepoId = storageMigrateCloneId(self.WithRepoId)
 	copied.Choices = slices.Clone(self.Choices)
 	copied.Approved = slices.Clone(self.Approved)
+	copied.ReaderIds, copied.ReaderNames = slices.Clone(self.ReaderIds), slices.Clone(self.ReaderNames)
 	if self.ReviewItems != nil {
 		copied.ReviewItems = make([]*StorageConfigReviewItem, len(self.ReviewItems))
 		for i, item := range self.ReviewItems {
@@ -564,6 +577,12 @@ type StorageMigrationMergeAccess struct {
 	Readmit func(ctx context.Context) ([]*StorageMigrateReadmit, error)
 	// The destination's repos from its own verified log, which a clash is found by; nil asks the engine's Repos.
 	Repos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// The source's repos from its own verified log as it is now, which a merge lists again before it counts them; nil keeps
+	// the list the merge was recorded with.
+	SourceRepos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// Judges who could read repoId in the destination's targetId who can't in the source: errStorageBringReaders for
+	// somebody the person hasn't let. Nil where the two stores have one log.
+	CheckReaders func(ctx context.Context, migrationId Id, repoId Id, targetId Id) error
 	// Files the repo's RepoCreate in the destination's log before it is placed there, idempotently under migrationId.
 	// Nil where the destination's log names the moved repos already.
 	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
@@ -584,10 +603,11 @@ type StorageMigrationMergeAccess struct {
 	// merge. Nil where this device may not, which offers no keep both and leaves the source's names behind.
 	Rename func(ctx context.Context, names map[Id]string) error
 	// The two logs' config repos, and the seam their settings are read and signed through
-	// (storage_migrate_config_across.go). Nil where this device may not sign the destination's settings, which leaves
-	// the source's with it, unasked.
-	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
-	Config      StorageConfigMergeSeam
+	// (storage_migrate_config_across.go). Config is nil where this device may not sign the destination's settings, which
+	// leaves the source's with it, unasked; ReadSettings then tells whether something stays.
+	ConfigRepos  func(ctx context.Context) (source Id, destination Id, err error)
+	Config       StorageConfigMergeSeam
+	ReadSettings StorageConfigMergeSeam
 	// The merge of a member's vault over these two stores (storage_migrate_merge_vault.go); nil offers none.
 	MergeVault StorageMergeFunc
 	// Releases the store clients if this access opened them for the migration.
@@ -852,7 +872,7 @@ func (self *Sidecar) storageMigrationClient(ctx context.Context, ref StorageStor
 	args.PeerAuthenticated = endpoint.PeerAuthenticated
 	// This client is pinned to one side of the run. The driver handles the authorized store switch at cut-over.
 	args.observeStoreMove, args.observeStoreStop, args.repoRoute = nil, nil, nil
-	return newStorageMigrationEvsClient(&args)
+	return NewEvsClient(&args)
 }
 
 // The configured migration settings, or the defaults.
@@ -1149,8 +1169,17 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 		}
 		return self.runClaimed(ctx, migration)
 	}
+	if err := self.begin(migration, destinationId, nil); err != nil {
+		return nil, err
+	}
+	return self.runClaimed(ctx, migration)
+}
+
+// Records destinationId as the choice among a pending migration's destinations and the migration as running, under its
+// claimed run. home changes what a whole move's record says of itself, nil for nothing.
+func (self *StorageMigrationEngine) begin(migration *SidecarMigration, destinationId Id, home func(home *SidecarMigrationHome)) error {
 	if migration.State != SidecarMigrationPending || migration.Destination != nil {
-		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
+		return fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
 	}
 	var destination *StorageStoreRef
 	for _, candidate := range migration.Destinations {
@@ -1159,13 +1188,13 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 		}
 		if destination != nil && (storageMigrationEndpointMode(destination.Mode) != storageMigrationEndpointMode(candidate.Mode) ||
 			!bytes.Equal(destination.GenesisSha256, candidate.GenesisSha256)) {
-			return nil, fmt.Errorf("%w: more than one store matches the destination holder", errInvalidSettings)
+			return fmt.Errorf("%w: more than one store matches the destination holder", errInvalidSettings)
 		}
 		chosen := candidate.clone()
 		destination = &chosen
 	}
 	if destination == nil {
-		return nil, fmt.Errorf("%w: not one of the migration's destinations", errInvalidSettings)
+		return fmt.Errorf("%w: not one of the migration's destinations", errInvalidSettings)
 	}
 	if migration.removesStore() {
 		// the network's store stands whole at this device before it becomes this device's island
@@ -1173,16 +1202,17 @@ func (self *StorageMigrationEngine) Start(ctx context.Context, migrationId Id, d
 	}
 	if !migration.removesStoreHere() {
 		if err := storageMigrateCheckHolders(migration.Source, *destination); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	migration.Destination = destination
+	migration.beginHome()
+	if home != nil && migration.Home != nil {
+		home(migration.Home)
+	}
 	migration.State = SidecarMigrationRunning
 	migration.Error = ""
-	if err := self.save(migration); err != nil {
-		return nil, err
-	}
-	return self.runClaimed(ctx, migration)
+	return self.save(migration)
 }
 
 // A store's holder as Start names it: the zero id for the hosted store.
@@ -1257,6 +1287,9 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 	}
 	switch resolution {
 	case SidecarMigrationRetry:
+		if clash := migration.Clashes[raised]; clash.Reason == SidecarMigrationClashReaders {
+			repo.ReaderIds = slices.Clone(clash.ReaderIds)
+		}
 		repo.Step = SidecarMigrationStepNone
 		repo.SourceCutId, repo.ActivationDigest = nil, nil
 		repo.BoundaryFiled = false
@@ -1686,6 +1719,9 @@ func (self *storageMigrationRun) save() error {
 func (self *storageMigrationRun) drive(ctx context.Context) error {
 	migration := self.migration
 	err := self.steps(ctx)
+	if handled, err := self.homeEnded(ctx, err); handled {
+		return err
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -1765,9 +1801,14 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 				return err
 			}
 			repo.Error = clash.Error()
-			migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{
+			raised := &SidecarMigrationClash{
 				RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Required: migration.requires(repo),
-			})
+			}
+			var readers *storageBringReadersError
+			if errors.As(err, &readers) {
+				raised.ReaderIds, raised.ReaderNames = readers.ids, readers.names
+			}
+			migration.Clashes = append(migration.Clashes, raised)
 		}
 		return nil
 	}
@@ -1812,15 +1853,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 		return self.save()
 	}
 	if self.whole != nil {
+		if err := self.homeFetch(ctx); err != nil {
+			return err
+		}
 		// the destination holds no log of the network's, and so no repo to meet
 		if err := self.handOverLog(ctx); err != nil {
-			return err
-		}
-		// a repo left behind since tells other devices so now, whatever the rest of the move still waits for
-		if err := self.giveBackLeft(ctx); err != nil {
-			return err
-		}
-		if err := self.reserveRepos(ctx); err != nil {
 			return err
 		}
 	}
@@ -1878,7 +1915,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	if err := self.carryNames(ctx); err != nil {
 		return err
 	}
-	for _, repo := range migration.Repos {
+	for _, repo := range storageMigrateMoveOrder(migration.Repos) {
 		if repo.Finished() || self.mergeAccess != nil && repo.canDeliverWithoutSource() {
 			continue
 		}
@@ -1910,6 +1947,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	}
 	if err := errors.Join(waitingForStore, waitingToMerge); err != nil {
 		return err
+	}
+	if clears, err := self.homeClears(ctx); err != nil {
+		return err
+	} else if clears {
+		return self.steps(ctx)
 	}
 	if self.whole != nil {
 		return self.switchStores(ctx)
@@ -1992,8 +2034,11 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 	if !repo.Admin {
 		return &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 	}
+	if self.mergeAccess != nil && !repo.Finished() && self.migration.agentsWait(repo) {
+		return errStorageMigrateAgentsWait
+	}
 	var copyStarted time.Time
-	for !repo.Finished() {
+	for !repo.Finished() && !self.homeHolds(repo) {
 		if repo.Step == SidecarMigrationStepPlaced {
 			// the copy rounds are next (storage_migrate_hook.go)
 			self.engine.runHooks(ctx, self.migration, repo, StorageMigrationHookCopying)
@@ -2019,6 +2064,9 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 				return err
 			}
 			err = fmt.Errorf("repo %s, toward %s: %w", repo.RepoId, next, err)
+			if roomErr := self.homeRoom(err); roomErr != nil {
+				return roomErr
+			}
 			if storageMigrateRoomRefusal(err) {
 				return self.waitForRoom(ctx, repo, err)
 			}
@@ -2139,6 +2187,9 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 			if storageMigrateSourceCut(repo.Step) || errors.Is(err, ErrStorageMergeRefused) {
 				return repo.Step, self.reopen(ctx, repo, SidecarMigrationMerge, err)
 			}
+			return repo.Step, err
+		}
+		if err := self.checkMergeReaders(ctx, repo, route); err != nil {
 			return repo.Step, err
 		}
 	}

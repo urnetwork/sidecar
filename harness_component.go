@@ -395,8 +395,10 @@ type sidecarHarness struct {
 	stopped   chan struct{}
 	// The program finish notices that watch this Harness (program_progress_notifications.go), and the end of that
 	// watch.
-	finishes               *ProgramFinishNotifier
-	unwatchFinishes        func()
+	finishes        *ProgramFinishNotifier
+	unwatchFinishes func()
+	// What ends here is written down for the person's phones (sidecar_wake_ends.go) until this is called.
+	unwatchEnds            func()
 	unregisterContinuation func()
 	removeDeliveryLookup   func()
 }
@@ -499,12 +501,15 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		}
 	}
 	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
-		unwatchFinishes: func() {}}
+		unwatchFinishes: func() {}, unwatchEnds: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
 		sidecar.log.Warningf("[harness]program finish notices are off: %v", err)
 	} else {
 		component.finishes, component.unwatchFinishes = finishes, finishes.Watch(harness)
+	}
+	if settings.container == nil {
+		component.unwatchEnds = sidecar.watchWakeEnds(harness, component.finishes)
 	}
 	if registerHarnessContinuationLookup != nil {
 		component.unregisterContinuation = registerHarnessContinuationLookup(sidecar)
@@ -595,6 +600,7 @@ func (self *sidecarHarness) closeHarness() {
 	if self.unregisterContinuation != nil {
 		self.unregisterContinuation()
 	}
+	self.unwatchEnds()
 	self.unwatchFinishes()
 	if self.finishes != nil {
 		self.finishes.close()

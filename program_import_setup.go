@@ -50,6 +50,8 @@ type ProgramImportSetup struct {
 	Script      string
 	Network     *ProgramImportNetwork
 	Environment map[string]string
+	// The package of the harness that the review named, which the enclave fetches before anything of the pack runs.
+	harness *programImportPackage
 }
 
 // The installer writes the gateway, MCP, relay and managed hooks before the snapshot.
@@ -257,7 +259,10 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	if network.check == nil {
 		return ErrProgramImportTree
 	}
-	request := &ProgramImportSetup{Pack: map[string][]byte{}, Network: network, Environment: maps.Clone(env)}
+	request := &ProgramImportSetup{Pack: map[string][]byte{}, Network: network, Environment: maps.Clone(env), harness: programImportPackageOf(fields.Harness)}
+	if request.harness == nil {
+		return ErrProgramImportHarness
+	}
 	for name, entry := range checkout.tree {
 		request.Pack[name] = bytes.Clone(entry.data)
 		if entry.executable {
@@ -301,6 +306,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	if err != nil {
 		return err
 	}
+	state.track.note("Downloaded %s. Its digest is the one this release names.", request.harness.label())
 	switch {
 	case fields.Featured != nil:
 		state.track.note("Installed the release's setup steps, each at its pinned version, with no script of theirs.")

@@ -40,7 +40,6 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		waitDaemonSearchReaderFormat2(t, world, evs)
 		repo := evs.Repo(repoId)
 		if _, err := repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Content: strings.NewReader(text), Size: int64(len(text))}); err != nil {
 			t.Fatal(err)

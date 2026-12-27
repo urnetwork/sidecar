@@ -117,21 +117,10 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 		digest, ok := v.ToolPins[tool+"@"+version]
 		return digest, ok && digest != (ProgramSha256{})
 	}
-	drafts := self.standing.program.EvalDrafts
-	if !drafts {
-		// Said before anything else that is missing, since no computer the person adds would change it, and with no price:
-		// the provider can name one for a model, but nothing would be drafted for it.
-		repo.DraftQuote = func(string) (ProgramTemplateDraftQuote, error) {
-			return ProgramTemplateDraftQuote{}, ErrProgramTemplateDraftsNotYet
-		}
-		repo.TeachOffer = func(string) (ProgramTemplateTeachOffer, error) {
-			return ProgramTemplateTeachOffer{}, ErrProgramTemplateDraftsNotYet
-		}
-	}
 	if v.RunnerId == (Id{}) {
 		return repo, nil
 	}
-	if picker, ok := s.provider.(programTemplateDraftProvider); ok && drafts {
+	if picker, ok := s.provider.(programTemplateDraftProvider); ok {
 		repo.DraftQuote = func(model string) (ProgramTemplateDraftQuote, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateDraftQuote{}, err
@@ -146,12 +135,12 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return quote, nil
 		}
 	}
-	if reader, ok := s.provider.(programTemplateTeachProvider); ok && drafts {
-		repo.TeachOffer = func(library string) (ProgramTemplateTeachOffer, error) {
+	if reader, ok := s.provider.(programTemplateTeachProvider); ok {
+		repo.TeachOffer = func(library, model string) (ProgramTemplateTeachOffer, error) {
 			if err := held.current(ctx); err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}
-			found, err := reader.TemplateLibrary(ctx, s.owner, v.Revision, task, library)
+			found, err := reader.TemplateLibrary(ctx, s.owner, repository, v.Base, task, library, model)
 			if err != nil {
 				return ProgramTemplateTeachOffer{}, err
 			}

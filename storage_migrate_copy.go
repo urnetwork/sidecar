@@ -66,6 +66,9 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	if self.mergeAccess != nil && self.mergeAccess.CreateRepo != nil {
 		// the destination places no repo its own log does not name (§7.9's merge row)
 		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, errStorageBringReaders) {
+				return &storageMigrateClashError{reason: SidecarMigrationClashReaders, err: err}
+			}
 			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
 				if met := self.meetSingleton(ctx, repo, err); met != nil {
 					return met
@@ -164,7 +167,7 @@ func (self *storageMigrationRun) copyRoundTaking(ctx context.Context, repo *Side
 	if self.mergeAccess != nil {
 		replay = destination.reseedMigration
 	}
-	result, err := replay(ctx, mirror.Store(), self.migration.MigrationId, final)
+	result, err := replay(ctx, mirror.Store(), repo.arrivesUnder(self.migration.MigrationId), final)
 	self.arrivedVersionCount = result.ArrivedVersionCount
 	if !result.Whole() {
 		for _, ref := range result.Refs {
@@ -203,7 +206,11 @@ func (self *storageMigrationRun) move(ctx context.Context, client *EvsClient, re
 		}
 		return err
 	}
-	return storageMigrateMove(ctx, client, self.migration.MigrationId, repoId, to, movedTo)
+	migrationId := self.migration.MigrationId
+	if client == self.destination {
+		migrationId = self.migration.repo(repoId).arrivesUnder(migrationId)
+	}
+	return storageMigrateMove(ctx, client, migrationId, repoId, to, movedTo)
 }
 
 // POST .../move on client's store under migrationId, for a move that keeps its source's log.

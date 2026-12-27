@@ -490,7 +490,7 @@ func TestHistoryDropEventPlumbing(t *testing.T) {
 		protocol.EvsDropState_EVS_DROP_CANCELLED: SidecarDropCancelled,
 		protocol.EvsDropState_EVS_DROP_EXECUTING: SidecarDropExecuting,
 		protocol.EvsDropState_EVS_DROP_DONE:      SidecarDropDone,
-		protocol.EvsDropState_EVS_DROP_OBSERVED:  SidecarDropDone,
+		protocol.EvsDropState_EVS_DROP_OBSERVED:  SidecarDropExecuting,
 		protocol.EvsDropState_EVS_DROP_REFUSED:   SidecarDropRefused,
 	} {
 		if got, ok := SidecarDropStateOf(state); !ok || got != want {

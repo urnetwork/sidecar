@@ -1302,7 +1302,7 @@ func (self *FsKeysWorld) putRepoStateOf(repoId sidecar.Id, kind protocol.RepoKin
 	self.t.Helper()
 	cluster := self.cluster()
 	repoObject := &protocol.EvsRepoObject{
-		RepoId: repoId.Bytes(), Kind: kind, State: state, Format: 1, NetworkId: sidecar.Id(self.NetworkId).Bytes(),
+		RepoId: repoId.Bytes(), Kind: kind, State: state, Format: sidecar.EvsRepoFormat2, NetworkId: sidecar.Id(self.NetworkId).Bytes(),
 	}
 	if owner := self.owner(); owner != nil && repoId == self.RepoId {
 		repoObject.OwnerMemberId = owner.Bytes()

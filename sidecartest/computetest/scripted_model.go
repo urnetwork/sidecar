@@ -299,7 +299,7 @@ func NewScriptedModel(args *ScriptedModelArgs) (*ScriptedModel, error) {
 // (infer_manifest.go): the desktops, whose entries list the helper's library, and the phones, whose apps bundle the
 // engine and pin its version alone. Identifiers of the format.
 var (
-	scriptedDesktopPlatforms = []string{"darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"}
+	scriptedDesktopPlatforms = []string{"darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64", "windows/arm64"}
 	scriptedPhonePlatforms   = []string{"ios/arm64", "android/arm64", "android/amd64"}
 )
 

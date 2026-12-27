@@ -46,7 +46,9 @@ const (
 	HarnessSaveFactAddress = "address"
 	HarnessSaveFactRole    = "role"
 	// An own role of the Team, by its id, the rights that it gets and loses, and how many signatures the change takes.
-	HarnessSaveFactOwnRole    = "own_role"
+	HarnessSaveFactOwnRole = "own_role"
+	// The group at the sign-in provider that a role follows, as the policy writes it.
+	HarnessSaveFactGroup      = "group"
 	HarnessSaveFactGains      = "gains"
 	HarnessSaveFactLoses      = "loses"
 	HarnessSaveFactSignatures = "signatures_needed"
@@ -63,6 +65,9 @@ const (
 	HarnessSaveFactNetwork = "network"
 	// How many days an invite holds.
 	HarnessSaveFactDays = "days_valid"
+	// How many devices an auth key lets in, and what the Team calls it.
+	HarnessSaveFactKeyDevices = "key_devices"
+	HarnessSaveFactKeyName    = "key_name"
 	// The changed lines of the network's policy, and whom a name in it stands for from now on.
 	HarnessSaveFactPolicyLines = "policy_lines"
 	HarnessSaveFactStandsFor   = "stands_for"
@@ -93,15 +98,27 @@ const (
 	HarnessSaveFactStopUntil   = "stop_until"
 	// What this device alone has of the files, and never stored, that goes too.
 	HarnessSaveFactUnsent = "unsent"
+	// How many devices and proxies of other people lose their connection.
+	HarnessSaveFactClients = "clients"
 	// What a device's removal makes unreadable for good (identity_revoke_loses.go): that it does, and how many of each.
 	HarnessSaveFactFilesLost    = "files_lost"
 	HarnessSaveFactLostProjects = "lost_projects"
 	HarnessSaveFactLostVaults   = "lost_vaults"
 	HarnessSaveFactLostOthers   = "lost_others"
+	// What the change of a person may lose for good (config_inbox_keys.go): an inbox, the Team's record or a repo, and why.
+	HarnessSaveFactInboxKeys = "inbox_keys"
 	// What goes for good with an enclave that agents worked in.
 	HarnessSaveFactWorkLost = "work_lost"
 	// What access to a repository by name lets somebody do, a harnessSaveWordAccess* id (repo_access_facts.go).
 	HarnessSaveFactAccess = "access"
+	// A repository's rules for folders (repo_folders_facts.go): whom one is about, what they may change after it, whether
+	// everybody whom no rule names changes files everywhere, and how many more changes the sheet doesn't say.
+	HarnessSaveFactWho      = "folder_who"
+	HarnessSaveFactMayWrite = "folder_may"
+	HarnessSaveFactOthers   = "folder_others"
+	HarnessSaveFactMore     = "folder_more"
+	// How many people a role of the rules has.
+	HarnessSaveFactRolePeople = "folder_people"
 	// Why somebody asks for it, in their words.
 	HarnessSaveFactReason = "reason"
 	// How many characters of the value before it aren't there.
@@ -114,13 +131,26 @@ const (
 	// The signed policy has no address for the person.
 	HarnessSaveWordUnsigned = "address_unsigned"
 	// What happens.
-	HarnessSaveWordMemberAdmitted    = "member_admitted"
-	HarnessSaveWordMemberRemoved     = "member_removed"
-	HarnessSaveWordMemberInvited     = "member_invited"
-	HarnessSaveWordMemberSuspended   = "member_suspended"
-	HarnessSaveWordMemberRestored    = "member_restored"
+	HarnessSaveWordMemberAdmitted  = "member_admitted"
+	HarnessSaveWordMemberRemoved   = "member_removed"
+	HarnessSaveWordMemberInvited   = "member_invited"
+	HarnessSaveWordKeyLetsIn       = "auth_key_lets_in"
+	HarnessSaveWordMemberSuspended = "member_suspended"
+	HarnessSaveWordMemberRestored  = "member_restored"
+	HarnessSaveWordClientsRemoved  = "clients_removed"
+	// HarnessSaveFactInboxKeys' own: which one, and where its keys stand.
+	HarnessSaveWordInboxGroup        = "inbox_group"
+	HarnessSaveWordInboxAdmin        = "inbox_admin"
+	HarnessSaveWordInboxMoved        = "inbox_moved"
+	HarnessSaveWordTeamRecord        = "team_record"
+	HarnessSaveWordKeysNobody        = "keys_nobody"
+	HarnessSaveWordKeysWaiting       = "keys_waiting"
+	HarnessSaveWordKeysMoved         = "keys_moved"
+	HarnessSaveWordKeysMovedWaiting  = "keys_moved_waiting"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
+	HarnessSaveWordRoleFollows       = "role_follows"
+	HarnessSaveWordRoleFollowsNone   = "role_follows_none"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
 	HarnessSaveWordAddressMovesOn    = "address_moves_on"
 	HarnessSaveWordTeamDeleted       = "team_deleted"
@@ -171,6 +201,8 @@ const (
 	// Access to a repository by name.
 	HarnessSaveWordAccessGiven     = "access_given"
 	HarnessSaveWordAccessTakenBack = "access_taken_back"
+	// Who may change files in which folders of a repository.
+	HarnessSaveWordFolderRules = "folder_rules"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
 	// Everything on an enclave's machine, and what its agents haven't pushed.
@@ -242,6 +274,8 @@ type harnessSaveFacts struct {
 	repoAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, access *repoAccessStatement) bool
 	// the same for the end of an access to a session (team_agents_sheet.go)
 	sessionAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, message proto.Message) bool
+	// the same for a repository's rules for folders (repo_folders_facts.go)
+	folderRules func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, rules *protocol.RepoPrefixRules) bool
 }
 
 // Starts the next thing that the save does.
@@ -419,18 +453,86 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
 // then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts, sessionAccess: self.addSessionAccessFacts}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts, sessionAccess: self.addSessionAccessFacts, folderRules: self.addFolderRulesFacts}, self.factsView(), self.deviceNames(), false
 	if holder, ok := facts.authority.(configStateAuthority); ok {
 		facts.state = holder.configVerifiedState()
 	}
 	facts.ownId, _ = self.OwnMemberId()
 	for _, statement := range statements {
+		if statement.forApi && 1 < len(statements) {
+			// the log's own statement beside it says the same
+			continue
+		}
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
 	if !read {
 		return nil
 	}
 	return facts.made()
+}
+
+// The lines of what the act does, for the sheet that asks for the person's key.
+func (self *sidecarAct) facts() []*ApprovalLine {
+	lines := self.sidecar.signedActFacts(self.statements)
+	if len(lines) == 0 {
+		return lines
+	}
+	lost := &harnessSaveFacts{}
+	// of the last thing that the act does
+	lost.entry = lines[len(lines)-1].Entry
+	for _, loss := range self.losses {
+		lost.inboxKeys(loss)
+	}
+	return append(lines, lost.lines...)
+}
+
+// Whether a browser's sheet names all that the act loses for good. Nobody is asked to confirm a loss that it doesn't, since
+// a page's word is no proof that they were shown it. Their key confirms the sheet, also where the log asks for none
+// (confirmTeam).
+func (self *sidecarAct) saysLosses() bool {
+	if len(self.losses) == 0 || !self.sidecar.asksInBrowser() {
+		return true
+	}
+	said := 0
+	for _, line := range self.facts() {
+		if line.Id == HarnessSaveFactInboxKeys {
+			said += 1
+		}
+	}
+	return said == len(self.losses)
+}
+
+// Adds what one row that holds an act says.
+func (self *harnessSaveFacts) inboxKeys(loss *InboxKeys) {
+	word := func(id string, text string) *ApprovalNoteValue {
+		return &ApprovalNoteValue{Id: id, Kind: ApprovalValueWord, Text: text}
+	}
+	values := []*ApprovalNoteValue{}
+	switch loss.Kind() {
+	case "moved":
+		values = append(values, word(HarnessSaveWordInboxMoved, "a project"))
+		if loss.Name != "" {
+			values = append(values, approvalFactText(HarnessSaveFactInboxKeys, loss.Name)...)
+		}
+	case InboxKindRecord:
+		values = append(values, word(HarnessSaveWordTeamRecord, "the Team's record"))
+	case "admin":
+		values = append(values, word(HarnessSaveWordInboxAdmin, "the admin inbox"))
+	default:
+		values = append(values, word(HarnessSaveWordInboxGroup, "a shared inbox"))
+	}
+	values = append(values, &ApprovalNoteValue{Id: HarnessSaveFactInboxKeys, Kind: ApprovalValueCode, Text: loss.RepoId.String()})
+	switch {
+	case loss.Moved && loss.Keys == InboxKeysWaiting:
+		values = append(values, word(HarnessSaveWordKeysMovedWaiting, "this device hasn't read what was moved into it yet, and nobody else can sign for that"))
+	case loss.Moved:
+		values = append(values, word(HarnessSaveWordKeysMoved, "what was moved into it can no longer be read on a device that starts or joins later"))
+	case loss.Keys == InboxKeysNobody:
+		values = append(values, word(HarnessSaveWordKeysNobody, "nobody who stays can read it"))
+	default:
+		values = append(values, word(HarnessSaveWordKeysWaiting, "this device doesn't have its keys yet, and maybe nobody who stays has"))
+	}
+	self.add(HarnessSaveFactInboxKeys, HarnessSaveFactInboxKeys, values...)
 }
 
 // Whether the lines of these statements say that files are lost. Nobody is asked to confirm a loss that they don't.
@@ -445,6 +547,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 		self.part(name, name).unread(ApprovalLineDetails)
 		return false
 	}
+	if signedType == bridge.SignedType_SIGNED_MEMBER_ACT {
+		return self.memberAct(view, body) || unknown()
+	}
 	message, err := ParseConfigStatement(purpose, signedType, body)
 	if err != nil {
 		return unknown()
@@ -457,6 +562,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	if self.sessionAccess != nil && self.sessionAccess(self, view, names, message) {
 		return true
+	}
+	if rules, ok := message.(*protocol.RepoPrefixRules); ok && self.folderRules != nil {
+		return self.folderRules(self, view, names, rules) || unknown()
 	}
 	if view == nil {
 		return unknown()
@@ -514,6 +622,40 @@ func (self *harnessSaveFacts) stateOf(view *TeamAccessView) *ConfigState {
 		return self.state
 	}
 	return &ConfigState{}
+}
+
+// Adds what api is asked to do by a statement of its own (identity_member_act.go): to whom, by the address that the signed
+// policy has for them and not by a page's, with the role that they hold in the Team, and what they lose.
+func (self *harnessSaveFacts) memberAct(view *TeamAccessView, body []byte) bool {
+	act := &protocol.MemberAct{}
+	if proto.Unmarshal(body, act) != nil {
+		return false
+	}
+	if act.GetKind() == protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE_CLIENTS {
+		self.part(HarnessSaveWordClientsRemoved, "devices or proxies of other people lose their connection to the Team")
+		self.add(HarnessSaveFactClients, HarnessSaveFactClients, &ApprovalNoteValue{Id: HarnessSaveFactClients, Kind: ApprovalValueCount, Number: int64(act.GetClientCount())})
+		return true
+	}
+	memberId, err := IdFromBytes(act.GetMemberId())
+	if err != nil {
+		return false
+	}
+	switch act.GetKind() {
+	case protocol.MemberActKind_MEMBER_ACT_KIND_REMOVE:
+		self.part(HarnessSaveWordMemberRemoved, "a person is removed").person(view, memberId)
+		return true
+	case protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND:
+		self.part(HarnessSaveWordMemberSuspended, "a person's access to the Team ends for now")
+	case protocol.MemberActKind_MEMBER_ACT_KIND_RESTORE:
+		self.part(HarnessSaveWordMemberRestored, "a person gets their access to the Team back")
+	default:
+		return false
+	}
+	self.person(view, memberId).role(HarnessSaveFactRole, teamAccessRoleName(self.stateOf(view).members[memberId].GetRole()))
+	if act.GetKind() == protocol.MemberActKind_MEMBER_ACT_KIND_SUSPEND {
+		self.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordAccessEnds, "it ends now, on all their devices, and can be given back")
+	}
+	return true
 }
 
 // Adds what a statement does that itself names its device, person, key or agent, which takes no policy to say. False for
@@ -674,6 +816,20 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 		for _, person := range change.People {
 			self.part(HarnessSaveWordRightsChanged, "what a role may do changes").ownRole(view, *change.RoleId).person(view, person.MemberId).
 				rights(HarnessSaveFactGains, person.Gains).rights(HarnessSaveFactLoses, person.Loses)
+		}
+	case TeamAccessChangeRoleFollow:
+		if change.Follows {
+			self.part(HarnessSaveWordRoleFollows, "a role is taken from who leaves a group at the sign-in provider")
+		} else {
+			self.part(HarnessSaveWordRoleFollowsNone, "a role follows no group at the sign-in provider any more")
+		}
+		if change.RoleId != nil {
+			self.ownRole(view, *change.RoleId)
+		} else {
+			self.role(HarnessSaveFactRole, change.Role)
+		}
+		if change.FollowGroup != "" {
+			self.add(HarnessSaveFactGroup, HarnessSaveFactGroup, approvalFactText(HarnessSaveFactGroup, change.FollowGroup)...)
 		}
 	case TeamAccessChangeDeviceAdmit:
 		self.part(HarnessSaveWordDeviceAdmitted, "a device is let in").devices(ApprovalLineDevice, names, *change.SidecarId)
@@ -968,6 +1124,14 @@ func goAppPublishFacts(name string, names map[Id]string, permissions []*GoAppPer
 		facts.until(permission.ExpiresMillis)
 	}
 	return facts.made()
+}
+
+// Which Go app starts on which device, and the addresses it keeps from the file before.
+func goAppRunOnFacts(name string, names map[Id]string, deviceId Id, kept []*GoAppPermission) []*ApprovalLine {
+	facts := &harnessSaveFacts{}
+	facts.name(HarnessSaveFactGoApp, name)
+	facts.devices(ApprovalLineDevice, names, deviceId)
+	return append(facts.made(), goAppPublishFacts(name, names, kept)...)
 }
 
 // What a Go app may spend in a day.

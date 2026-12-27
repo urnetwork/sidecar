@@ -24,13 +24,18 @@ type urTeamNames struct {
 	deviceList []*sidecar.TeamAccessDevice
 	// each person's built-in role, by its name
 	builtIn map[sidecar.Id]string
+	// the team's own roles' names, by their ids
+	own map[sidecar.Id]string
 }
 
 // The names that team.access gives, and those of the people a plan names for the first time.
 func newUrTeamNames(access *sidecar.TeamAccess, people []*sidecar.AclPolicyEditPerson) *urTeamNames {
-	names := &urTeamNames{emails: map[sidecar.Id]string{}, devices: map[sidecar.Id]*sidecar.TeamAccessDevice{}, builtIn: map[sidecar.Id]string{}}
+	names := &urTeamNames{emails: map[sidecar.Id]string{}, devices: map[sidecar.Id]*sidecar.TeamAccessDevice{}, builtIn: map[sidecar.Id]string{}, own: map[sidecar.Id]string{}}
 	if access != nil {
 		for _, role := range access.Roles {
+			if role.RoleId != nil {
+				names.own[*role.RoleId] = role.Name
+			}
 			for _, person := range role.People {
 				if person.MemberId == nil {
 					continue
@@ -54,6 +59,14 @@ func newUrTeamNames(access *sidecar.TeamAccess, people []*sidecar.AclPolicyEditP
 		}
 	}
 	return names
+}
+
+// One of the team's own roles by its name, and by its id where the rules have it no more.
+func (self *urTeamNames) ownRole(roleId sidecar.Id) string {
+	if name := self.own[roleId]; name != "" {
+		return name
+	}
+	return roleId.String()
 }
 
 func (self *urTeamNames) member(memberId sidecar.Id) string {
@@ -182,6 +195,8 @@ func (self *urTeamNames) warningLine(warning *sidecar.AclPolicyWarning) string {
 		line = "Everybody in this network reaches every device."
 	case sidecar.AclPolicyWarnApprover:
 		line = "People can ask, and nobody is there to approve: " + texts
+	case sidecar.AclPolicyWarnFollows:
+		line = who + ": the role follows " + texts + " at the sign-in provider. Whoever has left that group loses the role again within minutes."
 	default:
 		// a newer daemon's
 		line = strings.TrimSpace(warning.Id + " " + who + " " + texts)

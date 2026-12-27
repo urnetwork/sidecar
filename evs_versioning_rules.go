@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
 // Where a device's writers read the versioning rules of a path they create (§11.7's choose row, §7.9; owner decisions
-// 164, 167): the composition binds a client to its Sidecar's verified config state, as BindEvsFormat2 binds the gate.
+// 164, 167): the composition binds a client to its Sidecar's verified config state.
 //
 //	repo      the repo's own rules, from its newest RepoVersioning: only a repo whose row says unlocked can have some that
 //	          count, so no other repo's write reads the config's head for them

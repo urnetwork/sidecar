@@ -2,7 +2,8 @@
 
 // search_agents (§16.10's agents row; §16.11's tools row; R-MCP-13, D-MCP-23, D-MCP-24, I-20, FS-88; SEARCH-M10-27):
 // who is working on a task. search_agents(task) is search(task, kind [claim, handoff, ask, note, run], group_by agent),
-// since SearchGroupSettings.AgentsSince unless the caller sets it; with no task it lists the agents active in the
+// since SearchGroupSettings.AgentsSince unless the caller sets it; with more it reads the older index too, fetching what
+// this device lacks of it, and has no start unless the caller sets one; with no task it lists the agents active in the
 // window. Its repos are a search's: the repos named, else every repo of the network this sidecar reads, which in a
 // team network is the directory, whose run announcements it groups, the caller's own vault, for its run cards, and,
 // for admins and auditors, the team record, each as §8.6's local evaluation lets this sidecar read it. A run reaches
@@ -33,6 +34,8 @@ type SearchAgentsRequest struct {
 	// Zero: now less SearchGroupSettings.AgentsSince, and no end.
 	Since time.Time
 	Until time.Time
+	// "search more": all is read too, fetched where this device lacks it, and a zero Since is no start.
+	More bool
 	// The repos read; empty reads the network's breadth, whose kind filter keeps only those logs' rows.
 	Repos []Id
 	// The groups returned at most; zero returns every one.
@@ -96,7 +99,9 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	settings := self.groups
 	now := self.clock.Now()
 	search := &SearchRequest{allowRepo: request.allowRepo, Text: request.Task, Repos: request.Repos, Since: request.Since, Until: request.Until}
-	if search.Since.IsZero() {
+	if request.More {
+		search.Scope = SearchAll
+	} else if search.Since.IsZero() {
 		search.Since = now.Add(-settings.AgentsSince)
 	}
 	for _, kind := range searchAgentsKinds {

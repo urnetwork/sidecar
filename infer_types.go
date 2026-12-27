@@ -141,6 +141,8 @@ type InferBudgetRef struct {
 type InferRequest struct {
 	// Set only by the authenticated local gateway, never from caller JSON.
 	gatewayPlan func(string) bool
+	// Whose work it is, stated by the agent that makes the call (plan_work.go), never from caller JSON.
+	planWork *planWork
 	// The same for a person's own key, by the key as it stands.
 	gatewayKey func(entry *ProviderKeyEntry) bool
 	// Set only by a tuning's gate (harness_trial.go): its run reads nothing of the person's and is in none of their stores.
@@ -318,10 +320,11 @@ func (self InferApiForm) changesSettingsInBand() bool {
 }
 
 // Whether a change of effort on entry goes in-band over a route that speaks form. OpenAI's Responses takes the
-// configuration_update item. Nothing shows that xAI's does, and a request it refused would stop a run, so on a Grok plan
-// the change is the next request's own effort, a planned break (entry 25 §50.4 rule 2).
+// configuration_update item. Neither OpenAI's pages on calls with a person's plan nor xAI's name it, and a request the
+// company refused would stop a run, so on a plan the change is the next request's own effort, a planned break (entry 25
+// §50.4 rule 2).
 func (self InferApiForm) changesEffortInBand(entry *InferCatalogEntry) bool {
-	if entry != nil && entry.Kind == InferCatalogKindPlan && entry.Provider != PlanIdChatGpt {
+	if entry != nil && entry.Kind == InferCatalogKindPlan {
 		return false
 	}
 	return self.changesSettingsInBand()

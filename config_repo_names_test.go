@@ -68,7 +68,7 @@ func TestConfigRepoNamesLiveInTheNamesFile(t *testing.T) {
 		t.Error("a head whose last repo name went is not the head before the first")
 	}
 	// an auth key's change keeps them, down to the last key
-	keyless, err := both.withAuthKeyName(Id{9}, "", DefaultConfigAuthKeyNameSettings())
+	keyless, err := both.withAuthKeyName(Id{9}, nil, "", DefaultConfigAuthKeyNameSettings())
 	if err != nil {
 		t.Fatal(err)
 	}

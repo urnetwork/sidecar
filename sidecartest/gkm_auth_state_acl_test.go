@@ -879,7 +879,7 @@ func TestGkmAuthStateHoldsADeletedReposAdminToAdminAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1}
+	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2}
 	repoBytes, err := proto.Marshal(repoObject)
 	if err != nil {
 		t.Fatal(err)
@@ -1043,7 +1043,7 @@ func TestGkmGuardHoldsADeletedReposAdminTokenToItsAdminRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1}
+	repoObject := &protocol.EvsRepoObject{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2}
 	writeRepo := func(etag string) string {
 		t.Helper()
 		repoBytes, err := proto.Marshal(repoObject)

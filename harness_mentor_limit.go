@@ -63,9 +63,9 @@ type harnessMentorAsk struct {
 	done   chan struct{}
 }
 
-// Takes a plan's refusal of a consult, told once for each reset. It never holds the caller.
+// Takes a plan's refusal of a consult, told once for each time at which it may answer again. It never holds the caller.
 func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
-	limit := &PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs, Wait: failure.planWait}
+	limit := failure.planLimitOf()
 	told := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -73,8 +73,8 @@ func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 		if delivery {
 			self.mentor.delivered = false
 		}
-		told := self.mentor.limitedUntilMs == limit.ResetAtMs
-		self.mentor.limitedUntilMs = limit.ResetAtMs
+		told := self.mentor.limitedUntilMs == limit.RetryAtMs
+		self.mentor.limitedUntilMs = limit.RetryAtMs
 		return told
 	}()
 	if told {
@@ -90,7 +90,7 @@ func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		// the prompt may have ended, or another limit's question be open
-		if self.mentor.ask != nil || self.mentor.limitedUntilMs != limit.ResetAtMs {
+		if self.mentor.ask != nil || self.mentor.limitedUntilMs != limit.RetryAtMs {
 			return nil, nil
 		}
 		ctx, cancel := context.WithCancel(self.workContext(self.lifeCtx))
@@ -163,7 +163,7 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 		return errors.New("the worker cannot be its own mentor")
 	}
 	request := &InferRequest{Model: mentor.Name}
-	self.run.bindInferRequest(request)
+	self.bindRun(request)
 	err = self.harness.router.Check(ctx, request)
 	switch InferErrorCodeOf(err) {
 	case InferErrorModelRefused, InferErrorHarnessModel, InferErrorServiceModel, InferErrorTeeUnverified:
@@ -175,7 +175,7 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 		self.mentor.standIn = mentor.Name
 	}()
 	self.harness.openRunMentorUpdate(self)
-	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs}, []string{})
+	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.planLimitOf().ResetAtMs, RetryAtMs: failure.RetryAtMs}, []string{})
 	stood.fields.set("standIn", mentor.Name)
 	self.emit(stood)
 	return nil

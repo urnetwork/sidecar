@@ -1,5 +1,5 @@
 // QD-1132's completion ERASE end to end, as QD-1137 has evs read it (§11.12's push and reconcile rows): sidecar.EvsClient
-// devices in the format2 gate against an evsservice.EvsEngine over FakeHost's stores, on the versionless world
+// devices against an evsservice.EvsEngine over FakeHost's stores, on the versionless world
 // (evs_write_versionless_test.go).
 
 package sidecartest
@@ -21,9 +21,9 @@ import (
 // naming a key a third erasure's ERASE destroyed commits, since evs cannot see whose ERASE that was, and readers read
 // it as completing nothing.
 func TestEvsCompletionEraseEndsAnErasureEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	ctx := world.ctx
-	w := world.format2Device("w")
+	w := world.device("w", nil)
 	keysOf := func(path string) []*sidecar.EvsErasedKey {
 		t.Helper()
 		if _, err := w.writeSetting(path, versionlessContent(path, 2*1024), sidecar.EvsVersioningOff); err != nil {
@@ -49,7 +49,7 @@ func TestEvsCompletionEraseEndsAnErasureEndToEnd(t *testing.T) {
 	}
 	stateOf := func(erasureId sidecar.Id) string {
 		t.Helper()
-		erasures, err := world.format2Device("v").repo.Erasures(ctx)
+		erasures, err := world.device("v", nil).repo.Erasures(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func TestEvsCompletionEraseEndsAnErasureEndToEnd(t *testing.T) {
 	if version := erase(strayId, other, true, true); version != 4 {
 		t.Fatalf("the stray completion committed at %d", version)
 	}
-	erasures, err := world.format2Device("v").repo.ReadErasures(ctx, 0)
+	erasures, err := world.device("v", nil).repo.ReadErasures(ctx, 0)
 	if err != nil || len(erasures) != 4 {
 		t.Fatalf("%d ERASEs read back: %v", len(erasures), err)
 	}
@@ -100,7 +100,7 @@ func TestEvsCompletionEraseEndsAnErasureEndToEnd(t *testing.T) {
 	if state := stateOf(strayId); state != "" {
 		t.Fatalf("a completion claiming another erasure's key created state %q", state)
 	}
-	reader := world.format2Device("r")
+	reader := world.device("r", nil)
 	streams, err := sidecar.NewRecordEvsStreams(&sidecar.RecordEvsStreamsArgs{Client: reader.client, Store: reader.store})
 	if err != nil {
 		t.Fatal(err)
@@ -122,9 +122,9 @@ func TestEvsCompletionEraseEndsAnErasureEndToEnd(t *testing.T) {
 // Overlapping erasures select their completion keys from the whole ref. Two runners of the record's index
 // eraser meet on one completion. After an ERASE of a late copy the second runner can end it again.
 func TestEvsRecordIndexCompletesIndependentErasuresEndToEnd(t *testing.T) {
-	world := newVersionlessWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
+	world := newEpochWorldOf(t, protocol.RepoKind_REPO_KIND_RECORD)
 	ctx := world.ctx
-	w, other := world.format2Device("w"), world.format2Device("w")
+	w, other := world.device("w", nil), world.device("w", nil)
 	auth := NewFakeRecordAuth()
 	auth.Append(&FakeRecordAuthFixture{Repos: map[sidecar.Id]*FakeRecordRepoAuth{
 		world.repoId: {Admins: []sidecar.Id{w.signer.SidecarId}},

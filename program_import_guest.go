@@ -42,7 +42,7 @@ func (self *programImportEffect) target(ctx context.Context) (EnclaveLifecycleTa
 	if err != nil || target.EnclaveId != reviewed.EnclaveId || target.Incarnation != 1 ||
 		file.Role != "agents" || file.Name != reviewed.Name || file.Shape != reviewed.Shape ||
 		file.Provider != reviewed.Provider || file.Label != reviewed.Label || file.Egress != reviewed.Egress ||
-		file.Keeper != nil || file.CathedralPlanLogins || len(file.Incarnations) != 1 ||
+		file.Keeper != nil || file.ProviderKeys || len(file.Incarnations) != 1 ||
 		file.Incarnations[0].Step != EnclaveStepRunning || file.Incarnations[0].EffectKey != self.effectKey ||
 		!bytes.Equal(bootstrap.NetworkId, owner.networkId.Bytes()) || !bytes.Equal(bootstrap.SidecarId, owner.deviceId.Bytes()) ||
 		!bytes.Equal(bootstrap.PayloadRootSha256, owner.provider.image.root[:]) {

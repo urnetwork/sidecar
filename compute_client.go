@@ -483,11 +483,6 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// Refuse legacy changes before opening a client or contacting a broker.
-func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	return nil, computeRenewalUnavailable()
-}
-
 // A labeler over one read of the client's sources, for a view whose charges name the enclaves of charged.
 func (self *ComputeClient) labeler(ctx context.Context, charged ...*Id) *ComputeLabeler {
 	labeler := NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)
@@ -545,6 +540,17 @@ func (self *ComputeClient) Statement(ctx context.Context, month string) (*Comput
 		charged = append(charged, &reserve.EnclaveId)
 	}
 	return self.labeler(ctx, charged...).StatementView(statement), nil
+}
+
+// The credits added up to the end of month (YYYY-MM, UTC), whole months back (§9.13): one page of them.
+func (self *ComputeClient) StatementLots(ctx context.Context, month string) (json.RawMessage, error) {
+	api, err := self.api()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := self.bounded(ctx)
+	defer cancel()
+	return api.ComputeStatementLots(ctx, month)
 }
 
 // Reads the spend view of the last 30 days and all time, with its IDs named on the device.

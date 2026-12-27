@@ -36,13 +36,13 @@ func (self *Sidecar) checkProgramScheduledPlan(ctx context.Context, model Progra
 	return checkScheduledPlanCopy(ctx, model, provider, router.Check, store)
 }
 
-// Current signed policy, account, disclosures, model list and limits,
-// then this device's ability to open a copy in its own right. No token
+// Current signed policy, account, disclosures, model list, limits and the person's consent to work nobody started,
+// then this device's ability to open the login. No token
 // crosses into the schedule, its errors or its notifications.
 func checkScheduledPlanCopy(ctx context.Context, model ProgramScheduledModel, provider string, check func(context.Context, *InferRequest) error, store *PlanStore) error {
-	if err := check(ctx, &InferRequest{Model: model.Model}); err != nil {
-		if scheduledPlanError(model.Model, err) == ErrScheduledPlanLimit {
-			return ErrScheduledPlanLimit
+	if err := check(ctx, &InferRequest{Model: model.Model, planWork: &planWork{background: true}}); err != nil {
+		if stop := scheduledPlanError(model.Model, err); stop == ErrScheduledPlanLimit || stop == ErrScheduledPlanBackground {
+			return stop
 		}
 		if programScheduleModelAway(err) {
 			return ErrScheduledModelAway

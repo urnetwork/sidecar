@@ -56,8 +56,6 @@ type EnginesSettings struct {
 	FollowBeforeExchange bool
 	// The evs storage balance each opened network starts with: 1 TiB, so no test write meets quota.
 	NetworkBalanceByteCount int64
-	// The EVS binary the service runs. An unspecified format exercises the format-1 rollout.
-	EvsInstanceFormat uint32
 	// How long a wait on the gate's load of a log may take in real time: 60 s, only a failure's bound.
 	SyncTimeout time.Duration
 	// How far before the Net's clock evs's receipt key may issue from: 48 h, so a receipt is issued at once.
@@ -72,7 +70,6 @@ type EnginesSettings struct {
 func DefaultEnginesSettings() *EnginesSettings {
 	return &EnginesSettings{
 		NetworkBalanceByteCount: 1024 * 1024 * 1024 * 1024,
-		EvsInstanceFormat:       sidecar.EvsRepoFormat1,
 		SyncTimeout:             sidecartest.Scaled(60 * time.Second),
 		ReceiptKeyAge:           48 * time.Hour,
 		StatementLife:           time.Hour,
@@ -446,7 +443,8 @@ func (self *Engines) exchangeScopes(ctx context.Context, request *sidecartest.Fa
 		return nil, fmt.Errorf("%w: a client the state does not admit gets no token here", sidecartest.ErrFakeApiInvalidGrant)
 	}
 	sidecarId := *request.SidecarId
-	if !standing(sidecarId) && !(aclAudience != 0 && snapshot.Acl.HoldsSponsorVault(sidecarId, now)) {
+	if !standing(sidecarId) && !(aclAudience != 0 && snapshot.Acl.HoldsSponsorVault(sidecarId, now)) &&
+		!((request.Audience == "sockets" || request.Audience == "certs") && snapshot.Acl.EnclavePublishes(sidecarId, now)) {
 		return nil, fmt.Errorf("%w: the client's sidecar is not admitted", sidecartest.ErrFakeApiInvalidGrant)
 	}
 
@@ -578,7 +576,6 @@ func newEnginesEvsHost(ctx context.Context, host *sidecar.ServiceHost, clock sid
 	evsHost.closers = append(evsHost.closers, hdd.Close)
 	uploads.Hdd = hdd
 	settings := evsservice.DefaultEvsSettings()
-	settings.InstanceFormat = max(sidecar.EvsRepoFormat1, world.EvsInstanceFormat)
 	settings.BatchFlushDelay = 0
 	settings.RepoCacheTtl = 0
 	settings.PushUnknownRereadInterval = 0

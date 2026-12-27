@@ -36,6 +36,9 @@ const (
 	EvsQueueWaitsLocked EvsQueueWaits = "locked"
 )
 
+// Where a join stands (StorageJoinPage.Stage).
+type StorageJoinPageStage string
+
 // Where a network's content lives, as this device sees it (owner decision 816), which §18.5's Storage().Status() also
 // answers. Exactly §5.4's.
 type SidecarStorageState struct {
@@ -90,12 +93,6 @@ type SidecarStorageState struct {
 	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
 	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
-	// A held store takes storage format 2, as its holder turned it on, and deletes a versionless path's replaced content
-	// (Format2Purge) and dropped history (Format2Drop); false on a hosted one, whose operator is URnetwork
-	// (storage_format2.go).
-	Format2      bool
-	Format2Purge bool
-	Format2Drop  bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
 	// 0: unbounded.
@@ -163,6 +160,10 @@ type SidecarStorageState struct {
 	IncludedBytes int64
 	// The plan includes storage with our servers, and this network's is still on its own devices.
 	CanMoveToHosted bool
+	// Our servers hold the network's storage, and its plan lets the person bring it home (storage_home.go).
+	CanMoveHome bool
+	// What becomes of the files that our servers hold of a plan that ended, nil for none.
+	PlanEnd *QuotaPlanEnd
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
@@ -178,6 +179,19 @@ type SidecarStorageState struct {
 	ImportExport time.Time
 	ImportKept   int
 	ImportUnkept int
+	// Where bringing this device's own storage into its network's stands (storage_join_page.go), "" where it has none of
+	// its own.
+	JoinStage StorageJoinPageStage
+	// What holds the network's storage meanwhile, as StorageJoinPage names it, and whether the page is to open by itself:
+	// the person can answer now, and nobody opened it on this device since that storage was found.
+	JoinHolder     string
+	JoinHolderKind string
+	JoinOpens      bool
+	// something of this device's stayed in its own storage at the join's end
+	JoinStays bool
+	// The network keeps its own storage, so a person may have further devices keep full copies of it, and how many do.
+	CopiesOffered bool
+	Copies        int
 }
 
 // The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
@@ -328,6 +342,8 @@ type sidecarStorageDevice struct {
 	moves       any
 	moveVersion atomic.Int64
 	metered     *bool
+	// the repos that our servers deleted after a plan's end (evs_repo_ended.go)
+	ended evsEndedRepos
 }
 
 // Adds source under name, a track's own ("service", "cache", "queue", ...), after the ones already there; the answer

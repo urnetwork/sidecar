@@ -174,6 +174,14 @@ func (self *testUrGoHost) permissions(ctx context.Context, cli *urCli, network s
 	return nil
 }
 
+func (self *testUrGoHost) log(ctx context.Context, cli *urCli, args *urGoLogArgs) error {
+	return nil
+}
+
+func (self *testUrGoHost) runOn(ctx context.Context, cli *urCli, network string, app string, device string) error {
+	return nil
+}
+
 func TestUrGoHandsTheRestToTheHost(t *testing.T) {
 	setTestUrGoToolchain(t, &testUrGoRunner{})
 	folder := writeTestUrGoSource(t, map[string]string{"main.go": testUrGoMain})

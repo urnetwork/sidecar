@@ -24,6 +24,16 @@ OPEN_ROUTES = {
     "GET /v1/ur/listener",
     "HEAD /compute/models/{sha256}/chunks/{n}",
     "HEAD /compute/models/{sha256}/index",
+    # the same list for everybody, kept for 5 minutes
+    "GET /names/addresses-moved",
+    # a case about a name, for somebody with no account: the case's key from their mail in place of a sign-in. A
+    # network's side is only its owner's or a Team Admin's own sign-in: no device's token, no API key, no limited one.
+    # The key alone takes no name (the mail about a name that waits has another), and what it did is mailed to them.
+    "POST /names/case",
+    "POST /names/case-act",
+    # forms for anybody: limited by address, or by the network that is signed in. Neither moves a name: a person decides.
+    "POST /names/claim",
+    "POST /names/report",
     "POST /network/enroll",
     "POST /sidecar/close",
 }
@@ -148,7 +158,8 @@ class DocumentTest(unittest.TestCase):
         # x-internal keeps an operation out of the published reference. All of
         # the gate's are between our services. The others are a page of ours
         # alone (paygo's switch and the broker's own paid entries), an enclave's
-        # own token, and the MLS routes no deployment serves yet.
+        # own token, a store that takes over a network's log, and the MLS routes
+        # no deployment serves yet.
         internal = {
             f"{method.upper()} {path}"
             for path, method, operation in self.operations
@@ -161,6 +172,7 @@ class DocumentTest(unittest.TestCase):
                 "POST /compute/paygo",
                 "POST /v1/budget/topup",
                 "POST /v1/enclaves/{id}/evidence",
+                "POST /network/config/release",
                 "POST /gkm/key-packages",
                 "POST /gkm/key-packages/claim",
                 "GET /gkm/groups/{group_id}/epochs",
@@ -239,10 +251,11 @@ class RoutesTest(unittest.TestCase):
         fields = tiers["properties"]
         self.assertEqual(
             {"plans", "price_list", "network_plan", "sales_open", "credit_open", "may_buy", "period", "paygo", "other_plan", "requests",
-             "not_for_sale", "storage_stays", "buys_signed_in"},
+             "not_for_sale", "storage_stays", "buys_signed_in", "owner_sign_in"},
             set(fields),
         )
         self.assertEqual("boolean", fields["buys_signed_in"]["type"])
+        self.assertEqual("boolean", fields["owner_sign_in"]["type"])
         other = fields["other_plan"]
         self.assertEqual({"tier", "market", "renewal", "end_ms"}, set(other["properties"]))
         self.assertEqual(set(other["properties"]), set(other["required"]))
@@ -529,7 +542,7 @@ class RoutesTest(unittest.TestCase):
             },
             "SocketRegistrationsResult": {
                 "statuses", "set_version", "server_time", "ticket_keys", "lease_ticket_keys",
-                "urnetwork_edge", "streams_stopped", "error",
+                "urnetwork_edge", "streams_stopped", "error", "quota_refusals",
             },
             "SocketError": {"code", "retry_after_ms"},
             "SocketTicketKey": {"key_id", "public_key", "expire_time_millis"},
@@ -809,7 +822,7 @@ class GkmRoutesTest(unittest.TestCase):
         "/gkm/repos/{repo_id}/forms/latest": {"get"},
         "/gkm/repos/{repo_id}/drop-key": {"get"},
         "/gkm/repos/{repo_id}/holder": {"get"},
-        "/gkm/repos/{repo_id}/migrate": {"post"},
+        "/gkm/repos/{repo_id}/migrate": {"get", "post"},
         "/gkm/groups/{group_id}/epochs": {"get"},
         "/gkm/groups/{group_id}/epochs/{n}": {"post"},
         "/gkm/groups/{group_id}/gen": {"get"},

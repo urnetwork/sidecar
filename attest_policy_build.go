@@ -91,9 +91,9 @@ var (
 	// A provider line carries a transport descriptor while TeeTransportSignable is off: a release from before the
 	// descriptor's reader refuses the whole policy (QD-1794).
 	errComputePolicyBuildTeeTransport = errors.New("TEE transport signing is disabled")
-	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
-	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
-	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
+	// A profile takes its firmware measurement from a launch endorsement, and the builder may sign none or was given no
+	// endorsement of the cloud's that a device reads (QD-1538).
+	errComputePolicyBuildCloudEndorsement = errors.New("the cloud's endorsement is not proven")
 	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
 	// refuses the whole policy (QD-1882, with QD-1794's rule).
 	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
@@ -154,10 +154,8 @@ type ComputePolicyBuildSettings struct {
 	// Whether they take the cache line (QD-2131). On, for the same reason.
 	CacheSignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
-	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
-	// as TeeTransportSignable, a release from before the reader refusing the whole policy. Off although the first release
-	// has the reader: no endorsement of Google's own was ever read with it (testdata/attest/gce/README.md), so nobody
-	// knows that it takes a real one (lead's decision 1448). It holds staging and production alike.
+	// endorsement member, QD-1538; STORAGE-814 T70). On, and it takes proof besides: the builder's CloudEndorsements must
+	// hold one of the cloud's own that the device's reader reads (attest_policy_build_endorsement.go).
 	CloudEndorsementSignable bool
 	// Whether Build and CheckSignable take a model row marked community_build (§5.4, QD-1882). On, for the same reason as
 	// TeeTransportSignable: no release reads a policy without reading the mark. It holds staging and production alike.
@@ -191,7 +189,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		TeeTransportSignable:       true,
 		SellerPolicySignable:       true,
 		CacheSignable:              true,
-		CloudEndorsementSignable:   false,
+		CloudEndorsementSignable:   true,
 		CommunityBuildSignable:     true,
 		HarnessProbeSignable:       true,
 		FeaturedDelistingsSignable: true,
@@ -392,6 +390,9 @@ type ComputePolicyBuilderArgs struct {
 	ReleaseKeys *releasesig.Keys
 	// The build machine's keys, the same way: nil takes this build's pins.
 	BuilderKeys *releasesig.Keys
+	// Launch endorsements as the cloud published them: what a policy with a profile that takes one is signed on
+	// (attest_policy_build_endorsement.go). None refuses such a policy.
+	CloudEndorsements [][]byte
 	// Nil reads real time.
 	Clock Clock
 }
@@ -404,6 +405,8 @@ type ComputePolicyBuilder struct {
 	clock    Clock
 	// nil for staging's pipeline or a builder given no release
 	production *computePolicyProductionCheck
+	// see ComputePolicyBuilderArgs.CloudEndorsements
+	cloudEndorsements [][]byte
 }
 
 // A builder over args.
@@ -430,6 +433,8 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 		verifier:   newComputePolicyVerifierOfBoth(settings.Attest, releaseKeys, builderKeys, namespace, args.Staging),
 		clock:      clockOrReal(args.Clock),
 		production: newComputePolicyProductionCheck(args.ProductionRelease),
+
+		cloudEndorsements: args.CloudEndorsements,
 	}
 }
 
@@ -622,23 +627,6 @@ func (self *ComputePolicyBuilder) checkTeeTransport(policy *ComputePolicy) error
 		if provider.Transport != nil {
 			return computePolicyBuildError(errComputePolicyBuildTeeTransport,
 				"provider %s carries transport before every release in use reads it (TeeTransportSignable)", provider.Id)
-		}
-	}
-	return nil
-}
-
-// Refuses policy while CloudEndorsementSignable is off if any profile takes its firmware measurement from a launch
-// endorsement, naming the first such profile and its provider by their ids alone, as checkTeeTransport does.
-func (self *ComputePolicyBuilder) checkCloudEndorsement(policy *ComputePolicy) error {
-	if self.settings.CloudEndorsementSignable {
-		return nil
-	}
-	for _, provider := range policy.Providers {
-		for _, profile := range provider.Profiles {
-			if profile.Endorsement != "" {
-				return computePolicyBuildError(errComputePolicyBuildCloudEndorsement,
-					"profile %s of %s takes an endorsement before every release in use reads it (CloudEndorsementSignable)", profile.Id, provider.Id)
-			}
 		}
 	}
 	return nil
@@ -953,7 +941,6 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				// A cache-only update on the same provider pin preserves the signed strength.
 				if change.HarnessStrength == "" && !change.Measured && change.MeasuredOn == "" && !change.Frontier {
 					entry.HarnessStrength = held.HarnessStrength
-					entry.LegacyHarness = held.LegacyHarness
 					entry.Measured, entry.MeasuredOn, entry.Frontier = held.Measured, held.MeasuredOn, held.Frontier
 				}
 				if change.HarnessSettings == nil {

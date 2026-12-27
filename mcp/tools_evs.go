@@ -37,7 +37,7 @@
 //	           which a call that names none is taken to have read
 //	format 2   (MCP-M10-01) evs_write's versioning is on or off, the path's own when omitted, a new path's from its
 //	           rules (EvsWriteOptions, which each plan follows on its own read of the path), never retried by
-//	           rebasing; off is refused FAILED_PRECONDITION outside §19.11's format2 gate, in a locked repo and on a
+//	           rebasing; off is refused FAILED_PRECONDITION in a locked repo and on a
 //	           git-mode ref (§11.7's refused row), and an outward write that names one carries it as field 37 at
 //	           version 2. evs_list, evs_history and evs_read name each version's setting, on, off or index, and a
 //	           replaced versionless version reads collected. evs_history and evs_read mark a version a checked DROP
@@ -229,11 +229,11 @@ var (
 	errMcpEvsBaseKept    = NewMcpError(McpCodeFailedPrecondition, "the queued change you wrote on wasn't saved: the store refused it or has a newer version. It no longer waits: its content is kept on this device, and the person decides about it in Storage. Read the path again and write on its version", false)
 	errMcpEvsQueueFull   = NewMcpError(McpCodeUnavailable, "nothing was written: the store's holder is away, and this device has no more room for changes that wait for it. The person can make room in Storage", true)
 	errMcpEvsGitRef      = NewMcpError(McpCodeFailedPrecondition, "EVS_GIT_REF: the repo's ref is git-mode, and this daemon has no local tier to commit through", false)
-	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept", false)
+	errMcpEvsVersioning  = NewMcpError(McpCodeFailedPrecondition, "versioning off is refused here: in a locked repo or on a git-mode ref every version is kept", false)
 	errMcpEvsCollected   = NewMcpError(McpCodeFailedPrecondition, "this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version", false)
 	errMcpEvsDropped     = NewMcpError(McpCodeFailedPrecondition, "EVS_DROPPED: this version's history was dropped, so nothing of it is read", false)
 	errMcpEvsNoRoom      = NewMcpError(McpCodeFailedPrecondition, "EVS_QUOTA_LIMIT: the store has no room for this write, so nothing of it was kept: a person may make room there, or raise its cap", false)
-	errMcpEvsDropFollow  = NewMcpError(McpCodeInvalidArguments, "follow, a dry run through renames, is not built: preview the path alone", false)
+	errMcpEvsDropPath    = NewMcpError(McpCodeInvalidArguments, "a drop takes a file's old versions: this path is a folder, has no old version, or is one of the store's own files", false)
 	errMcpEvsDropLineage = NewMcpError(McpCodeFailedPrecondition, "the path's history cannot be previewed as one drop: evs cannot follow its lineage, or it is past one drop's bounds", false)
 	errMcpEvsDropFailed  = NewMcpError(McpCodeUnavailable, "evs could not finish the dry run, as while its clock is not known to be right: preview the path again later", true)
 	errMcpEvsDropScope   = NewMcpError(McpCodeRefused, "evs takes a drop's dry run only from the repo's admins", false)
@@ -323,6 +323,7 @@ func mcpEvsTarget(call *McpCall, repoId sidecar.Id, operation McpRepoOperation, 
 	if kind == protocol.RepoKind_REPO_KIND_GENERAL && mcpAgentsInboxPath(path) {
 		target.TeamInbox = mcpTeamInbox(call, repoId)
 	}
+	target.ofCall(call, repoId)
 	return target
 }
 
@@ -419,7 +420,7 @@ func mcpEvsDroppedError(drop *sidecar.EvsDropState) *McpError {
 }
 
 // EVS_PREFIX_RULE as a tool answers it (DESIGN-DETAILS 16.2.7, 16.2.5, 8.2.8; QD-801): the code and its detail, one of
-// refused, pending, update, depth, unavailable, base and tag, in constant text. The path the rules hold is the
+// refused, pending, update, depth, unavailable, base, tag and merge, in constant text. The path the rules hold is the
 // caller's own and is in no answer (I-13).
 func mcpEvsPrefixRuleError(err error) error {
 	detail := ""
@@ -448,6 +449,7 @@ var (
 		"unavailable": NewMcpError(McpCodeFailedPrecondition, "EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy", false),
 		"base":        NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes", false),
 		"tag":         NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes", false),
+		"merge":       NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (merge): the merge brings files into this shared branch that this device may not change there: push it as a new branch or to a branch of your own, or merge this branch into main", false),
 	}
 )
 
@@ -696,7 +698,7 @@ var _ mcpEvsDropPreviewRepo = (*sidecar.EvsRepo)(nil)
 type mcpEvsDropPreviewIn struct {
 	Repo string `json:"repo"`
 	Path string `json:"path"`
-	// Through renames, by file_id: not built, refused.
+	// The paths the file had before too, as git pushes moved it.
 	Follow bool `json:"follow,omitempty"`
 }
 
@@ -716,13 +718,23 @@ type mcpEvsDropPreviewOut struct {
 	ListMatch bool `json:"list_match"`
 	// What a drop now would leave, a sentence each, as a person reads it before they agree.
 	Stays []string `json:"stays,omitempty"`
+	// Each path whose old versions a drop now would take.
+	Paths []*mcpEvsDropPreviewPath `json:"paths,omitempty"`
+}
+
+// One path of a dry run.
+type mcpEvsDropPreviewPath struct {
+	Path string `json:"path"`
+	// For an earlier path of the file, the path it had after this one.
+	LaterPath string `json:"later_path,omitempty"`
+	Versions  uint64 `json:"versions"`
 }
 
 // A dry run's error as evs_drop_preview answers it, by constant text.
 func mcpEvsDropPreviewError(err error) error {
 	switch {
 	case errors.Is(err, sidecar.ErrEvsDropPath):
-		return errMcpEvsDropFollow
+		return errMcpEvsDropPath
 	case errors.Is(err, sidecar.ErrEvsDropUnlinked), errors.Is(err, sidecar.ErrEvsDropTooLarge):
 		return errMcpEvsDropLineage
 	case errors.Is(err, sidecar.ErrEvsDropPreviewFailed):
@@ -994,17 +1006,10 @@ func (self *mcpLimitedBuffer) Write(p []byte) (int, error) {
 	return self.buffer.Write(p)
 }
 
-// What evs_write's versioning off reads of a network (§11.7's refused row): whether it is inside §19.11's format2
-// gate, and whether the installed state holds a repo locked. A network that cannot say refuses off.
+// What evs_write's versioning off reads of a network (§11.7's refused row): whether the installed state holds a repo
+// locked. A network that cannot say refuses off.
 type mcpEvsVersioningNetwork interface {
-	EvsFormat2Admitted() bool
 	EvsRepoLocked(repoId sidecar.Id) bool
-}
-
-// Whether the network's EVS client is inside §19.11's format2 gate.
-func (self *mcpSidecarNetwork) EvsFormat2Admitted() bool {
-	client := self.evsClient()
-	return client != nil && client.Format2Admitted()
 }
 
 // Whether the installed state holds repoId locked (§8.8's RepoVersioning lock); true while no state is installed.
@@ -1020,11 +1025,10 @@ func (self *mcpSidecarNetwork) EvsRepoLocked(repoId sidecar.Id) bool {
 	return state.RepoLocked(repoId)
 }
 
-// Refuses versioning off where §11.7 or the repo's lock refuses it: outside §19.11's format2 gate, in a locked repo,
-// or where the network cannot say (§16.5's evs_write row).
+// Refuses versioning off where the repo's lock refuses it, or where the network cannot say (§16.5's evs_write row).
 func mcpEvsVersioningOffAllowed(network McpEvsNetwork, repoId sidecar.Id) error {
 	versioning, ok := network.(mcpEvsVersioningNetwork)
-	if !ok || !versioning.EvsFormat2Admitted() || versioning.EvsRepoLocked(repoId) {
+	if !ok || versioning.EvsRepoLocked(repoId) {
 		return errMcpEvsVersioning
 	}
 	return nil
@@ -1435,7 +1439,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		Name: "evs_drop_preview",
 		Tier: McpTierRead,
 		Description: "Asks evs for a dry run of dropping a path's old history: how many versions a drop would list and the bytes it would free. " +
-			"It never drops: only a person drops history, at a device. It takes a repo admin's grant and counts against the repo's daily dry runs.",
+			"With follow it takes in the paths the file had before. It never drops: only a person drops history, at a device. It takes a repo admin's grant and counts against the repo's daily dry runs.",
 		// a dry run reads the path's history, so the guard's read rows hold: never a secret repo, the config's
 		// contents, the team directory, a mailbox's vault/ or rcpt/ families or the index's files
 		Targets: func(call *McpCall, in *mcpEvsDropPreviewIn) ([]McpTarget, error) {
@@ -1458,9 +1462,6 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return mcpEvsAccess(repoId, protocol.AclAction_ACL_ACTION_ADMIN), nil
 		},
 	}, func(ctx context.Context, call *McpCall, in *mcpEvsDropPreviewIn, result *McpResult) (*mcpEvsDropPreviewOut, error) {
-		if in.Follow {
-			return nil, errMcpEvsDropFollow
-		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
 		_, repo, err := mcpEvsRepoOf(call, repoId)
 		if err != nil {
@@ -1471,7 +1472,7 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 			return nil, errMcpEvsUnavailable
 		}
 		result.SetSource("evs:" + repoId.String())
-		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{in.Path}})
+		preview, err := previewer.DropHistoryPreview(ctx, &sidecar.EvsDropPreviewArgs{Paths: []string{in.Path}, Follow: in.Follow})
 		if errors.Is(err, sidecar.ErrEvsDropListMismatch) {
 			// the history moved under the walk: evs resolved another count, and nothing else is reported
 			return &mcpEvsDropPreviewOut{}, nil
@@ -1479,10 +1480,25 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, mcpEvsDropPreviewError(err)
 		}
+		// a path that was found is judged as the one that was named
+		found := []McpTarget{}
+		paths := []*mcpEvsDropPreviewPath{}
+		for _, lineage := range preview.Lineages {
+			paths = append(paths, &mcpEvsDropPreviewPath{Path: lineage.Path, LaterPath: lineage.LaterPath, Versions: uint64(lineage.DropPath.GetCount())})
+			found = append(found, mcpEvsTarget(call, repoId, McpRepoRead, lineage.Path))
+		}
+		for _, left := range preview.LeftOut {
+			if left.Path != "" {
+				found = append(found, mcpEvsTarget(call, repoId, McpRepoRead, left.Path))
+			}
+		}
+		if refusal := McpGuard(found); refusal != nil {
+			return nil, refusal
+		}
 		return &mcpEvsDropPreviewOut{
 			PreviewId: hex.EncodeToString(preview.PreviewId), Versions: preview.VersionCount, FreesBytes: preview.FreedBytes,
 			SharedBytes: preview.SharedBytes, InlineBytes: preview.InlineBytes, Young: preview.YoungBytes, ListMatch: true,
-			Stays: preview.Stays(),
+			Stays: preview.Stays(), Paths: paths,
 		}, nil
 	})
 

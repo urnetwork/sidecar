@@ -512,7 +512,7 @@ func TestAlarmRevokeAnswerRunsRevokeDevice(t *testing.T) {
 	if item == nil {
 		t.Fatalf("no admission alarm among %+v", items)
 	}
-	plan, err := world.sidecar.PreviewApprovalRevoke(item.ApprovalId)
+	plan, err := world.sidecar.PreviewApprovalRevoke(t.Context(), item.ApprovalId)
 	if err != nil || plan.SidecarId != byAdmin || plan.Reason != DeviceRevokeCompromise || plan.SinceN != alarmed.Pin.GetVersion() {
 		t.Fatalf("the alarm's plan: %+v, %v", plan, err)
 	}

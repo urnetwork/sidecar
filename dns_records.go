@@ -152,6 +152,8 @@ type DnsZone struct {
 	Alias string `json:"alias,omitempty"`
 	// A certificate names the live alias, so it answers the label's records (reading 11).
 	AliasCertified bool `json:"alias_certified,omitempty"`
+	// Another network received mail at the alias first, so it is this network's for the web alone (DESIGN-NAMES.md S6).
+	AliasNoMail bool `json:"alias_no_mail,omitempty"`
 	// The aliases the network changed or released, in their 90 days of retiring (§12.5), each with when it
 	// tombstones, as GET /sidecar/label names them: absent while there is none.
 	RetiringAliases []NetworkLabelRetiringAlias `json:"retiring_aliases,omitempty"`
@@ -307,6 +309,20 @@ type DnsCustomDomain struct {
 	// sidecar under the domain that the domain does not answer at this read, by a delegated _domainkey.<domain> or by
 	// its CNAME. A device signs under none of them until it answers, and each leaves the list once it does.
 	DkimCnames []DnsDkimCname `json:"dkim_cnames,omitempty"`
+	// The zone by which the domain hands every selector over at once, in place of those CNAMEs. Absent where the
+	// network's dns doesn't answer it, so that nobody hands a zone to servers that refuse it.
+	MailZone *DnsMailZone `json:"mail_zone,omitempty"`
+}
+
+// The zone of a custom domain's selectors (§14.6, D-SMTP-15), which the customer hands to the network's dns by NS
+// records in its own zone, once.
+type DnsMailZone struct {
+	// ur._domainkey.<domain>, or _domainkey.<domain> for a network that delegated it so, with no final dot.
+	Name string `json:"name"`
+	// The value of each NS record, with no final dot.
+	NameServers []string `json:"name_servers"`
+	// The last check found the zone here (§15.9.1).
+	Set bool `json:"set,omitempty"`
 }
 
 // A CNAME a custom domain owes for a sending sidecar's DKIM selector (§14.6, QD-1130), which the customer adds in its

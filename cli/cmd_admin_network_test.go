@@ -35,7 +35,10 @@ func TestAdminMemberMethodsActOnTheNetworkNamed(t *testing.T) {
 			params    map[string]any
 		}{
 			{urMethodAdminMemberPlan, false, map[string]any{"member_id": memberId}},
+			{urMethodAdminMemberHold, true, map[string]any{"member_id": memberId, "plan_id": members.planOf(memberId).PlanId()}},
 			{urMethodAdminMemberAct, true, map[string]any{"member_id": memberId, "plan_id": members.planOf(memberId).PlanId()}},
+			{urMethodAdminMemberStatement, true, map[string]any{"act": "suspend", "member_id": memberId}},
+			{urMethodAdminMemberStatement, true, map[string]any{"act": "remove_clients", "client_ids": []sidecar.Id{memberId}}},
 		}},
 		{target: delegations, networks: &delegations.networks, calls: []struct {
 			method    string

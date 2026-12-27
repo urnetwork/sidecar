@@ -107,7 +107,7 @@ func newFiFormat2World(t *testing.T, kind protocol.RepoKind) *fiFormat2World {
 func fiFormat2SetModes(t *testing.T, net *Net, networkId sidecar.Id, purge string, drop string) {
 	t.Helper()
 	network := connect.Id(networkId).String()
-	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {enabled: true, networks: [%q], percent: 0, purge: %q, drop: %q}\n", network, network, purge, drop)
+	gates := fmt.Sprintf("sidecar:\n  evs: {enabled: true, networks: [%q]}\n  format2: {purge: %q, drop: %q}\n", network, purge, drop)
 	if err := net.Fakes().Gates.Set(gates); err != nil {
 		t.Fatal(err)
 	}

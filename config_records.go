@@ -59,10 +59,7 @@ var configStatementTypes = map[bridge.SignedType]configStatementType{
 	bridge.SignedType_SIGNED_AUDIT_OPT_IN:      {purpose: bridge.SignedPurposeAuthority, body: (*protocol.AuditOptIn)(nil)},
 	bridge.SignedType_SIGNED_AUDIT_OPT_OUT:     {purpose: bridge.SignedPurposeAuthority, body: (*protocol.AuditOptOut)(nil)},
 	bridge.SignedType_SIGNED_APPROVAL_DELIVERY: {purpose: bridge.SignedPurposeAcl, body: (*protocol.ApprovalDelivery)(nil)},
-	// reserved at M2 so that no verifier refuses it as unknown and forks at a repo's first set (QD-212; DESIGN-DETAILS
-	// 16.2.12). Deferred to Later (QD-1032), it keeps its number and its parse: a log refuses each at its position while
-	// its prefix rules are dark (acl_statement.go), the log's rule for a type whose rule this release does not carry,
-	// so the entry keeps its place in the chain and nothing forks or stops on it
+	// a repo's folder rules, sealed: a log reads their length alone (DESIGN-DETAILS 16.2.12)
 	bridge.SignedType_SIGNED_REPO_PREFIX_RULES: {purpose: bridge.SignedPurposeAcl, body: (*protocol.RepoPrefixRules)(nil)},
 
 	bridge.SignedType_SIGNED_GENESIS:            {purpose: bridge.SignedPurposeAuthority, body: (*bridge.Genesis)(nil)},
@@ -87,6 +84,8 @@ var configStatementTypes = map[bridge.SignedType]configStatementType{
 	bridge.SignedType_SIGNED_RECOVERY_VETO:      {purpose: bridge.SignedPurposeAuthority, body: (*protocol.RecoveryVeto)(nil)},
 	bridge.SignedType_SIGNED_PROJECTION_HEADER:  {purpose: bridge.SignedPurposeAuthority, body: (*bridge.ProjectionHeader)(nil)},
 	bridge.SignedType_SIGNED_ROLE_RIGHTS:        {purpose: bridge.SignedPurposeAuthority, body: (*bridge.RoleRights)(nil)},
+	bridge.SignedType_SIGNED_ROLE_FOLLOW:        {purpose: bridge.SignedPurposeAuthority, body: (*bridge.RoleFollow)(nil)},
+	bridge.SignedType_SIGNED_ROLE_LEAVE:         {purpose: bridge.SignedPurposeAuthority, body: (*bridge.RoleLeave)(nil)},
 
 	bridge.SignedType_SIGNED_BRIDGE_BLOCK:    {purpose: bridge.SignedPurposeBridge, body: (*bridge.BridgeBlock)(nil)},
 	bridge.SignedType_SIGNED_BRIDGE_ADDRESS:  {purpose: bridge.SignedPurposeBridge, body: (*bridge.BridgeAddress)(nil)},

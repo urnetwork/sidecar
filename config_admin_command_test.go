@@ -167,6 +167,49 @@ func TestAdminCommandDigestBindsMethodPathAndBody(t *testing.T) {
 	}
 }
 
+// The statement that a device signs once the person consented goes beside the command on the paths that take one: api
+// computes the same cmd from what it gets, and everything else in the body still counts. No other path leaves it out.
+func TestAStatementIsNoPartOfTheCommand(t *testing.T) {
+	for _, path := range adminCommandStatementPaths {
+		command := &AdminCommand{Method: "POST", Path: path, Body: []byte(`{"member_id":"a","client_ids":["b","<c>"]}`)}
+		consented, err := command.Digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := command.WithStatement([]byte("signed <by> a device"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := &struct {
+			MemberId  string   `json:"member_id"`
+			ClientIds []string `json:"client_ids"`
+			Statement []byte   `json:"statement"`
+		}{}
+		if err := json.Unmarshal(signed.Body, sent); err != nil || sent.MemberId != "a" || len(sent.ClientIds) != 2 || sent.ClientIds[1] != "<c>" || string(sent.Statement) != "signed <by> a device" {
+			t.Errorf("%s is sent as %s: %v", path, signed.Body, err)
+		}
+		if cmd, err := signed.Digest(); err != nil || cmd != consented {
+			t.Errorf("%s with its statement is another command: %v", path, err)
+		}
+		for _, body := range []string{
+			`{"member_id":"z","client_ids":["b","<c>"],"statement":"eA=="}`, `{"member_id":"a","client_ids":["b","<c>"],"Statement":"eA=="}`,
+			`{"member_id":"a","client_ids":["b",{"statement":"eA=="}],"statement":"eA=="}`,
+		} {
+			if cmd, err := AdminCommandDigest("POST", path, []byte(body)); err != nil || cmd == consented {
+				t.Errorf("%s takes %s for the consented command: %v", path, body, err)
+			}
+		}
+	}
+	other := &AdminCommand{Method: "POST", Path: "/network/auth-keys", Body: []byte(`{"max_uses":1}`)}
+	if _, err := other.WithStatement([]byte("signed")); !errors.Is(err, ErrAdminCommandInvalid) {
+		t.Errorf("a path that takes none: %v", err)
+	}
+	plain, _ := other.Digest()
+	if cmd, err := AdminCommandDigest("POST", other.Path, []byte(`{"max_uses":1,"statement":"eA=="}`)); err != nil || cmd == plain {
+		t.Errorf("a path that takes none leaves it out: %v", err)
+	}
+}
+
 func TestAdminCommandRefusals(t *testing.T) {
 	for _, command := range []*AdminCommand{
 		{Method: "post", Path: "/network/auth-keys"},

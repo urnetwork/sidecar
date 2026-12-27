@@ -382,6 +382,8 @@ type MemberHarnessConfigRead struct {
 	PassedOverDevices []*MemberHarnessConfigPassedOver
 	// The settings the person has yet to say. Key gives what counts of each until then.
 	Unconfirmed []*MemberHarnessConfigUnconfirmed
+	// what the versions passed over add to a setting that has nothing to answer, for the next write to hold
+	kept []*MemberHarnessConfigEdit
 	// The choices of those devices that limit nothing and aren't used any more.
 	NotUsed []*MemberSettingNotUsed
 	// The path's newest version, which a write is made on: 0 where evs shows nothing of the path.
@@ -1031,7 +1033,7 @@ func (self *MemberHarnessConfigRead) setFile(data []byte, object *harnessJsonObj
 // read as the defaults with the gap and why.
 func readUnreadable(read *MemberHarnessConfigRead, reason string) *MemberHarnessConfigRead {
 	read.Source, read.Gap, read.Reason = MemberHarnessConfigSourceUnreadable, MemberHarnessConfigGapUnreadable, reason
-	read.data, read.object, read.stored, read.isShown, read.Unconfirmed = nil, nil, nil, false, nil
+	read.data, read.object, read.stored, read.isShown, read.Unconfirmed, read.kept = nil, nil, nil, false, nil, nil
 	return read
 }
 
@@ -1153,7 +1155,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if len(edits) == 0 {
 			return read, nil
 		}
-		if edits, err = read.editsWithAnswers(path, edits, self.settings.ConfigPassedOverMaxCount); err != nil {
+		if edits, err = read.editsWithAnswers(path, edits, self.settings.ConfigPassedOverMaxCount, self.clock.Now().UnixMilli()); err != nil {
 			return nil, err
 		}
 		data := read.fileBytes()

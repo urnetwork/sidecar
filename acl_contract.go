@@ -252,8 +252,11 @@ type AclContractVerdict struct {
 	// a reply's verdict should no origin stand
 	noOrigin       AclContractOutcome
 	noOriginReason AclContractReason
-	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow)
-	shareRow bool
+	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow), and whose half of it no
+	// policy at api holds (ShareRowHalves)
+	shareRow            bool
+	shareRowSource      bool
+	shareRowDestination bool
 }
 
 // Whether the contract may go on as the verdict stands: a skip or an allow. A reply first needs Origin.
@@ -510,8 +513,9 @@ func (self *AclState) contractNetwork(networkId Id, request *AclContractRequest,
 	}
 	if sourceSubject.Kind == destinationSubject.Kind && sourceSubject.Id == destinationSubject.Id {
 		// one subject's clients, such as a sidecar's forwarding client and its own: hard denies still win
-		if resolved := self.resolve(&sourceSubject, nowMs); resolved.deny != 0 {
-			return aclContractRefuse(networkId, AclContractReasonDenied, aclDeny(resolved.deny))
+		resolved := self.resolve(&sourceSubject, nowMs)
+		if deny := self.contractDeny(&resolved, nowMs); deny != 0 {
+			return aclContractRefuse(networkId, AclContractReasonDenied, aclDeny(deny))
 		}
 		return aclContractAllow(networkId, AclContractClassData, AclContractReasonSelf, AclDecision{})
 	}
@@ -565,7 +569,7 @@ func (self *AclState) contractPublic(networkId Id, request *AclContractRequest, 
 		return aclContractRefuse(networkId, AclContractReasonSubjectUnknown, AclDecision{})
 	}
 	resolved := self.resolve(&subject, nowMs)
-	deny := resolved.deny
+	deny := self.contractDeny(&resolved, nowMs)
 	if subject.Kind == AclSubjectClient && deny == AclReasonUnadmitted {
 		// an app device whose member the log does not hold is named by no row, and keeps the egress it has today
 		deny = 0
@@ -588,6 +592,9 @@ func (self *AclState) contractReach(source *AclSubject, destination *AclSubject,
 		return aclDeny(sourceResolved.deny)
 	}
 	destinationResolved := self.resolve(destination, nowMs)
+	if self.contractReachesEnclave(&sourceResolved, &destinationResolved, nowMs) {
+		return AclDecision{Allowed: true, Reason: AclReasonRule}
+	}
 	if destinationResolved.deny != 0 {
 		return aclDeny(destinationResolved.deny)
 	}
@@ -623,7 +630,7 @@ func (self *AclState) contractWitnesses(a *AclSubject, b *AclSubject, nowMs int6
 		return false
 	}
 	aSidecar, bSidecar := self.sidecarState(a.Id), self.sidecarState(b.Id)
-	return aSidecar != nil && bSidecar != nil && aSidecar.hardDeny(nowMs) == 0 && bSidecar.hardDeny(nowMs) == 0
+	return self.contractStands(aSidecar, nowMs) && self.contractStands(bSidecar, nowMs)
 }
 
 // Whether the rows' BridgeRows put the subject in exits or none (§17.8): EgressMode's answer (acl_reach.go), read from

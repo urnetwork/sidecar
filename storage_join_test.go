@@ -883,6 +883,10 @@ func TestStorageJoinRetiresAuthorityBeforeChangingGenesis(t *testing.T) {
 	sidecar := device.sidecar
 	sidecar.installStorageJoinHolder()
 	sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(island))
+	// an island that holds something, or doesn't say, keeps its device (storage_join_keep.go)
+	sidecar.storageJoin().islandRepos = func(context.Context, StorageStoreRef, Id) ([]*SidecarMigrationRepo, bool, error) {
+		return nil, true, nil
+	}
 	if err := persistSidecarAnchor(sidecar.currentCoreSecrets(), &SidecarAnchor{
 		Source: SidecarAnchorFirstUse, GenesisSha256: storageJoinTestGenesis(island),
 	}); err != nil {

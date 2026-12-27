@@ -453,7 +453,7 @@ func (self *fsKeysDelegationWorld) placeGroup(repo *fsKeysDelegationRepo, view *
 	}
 	self.put(sidecar.EvsPlaceKey(repo.repoId), place)
 	self.put(gkmservice.GkmEvsRepoKey(repo.repoId), self.marshal(&protocol.EvsRepoObject{
-		RepoId: repo.repoId.Bytes(), Kind: repo.kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: 1, NetworkId: sidecar.Id(self.networkId).Bytes(),
+		RepoId: repo.repoId.Bytes(), Kind: repo.kind, State: protocol.EvsRepoState_EVS_REPO_ACTIVE, Format: sidecar.EvsRepoFormat2, NetworkId: sidecar.Id(self.networkId).Bytes(),
 	}))
 	formBody := self.marshal(&protocol.GroupForm{RepoId: repo.repoId.Bytes(), GroupId: repo.groupId.Bytes(), Generation: 1})
 	form, err := self.creator.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, formBody, nil)

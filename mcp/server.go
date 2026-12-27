@@ -221,7 +221,8 @@ type McpServer struct {
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges
-	// where the run tools reach past this device's Harness (tools_harness_run.go); nil answers not_available_yet
+	// where the run tools reach past this device's Harness (tools_harness_run.go): the person's other devices from the
+	// start (tools_harness_run_remote.go)
 	subagentTargets *McpSubagentTargets
 	// the models the run tools list and refuse (tools_harness_run.go); nil lists the connected harnesses' alone
 	harnessModelSources *McpHarnessModelSources
@@ -232,6 +233,8 @@ type McpServer struct {
 	searchOf mcpSearchOfFunction
 	// the installed tools that read only the release's text and resolve no network (McpToolSpec.Release)
 	releaseTools map[string]bool
+	// each installed tool's tier, by which an outside assistant gets it (outside_session.go)
+	toolTiers map[string]McpTier
 }
 
 // A server for daemon.
@@ -256,6 +259,7 @@ func NewMcpServer(daemon McpDaemon, settings *McpServerSettings) *McpServer {
 		processes:           processes,
 		instructionsServers: map[string]*gomcp.Server{},
 		serverSessions:      map[*gomcp.ServerSession]*McpSession{},
+		subagentTargets:     newMcpDeviceTargets(),
 	}
 	self.binder = newRunBinder(self)
 	self.attached.commands = newAttachedSessionCommands(processes)
@@ -353,6 +357,7 @@ func (self *McpServer) ServerFor(instructions string) *gomcp.Server {
 	if evsRead != nil {
 		server.AddReceivingMiddleware(evsRead.middleware)
 	}
+	server.AddReceivingMiddleware(self.outsideMiddleware)
 	for _, install := range installers {
 		install(server)
 	}
@@ -633,7 +638,11 @@ func (self *McpServer) releaseTool(name string) bool {
 func (self *McpServer) call(ctx context.Context, session *McpSession, network string) (*McpCall, error) {
 	hello := session.hello
 	networkId, err := self.daemon.ResolveNetwork(&hello, network)
+	networkId, err = session.outside.network(network, networkId, err)
 	if err != nil {
+		if _, _, isMcpError := McpErrorCode(err); isMcpError {
+			return nil, err
+		}
 		var networkErr *sidecar.DaemonNetworkError
 		if errors.As(err, &networkErr) {
 			return nil, newMcpError(McpCodeFailedPrecondition, networkErr.Error(), false)

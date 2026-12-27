@@ -25,21 +25,20 @@ const gitHostToolDescription = " It also takes a repository on another git host 
 	"clone it and the person is asked whether you may. Commits there carry the person's name. Each push there, with " +
 	"--force, --delete and tags too, waits for the person's yes, so push once the work is ready, not after every commit."
 
-// A person's outside hosts, as one device's Harness uses them.
-type gitHostSource interface {
-	// What a session opens with, for a run: its address, program and push are the caller's to set.
-	Open(run gitHostRun) (*gitHostOpenArgs, error)
-	// Where a repository's store is on this device, nil for nowhere, as on a page, whose worktrees keep their own.
-	Place(address *GitHostAddress) gitStorePlace
-	// Whether a yes to a repository would open it: there is a key for it, and its host is known. Nobody is asked
-	// before.
-	Ready(ctx context.Context, address *GitHostAddress) error
-	// Puts a repository on the person's list, or opens it to their cloud computers: what a git_repository_use the
-	// person approved does. The same again changes nothing.
-	Allow(ctx context.Context, address *GitHostAddress, reason GitHostAskReason) error
-	// Hears that a commit waits for the person's name and email.
-	WantPerson()
+// A session as the git tool acts for it on outside hosts: a run of this device's Harness, or a connected harness's
+// (git_container_host.go).
+type gitHostAgentRun interface {
+	gitHostRun
+	Taint(ctx context.Context, reason RunTaintReason) error
+	// Presents an action to the gate, and answers how it ended.
+	Authorize(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)
+	// The outside repositories that it has opened.
+	gitHostsRead() ([]string, error)
+	// Gives it a repository that the person said yes to.
+	allowGitHost(ctx context.Context, name string) error
 }
+
+var _ gitHostAgentRun = (*HarnessRun)(nil)
 
 // What an agent is told beside ErrGitCommitNoPerson.
 const gitHostPersonWantedText = "The person is asked for them now, and can also set them in Settings, Agents, Git and sign-ins. Commit again after that.\n"
@@ -47,7 +46,7 @@ const gitHostPersonWantedText = "The person is asked for them now, and can also 
 // The effect of a person's yes to a repository.
 type gitRepositoryUseEffect struct {
 	source  gitHostSource
-	run     *HarnessRun
+	run     gitHostAgentRun
 	address *GitHostAddress
 	use     *GitRepositoryUse
 	// Whether the run may read the repository now, as the call that asks finds it.
@@ -71,6 +70,13 @@ func (self *gitRepositoryUseEffect) Run(ctx context.Context, effectKey []byte) (
 	if self.address.Name() != self.use.Repository {
 		return nil, ErrGitHostAsk
 	}
+	if self.use.Reason == GitHostAskAway {
+		// nothing is allowed by it: a device that the person has at hand now gets the time to answer
+		if waker, ok := self.source.(gitHostWaker); ok {
+			waker.Wake(ctx, self.address)
+		}
+		return []byte(self.use.Repository), nil
+	}
 	if !self.use.Reason.session() {
 		if err := self.source.Allow(ctx, self.address, self.use.Reason); err != nil {
 			return nil, err
@@ -93,10 +99,12 @@ type GitToolOutside struct {
 
 // One call of the tool, as it may use outside hosts. One command's, so not safe for concurrent use.
 type gitHostCall struct {
-	*HarnessRun
+	gitHostAgentRun
 	source gitHostSource
 	// The store that the worktree keeps itself, nil for one of the source's.
 	place gitStorePlace
+	// Where a repository's store is for this worktree, nil for where the source says.
+	placeOf func(address *GitHostAddress) gitStorePlace
 	// The worktree's main directory on this host, and what marks the worktree as holding what outsiders wrote.
 	directory string
 	mark      func() error
@@ -108,7 +116,7 @@ type gitHostCall struct {
 
 // Notes the repository in the session's record too.
 func (self *gitHostCall) OpenGitHost(ctx context.Context, name string) error {
-	if err := self.HarnessRun.OpenGitHost(ctx, name); err != nil {
+	if err := self.gitHostAgentRun.OpenGitHost(ctx, name); err != nil {
 		return err
 	}
 	if self.outside == nil {
@@ -128,7 +136,9 @@ func (self *gitHostCall) connect(address string) (*GitHostRemoteArgs, error) {
 		return nil, err
 	}
 	place := self.place
-	if place == nil {
+	if place == nil && self.placeOf != nil {
+		place = self.placeOf(parsed)
+	} else if place == nil {
 		place = self.source.Place(parsed)
 	}
 	args := &GitHostRemoteArgs{
@@ -165,8 +175,10 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 			return cmp.Or(refused, err)
 		}
 		asked[ask.Reason] = true
-		if err := self.source.Ready(ctx, ask.Address); err != nil {
-			return err
+		if ask.Reason != GitHostAskAway {
+			if err := self.source.Ready(ctx, ask.Address); err != nil {
+				return err
+			}
 		}
 		read, err := self.gitHostsRead()
 		if err != nil {
@@ -185,7 +197,7 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		}
 		if _, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 			Kind: SidecarActionGitRepositoryUse, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1,
-			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use, permitted: func(ctx context.Context) error {
+			Effect: &gitRepositoryUseEffect{source: self.source, run: self.gitHostAgentRun, address: ask.Address, use: use, permitted: func(ctx context.Context) error {
 				_, _, err := gitHostPermitted(ctx, open)
 				return err
 			}},

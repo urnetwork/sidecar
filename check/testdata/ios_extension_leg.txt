@@ -90,12 +90,14 @@ bridge_forward_compile.go
 bridge_forward_follow.go
 bridge_forward_heads.go
 bridge_forward_keys.go
+bridge_forward_share.go
 bridge_forward_sign.go
 bridge_ledger.go
 bridge_ledger_fold.go
 bridge_rows.go
 bridge_share_open.go
 bridge_share_seal.go
+bridge_share_signer_use.go
 bridge_statement.go
 bridge_statement_rules.go
 client_key_listing.go
@@ -161,6 +163,8 @@ config_replay.go
 config_replay_indexed.go
 config_retain.go
 config_rights.go
+config_role_follow.go
+config_role_names.go
 config_rows_only.go
 config_seal.go
 config_settings.go
@@ -171,6 +175,7 @@ config_unrecorded.go
 config_versioning.go
 config_writer.go
 daemon_proc_table.go
+device_let_in.go
 directory_auth.go
 directory_client.go
 directory_component.go
@@ -543,7 +548,6 @@ state_seal.go
 state_store.go
 storage_component_none.go
 storage_engines_none.go
-storage_format2.go
 storage_http_delivery_extension.go
 storage_http_framing.go
 storage_limits.go

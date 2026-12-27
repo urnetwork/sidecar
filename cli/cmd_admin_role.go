@@ -103,6 +103,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 			lines = append(lines, names.roleChangeLines(change, addresses)...)
 		}
 	}
+	lines = append(lines, urFollowedGroupLines(plan.FollowsGroup)...)
 	lines = append(lines, urTeamNeededLines(plan.Needed, plan.NeedsOwner, plan.NeededBefore, plan.NeededAfter)...)
 	if plan.Replaces != "" {
 		lines = append(lines, "It takes the place of the change that waits now, "+plan.Replaces+".")
@@ -317,7 +318,7 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
 var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights,
-	sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
+	sidecar.TeamAccessChangeRoleFollow, sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -366,6 +367,19 @@ func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, 
 		return err
 	}
 	lines, _ := names.proposalLines(proposal, people.addresses, true)
+	if proposal.Change == sidecar.TeamAccessChangeRoleFollow && proposal.Follows {
+		// whom it takes the role from at once stands in no statement: the provider's groups say it
+		read, err := (&urDirectoryRolesActor{cli: cli, network: network}).DirectoryRoles(ctx)
+		if err != nil {
+			return fmt.Errorf("the groups at the sign-in provider couldn't be read, so nobody can say who loses the role by it, and it isn't signed: %w", err)
+		}
+		lines = append(lines, urGroupRolesLosingLines(read.Losing(read.RoleOf(proposal.RoleId, proposal.Role), proposal.FollowGroup))...)
+		if slices.ContainsFunc(read.Groups, func(group *sidecar.DirectoryRoleGroup) bool {
+			return group.Group == proposal.FollowGroup && group.Source == sidecar.DirectoryGroupSignIn
+		}) {
+			lines = append(lines, urGroupBySignInLine)
+		}
+	}
 	for _, line := range lines {
 		cli.printf("%s\n", sidecar.ApprovalPrintable(line))
 	}
@@ -469,7 +483,7 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 	case sidecar.TeamAccessChangeRoleRights:
 		role := "one of the team's roles"
 		if proposal.RoleId != nil {
-			role = "the role " + proposal.RoleId.String()
+			role = "the role " + self.ownRole(*proposal.RoleId)
 		}
 		lines = append(lines, "changes what people may manage in the team by "+role)
 		lines = append(lines, urTeamRightsLines(proposal.RightsBefore, proposal.RightsAfter)...)
@@ -477,6 +491,17 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			if change != nil {
 				lines = append(lines, self.rightsChangeLines(change, addresses, asked)...)
 			}
+		}
+	case sidecar.TeamAccessChangeRoleFollow:
+		role := urTeamRoleText(proposal.Role)
+		if proposal.RoleId != nil {
+			role = self.ownRole(*proposal.RoleId)
+		}
+		if proposal.Follows {
+			lines = append(lines, "lets the role "+role+" follow the group "+proposal.FollowGroup+" at your sign-in provider",
+				"whoever leaves the group there loses the role, with no question. Nobody gets it without one")
+		} else {
+			lines = append(lines, "lets the role "+role+" follow no group at your sign-in provider any more. Whoever has it keeps it")
 		}
 	case sidecar.TeamAccessChangeMemberRemove:
 		lines = append(lines, "removes "+who)

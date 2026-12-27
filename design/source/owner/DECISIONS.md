@@ -9240,3 +9240,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1545. **Does `ur login` make a second device on a computer where an app of ours is signed in?**
     - Answer: It offers to use the app, so that the two are one device; `--separate`, or a yes, makes one of its own. On a Mac, and with the Flatpak on Linux, the app and `ur` are two.
     - Taken by the lead, 2026-12-27.
+
+1562. **May an agent send a mail again that the person took back, where its recipients are approved?**
+    - Answer: Only after a new yes: the approval of a recipient lets new mail to them pass, not what the person stopped. Exactly the same mail counts; another text, subject or recipient goes at once as before. The person's own press sends it again without being asked. Under owner decision 280.
+    - Taken by the lead, 2026-12-27.

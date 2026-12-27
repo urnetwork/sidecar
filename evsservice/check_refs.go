@@ -49,13 +49,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// 5c: repo/'s state and format, §19.11's format2 gate for a push carrying format 2, the refs table, then the storage
-// limit.
+// 5c: repo/'s state and format, the refs table, then the storage limit.
 func CheckRefs(view *PushView) *EvsCheckRefusal {
 	if refusal := checkRepoState(view.Repo, view.InstanceFormat); refusal != nil {
-		return refusal
-	}
-	if refusal := checkFormat2Gate(view); refusal != nil {
 		return refusal
 	}
 	if view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -70,16 +66,6 @@ func CheckRefs(view *PushView) *EvsCheckRefusal {
 		return refusal
 	}
 	return checkStorageLimit(view)
-}
-
-// §11.6's format row at 5c: a push carrying a format-2 value from a network outside the format2 gate is 409
-// VERSIONING, recorded, since a gate can change (plan-EVS2-small-readings#3). A format-1 instance never reaches
-// here with one, having refused it as needing format 2 (push.go).
-func checkFormat2Gate(view *PushView) *EvsCheckRefusal {
-	if !view.NeedsFormat2 || view.Format2Admitted {
-		return nil
-	}
-	return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a format-2 push from a network outside the format2 gate")
 }
 
 // repo/ active and of a format the instance writes: a repo/ past instanceFormat, a format-2 repo on a format-1

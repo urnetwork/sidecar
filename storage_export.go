@@ -58,7 +58,7 @@ import (
 
 // A store this device cannot export from here: a hosted one, another device's island, or one whose holder keeps no
 // snapshot for it.
-var ErrStorageExportIncomplete = errors.New("storage: this device holds no store to export, and reaches no holder that exports it")
+var ErrStorageExportIncomplete = errors.New("storage: this device doesn't hold your network's storage, and the device that holds it gave no copy to export")
 
 // One set of a store's objects that does not change while it is read: a store's snapshot, or an export.
 type StorageExportObjects interface {

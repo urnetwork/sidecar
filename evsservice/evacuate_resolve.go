@@ -21,9 +21,8 @@
 //	           by a DELETE naming its LastModified (DESIGN-DETAILS 14.2.5, QD-765). A slot id a dead record lists may
 //	           name an object a committed push holds: an honest retoken's, which took over its refused statement's
 //	           object under its own origin, or a committed version's that a refused push listed again (14.1's A and
-//	           B), and neither is the dead record's own. While EvacuatorSettings.DeleteDeadSlots is off, in the
-//	           release that brings origins, none is queued and every one stays, counted (14.2.8's interim, QD-766),
-//	           a leak of objects of at most 8 KiB that loses no key
+//	           B), and neither is the dead record's own. While the run may delete none (deletesSlots) none is queued
+//	           and every one stays, counted: a leak of objects of at most 8 KiB that loses no key
 //	pending    the ref's fence is raised, one head CAS with fence_ms, and the record resolved again on the fenced
 //	           head. While this process's clock is unsure no fence is raised and the record stays. A ref with no
 //	           head is fenced by a placeholder head created with its fence raised (DESIGN-DETAILS 2.2.3)
@@ -58,6 +57,8 @@ var (
 	errEvacuateRepoWaits = errors.New("evs evacuation: the repo's state lets no write issue")
 	// A delete a hold covering the repo keeps from issuing: nothing was deleted.
 	errEvacuateHeld = errors.New("evs evacuation: a hold keeps the object")
+	// The brake closed, or the store's build lost its proof, after a slot was judged: nothing was deleted.
+	errEvacuateSlotsStay = errors.New("evs evacuation: no slot is deleted now")
 	// A record under a hold whose ref's head the repo's removal had deleted before the hold came: whether it committed
 	// cannot be told any more, so it is neither moved nor dropped.
 	errEvacuateHeadRemoved = errors.New("evs evacuation: the ref's head went before the hold")
@@ -341,15 +342,15 @@ func (self *evacuateRun) resolveRecord(minute *evacuateMinute, place *protocol.E
 			self.result.DeadCount += 1
 			return
 		}
-		// each slot it lists is decided on its object in deleteMinute, by the record's statement (14.2.5); with the
-		// switch off, or a statement that does not parse, each stays, counted
+		// each slot it lists is decided on its object in deleteMinute, by the record's statement (14.2.5); while the
+		// run may delete none, or a statement does not parse, each stays, counted
 		_, slotIds, err := evacuateRecordObjects(record)
 		if err != nil {
 			// its slots cannot be read from it, so none is counted: the record goes, as a dead one does
 			self.alarm("evacuate_dead_record", placeKey(place), "a dead record of batch minute %d on cluster %s lists objects that do not parse: its slots stay", minute.minute, self.clusterId)
 		}
 		var statement *sidecar.EvsStatement
-		if 0 < len(slotIds) && self.evacuator.settings.DeleteDeadSlots {
+		if 0 < len(slotIds) && self.deletesSlots() {
 			statement, err = EvsBatchRecordStatement(record)
 			if err != nil {
 				// whose its slots are cannot be said, so none is this record's to delete

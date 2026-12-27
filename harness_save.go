@@ -89,6 +89,8 @@ const (
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).
 	HarnessSaveTeamInvite HarnessSave = "team_invite"
+	// An auth key whose devices nobody is asked about, by its role, count, days and name (MakePreApprovedAuthKey).
+	HarnessSaveTeamAuthKey HarnessSave = "team_auth_key"
 	// A repository that the Team sees from then on, by its name (confirmRepoShown).
 	HarnessSaveTeamRepository HarnessSave = "team_repository"
 	// Whether the Team's members may use provider keys of their own (SetMemberProviderKeys).
@@ -99,6 +101,8 @@ const (
 	HarnessSaveTeamRoles HarnessSave = "team_roles"
 	// An address that a Go app may open, for whom and for how long.
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
+	// A Go app's file that starts on another device of the person's, and goes on there.
+	HarnessSaveGoAppRunOn HarnessSave = "go_app_run_on"
 	// More money that a Go app may spend in a day.
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 	// A machine in the person's own cloud: made, started, stopped, resized or deleted.
@@ -108,6 +112,8 @@ const (
 	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
 	// (git_host_presence.go).
 	HarnessSaveGitHost HarnessSave = "git_host"
+	// A sign-in to a connected service on ur.io (oauth_page_sign_in.go).
+	HarnessSaveConnection HarnessSave = "connection"
 	// A readable copy of everything the person has (takeout_page.go).
 	HarnessSaveTakeout HarnessSave = "takeout"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to

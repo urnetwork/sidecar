@@ -789,18 +789,6 @@ func TestUrDisconnectAllEndsWhatItShowed(t *testing.T) {
 			t.Errorf("the leave did not say %q:\n%s", words, out)
 		}
 	}
-
-	stand = newTestUrConnectionsStand()
-	stand.replies[sidecar.DaemonMethodConnectionsLeave] = []any{&sidecar.DaemonConnectionRefusalReply{
-		Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeNoCopy},
-		Left:    &sidecar.ConnectionLeaving{Plans: []*sidecar.PlanEnded{{PlanId: sidecar.PlanIdChatGpt, NoCopy: true}}}}}
-	cli, output, _ = testUrConnectionsCli(t, stand, []string{"yes"})
-	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitFailed {
-		t.Fatalf("a login with no copy here: exit %d", code)
-	}
-	if !strings.Contains(output.stdout.String(), "chatgpt: this device holds no copy of its login yet") || !strings.Contains(output.stderr.String(), "from another of your devices") {
-		t.Fatalf("a login with no copy here printed %q and %q", output.stdout.String(), output.stderr.String())
-	}
 }
 
 // With no connection and no login there is nothing to ask and nothing to end.

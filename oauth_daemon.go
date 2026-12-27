@@ -345,7 +345,7 @@ func connectionListedServices(view *ComputePolicyView, platform DeviceSealPlatfo
 		return nil, err
 	}
 	for _, definition := range definitions.List() {
-		if !view.AllowsService(definition.Id) || !anywhere && connectionClientFor(definition, platform) == nil {
+		if !view.AllowsService(definition.Id) || !anywhere && !connectionStartsOn(definition, platform) {
 			continue
 		}
 		service := &ServiceListedService{
@@ -733,7 +733,6 @@ const (
 	DaemonConnectionCodeUnconfirmed  = "unconfirmed"
 	DaemonConnectionCodeChanged      = "changed"
 	DaemonConnectionCodeNotRevoked   = "not_revoked"
-	DaemonConnectionCodeNoCopy       = "no_copy"
 	DaemonConnectionCodeMaxCount     = "max_count"
 	DaemonConnectionCodeLabelTaken   = "label_taken"
 	DaemonConnectionCodeNoService    = "no_service"
@@ -920,8 +919,6 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeChanged
 	case errors.Is(err, ErrConnectionNotRevoked), errors.Is(err, ErrPlanNotRevoked):
 		return DaemonConnectionCodeNotRevoked
-	case errors.Is(err, ErrPlanEndNoCopy):
-		return DaemonConnectionCodeNoCopy
 	case errors.Is(err, ErrConnectionMaxCount):
 		return DaemonConnectionCodeMaxCount
 	case errors.Is(err, ErrConnectionLabelTaken):

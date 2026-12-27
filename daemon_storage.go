@@ -17,9 +17,6 @@
 //	                control call the person confirmed on /dev/tty or in an app's UI, never from hook or mcp mode
 //	                (D-CORE-13), and only on the store's holder: elsewhere STORAGE_NOT_DRIVER, and on a hosted
 //	                network STORAGE_REFUSED
-//	storage.format2 Confirm: {format2: on|off, purge, drop}, storage format 2 in the store this device holds and the
-//	                deletions it runs, kept in storage.state and in force at once (storage_format2.go). The person who
-//	                holds the store is its operator, so it runs and refuses as storage.cap does
 //
 // The storage refusals are answers, not rpc errors: a reply carries {refusal: {code, message}} and nothing else, with
 // section 3's STORAGE_ codes. A params error, a locked sidecar and a storage.state that reads Failed are the rpc's.
@@ -44,13 +41,6 @@ const (
 	DaemonMethodStorageCache       = "storage.cache"
 	DaemonMethodStorageKeepOffline = "storage.keep_offline"
 	DaemonMethodStorageCap         = "storage.cap"
-	DaemonMethodStorageFormat2     = "storage.format2"
-)
-
-// What storage.format2's format2 says.
-const (
-	DaemonStorageFormat2On  = "on"
-	DaemonStorageFormat2Off = "off"
 )
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
@@ -76,9 +66,6 @@ type DaemonStorageState struct {
 	DiskBytes      int64  `json:"disk_bytes,omitempty"`
 	FreeBytes      int64  `json:"free_bytes,omitempty"`
 	Full           bool   `json:"full,omitempty"`
-	Format2        bool   `json:"format2,omitempty"`
-	Format2Purge   bool   `json:"format2_purge,omitempty"`
-	Format2Drop    bool   `json:"format2_drop,omitempty"`
 	CacheBytes     int64  `json:"cache_bytes,omitempty"`
 	CacheCapBytes  int64  `json:"cache_cap_bytes,omitempty"`
 	Queued         int    `json:"queued,omitempty"`
@@ -113,10 +100,20 @@ type DaemonStorageState struct {
 	HostedBytes     int64  `json:"hosted_bytes,omitempty"`
 	IncludedBytes   int64  `json:"included_bytes,omitempty"`
 	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
-	MoveVersion     int64  `json:"move_version,omitempty"`
-	Apart           string `json:"apart,omitempty"`
-	Restored        string `json:"restored,omitempty"`
-	RestoredMs      int64  `json:"restored_export_ms,omitempty"`
+	CanMoveHome     bool   `json:"can_move_home,omitempty"`
+	// as GET /sidecar/limits says it
+	PlanEnd        *QuotaPlanEnd `json:"plan_end,omitempty"`
+	MoveVersion    int64         `json:"move_version,omitempty"`
+	Apart          string        `json:"apart,omitempty"`
+	Restored       string        `json:"restored,omitempty"`
+	RestoredMs     int64         `json:"restored_export_ms,omitempty"`
+	JoinStage      string        `json:"join_stage,omitempty"`
+	JoinHolder     string        `json:"join_holder,omitempty"`
+	JoinHolderKind string        `json:"join_holder_kind,omitempty"`
+	JoinOpens      bool          `json:"join_opens,omitempty"`
+	JoinStays      bool          `json:"join_stays,omitempty"`
+	CopiesOffered  bool          `json:"copies_offered,omitempty"`
+	Copies         int           `json:"copies,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -153,9 +150,6 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		DiskBytes:       state.DiskBytes,
 		FreeBytes:       state.FreeBytes,
 		Full:            state.Full,
-		Format2:         state.Format2,
-		Format2Purge:    state.Format2Purge,
-		Format2Drop:     state.Format2Drop,
 		CacheBytes:      state.CacheBytes,
 		CacheCapBytes:   state.CacheCapBytes,
 		Queued:          state.Queued,
@@ -186,10 +180,19 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HostedBytes:     state.HostedBytes,
 		IncludedBytes:   state.IncludedBytes,
 		CanMoveToHosted: state.CanMoveToHosted,
+		CanMoveHome:     state.CanMoveHome,
+		PlanEnd:         state.PlanEnd,
 		MoveVersion:     state.MoveVersion,
 		Apart:           state.Apart,
 		Restored:        state.Restored,
 		RestoredMs:      daemonStorageMs(state.RestoredExport),
+		JoinStage:       string(state.JoinStage),
+		JoinHolder:      state.JoinHolder,
+		JoinHolderKind:  state.JoinHolderKind,
+		JoinOpens:       state.JoinOpens,
+		JoinStays:       state.JoinStays,
+		CopiesOffered:   state.CopiesOffered,
+		Copies:          state.Copies,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId
@@ -227,16 +230,6 @@ type DaemonStorageCapParams struct {
 	Cap string `json:"cap"`
 	// bytes: the cap, positive.
 	ByteCount int64 `json:"byte_count,omitempty"`
-}
-
-// storage.format2's params: the whole choice, so a deletion it does not name goes back to observing.
-type DaemonStorageFormat2Params struct {
-	Network string `json:"network,omitempty"`
-	// on or off.
-	Format2 string `json:"format2"`
-	// on alone: delete a versionless path's replaced content, and dropped history.
-	Purge bool `json:"purge,omitempty"`
-	Drop  bool `json:"drop,omitempty"`
 }
 
 // Each storage method's reply: the state after the call, or a refusal.
@@ -387,33 +380,6 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 					origin = SidecarActConfirmed
 				}
 				if err := call.Sidecar.SetStorageCap(params.Cap, params.ByteCount, origin); err != nil {
-					if reply := daemonStorageRefusal(err); reply != nil {
-						return reply, nil
-					}
-					return nil, err
-				}
-				return status(call.Sidecar)
-			},
-		},
-		{
-			Name:    DaemonMethodStorageFormat2,
-			Network: true,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonStorageFormat2Params{}
-				if err := decodeDaemonStorageParams(call, params); err != nil {
-					return nil, err
-				}
-				if params.Format2 != DaemonStorageFormat2On && params.Format2 != DaemonStorageFormat2Off {
-					return nil, errDaemonStorageParams
-				}
-				// as storage.cap: Confirm let only a confirmed control call here, and the act checks the origin again
-				origin := SidecarActUnconfirmed
-				if call.Confirmed {
-					origin = SidecarActConfirmed
-				}
-				format2 := StorageFormat2{On: params.Format2 == DaemonStorageFormat2On, Purge: params.Purge, Drop: params.Drop}
-				if err := call.Sidecar.SetStorageFormat2(ctx, format2, origin); err != nil {
 					if reply := daemonStorageRefusal(err); reply != nil {
 						return reply, nil
 					}

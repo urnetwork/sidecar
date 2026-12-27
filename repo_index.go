@@ -14,7 +14,7 @@
 //	           charges on Wi-Fi, and no backfill but, where no indexer serves the repo, the drops'
 //	drops      a DROP of a file-mode ref has what the index still holds of its versions taken out (evs_index_drop.go):
 //	           in the DROP's own push by a signer that holds the index (BindSearchWrites), else by the upkeep, 10 min on
-//	not        outside §19.11's format2 gate; with the index off; an inbox; a repo with prefix rules, whose finds read no
+//	not        with the index off; an inbox; a repo with prefix rules, whose finds read no
 //	           partition; a tag, whose names nobody asks for; and a branch laid over another's tip, which holds its own
 //	           changes alone, so no index of it could give all its names
 //	failure    is tried again after the interval, and never held against a push: the journal is written after evs took
@@ -218,7 +218,7 @@ func (self *repoIndexHost) begin() bool {
 
 // Journals a push this device committed and wakes the host. The caller's push stands whatever this comes to.
 func (self *repoIndexHost) published(ctx context.Context, push *evsGitPublished) {
-	if !self.args.admits() || !self.args.client.Format2Admitted() {
+	if !self.args.admits() {
 		return
 	}
 	if err := self.journal(ctx, push); err != nil {
@@ -557,7 +557,7 @@ func (self *repoIndexHost) settle(ctx context.Context, repoId Id) {
 
 // See settle.
 func (self *repoIndexHost) pushCompanion(ctx context.Context, repoId Id) error {
-	if !self.args.admits() || !self.args.client.Format2Admitted() {
+	if !self.args.admits() {
 		return nil
 	}
 	journal := func() *IndexJournal {
@@ -615,7 +615,7 @@ func (self *repoIndexHost) look(ctx context.Context, repoId Id) {
 // See look.
 func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 	client := self.args.client
-	if !self.args.admits() || !client.Format2Admitted() {
+	if !self.args.admits() {
 		return nil
 	}
 	refIds, git, err := client.Repo(repoId).indexedRefs(ctx, nil)

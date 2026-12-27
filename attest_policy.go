@@ -315,13 +315,11 @@ type ComputePolicyModel struct {
 	CommunityBuild bool `json:"community_build,omitempty"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -358,8 +356,8 @@ type ComputePolicyProfile struct {
 	// then leaves empty: gce, Google's signed launch endorsement under the provider's gce-endorsement root, any MRTD or
 	// SNP measurement it lists passing (QD-1538). Empty for none, the profile pinning its own. A plain TDX or SEV-SNP
 	// verifier matches no such profile; only the cloud verifiers (attest_gce.go) read it. Omitted when empty, so a
-	// policy without one keeps its bytes; a release before the one that reads it refuses a policy carrying it, so the
-	// pipeline signs one only once ComputePolicyBuildSettings.CloudEndorsementSignable is set.
+	// policy without one keeps its bytes; a release before the one that reads it refuses a policy carrying it. The
+	// pipeline signs one only on an endorsement that a device reads (attest_policy_build_endorsement.go).
 	Endorsement string `json:"endorsement,omitempty"`
 	// SNP: whether SINGLE_SOCKET must be set.
 	SingleSocket bool `json:"single_socket"`
@@ -434,13 +432,11 @@ type ComputePolicyDirectModel struct {
 	ProviderModelId string `json:"provider_model_id"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
-	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
+	// A signed measurement overrides the frontier default. A measurement may leave its day out.
 	Measured   bool   `json:"measured,omitempty"`
 	MeasuredOn string `json:"measured_on,omitempty"`
 	// Only the signed policy can mark a closed, top-tier model.
 	Frontier bool `json:"frontier,omitempty"`
-	// Only for signed rows from before CO-96. Keep the signed spelling through a policy copy.
-	LegacyHarness legacyHarnessStrength `json:"harness_mode,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Measured amplifier settings travel with the signed row.
@@ -841,9 +837,6 @@ func (self *computePolicyJsonWalk) object(target reflect.Type, path string, dept
 			return err
 		}
 	}
-	if seen["harness_mode"] && (seen["harness"] || seen["measured"] || seen["measured_on"] || seen["harness_settings"] || seen["frontier"]) {
-		return computePolicyFormatError("%s mixes legacy and current harness fields", computePolicyPathName(path))
-	}
 	if _, err := self.decoder.Token(); err != nil {
 		return computePolicyFormatError("%s is not json", computePolicyPathName(path))
 	}
@@ -1112,7 +1105,7 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
 				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
 			}
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier); !valid || !model.HarnessSettings.valid() {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
@@ -1154,6 +1147,17 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 	return nil
 }
 
+// Whether replay is of the register that holds the enclave's own binding alone: PCR 15 of a Google SEV-SNP machine's
+// vTPM, which our image leaves at zero until the guest measures its keys into it (attest_gce_vtpm.go). Every other
+// register without an event says nothing, so it is refused, and so is this one where no other shows what was booted.
+func (self *ComputePolicyProfile) replaysBindingAlone(replay *ComputePolicyReplayed) bool {
+	return self.Cpu == ComputePolicyCpuSnp && self.Endorsement == ComputePolicyEndorsementGce &&
+		replay.Register == computePolicyBindingRegister && replay.Events != nil && 1 < len(self.Replayed)
+}
+
+// The vTPM register that a Google SEV-SNP machine's guest measures its keys into, last.
+const computePolicyBindingRegister = "pcr15"
+
 // One profile: its CPU's registers and no other's, its GPUs, its expiry, its replays and its review.
 func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile *ComputePolicyProfile, settings *AttestSettings) error {
 	if !self.word(profile.Id, settings) || !self.word(profile.GuestVersion, settings) {
@@ -1164,7 +1168,7 @@ func (self *ComputePolicy) checkProfile(provider *ComputePolicyProvider, profile
 	}
 	replayed := []string{}
 	for _, replay := range profile.Replayed {
-		if !computePolicyRegisterPattern.MatchString(replay.Register) || len(replay.Events) == 0 {
+		if !computePolicyRegisterPattern.MatchString(replay.Register) || len(replay.Events) == 0 && !profile.replaysBindingAlone(replay) {
 			return computePolicyFormatError("profile %s replays an unknown register or no event", profile.Id)
 		}
 		for _, event := range replay.Events {
@@ -1300,7 +1304,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			if !harnessProbeRowValid(model.Probe, model.benchMeasured()) || model.Probe != nil && model.Probe.Quantization != "" && !self.word(model.Probe.Quantization, settings) {
 				return computePolicyFormatError("invalid model probe, or a measurement of a model that failed it")
 			}
-			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, model.LegacyHarness); !valid || !model.HarnessSettings.valid() || model.LegacyHarness != "" && model.HarnessSettings != nil {
+			if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier); !valid || !model.HarnessSettings.valid() {
 				return computePolicyFormatError("the model has an invalid harness strength or measurement")
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||

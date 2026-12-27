@@ -41,6 +41,9 @@ type testCloudNetwork struct {
 	admitted   map[Id]bool
 	approvals  map[Id]Id
 	designated []Id
+	// the enclaves that the network names as its mail computer, and those whose designation a delete ended
+	indexers map[Id]bool
+	ended    []Id
 	// a call's error, given once, by its name
 	failOnce map[string]error
 	// what the console's boot line must name, and the error its identity check answers

@@ -518,6 +518,37 @@ func TestACardNamesTheDeviceThatWaits(t *testing.T) {
 	}
 }
 
+// Approving an invited person's first device lets the person in too, so whom and as what is part of what the page confirms:
+// a yes to a card that said something else is of another card.
+func TestACardIsConfirmedWithWhomItLetsIn(t *testing.T) {
+	channel := &PageApprovalChannel{sessionId: NewId()}
+	item := func(email string, role bridge.MemberRole, stands bool) *SidecarApprovalItem {
+		return &SidecarApprovalItem{Kind: SidecarApprovalAdmission, Invite: &SidecarApprovalInvite{MemberStands: stands,
+			SidecarMemberInvite: SidecarMemberInvite{Email: email, Role: bridge.MemberRole_MEMBER_ROLE_ADMIN, AdmitRole: role}}}
+	}
+	confirmation := func(item *SidecarApprovalItem) string {
+		return channel.confirmation(PageApprovalItem{Kind: item.Kind, Invited: pageApprovalInvitedOf(item)})
+	}
+	member := bridge.MemberRole_MEMBER_ROLE_MEMBER
+	if invited := pageApprovalInvitedOf(item("priya@team-test.example", member, false)); invited == nil || *invited != (PageApprovalInvited{Email: "priya@team-test.example", Role: "member"}) {
+		t.Fatalf("the invited person is %+v", invited)
+	}
+	if invited := pageApprovalInvitedOf(&SidecarApprovalItem{Kind: SidecarApprovalAdmission}); invited != nil {
+		t.Fatalf("a device that nobody here invited lets in %+v", invited)
+	}
+	read := confirmation(item("priya@team-test.example", member, false))
+	for name, changed := range map[string]*SidecarApprovalItem{
+		"another person":  item("other@team-test.example", member, false),
+		"another role":    item("priya@team-test.example", bridge.MemberRole_MEMBER_ROLE_IT_ADMIN, false),
+		"in the Team now": item("priya@team-test.example", member, true),
+		"no invite":       {Kind: SidecarApprovalAdmission},
+	} {
+		if confirmation(changed) == read {
+			t.Errorf("%s: the yes to the first card counts", name)
+		}
+	}
+}
+
 func TestPageWorkerApprovesOnlyTheSelectedCalendarEvents(t *testing.T) {
 	world := newTestCalendarApproveWorld(t)
 	entry := world.save("fixture", "calendar")

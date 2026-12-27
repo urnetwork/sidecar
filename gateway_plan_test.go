@@ -208,8 +208,8 @@ func TestPlanGatewayNoAgentMcpOrServer(t *testing.T) {
 	if world.caller.Store.setPlan(t.Context(), SidecarActConfirmed, args) == nil {
 		t.Fatal("missing warning")
 	}
-	if _, err := PlanGatewayWarning("google", "codex"); err == nil {
-		t.Fatal("Google offered as a model")
+	if _, err := PlanGatewayWarning("other", "codex"); err == nil {
+		t.Fatal("an unknown plan was offered")
 	}
 	testPlanSwitch(t, world.caller, true)
 	world.caller.loopback = false
@@ -350,7 +350,8 @@ func TestPlanGatewayLimitInApiWords(t *testing.T) {
 	world := testPlanDesktop(t)
 	testPlanSwitch(t, world.caller, true)
 	now := world.clock.Now()
-	world.router.checkRefusal = (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: now.Add(time.Minute).UnixMilli()}).failure()
+	reset := now.Add(time.Minute).UnixMilli()
+	world.router.checkRefusal = (&PlanLimit{Plan: PlanIdGrok, ResetAtMs: reset, RetryAtMs: reset}).failure(&PlanStore{limitOvers: map[Id]chan struct{}{}}, Id{})
 	body := strings.ReplaceAll(testGatewayCodexBody(true), "chutes-kimi-k3-tee-high", "grok-plain-high")
 	result := world.serve(gatewayResponsesFront{}, body, nil)
 	if result.Code != http.StatusTooManyRequests || !strings.Contains(result.Body.String(), "rate_limit_error") || result.Header().Get("Retry-After") != "60" || len(world.router.inferred()) != 0 {

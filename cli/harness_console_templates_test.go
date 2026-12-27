@@ -176,7 +176,7 @@ func testUrProgramTemplateConsoleNotYet(t *testing.T, answer map[string]any) {
 		}
 		gallery.receive(t.Context(), view, &urHarnessConsoleInputEvent{key: urHarnessKeyEnter})
 		text := strings.Join(gallery.layout(size).rows, "\n")
-		if !strings.Contains(text, urNotYet) || gallery.repositoryInput || gallery.preview != nil || gallery.ask {
+		if !strings.Contains(text, urNoCloudComputer) || gallery.repositoryInput || gallery.preview != nil || gallery.ask {
 			t.Fatal("reviewed without a provider", text)
 		}
 	}

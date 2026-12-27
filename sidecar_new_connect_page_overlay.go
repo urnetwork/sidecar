@@ -58,6 +58,9 @@ var (
 type PageOverlaySettings struct {
 	// The TCP ports a dial may name: 22, SSH's, the one port a remote harness answers attach on (§12.4).
 	Ports []uint16
+	// Whether a dial may name any port, as the services of an app and a page do (service_overlay_app.go): false. The
+	// device that answers holds each port to the network's rules.
+	EveryPort bool
 	// The most windows open at once, one a device: 8. Must be positive.
 	WindowMaxCount int
 	// How long a window with no connection stays open for the next dial: 2 min. Must be positive.
@@ -305,7 +308,7 @@ func (self *PageOverlay) DialContext(ctx context.Context, network string, sideca
 		return nil, fmt.Errorf("%w: no device", ErrPageOverlayRefused)
 	case !address.IsValid() || !address.Addr().Is4():
 		return nil, fmt.Errorf("%w: no overlay address", ErrPageOverlayRefused)
-	case !slices.Contains(self.settings.Ports, address.Port()):
+	case address.Port() == 0, !self.settings.EveryPort && !slices.Contains(self.settings.Ports, address.Port()):
 		return nil, fmt.Errorf("%w: a port the overlay does not dial", ErrPageOverlayRefused)
 	}
 	window, err := self.hold(ctx, sidecarId, address.Addr())

@@ -45,11 +45,14 @@ const (
 	GitHostAskAgain GitHostAskReason = "again"
 	// One of the person's, which they didn't choose for the scheduled program that asks.
 	GitHostAskScheduled GitHostAskReason = "scheduled"
+	// It is allowed on their cloud computers, and one of them needs a device of the person that has the SSH key: none
+	// answered it (git_host_cloud.go).
+	GitHostAskAway GitHostAskReason = "away"
 )
 
 // Whether a yes for this reason is given to the session that asked alone, and changes nothing on the person's list.
 func (self GitHostAskReason) session() bool {
-	return self == GitHostAskAgain || self == GitHostAskScheduled
+	return self == GitHostAskAgain || self == GitHostAskScheduled || self == GitHostAskAway
 }
 
 // Whether text is one label of a DNS name, in lowercase.

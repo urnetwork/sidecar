@@ -26,7 +26,7 @@
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
-//	program_share_review    {program, history?, goal?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
+//	program_share_review    {program, history?, audience?}: kind 28's sheet (ProgramShares.Review), the devices that will
 //	                        serve it named as the page knows them (below)
 //	program_share           {review}: files kind 28 (ProgramShares.Share), pending until a person approves it, then
 //	                        the frozen .agentx in the member's vault and the link
@@ -163,7 +163,6 @@ const (
 	programPageCodeUnavailable      = "unavailable"
 	programPageCodeNotFound         = "not_found"
 	programPageCodeRefused          = "refused"
-	programPageCodeUnsupported      = "unsupported"
 	programPageCodeTooLarge         = "too_large"
 	programPageCodeCancelled        = "cancelled"
 	programPageCodeFailed           = "failed"
@@ -416,7 +415,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpInstructions:   {"program", "version", "agent", "instructions"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
-	ProgramPageOpShareReview:    {"program", "history", "goal", "audience"},
+	ProgramPageOpShareReview:    {"program", "history", "audience"},
 	ProgramPageOpShare:          {"review"},
 	ProgramPageOpUnshare:        {"share"},
 	ProgramPageOpUnshareAll:     {"program"},
@@ -442,7 +441,6 @@ type programPageRequest struct {
 	Models    map[string]string           `json:"models,omitempty"`
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
-	Goal      string                      `json:"goal,omitempty"`
 	Audience  string                      `json:"audience,omitempty"`
 	Agent     string                      `json:"agent,omitempty"`
 	// Required for its operation, "" to leave the agent none.
@@ -481,6 +479,8 @@ type ProgramPageScheduleRequest struct {
 type ProgramPageRunRefusal struct {
 	Agent             string `json:"agent,omitempty"`
 	Input             string `json:"input,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Import            string `json:"import,omitempty"`
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
 }
@@ -705,7 +705,7 @@ func programPageRefusal(err error) *programPageReply {
 		return &programPageReply{Code: programPageCodeRefused, Reason: runner.reason}
 	case errors.As(err, &runRefused):
 		return &programPageReply{Code: programPageCodeRefused, Reason: runRefused.Code, Refusal: &ProgramPageRunRefusal{
-			Agent: runRefused.Agent, Input: runRefused.Input, DisclosureId: runRefused.DisclosureId,
+			Agent: runRefused.Agent, Input: runRefused.Input, Model: runRefused.Model, Import: runRefused.Import, DisclosureId: runRefused.DisclosureId,
 			DisclosureVersion: runRefused.DisclosureVersion,
 		}}
 	case errors.As(err, &archive):
@@ -732,15 +732,13 @@ func programPageRefusal(err error) *programPageReply {
 		{err: ErrProgramImportReviewExpired, code: programPageCodeNotFound, reason: "import_review_expired"},
 		{err: ErrProgramPageScheduleReviewExpired, code: programPageCodeNotFound, reason: "schedule_review_expired"},
 		{err: ErrProgramImportModelChoice, code: programPageCodeInvalid, reason: "import_model_choice"},
-		{err: ErrProgramExportHistoryUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
-		{err: ErrProgramRunNotBuilt, code: programPageCodeUnsupported, reason: "not_built"},
+		{err: ErrProgramExportHistoryUnavailable, code: programPageCodeUnavailable, reason: "history_unavailable"},
 		{err: ErrProgramTrustChanged, code: programPageCodeRefused, reason: "trust_changed"},
 		{err: ErrProgramStandingHistoryUnproved, code: programPageCodeRefused, reason: "standing_history_unproved"},
 		{err: ErrProgramStandingInvalid, code: programPageCodeInvalid, reason: "standing_invalid"},
 		{err: ErrProgramScheduleLimit, code: programPageCodeRefused, reason: "schedule_limit"},
 		{err: errProgramPageScheduleReviewsFull, code: programPageCodeRefused, reason: "schedule_reviews_full"},
 		{err: ErrProgramShareReviewExpired, code: programPageCodeNotFound, reason: "share_review_expired"},
-		{err: ErrProgramShareGoalUnbuilt, code: programPageCodeUnsupported, reason: "not_built"},
 		{err: ErrProgramsShareOff, code: programPageCodeRefused, reason: ProgramsShareOffCode},
 		{err: ErrProgramShareNotFound, code: programPageCodeNotFound, reason: "share_not_found"},
 		{err: ErrProgramShareHistoryUnproved, code: programPageCodeRefused, reason: "share_history_unproved"},
@@ -909,7 +907,7 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		// never ur daemon's review: the sheet's servers are the devices known to run one, never this page
-		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, Goal: request.Goal, History: request.History, Audience: request.Audience}, true)
+		return shares.Review(ctx, &ProgramShareArgs{ProgramId: id, History: request.History, Audience: request.Audience}, true)
 	case ProgramPageOpShare:
 		if request.Review == "" {
 			return nil, fmt.Errorf("%w: review is required", errProgramPageRequest)

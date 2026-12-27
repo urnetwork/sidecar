@@ -96,7 +96,7 @@ type DaemonStorageLookForTeamReply struct {
 
 // The methods, beside DaemonStorageMigrateMethods.
 func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
-	return []*DaemonMethod{
+	return append(self.homeMethods(), []*DaemonMethod{
 		{
 			Name:    DaemonMethodStorageLookForTeam,
 			Network: true,
@@ -171,7 +171,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 				return self.moveReply(call.Sidecar, migration, err)
 			},
 		},
-	}
+	}...)
 }
 
 // storage.look_for_team.
@@ -304,6 +304,10 @@ func (self *daemonStorageJobs) migrateMove(ctx context.Context, call *DaemonCall
 	if err != nil {
 		return nil, false, errDaemonStorageParams
 	}
+	if moves := call.Sidecar.StorageMoves(); moves.HoldsHome(migrationId) {
+		reply, err := self.homeOn(ctx, call, moves, migrationId, params.Destination)
+		return reply, true, err
+	}
 	moves := call.Sidecar.StorageMoves()
 	if !moves.Holds(migrationId) {
 		return nil, false, nil
@@ -380,7 +384,7 @@ func daemonStorageMoveElsewhere(ctx context.Context, running *Sidecar) *DaemonSt
 		FinishedRepoCount: int(move.MovedRepoCount), FinishedByteCount: move.MovedByteCount,
 		Holder: &clientId, HolderPhone: move.Phone,
 		LogStep: logStep, WaitsFor: string(waitsFor), RepoCount: int(move.RepoCount),
-		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, Plan: moves.Plan(),
+		HeardAtMs: move.HeardAtMs, Lost: move.Lost, LostChanges: move.LostChanges, SignOut: moves.LostSignOut(ctx, move), Plan: moves.Plan(),
 		NeedNanoUsd: served.NeedNanoUsd, Devices: moves.Devices(ctx, nil),
 	}
 }

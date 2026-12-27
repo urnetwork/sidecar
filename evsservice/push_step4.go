@@ -436,11 +436,6 @@ func (self *pushAttempt) buildView() (*pushOutcome, bool) {
 		NeedsFormat2:        self.needsFormat2,
 		Format2Rules:        engine.deps.Format2Rules,
 	}
-	if self.needsFormat2 || view.Repo.GetKind() == protocol.RepoKind_REPO_KIND_LISTENERS {
-		// the gate, read once per round of steps 4 and 5, so a rerun meets a gate that moved. A listeners repo's push
-		// is held to it with no format-2 value too: inside the gate its file is versionless alone
-		view.Format2Admitted = engine.format2.Admits(self.networkId)
-	}
 	if self.payload == nil {
 		// a format-2 payload at a format-1 instance, or a seal's before its parts: only 5a and its refusal run
 		reads.view = view

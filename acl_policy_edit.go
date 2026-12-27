@@ -135,6 +135,8 @@ type AclPolicyEdit struct {
 	// a built-in role, and the range it gets, "" for none (acl_policy_edit_roles.go)
 	BuiltIn string `json:"built_in,omitempty"`
 	Range   string `json:"range,omitempty"`
+	// the provider's group that a role follows, group:<name>@<domain>, "" for none: of RoleId, or of BuiltIn
+	Directory string `json:"directory,omitempty"`
 }
 
 // An edit that can't be made as it stands.
@@ -596,7 +598,7 @@ func (self *aclPolicyEditor) apply(i int, edit *AclPolicyEdit) error {
 		return self.applyDrop(i, edit)
 	case AclPolicyEditCheckRemove:
 		return self.applyCheck(i, edit)
-	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange:
+	case AclPolicyEditRoleAdd, AclPolicyEditRoleSet, AclPolicyEditRoleRemove, AclPolicyEditRoleRange, AclPolicyEditRoleDirectory:
 		return self.applyRole(i, edit)
 	}
 	return fmt.Errorf("%w: an edit of no kind", errAclPolicyEditDocument)

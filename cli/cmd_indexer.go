@@ -7,6 +7,8 @@
 //	ur indexer rm [--scope=<scope>] [--network=<network>]   retire this device's designation at a scope
 //	ur indexer rm --store [--network=<network>]             stop holding storage for the network: its store goes back
 //	                                    into this device's own island
+//	ur indexer add|rm --copy [--network=<network>]          keep a full copy of the network's storage on this device, or keep
+//	                                    none any more (cmd_storage_copies.go)
 //	ur indexer ls [--network=<network>]                     the network's indexers, the store indexer marked
 //
 // add and rm sign an IndexerSet only for a command confirmed on /dev/tty, never through MCP (D-CORE-13); add refuses
@@ -17,9 +19,9 @@
 //
 // --store (owner decision 816; STORAGE-814 T44) designates this host from its island, Community's alone and an
 // Owner's device's: the island becomes the network store in place, and every other device finds it by the listeners
-// list. A device whose own store holds anything keeps that one, since nothing moves its files yet (decision 1460), so
-// the command is refused, by the devices' names, while others are known to have a store of their own, and says before its
-// question that it can't see every such device. Without --services it keeps the services a standing
+// list. A device whose own store holds anything goes on with that one until its person says there that its files come in
+// (ur storage join; owner decision 1593): the question names those devices, and says that it can't see every one.
+// Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
 // browser are refused before anything is signed. Where another device is the store indexer this names the host that takes
 // its store over, an Owner's own device alone: the same act ends the old designation's store, and the store moves once
@@ -57,7 +59,9 @@ func init() {
 		name: "indexer",
 		usage: strings.Join([]string{
 			"  ur indexer add [--scope=<scope>] [--services=<services>] [--store] [--network=<network>]",
+			"  ur indexer add --copy [--network=<network>]",
 			"  ur indexer rm [--scope=<scope>] [--store] [--network=<network>]",
+			"  ur indexer rm --copy [--network=<network>]",
 			"  ur indexer ls [--network=<network>]",
 		}, "\n"),
 		summary: "designate this device as the network's or its member's indexer, or its store indexer, retire it, or list indexers",
@@ -250,17 +254,6 @@ func urIndexerStoreNames(stores []*sidecar.StoreElsewhere) string {
 	return strings.Join(names, ", ")
 }
 
-// Why this device can't hold the network's store while it's paired with the devices of stores, and what the person can
-// do. Nothing was changed.
-func urIndexerStorePaired(stores []*sidecar.StoreElsewhere) error {
-	return fmt.Errorf("this device is paired with devices that have storage of their own: %s. The pairs would end if this device "+
-		"held the storage for all, and the files of those devices can't move here yet. Nothing was changed.\n"+
-		"You can leave it like this: every device keeps its files, and paired devices reach each other's services.\n"+
-		"To go on anyway, end each pair with `ur pair rm <device>` and run this again. Those devices keep their files, but they and "+
-		"this one no longer reach each other's services, and they can't be paired again while this device holds the storage",
-		urIndexerStoreNames(stores))
-}
-
 // ur indexer: the list, or a designation or retirement confirmed on the terminal.
 func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
@@ -280,6 +273,13 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("%s  %s  from %d%s\n", item.SidecarId, item.Scope, item.At, store)
 		}
 		return nil
+	}
+	if urOptionBool(options, "--copy") {
+		copies := newUrStorageCopies(cli, network)
+		if urOptionBool(options, "rm") {
+			return copies.remove(ctx, "")
+		}
+		return copies.add(ctx, "")
 	}
 	scope, err := urIndexerScope(options)
 	if err != nil {
@@ -353,15 +353,12 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	beside := []*sidecar.StoreElsewhere{}
 	if store {
-		// refused before the question; the act looks again
+		// named in the question
 		reply := &urIndexersReply{}
 		if err := cli.callDaemon(ctx, urMethodIndexerList, &urIndexerListParams{Network: network, Stores: true}, false, reply); err != nil {
 			return err
 		}
 		beside = reply.Stores
-		if paired := slices.DeleteFunc(slices.Clone(beside), func(store *sidecar.StoreElsewhere) bool { return !store.Paired }); 0 < len(paired) {
-			return urIndexerStorePaired(paired)
-		}
 		for _, store := range beside {
 			params.BesideIds = append(params.BesideIds, store.SidecarId)
 		}
@@ -379,8 +376,12 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if 0 < len(beside) {
 			question += "These devices have storage of their own: " + urIndexerStoreNames(beside) + ". "
 		}
-		question += "This computer can't see every device that has storage of its own. Each such device keeps its files there and " +
-			"doesn't use this store yet. Go on?"
+		question += "This computer can't see every device that has storage of its own. Each such device goes on with its own files until you " +
+			"say there that they come in (ur storage join, or the page that opens in its app). "
+		if slices.ContainsFunc(beside, func(store *sidecar.StoreElsewhere) bool { return store.Paired }) {
+			question += "Until then the devices paired with this one don't reach its services. "
+		}
+		question += "Go on?"
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -403,7 +404,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	if store {
-		cli.printf("this device is the network's store indexer. A device that has storage of its own keeps it for now: ur status says so there\n" +
+		cli.printf("this device is the network's store indexer. On a device that has storage of its own, ur storage join brings its files in\n" +
 			"a store another device holds stays there until you start its move here: ur storage migrate\n")
 		return nil
 	}

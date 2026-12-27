@@ -17,6 +17,10 @@ type CloudPrice struct {
 	// The VM's and its data disk's hourly prices, each at least zero.
 	VmNanoUsdPerHour   int64 `json:"vm_nano_usd_per_hour"`
 	DiskNanoUsdPerHour int64 `json:"disk_nano_usd_per_hour"`
+	// The hourly prices of what comes with every VM: its own disks, which go with it (the boot disk and an enclave's
+	// scratch disk), and its public address.
+	BootDiskNanoUsdPerHour int64 `json:"boot_disk_nano_usd_per_hour,omitempty"`
+	AddressNanoUsdPerHour  int64 `json:"address_nano_usd_per_hour,omitempty"`
 	// "catalog" for GCP's live Billing Catalog, "table" for a release's published table.
 	Source string `json:"source"`
 	// The table's date, YYYY-MM-DD, for a table's price; "" for the catalog's.
@@ -36,7 +40,17 @@ type CloudPriceTable struct {
 	VmNanoUsdPerHour map[string]map[string]int64 `json:"vm_nano_usd_per_hour"`
 	// Region to a GiB of data disk's nano-USD per hour.
 	DiskGibNanoUsdPerHour map[string]int64 `json:"disk_gib_nano_usd_per_hour"`
+	// Region to a public IPv4 address's nano-USD per hour.
+	AddressNanoUsdPerHour map[string]int64 `json:"address_nano_usd_per_hour"`
 }
+
+// Everything the stack costs for an hour in which its VM runs. Only of a price that check took.
+func (self *CloudPrice) hourNanoUsd() uint64 {
+	return uint64(self.VmNanoUsdPerHour) + uint64(self.DiskNanoUsdPerHour) + uint64(self.BootDiskNanoUsdPerHour) + uint64(self.AddressNanoUsdPerHour)
+}
+
+// The most nano-USD an hour of anything here may cost, far above every price there is, so that no sum overflows.
+const cloudPriceMaxNanoUsdPerHour = 1_000_000_000_000_000
 
 // The plan's price from the table, nil without error where the table does not list the region or machine type.
 func (self *CloudPriceTable) Price(plan *CloudPlan) (*CloudPrice, error) {
@@ -52,7 +66,7 @@ func (self *CloudPriceTable) Price(plan *CloudPlan) (*CloudPrice, error) {
 		return nil, nil
 	}
 	disk := self.DiskGibNanoUsdPerHour[plan.Region] * plan.DataDiskGiB
-	price := &CloudPrice{VmNanoUsdPerHour: vm, DiskNanoUsdPerHour: disk, Source: CloudPriceSourceTable, TableDate: self.Date}
+	price := &CloudPrice{VmNanoUsdPerHour: vm, DiskNanoUsdPerHour: disk, AddressNanoUsdPerHour: self.AddressNanoUsdPerHour[plan.Region], Source: CloudPriceSourceTable, TableDate: self.Date}
 	if err := price.check(); err != nil {
 		return nil, err
 	}
@@ -64,8 +78,9 @@ func (self *CloudPrice) check() error {
 	if self == nil {
 		return nil
 	}
-	if self.VmNanoUsdPerHour < 0 || self.DiskNanoUsdPerHour < 0 ||
-		!slices.Contains([]string{CloudPriceSourceCatalog, CloudPriceSourceTable}, self.Source) {
+	isOutside := func(nanoUsd int64) bool { return nanoUsd < 0 || cloudPriceMaxNanoUsdPerHour < nanoUsd }
+	if isOutside(self.VmNanoUsdPerHour) || isOutside(self.DiskNanoUsdPerHour) || isOutside(self.BootDiskNanoUsdPerHour) ||
+		isOutside(self.AddressNanoUsdPerHour) || !slices.Contains([]string{CloudPriceSourceCatalog, CloudPriceSourceTable}, self.Source) {
 		return fmt.Errorf("%w: the cloud's price is malformed", ErrCloud)
 	}
 	return nil

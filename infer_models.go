@@ -67,10 +67,6 @@ type InferModelsEntry struct {
 
 	// Present only for a task on a particular session.
 	Attached *AttachedModelChoice `json:"attached,omitempty"`
-	// A managed task's destination, never a route for a model turn.
-	ManagedHost      string `json:"managed_host,omitempty"`
-	ManagedMachineId string `json:"managed_machine_id,omitempty"`
-	ManagedNotice    string `json:"managed_notice,omitempty"`
 	// A conservative catalog description. A completed call uses its own receipt.
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
@@ -403,7 +399,6 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 	}
 	listing := inferModelsListingOf(catalog, filter, self.inferCurrentPolicy(), pull, self.settings.WebSearch)
 	self.publishInferModelsTEE(catalog, filter, listing)
-	self.appendGooglePlanModels(ctx, filter, listing)
 	self.appendAttachedModels(ctx, filter, listing)
 	self.addInferNoModel(ctx, catalog, filter, listing, pull)
 	if filter != nil && filter.Tuned {
@@ -559,9 +554,9 @@ type InferModelsSettings struct {
 	SearchEngine string `json:"search_engine"`
 	// The engines the network leaves on, nil where it names none.
 	NetworkSearchEngines []string `json:"network_search_engines,omitempty"`
-	// The engines that no search asks whatever SearchEngine says, since their privacy tier is off for the person or the
-	// network; only as this device read it.
-	SearchEnginesOff []string `json:"search_engines_off,omitempty"`
+	// The engines that no search asks whatever SearchEngine says, each with its privacy tier, which is off for the person
+	// or the network; only as this device read it.
+	SearchEnginesOff map[string]ModelTier `json:"search_engines_off,omitempty"`
 	// The explicit model egress choices, keyed by provider or default (§30.8).
 	Egress map[string]ModelEgress `json:"egress,omitempty"`
 	// Each harness's tiers, harness to tier to canonical name.
@@ -842,7 +837,7 @@ func (self *Sidecar) InferModelsSettings(ctx context.Context) (*InferModelsSetti
 
 // The engines that no search asks for their privacy tier, off for the person or the network (§59.5), nil where the
 // policy or the settings don't read, which no search passes either.
-func (self *Sidecar) searchEnginesOff(ctx context.Context) []string {
+func (self *Sidecar) searchEnginesOff(ctx context.Context) map[string]ModelTier {
 	policy := self.inferCurrentPolicy()
 	if policy == nil || len(policy.Search) == 0 {
 		return nil
@@ -851,10 +846,10 @@ func (self *Sidecar) searchEnginesOff(ctx context.Context) []string {
 	if err != nil {
 		return nil
 	}
-	off := []string{}
+	off := map[string]ModelTier{}
 	for _, engine := range WebSearchEngines {
-		if gate.AllowsSearch(policy.SearchTier(engine)) != nil {
-			off = append(off, engine)
+		if tier := policy.SearchTier(engine); gate.AllowsSearch(tier) != nil {
+			off[engine] = tier
 		}
 	}
 	return off

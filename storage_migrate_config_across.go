@@ -6,7 +6,8 @@
 //
 //	offer    as the inventory is made, both configs are planned against each other (storage_migrate_merge_config.go).
 //	         Where the source holds nothing more, nothing is asked and nothing said. Else its config joins the wizard's
-//	         list as the singleton it is, merge or skip
+//	         list as the singleton it is, merge or skip; settings no review can show, or that this device may not sign,
+//	         are listed as left behind
 //	sign     the approved items alone, through this device's own config writer: the policy planned, compiled and tested
 //	         as ur acl's save is, a document it refuses reopening the clash, then the device names. Two bases at most,
 //	         and a run cut between them signs only what is missing
@@ -17,6 +18,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -175,7 +177,11 @@ func (self *storageMigrationRun) configSeam() StorageConfigMergeSeam {
 
 // Lists the source's config among a merge's repos where it holds a name, a tag or a rule the destination's does not.
 func (self *storageMigrationRun) offerConfig(ctx context.Context) error {
-	if self.mergeAccess == nil || self.mergeAccess.Config == nil || self.mergeAccess.ConfigRepos == nil {
+	if self.mergeAccess == nil || self.mergeAccess.ConfigRepos == nil {
+		return nil
+	}
+	seam := cmp.Or(self.mergeAccess.Config, self.mergeAccess.ReadSettings)
+	if seam == nil {
 		return nil
 	}
 	sourceId, destinationId, err := self.mergeAccess.ConfigRepos(ctx)
@@ -185,15 +191,22 @@ func (self *storageMigrationRun) offerConfig(ctx context.Context) error {
 	if self.migration.repo(sourceId) != nil {
 		return nil
 	}
-	items, _, err := storageConfigPlanOf(ctx, self.mergeAccess.Config, self.source.Repo(sourceId), self.destination.Repo(destinationId), self.sourceLabel(), self.engine.mergeSettings)
+	items, _, err := storageConfigPlanOf(ctx, seam, self.source.Repo(sourceId), self.destination.Repo(destinationId), self.sourceLabel(), self.engine.mergeSettings)
 	if errors.Is(err, ErrStorageMergeRefused) {
 		// settings no review can show stay with their store, and hold up no content
+		self.leaveConfig(sourceId, StorageStaysDiffers, err)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(items, func(item *storageConfigItem) bool { return !item.present }) {
+		return nil
+	}
+	if self.mergeAccess.Config == nil {
+		if storageBringSettingsMissing(items, storageMigrateHolder(self.migration.Source)) {
+			self.leaveConfig(sourceId, StorageStaysRules, nil)
+		}
 		return nil
 	}
 	self.migration.Repos = append(self.migration.Repos, &SidecarMigrationRepo{

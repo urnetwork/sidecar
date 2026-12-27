@@ -14,9 +14,9 @@
 //	         batches, whole (I-EVS-7). Per slot, after the repo recheck: a HEAD; a 404 is absent; an origin that is
 //	         not the record's own statement keeps it, as another statement's, a re-seed's or no one's; a
 //	         LastModified the settle age has not passed by this process's checked clock keeps it, unsettled; else
-//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. While
-//	         EvacuatorSettings.DeleteDeadSlots is off, as it is in the release that brings slot origins, no slot is
-//	         queued and every one a dead record lists stays, counted (14.2.8's interim, 14.7)
+//	         a DELETE naming that LastModified, whose 412 keeps it as changed since the HEAD. While the run may
+//	         delete none (deletesSlots: the cluster's build has not shown that it keeps to such a DELETE, or the
+//	         brake is closed), no slot is queued and every one a dead record lists stays, counted
 //
 // At format 2 (EvsSettings.InstanceFormat) a run reads batches of either format, and a kept format-2 record's tail is
 // settled before its batch goes: each staged segment written to seg/ or dropped (evacuate_staged.go), then its purge
@@ -124,10 +124,8 @@ type EvacuatorSettings struct {
 	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing in a browser, whose
 	// spool is on its store's own disk (spool_file.go).
 	SpoolDirectory string
-	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
-	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
-	// writes no origin and takes another statement's object as its own, so a delete by origin is safe only once
-	// none runs. Off keeps every slot a dead record lists, as the interim did.
+	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5): on, since every evs
+	// there has ever been writes the origin. Off, the brake, keeps every slot a dead record lists, counted.
 	DeleteDeadSlots bool
 	// Whether the records a hold keeps of a repo deleted for good go to the hold's folder, as a moved repo's do
 	// (held.go; owner decision 1284). Off until counsel has said that such a copy is as good as the original in its
@@ -151,6 +149,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		SpoolByteCount:        defaultSpoolByteCount(),
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
+		DeleteDeadSlots:       true,
 	}
 }
 
@@ -183,7 +182,7 @@ type EvacuatorDeps struct {
 	EvsSettings *EvsSettings
 	// Alarms and what a run did. nil discards.
 	Log sidecar.Logger
-	// Format 2 (EVSB-M10-02): §19.11's purge mode the sweep reads, nil reading observe; the path's newest version,
+	// Format 2 (EVSB-M10-02): §19.11's purge mode the sweep reads, nil reading the host's own; the path's newest version,
 	// nil reading it through the evacuator's own head store and record cache; and taskworker's usage producer for
 	// the staged content a run drops or writes only for a hold, nil reporting nothing and alarming.
 	Format2 Format2Gate
@@ -194,7 +193,8 @@ type EvacuatorDeps struct {
 	// The drop table a kept DROP record is appended to when the table lacks it (§11.13's who row; EVSB-M10-03), before
 	// its batch goes, so a lost step-8 append costs 26 h at most. nil appends nothing.
 	Drops DropSink
-	// D-TEST-12's checker the sweep runs under purge: observe (purge_observe.go; EVS2-M10-33). nil checks nothing.
+	// D-TEST-12's checker (purge_observe.go; EVS2-M10-33): on every kept list under purge: observe, and on a sample before
+	// the sweep's DELETEs under purge: on. nil checks nothing.
 	Observe *PurgeObserveCheck
 	// a test's: called at each barrier, an error stopping the run there as a kill would
 	atStep func(name string, key string) error
@@ -233,8 +233,8 @@ type EvacuationResult struct {
 	SlotUnsettledCount int
 	SlotHeldCount      int
 	SlotChangedCount   int
-	// The slots dead records list, each left where it is unjudged while EvacuatorSettings.DeleteDeadSlots is off
-	// (14.2.8's interim, QD-766), or because the record's statement does not parse.
+	// The slots dead records list, each left where it is because the record's statement does not parse, or while the
+	// run may delete none (deletesSlots).
 	SlotKeptCount int
 	// Format 2: staged segments written to seg/ and dropped, and what the sweep of kept records' lists did.
 	StagedWrittenCount int
@@ -329,16 +329,15 @@ func NewEvacuator(host *sidecar.ServiceHost, deps *EvacuatorDeps) (*Evacuator, e
 		locator:     NewRecordLocator(blobs, nil),
 		holds:       holds,
 	}
-	self.format2 = deps.Format2
-	if self.format2 == nil {
-		self.format2 = ClosedFormat2Gate{}
+	if self.format2, err = jobFormat2Gate(host, deps.Format2); err != nil {
+		return nil, err
 	}
 	self.newest = deps.Newest
 	if self.newest == nil {
 		self.newest = &headPurgeNewest{heads: self.heads, records: NewRecordCache(evsSettings), locator: self.locator}
 	}
 	sweep, err := NewSweep(host, &SweepDeps{
-		Format2:     deps.Format2,
+		Format2:     self.format2,
 		Newest:      self.newest,
 		Holds:       holds,
 		EvsSettings: evsSettings,
@@ -411,7 +410,7 @@ type evacuateMinute struct {
 	// batch DELETE reads again; nil until one does
 	stagedDropRepoIds map[sidecar.Id]bool
 	// the slots its dead records list, each decided on its object before its batches go (DESIGN-DETAILS 14.2.5); none
-	// while EvacuatorSettings.DeleteDeadSlots is off
+	// while the run may delete none (deletesSlots)
 	deadSlots []*evacuateSlot
 }
 
@@ -798,6 +797,14 @@ func (self *evacuateRun) deleteNamedKey(minute uint32, key string, lastModified 
 	return self.cluster.Delete(sidecar.WithBlobUnmodified(grant.Context(), lastModified), key)
 }
 
+// Whether this run may delete a dead record's slot now, asked as it is queued and again as its DELETE issues, as every
+// other delete of evs asks: the cluster's build has passed the suite that shows it keeps to a DELETE naming a
+// LastModified (else a stalled run could take a newer slot, a file's key), and the brake is open, which closes in a
+// running pass (`format2.deletes`; DeleteDeadSlots is the same for a whole build).
+func (self *evacuateRun) deletesSlots() bool {
+	return self.evacuator.settings.DeleteDeadSlots && self.cluster.SettlePassed() && self.evacuator.format2.PurgeMode() == sidecar.Format2On
+}
+
 // DESIGN-DETAILS 14.2.5 for one slot a dead record lists, in deleteMinute after the repo recheck: false when the
 // minute must wait, the run having failed or stopped or the object being undecidable now. The decision is on the
 // object as it is just before the DELETE, so its HEAD is made here and not when the record resolved. Three things
@@ -809,10 +816,16 @@ func (self *evacuateRun) deleteNamedKey(minute uint32, key string, lastModified 
 func (self *evacuateRun) deleteDeadSlot(minute *evacuateMinute, slot *evacuateSlot) bool {
 	evacuator := self.evacuator
 	recheck := func(ctx context.Context) error {
+		if !self.deletesSlots() {
+			return errEvacuateSlotsStay
+		}
 		return self.recheckDelete(ctx, slot.repoId)
 	}
 	// a hold keeps what a dead push left, and its batch goes without it; a repo the run cannot judge waits
 	switch err := recheck(self.ctx); {
+	case errors.Is(err, errEvacuateSlotsStay):
+		self.result.SlotKeptCount += 1
+		return true
 	case errors.Is(err, errEvacuateHeld):
 		self.result.SlotHeldCount += 1
 		return true
@@ -882,6 +895,9 @@ func (self *evacuateRun) deleteDeadSlot(minute *evacuateMinute, slot *evacuateSl
 	case errors.Is(err, sidecar.ErrBlobPrecondition):
 		// stored since the HEAD: not the object judged
 		self.result.SlotChangedCount += 1
+	case errors.Is(err, errEvacuateSlotsStay):
+		// closed since the slot was judged
+		self.result.SlotKeptCount += 1
 	case errors.Is(err, errEvacuateHeld):
 		self.result.SlotHeldCount += 1
 	case errors.Is(err, errEvacuateRepoWaits):
@@ -902,7 +918,7 @@ func (self *evacuateRun) deleteDeadSlot(minute *evacuateMinute, slot *evacuateSl
 
 // Deletes the minute's batches once nothing holds them: every repo with a kept record in it moved, every repo
 // dropped as a shred's still an unheld shred's, and every slot its dead records list decided (deleteDeadSlot), of
-// which none is queued while EvacuatorSettings.DeleteDeadSlots is off (I-EVS-7, I-EVS-2). Each batch DELETE rechecks
+// which none is queued while the run may delete none (deletesSlots; I-EVS-7, I-EVS-2). Each batch DELETE rechecks
 // as it issues, on hold/ held to its bound, every shred's repo and every repo a staged segment was dropped of
 // (recheckBatchDelete; owner decision 629), and a hold that now keeps either leaves the batches for the next run.
 func (self *evacuateRun) deleteMinute(minute *evacuateMinute) {

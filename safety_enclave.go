@@ -231,6 +231,12 @@ func (self *SafetyComponent) enclaveVerdict(ctx context.Context, args *ApprovalA
 	if enabled, ack, err := sources.Mode.Mode(readCtx, args.MemberId, kind); err != nil || !enabled || !ack {
 		return false
 	}
+	if sources.Marks == nil {
+		return false
+	}
+	if run, place, err := sources.Marks.Marked(readCtx, args.MemberId, recordIdOf(request.Request.GetRunId()), kind, SafetyPlaceOf(action)); err != nil || run || place {
+		return false
+	}
 	scoring, err := sources.Classifier.Scoring(ctx)
 	if err != nil || !safetyEnclaveModel(scoring, body) {
 		return false
@@ -251,7 +257,7 @@ func (self *SafetyComponent) enclaveVerdict(ctx context.Context, args *ApprovalA
 // model or disabled entry can substitute for the admitted classifier.
 func safetyEnclaveModel(scoring *SafetyScoring, body *protocol.AutoVerdictBody) bool {
 	if scoring == nil || scoring.Set == nil || scoring.Set.Model == nil || !scoring.Set.Model.Auto ||
-		scoring.Set.Model.Name != SafetyModelPromptGuard86M || body.GetModel() != SafetyModelPromptGuard86M ||
+		scoring.Set.Model.Name != SafetyModelGuardBase || body.GetModel() != SafetyModelGuardBase ||
 		len(body.GetModelSha256()) != sha256.Size || body.GetThreshold() == 0 || body.GetRelease() == "" {
 		return false
 	}

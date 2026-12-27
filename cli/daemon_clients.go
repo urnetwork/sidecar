@@ -757,7 +757,7 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	self.running.BindEvsFormat2(client)
+	self.running.BindEvs(client)
 	// a new file is versioned as the repo's, the network's or the platform's rules say
 	self.running.BindEvsVersioningRules(client)
 	// the repo's prefix write rules, read and written through this Sidecar's follower (DESIGN-DETAILS 16.2.5, 16.2.7)

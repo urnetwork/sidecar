@@ -126,6 +126,10 @@ type Sidecar struct {
 	alarms sidecarAlarms
 	// What api answered of the names of the devices that wait to be let in, by sidecar id (identity_admission_claims.go).
 	admissionNames sync.Map
+	// What api answered of the sign-ins that an approval's revoke ends, by sidecar id (identity_revoke_sign_out.go).
+	approvalSignOuts sync.Map
+	// The same for the lost device that a page of the storage would have removed.
+	lostSignOuts sync.Map
 	// §7.10's cleanup on admin devices: when its cap was read and the lists a person was shown (identity_cleanup.go).
 	cleanups sidecarCleanups
 	// §6.4's state Status reads witnessed_at and the UNVERIFIED pins from (sidecar_status.go).
@@ -148,6 +152,8 @@ type Sidecar struct {
 	// The devices api named as bound under this device's member, being checked against the log
 	// (identity_waiting_devices.go).
 	waitingDevices sidecarWaitingDevices
+	// The folders of a phone that its agents may use (given_folder_types.go).
+	givenFolders givenFolders
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -156,6 +162,8 @@ type Sidecar struct {
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
 	apiRemovalRetry sidecarRetryLoop
+	// What api said of a restore, and the removals sent again since (identity_remove_again.go).
+	removesAgain sidecarRemovesAgain
 	// The statements a post left pending, retried one loop at a time (identity_pending.go).
 	pendingStatementRetry sidecarRetryLoop
 	// The binding that a start did not finish, tried again by one loop at a time (identity_binding_retry.go).
@@ -189,6 +197,8 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The log refused what the auth key let this device in with: the key was used up or ended (noteAuthKeyRefused).
+	authKeyRefused atomic.Bool
 	// The network's shares with other networks (network_shares.go).
 	networkShares sidecarNetworkShares
 	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
@@ -279,7 +289,11 @@ type Sidecar struct {
 	// storage_migrate.go).
 	storeTracking   sidecarPart
 	storageJoining  sidecarPart
+	storageBringing sidecarPart
 	migrationEngine sidecarPart
+	// what is picked to be brought back (storage_bring_back.go)
+	storageBringingBack sidecarPart
+	storageCopying      sidecarPart
 }
 
 // A part of a Sidecar that some legs do not link, so of no type here: its own file makes it at first use. The Sidecar
@@ -401,7 +415,9 @@ type SidecarAction struct {
 	// rule covers it (BridgeFileOrigin.AsksPerson): no standing grant, schedule or automatic decision counts. Only ever
 	// refuses.
 	asksPerson bool
-	Kind       SidecarActionKind
+	// The person took back what this very act did before; set by the gate from the effect (SidecarEffectTakenBack), nil for not.
+	takenBack *approvalTakenBack
+	Kind      SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -549,6 +565,21 @@ func approvalRests(effect SidecarEffect) []byte {
 		return resting.RestsOn()
 	}
 	return nil
+}
+
+// When the person took an act back, the zero time where that isn't known (record_gate_taken_back.go).
+type approvalTakenBack struct {
+	at time.Time
+}
+
+// An effect whose very act the person may have taken back once it was done (owner decision 1562). The gate lets it be done
+// again only by a yes that the person gave to this act alone since: no standing grant, schedule or automatic decision, no
+// template and no older approval counts.
+type SidecarEffectTakenBack interface {
+	SidecarEffect
+	// Whether the person took it back with nothing done since, or that isn't known, and when; the zero time where that isn't
+	// known. Never for the person's own press.
+	TakenBack(ctx context.Context) (bool, time.Time)
 }
 
 // The signed fields a run needs for the note on an immediate device
@@ -1220,6 +1251,8 @@ type MemberDevice struct {
 	// log doesn't say.
 	RevokeReason string
 	AdmittedAt   time.Time
+	// What let it in, nil where the log can't tell.
+	LetIn *DeviceLetIn
 	// When a browser's newest ReaderKey was made, as last read. Zero: none read, and for a device that is no browser.
 	LastChange time.Time
 	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts
@@ -1264,6 +1297,9 @@ type DeviceRevokePlan struct {
 	Presence bool
 	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
 	Loses *DeviceRevokeLoses
+	// What it does to the device's app: a DeviceSignOut* value (identity_revoke_sign_out.go). Only to be shown, and only a
+	// preview's plan has it.
+	SignOut string
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.

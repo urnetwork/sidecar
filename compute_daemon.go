@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // The methods.
@@ -145,6 +146,8 @@ type DaemonComputeStatementParams struct {
 	// What api answered the person's own sign-in for this read (compute_view_command.go), taken only from the person
 	// themself; empty for a read the daemon sends with its own token.
 	Answer json.RawMessage `json:"answer,omitempty"`
+	// The credits alone, whole months back from the month, as the service answers them.
+	Lots bool `json:"lots,omitempty"`
 }
 
 // compute.budgets's params. Its reply is the device's []*ComputeBudgetRow.
@@ -210,22 +213,26 @@ var errDaemonComputeParams = errors.New("the compute params do not decode")
 // Reject ambiguous or aliased keys even when the decoded values would
 // happen to match the current offer. No retired setup field is admitted.
 func daemonComputeCheckoutValid(body []byte) bool {
-	fields, ok := computeUniqueFields(body, "network", "credits", "tier", "review")
+	fields, ok := computeUniqueFields(body, "network", "credits", "tier", "at_renewal", "renews_tier", "review")
 	if !ok {
 		return false
 	}
 	if fields["credits"] != nil {
-		return fields["tier"] == nil && fields["review"] == nil
+		return fields["tier"] == nil && fields["review"] == nil && fields["at_renewal"] == nil && fields["renews_tier"] == nil
 	}
 	if fields["tier"] == nil {
 		return false
 	}
-	review, ok := computeUniqueFields(fields["review"], "network_id", "network_plan", "tier", "month_nano_usd", "current")
-	if !ok || len(review) != 5 {
+	review, ok := computeUniqueFields(fields["review"], "network_id", "network_plan", "tier", "month_nano_usd", "current", "at_renewal")
+	if !ok || !daemonComputeHas(review, "network_id", "network_plan", "tier", "month_nano_usd", "current") {
 		return false
 	}
-	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms")
-	return ok && len(period) == 5
+	period, ok := computeUniqueFields(review["current"], "tier", "state", "market", "start_ms", "end_ms", "next_tier", "next_start_ms")
+	return ok && daemonComputeHas(period, "tier", "state", "market", "start_ms", "end_ms")
+}
+
+func daemonComputeHas(fields map[string]json.RawMessage, names ...string) bool {
+	return !slices.ContainsFunc(names, func(name string) bool { return fields[name] == nil })
 }
 
 // The daemon registers these methods for the call's selected network.
@@ -436,8 +443,8 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 						return answer(nil, err)
 					}
 					current.NetworkId = &call.NetworkId
-					review := current.Review(params.Tier)
-					if review == nil || *review != *params.Review {
+					review := current.ReviewOf(&params.ComputeCheckoutArgs)
+					if review == nil || *review != *params.Review || !review.covers(&params.ComputeCheckoutArgs) {
 						return nil, errDaemonComputeUnconfirmed
 					}
 				} else if params.Review != nil {
@@ -532,6 +539,9 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				client, err := open(call, params)
 				if err != nil {
 					return nil, err
+				}
+				if params.Lots {
+					return answer(client.StatementLots(ctx, params.Month))
 				}
 				if ctx, err = withComputeViewAnswer(ctx, computeStatementRoute, params.Answer, personal(ctx, call)); err != nil {
 					return nil, err

@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -72,17 +74,9 @@ func readProgramImportPublic(ctx context.Context, session FetchSession, target *
 	if err != nil || len(addresses) == 0 {
 		return nil, programImportReadError(err)
 	}
-	transport := &http.Transport{
-		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
-			if network != "tcp" || address != net.JoinHostPort(host, "443") {
-				return nil, ErrProgramImportTree
-			}
-			return session.DialPinned(dialCtx, host, 443, addresses)
-		},
-		TLSClientConfig:   &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
-		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
-		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: headers,
-	}
+	transport := programImportTransport(host, addresses, func(dialCtx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
+		return session.DialPinned(dialCtx, host, 443, addresses)
+	}, nil, headers)
 	defer transport.CloseIdleConnections()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
@@ -91,6 +85,21 @@ func readProgramImportPublic(ctx context.Context, session FetchSession, target *
 	request.Header.Set("Accept-Encoding", "identity")
 	request.Close = true
 	return programImportResponse(transport, request, limit)
+}
+
+// One HTTPS exchange with host at addresses, over the connection that dial makes. Nil roots are the system's.
+func programImportTransport(host string, addresses []netip.Addr, dial func(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error), roots *x509.CertPool, headers int64) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != net.JoinHostPort(host, "443") {
+				return nil, ErrProgramImportTree
+			}
+			return dial(ctx, host, addresses)
+		},
+		TLSClientConfig:   &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
+		TLSNextProto:      map[string]func(string, *tls.Conn) http.RoundTripper{},
+		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: headers,
+	}
 }
 
 // Why a lookup or a dial of a source failed: the egress's own refusal where the exit it left by did not carry it, which
@@ -105,11 +114,30 @@ func programImportReadError(err error) error {
 
 // Responses, URLs and Git server messages never enter an error.
 func programImportResponse(transport http.RoundTripper, request *http.Request, limit int64) ([]byte, error) {
+	response, err := programImportExchange(transport, request, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	data, cut, err := fetchReadAtMost(response.Body, limit)
+	if err != nil || cut || len(data) == 0 || response.ContentLength >= 0 && response.ContentLength != int64(len(data)) {
+		return nil, ErrProgramImportTree
+	}
+	return data, nil
+}
+
+// The answer to one request, its content still to be read, as it was sent and of no more than limit bytes where it says
+// how many it has. Only a plain success is one: a redirect is refused.
+func programImportExchange(transport http.RoundTripper, request *http.Request, limit int64) (_ *http.Response, err error) {
 	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return nil, programImportReadError(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err != nil {
+			response.Body.Close()
+		}
+	}()
 	switch response.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 		return nil, errProgramImportClosed
@@ -119,11 +147,7 @@ func programImportResponse(transport http.RoundTripper, request *http.Request, l
 		len(encoding) > 0 && (len(encoding) != 1 || !strings.EqualFold(encoding[0], "identity")) {
 		return nil, ErrProgramImportTree
 	}
-	data, cut, err := fetchReadAtMost(response.Body, limit)
-	if err != nil || cut || len(data) == 0 || response.ContentLength >= 0 && response.ContentLength != int64(len(data)) {
-		return nil, ErrProgramImportTree
-	}
-	return data, nil
+	return response, nil
 }
 
 // Validate the source address before reading up to the requested byte limit.

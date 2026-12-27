@@ -4,7 +4,7 @@
 // shares, and a fake of the person's connected harnesses with no session open (tools_attached_test.go has theirs):
 // AGENT-28's steps (a connected harness hands a task to sidecar's Harness on this device, waits, steers and
 // stops), AGENT-30's step 1 (never a model the asking session offers), AGENT-17's and AGENT-29's legs on interfaces
-// (on: "enclave" and another device, O, kind 24, through the target; not_available_yet until one is installed), and
+// (on: "enclave" and another device, O, kind 24, through the target; a plain refusal where none is), and
 // AGENT-18's and AGENT-19's (harness_models lists a Team member's grant naming the login's kind; another Team's, an
 // ended or an ungranted share is neither listed nor run on).
 
@@ -122,7 +122,7 @@ func (self *testLocalSubagent) Stop() {
 	self.stopped = true
 }
 
-// A target off this device: the enclave's Harness or another device's, as the M14 work installs it.
+// A target off this device: an enclave's Harness or another device's.
 type testSubagentTarget struct {
 	stateLock sync.Mutex
 	pending   *sidecar.Id
@@ -282,9 +282,9 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 
 // AGENT-30's step 1 and AGENT-29's step 3 on the admission: a model the asking session offers itself is refused naming
 // why; a model the network can't use is refused before anything starts; another harness's run goes to a session of it,
-// entry 29's, and is refused while none is open, never not_available_yet; the legs off this device with no target
-// installed answer not_available_yet with their milestones; the effort and busy options are a connected harness's
-// session's.
+// entry 29's, and is refused while none is open; the enclave, which no network serves, says so in words, never
+// not_available_yet; every daemon's server reaches the person's devices; the effort and busy options are a connected
+// harness's session's.
 func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	env := newTestHarnessRunEnv(t)
 	env.subagents.refused["plan:chatgpt"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchModelRefused, Message: "limited_use"}
@@ -298,23 +298,16 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "t", "effort": "high"}); response.Error.Code != McpCodeInvalidArguments {
 		t.Errorf("an effort for sidecar's Harness: %+v", response.Error)
 	}
-	answerOf := func(arguments map[string]any) *McpCatalogAnswerData {
-		t.Helper()
-		response := env.refusal("harness_run", arguments)
-		data := &McpCatalogAnswerData{}
-		if response.Error.Code != McpCodeUnavailable || json.Unmarshal(response.Error.Data, data) != nil {
-			t.Fatalf("%v: %+v", arguments, response.Error)
-		}
-		return data
-	}
 	if response := env.refusal("harness_run", map[string]any{"harness": "codex", "model": "harness/codex/gpt", "task": "t"}); response.Error.Code != McpCodeRefused ||
 		!strings.HasPrefix(response.Error.Message, "no_such_offer") {
 		t.Errorf("a connected harness's session's run with none open: %+v", response.Error)
 	}
-	for _, on := range []string{"enclave", "desktop"} {
-		if data := answerOf(map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": on}); data.Answer != McpAvailabilityNotAvailableYet || data.Milestone != "M14" {
-			t.Errorf("on %s with no target: %+v", on, data)
-		}
+	if response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "server:granted", "task": "t", "on": "enclave"}); response.Error.Code != McpCodeRefused ||
+		!strings.Contains(response.Error.Message, "has no MCP enclave") || strings.Contains(response.Error.Message, "yet") {
+		t.Errorf("on the enclave where none is: %+v", response.Error)
+	}
+	if targets := env.server.subagentTargetsOf(); targets.Device == nil || targets.Enclave != nil {
+		t.Errorf("a daemon's server's targets: %+v", targets)
 	}
 	if len(env.subagents.started) != 0 {
 		t.Fatalf("a refused run started: %d", len(env.subagents.started))

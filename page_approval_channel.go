@@ -67,6 +67,9 @@ type PageApprovalItem struct {
 	// What the request for a new device says of it, on any other admission and on the alarm of one; nil on every other card.
 	// It is no part of Confirmation: a name that came later changes nothing that is decided.
 	Claims *PageApprovalClaims `json:"claims,omitempty"`
+	// An invited person's first device: whom approving it lets in, by this browser's own record of the invite; nil on every
+	// other card. It is part of Confirmation, so what a person approves is what they read.
+	Invited *PageApprovalInvited `json:"invited,omitempty"`
 	// Which browsers letting this one in signs out, said before the yes; nil on every other card and where it signs out
 	// nobody. It is part of Confirmation but for the names, and approving signs out exactly these.
 	SignsOut *PageApprovalSignsOut `json:"signs_out,omitempty"`
@@ -119,6 +122,16 @@ type PageApprovalClaims struct {
 	// Whose it is said to be: this person's own, or the address of whom, "" where none is known.
 	Mine        bool   `json:"mine,omitempty"`
 	MemberEmail string `json:"member_email,omitempty"`
+}
+
+// Whom approving an invited person's first device lets into the Team, and as what (SidecarApprovalItem.Invite).
+type PageApprovalInvited struct {
+	// As the inviting person typed it.
+	Email string `json:"email"`
+	// The role that approving gives, as TeamAccess names one.
+	Role string `json:"role"`
+	// The person is in the network already: approving lets the device in and changes no role.
+	InTeam bool `json:"in_team,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -264,6 +277,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.MemberId != nil {
 			view.MemberId = item.MemberId.String()
 		}
+		view.Invited = pageApprovalInvitedOf(item)
 		view.SignsOut = pageApprovalSignsOutOf(signsOut[item.ApprovalId])
 		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
@@ -348,6 +362,14 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}{Card: card, Entry: card.entry})
 	}
 	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
+}
+
+// Whom approving item lets in, nil for a device of nobody that this browser invited.
+func pageApprovalInvitedOf(item *SidecarApprovalItem) *PageApprovalInvited {
+	if item.Invite == nil {
+		return nil
+	}
+	return &PageApprovalInvited{Email: item.Invite.Email, Role: teamAccessRoleName(item.Invite.AdmitRole), InTeam: item.Invite.MemberStands}
 }
 
 // What item's card says of its device, nil for nothing. The person whom this browser invited is named by its own record where

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,9 @@ type testBridgeShareServer struct {
 	// what a list says of a share beside its row
 	paused  map[Id]BridgeSharePause
 	granted map[Id]map[Id]int64
+	// what each network said of a share as PUT .../statement keeps it, the sharing one's and the accepting one's
+	given map[Id][]byte
+	taken map[Id][]byte
 	// held across a side's call, which sets caller (testBridgeShareSide)
 	callLock sync.Mutex
 }
@@ -55,7 +59,7 @@ type testBridgeShareServer struct {
 func newTestBridgeShareServer(caller Id) *testBridgeShareServer {
 	return &testBridgeShareServer{
 		caller: caller, rows: map[Id]*BridgeShareRow{}, codes: map[[sha256.Size]byte]Id{},
-		paused: map[Id]BridgeSharePause{}, granted: map[Id]map[Id]int64{},
+		paused: map[Id]BridgeSharePause{}, granted: map[Id]map[Id]int64{}, given: map[Id][]byte{}, taken: map[Id][]byte{},
 	}
 }
 
@@ -101,6 +105,11 @@ func (self *testBridgeShareSide) DeleteBridgeShare(ctx context.Context, shareId 
 
 func (self *testBridgeShareSide) ListBridgeShares(ctx context.Context) (listing *BridgeShareListing, err error) {
 	self.as(func() { listing, err = self.server.ListBridgeShares(ctx) })
+	return
+}
+
+func (self *testBridgeShareSide) StateBridgeShare(ctx context.Context, shareId Id, statement []byte) (err error) {
+	self.as(func() { err = self.server.StateBridgeShare(ctx, shareId, statement) })
 	return
 }
 
@@ -200,7 +209,102 @@ func (self *testBridgeShareServer) DeleteBridgeShare(ctx context.Context, shareI
 		return &SidecarApiError{Status: 404}
 	}
 	delete(self.rows, shareId)
+	delete(self.given, shareId)
+	delete(self.taken, shareId)
 	return nil
+}
+
+// Keeps what a side says of a share, held to its form, its side and the order of the log as the route holds it.
+func (self *testBridgeShareServer) StateBridgeShare(ctx context.Context, shareId Id, statement []byte) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unreachable {
+		return errors.New("the api is out of reach")
+	}
+	row := self.rows[shareId]
+	if row == nil {
+		return &SidecarApiError{Status: 404}
+	}
+	_, read, err := bridge.ReadShareStatement(statement, nil)
+	if err != nil {
+		return err
+	}
+	kept, network := self.given, row.SharingNetworkId
+	if read.GetSide() == bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_TAKEN {
+		kept, network = self.taken, row.AcceptingNetworkId
+	}
+	if network != self.caller || !bytes.Equal(read.GetNetworkId(), network.Bytes()) || !bytes.Equal(read.GetShareId(), shareId.Bytes()) ||
+		!bytes.Equal(read.GetTargetTableSha256(), BridgeShareTableSha256(row.TargetTable)) || !bytes.Equal(read.GetAliasTableSha256(), BridgeShareTableSha256(row.AliasTable)) {
+		return &SidecarApiError{Status: 409, Code: "share_statement_refused"}
+	}
+	if _, before, err := bridge.ReadShareStatement(kept[shareId], nil); err == nil && read.GetLogVersion() < before.GetLogVersion() {
+		return &SidecarApiError{Status: 409, Code: "share_statement_old"}
+	}
+	kept[shareId] = bytes.Clone(statement)
+	return nil
+}
+
+// The statement kept of a side, nil for none.
+func (self *testBridgeShareServer) statement(shareId Id, side bridge.BridgeShareSide) *bridge.BridgeShareStatement {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.given
+	if side == bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_TAKEN {
+		kept = self.taken
+	}
+	_, statement, _ := bridge.ReadShareStatement(kept[shareId], nil)
+	return statement
+}
+
+// The device of the other network's admin that made its invites by hand, and what its sealed tables say of it.
+var testBridgeShareVoucherId = testConfigId("the other network's admin's device")
+
+func testBridgeShareVouchers() []*bridge.BridgeShareVoucher {
+	keyHash := bridge.SigningKeyHash(testConfigSigningKey("the other network's admin").PublicKey())
+	return []*bridge.BridgeShareVoucher{{SidecarId: testBridgeShareVoucherId.Bytes(), IdentityKeySha256: keyHash[:]}}
+}
+
+// testBridgeShareTargets as an invite's table carries them: with the device whose word on the share is to be believed.
+func testBridgeShareInviteTargets(lengths ...uint32) *bridge.BridgeShareTargets {
+	targets := testBridgeShareTargets(lengths...)
+	targets.Vouchers = testBridgeShareVouchers()
+	return targets
+}
+
+// What that device says of the share: hosts serve it, each until its end.
+func testBridgeShareGivenStatement(row *BridgeShareRow, hosts map[Id]int64) []byte {
+	statement := &bridge.BridgeShareStatement{
+		ShareId: row.ShareId.Bytes(), Side: bridge.BridgeShareSide_BRIDGE_SHARE_SIDE_GIVEN,
+		NetworkId: row.SharingNetworkId.Bytes(), OtherNetworkId: row.AcceptingNetworkId.Bytes(),
+		TargetTableSha256: BridgeShareTableSha256(row.TargetTable), AliasTableSha256: BridgeShareTableSha256(row.AliasTable),
+		LogVersion: 1, Vouchers: testBridgeShareVouchers(),
+	}
+	hostIds := []Id{}
+	for hostId := range hosts {
+		hostIds = append(hostIds, hostId)
+	}
+	slices.SortFunc(hostIds, Id.Cmp)
+	for _, hostId := range hostIds {
+		statement.Devices = append(statement.Devices, &bridge.BridgeShareDevice{SidecarId: hostId.Bytes(), EndsMs: hosts[hostId]})
+		statement.IssuedMs = max(statement.IssuedMs, hosts[hostId]-time.Hour.Milliseconds())
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(statement)
+	if err != nil {
+		panic(err)
+	}
+	key := testConfigSigningKey("the other network's admin")
+	signature, err := key.SigningKey().Sign(bridge.SignedPurposeBridge, bridge.SignedType_SIGNED_SHARE_STATEMENT, body)
+	if err != nil {
+		panic(err)
+	}
+	signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.Signed{
+		Body: body, SignerId: testBridgeShareVoucherId.Bytes(), Signature: signature,
+		Type: uint32(bridge.SignedType_SIGNED_SHARE_STATEMENT), PublicKey: key.PublicKey(),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return signedBytes
 }
 
 func (self *testBridgeShareServer) ListBridgeShares(ctx context.Context) (*BridgeShareListing, error) {
@@ -221,8 +325,12 @@ func (self *testBridgeShareServer) ListBridgeShares(ctx context.Context) (*Bridg
 		if row.SharingNetworkId == self.caller && row.AcceptingNetworkId == (Id{}) {
 			listed.InviteExpireTime = time.UnixMilli(1)
 		}
+		listed.GivenStatement = bytes.Clone(self.given[shareId])
 		if row.AcceptingNetworkId == self.caller {
-			listed.GrantedHosts = self.granted[shareId]
+			listed.TakenStatement = bytes.Clone(self.taken[shareId])
+			if hosts := self.granted[shareId]; hosts != nil {
+				listed.GivenStatement = testBridgeShareGivenStatement(row, hosts)
+			}
 		}
 		listing.Shares = append(listing.Shares, listed)
 	}
@@ -329,6 +437,9 @@ func newTestBridgeShareWorldOf(t *testing.T, admin bool, networkLabel string) *t
 // The other network's invite of targets, made by hand: its code, its seal and the share the server holds.
 func (self *testBridgeShareWorld) invited(targets *bridge.BridgeShareTargets) (code []byte, seal *BridgeShareSeal, shareId Id) {
 	self.t.Helper()
+	if len(targets.GetVouchers()) == 0 {
+		targets.Vouchers = testBridgeShareVouchers()
+	}
 	code = bytes.Repeat([]byte{byte(0xc0 + len(self.server.rows))}, bridgeShareCodeByteCount)
 	seal, err := NewBridgeShareSeal(code, self.other, nil)
 	if err != nil {

@@ -79,6 +79,8 @@ type testDeviceSealWorld struct {
 	consentIds map[Id][]Id
 	// the devices that are enclaves' incarnations
 	enclaveIds []Id
+	// those of them that may use provider keys, and those revoked for a compromise (provider_key_enclave_test.go)
+	keyEnclaveIds, brokenEnclaveIds []Id
 	// the devices whose admission no writer has read yet, so a new value is not sealed for them unasked
 	unseenIds  map[Id]bool
 	repos      map[Id]*testDeviceSealRepo

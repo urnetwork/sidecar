@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 
 	"google.golang.org/protobuf/proto"
 
@@ -30,10 +29,10 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 	if err := price.check(); err != nil {
 		return 0, err
 	}
-	if price.VmNanoUsdPerHour > math.MaxInt64-price.DiskNanoUsdPerHour || price.VmNanoUsdPerHour+price.DiskNanoUsdPerHour == 0 {
+	if price.hourNanoUsd() == 0 {
 		return 0, cloudRefusal(CloudCodeInvalid, "invalid hourly estimate for the cloud enclave")
 	}
-	return uint64(price.VmNanoUsdPerHour + price.DiskNanoUsdPerHour), nil
+	return price.hourNanoUsd(), nil
 }
 
 // The gate's refusal where the price alone differs between what the person approved and what the machine costs now.

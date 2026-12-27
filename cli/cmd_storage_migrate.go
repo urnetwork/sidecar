@@ -6,10 +6,8 @@
 //	                           export changes no store: the daemon starts the job and answers at once, and ur asks again
 //	                           each StorageExportPollInterval, printing what is written, until it ends. Run again into
 //	                           the same dir while it runs, it follows that job; after a kill, it resumes what dir holds
-//	ur storage import <dir>    checks the export in dir, the newest where it holds several, or the one dir itself is,
-//	                           whole, after the person's yes on /dev/tty, then restores the store it holds beside this
-//	                           device's own (storage.import, a Confirm method). It takes as long as the export is large;
-//	                           Ctrl-C stops it, and the same command goes on from there
+//	ur storage import <dir>    brings an export or a takeout back into the storage in use, whole or in parts
+//	                           (cmd_storage_bring_back.go)
 //	ur storage migrate         the wizard on /dev/tty, for each migration not done, oldest first: what moves (ST7), its
 //	                           destination asked where it offers more than one, then Continue; each clash, one at a time
 //	                           in D-UI-5's order, with only its choices (ST8); moving, its progress from the storage
@@ -28,9 +26,6 @@
 // nothing and sends nothing. A question answered with anything but one of its answers stops the wizard with nothing
 // sent; each answer already given is in the migration's record, so the next ur storage migrate goes on from there.
 // Leaving while a migration moves leaves it moving: the daemon runs it, and the next ur storage migrate follows it.
-//
-// An import restores the export's store beside the device's own, and what of it moves then is an ordinary migration, which
-// ur storage migrate walks. An export of the very log the device's store has is checked, and restored nowhere.
 
 package cli
 
@@ -103,44 +98,28 @@ func runUrStorageExport(ctx context.Context, cli *urCli, network string, dir str
 	}
 }
 
-// ur storage import: the person's yes on /dev/tty, then the confirmed check, its findings printed before a refusal.
-func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir string) error {
-	absolute, err := urStorageAbsoluteDir(dir)
-	if err != nil {
-		return err
-	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Check the export in %s and bring its store back to this device? What was erased since it was made comes back with it. The export itself is never changed or deleted.", absolute))
-	if err != nil {
-		return err
-	}
-	if !confirmed {
-		cli.printf("nothing changed\n")
-		return nil
-	}
-	cli.printf("reading the export: this takes as long as it is large, and stopped, the same command goes on\n")
-	reply := &sidecar.DaemonStorageImportReply{}
-	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageImportParams{Network: network, Dir: absolute}, true, reply); err != nil {
-		return err
-	}
-	if check := reply.Import; check != nil {
-		line := fmt.Sprintf("checked whole: %s, network %s, %d repos, %d objects", filepath.Join(absolute, check.Directory),
-			check.NetworkId, check.RepoCount, check.ObjectCount)
-		if check.TimeMs != 0 {
-			line += ", exported " + time.UnixMilli(check.TimeMs).UTC().Format(time.RFC3339)
-		}
-		cli.printf("%s\n", line)
-	}
-	if reply.Refusal != nil {
-		return urStorageRefusalError(reply.Refusal)
-	}
-	if text := urStorageRestoredText(reply.Restored); text != "" {
-		cli.printf("the export's store is on this device now: %s\n", text)
-	}
-	return nil
-}
-
 // ur storage import --give-up: the person's yes on /dev/tty, then the copy an earlier import made is deleted.
 func runUrStorageGiveUp(ctx context.Context, cli *urCli, network string) error {
+	picked, err := urStorageBringBackPicked(ctx, cli, network)
+	if err != nil {
+		return err
+	}
+	if picked {
+		confirmed, err := confirmOnTty(cli, "Let go of the files that were picked? What came in stays, and the files themselves stay as they are.")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
+		back := &urStorageBringBack{cli: cli, network: network}
+		if err := back.act(ctx, sidecar.StorageBringBackAct{Act: sidecar.StorageBringBackActGiveUp}); err != nil {
+			return err
+		}
+		cli.printf("the files are let go of\n")
+		return nil
+	}
 	confirmed, err := confirmOnTty(cli, "Delete the store the import brought back to this device? The export it came from stays as it is.")
 	if err != nil {
 		return err
@@ -326,7 +305,7 @@ func (self *urStorageWizard) walk(ctx context.Context, migration *sidecar.Daemon
 		switch question := urStorageMoveQuestion(migration); {
 		case urStorageMoveElsewhere(migration) && urStorageMigrationOpen(migration):
 			return false, self.moveElsewhere(ctx, migration)
-		case self.rests(ctx, migration):
+		case self.rests(ctx, migration), urStorageHomeElsewhere(migration) && !migration.Running && migration.State == string(sidecar.SidecarMigrationRunning):
 			self.printMove(migration)
 			return false, nil
 		case question != "" && question != self.answered:
@@ -714,6 +693,10 @@ func (self *urStorageWizard) resumePaused(ctx context.Context) error {
 
 // ST11: what moved and its size, what each clash became, what stayed where it was, and the sidecars to admit again.
 func (self *urStorageWizard) printDone(migration *sidecar.DaemonStorageMigration) {
+	if urStorageHomeMove(migration) {
+		self.printHomeDone(migration)
+		return
+	}
 	moved, movedBytes := 0, int64(0)
 	stayed := []string{}
 	for _, repo := range migration.Repos {
@@ -1033,6 +1016,9 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 // ST10's progress line: the state, the repos and bytes moved of the total, and the repo moving now or what the move waits
 // for. The settings' part of a move to URnetwork has no number.
 func urStorageProgressLine(migration *sidecar.DaemonStorageMigration) string {
+	if urStorageHomeMove(migration) {
+		return urStorageHomeProgressLine(migration)
+	}
 	if migration.LogStep == sidecar.StorageMoveAccount {
 		return urStorageMoveAccountWords
 	}

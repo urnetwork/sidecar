@@ -7,6 +7,8 @@
 //	presence  if the log says any statement is covered (SidecarAuthority.PresenceRequired, never the caller), one check
 //	          over the act's countersigned bytes, PresenceActBytes(signer, m, RFC 9162's root over each statement's
 //	          signed bytes); evidence that does not verify against a live key of this sidecar's signs nothing
+//	for api   a statement that api alone takes joins the act last (addMemberAct), so one check confirms it with the log's
+//	          own; the caller sends it before it files the rest
 //	unlock    where the log asks for none and the act lets in a device, what the caller on a computer asks the person
 //	          (identity_device_unlock.go)
 //	sign      each statement by the identity key (Sidecar.Sign), the countersignature riding each with its own
@@ -29,7 +31,8 @@
 // unconfirmed control call's, signs only §5.8's own-resource filings, a closed list of types (sidecarOwnResourceTypes),
 // and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it; and the RepoCreate of an agents or an
 // agent repo, which registering an agent makes unasked (sidecarAgentRepoCreate), or of a Team's directory or team record,
-// in the act of the device that files them (sidecarTeamRepoCreate).
+// in the act of the device that files them (sidecarTeamRepoCreate). SidecarActStanding, which
+// no call carries, signs one type more (identity_act_standing.go).
 //
 // On every leg: root Id, no connect type. An act is used by one goroutine; Run once.
 
@@ -43,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -65,6 +69,9 @@ const (
 	SidecarActHook
 	// A control-mode call no person confirmed.
 	SidecarActUnconfirmed
+	// No one's call: this device's own filing of what a person said before, whose content the log's rows give
+	// (identity_act_standing.go).
+	SidecarActStanding
 )
 
 // The check an act runs when the log covers it: given the act's countersigned bytes, the presence key's evidence over
@@ -95,6 +102,15 @@ type sidecarActHold func(countersignedBytes []byte, presence bool) (*bridge.WebA
 
 // The context key of an act's hold.
 type sidecarActHoldKey struct{}
+
+// The context key of an act that waits for the storage's device.
+type sidecarActWaitsKey struct{}
+
+// ctx, with every act Run under it kept where the device that holds the network's log is offline, as a revocation is, and
+// posted once it is back: for an act that only takes something away, and whose rest was done already.
+func withSidecarActWaits(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sidecarActWaitsKey{}, true)
+}
 
 // ctx, with every act Run under it held at hold.
 func withSidecarActHold(ctx context.Context, hold sidecarActHold) context.Context {
@@ -188,6 +204,9 @@ type sidecarActStatement struct {
 	stale *sidecarStaleRevocation
 	// whether a device stopped at a fork signs it (signedAtFork)
 	atFork bool
+	// api takes it in a request of its own, and the log never: it is signed with the act, and neither kept nor posted
+	// (identity_member_act.go)
+	forApi bool
 }
 
 // One act. Construct with Sidecar.newAct.
@@ -222,10 +241,14 @@ type sidecarAct struct {
 	ready func() error
 	// how long its statements last, 0 for StatementTimeout
 	lifetime time.Duration
+	// what the person said may be lost for good with it, which the sheet that asks for a browser's key names again
+	losses   []*InboxKeys
 	evidence *bridge.WebAuthnEvidence
 	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
 	signed [][]byte
+	// api refused one of the act's removals, so its device's app stays signed in (identity_remove_api.go)
+	stillSignedIn bool
 }
 
 // A new act of origin's, at the installed authority's pin. ErrSidecarActNoAuthority with none installed and
@@ -275,7 +298,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if !ok || (purpose != bridge.SignedPurposeAuthority && purpose != bridge.SignedPurposeAcl && purpose != bridge.SignedPurposeBridge && !sidecarOwnResourceTypes[signedType]) {
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
-	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !sidecarAgentRepoCreate(signedType, statement) &&
+	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !self.standingFiles(signedType) && !sidecarAgentRepoCreate(signedType, statement) &&
 		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) && !(self.leftRepo && sidecarLeftRepoCreate(signedType, statement)) &&
 		!((self.mailboxAdmin || self.movedAdmin) && sidecarMailboxAdminAdd(signedType, statement, self.identity.SidecarId)) {
 		return ErrSidecarActMode
@@ -749,9 +772,12 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		evidence, err := func() (*bridge.WebAuthnEvidence, error) {
 			signs := make([]PresenceActSign, 0, len(self.statements))
 			for _, statement := range self.statements {
+				if statement.forApi && 1 < len(self.statements) {
+					continue
+				}
 				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
 			}
-			defer self.sidecar.presenceSigns.note(self.countersigned, func() []*ApprovalLine { return self.sidecar.signedActFacts(self.statements) }, signs...)()
+			defer self.sidecar.presenceSigns.note(self.countersigned, self.facts, signs...)()
 			return presenceCheckWithin(ctx, check)(bytes.Clone(self.countersigned))
 		}()
 		if err != nil {
@@ -794,6 +820,10 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if err != nil {
 			return nil, err
 		}
+		if statement.forApi {
+			self.signed = append(self.signed, signedBytes)
+			continue
+		}
 		signedStatements = append(signedStatements, &sidecarPendingStatement{
 			signed:     signedBytes,
 			notAfterMs: statement.notAfterMs,
@@ -828,7 +858,9 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		self.sidecar.holdSignedVeto(pending.signed)
 	}
 	// every statement is kept before any is posted, so a kill between two posts retries the rest's same bytes
+	waits := ctx.Value(sidecarActWaitsKey{}) != nil
 	for index, pending := range signedStatements {
+		pending.waits = waits
 		if err := self.sidecar.keepPendingStatement(pending); err != nil {
 			// no removal is left to go to api for a statement this act did not keep
 			self.takeBackRemovesAtApi(removes, signedStatements[index:])
@@ -845,6 +877,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		}
 	}
 	self.sidecar.postRemovesAtApi(ctx, others)
+	self.stillSignedIn = slices.ContainsFunc(others, (*sidecarPendingRemove).leavesSignedIn)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)

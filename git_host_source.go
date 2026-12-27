@@ -7,8 +7,8 @@
 //	         members, and egress names the way out, auto unless it says. A policy this device hasn't read refuses
 //	way out  a window of that egress for each session (git_host_dial.go), or the device's own connection for a host the
 //	         person gave it (git_host_own.go). It never falls back to another
-//	where    the person's own devices, a browser that keeps their key among them. A cloud computer has no source, so the
-//	         git tool there takes ur:// remotes alone, as before
+//	where    the person's own devices, a browser that keeps their key among them. A cloud computer has no list and no key:
+//	         its source asks those devices (git_host_cloud.go)
 //	settled  a use of either approval kind whose end nobody saw is looked up on the list, or at the host
 
 package sidecar
@@ -80,8 +80,8 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		return nil, err
 	}
 	setup.unregisterGates = append(setup.unregisterGates, unregister,
-		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(setup.Access), true),
-		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(setup.openApproved), true))
+		sidecar.registerEffectLookup(SidecarActionGitRepositoryUse, gitRepositoryUseLookup(sidecar.gitHostAccess(setup)), true),
+		sidecar.registerEffectLookup(SidecarActionGitPush, gitHostPushLookup(sidecar.gitHostApproved(setup)), true))
 	return setup, nil
 }
 
@@ -189,13 +189,41 @@ func (self *GitHostSetup) sessionArgs(run gitHostRun) *gitHostOpenArgs {
 
 // What a lookup opens the repository of an approved push with.
 func (self *GitHostSetup) openApproved(ctx context.Context, repository string) (*gitHostOpenArgs, error) {
-	address := gitHostNameAddress(repository, self.settings)
+	return gitHostOpenApproved(self.sessionArgs(&gitHostApprovedRun{repository: repository}), repository)
+}
+
+// args for the repository of an approved push, whose run is that push's alone.
+func gitHostOpenApproved(args *gitHostOpenArgs, repository string) (*gitHostOpenArgs, error) {
+	address := gitHostNameAddress(repository, args.Settings)
 	if address == nil {
 		return nil, ErrGitHostAddressInvalid
 	}
-	args := self.sessionArgs(&gitHostApprovedRun{repository: repository})
 	args.Address = address.Url()
 	return args, nil
+}
+
+// How a yes whose end nobody saw is held to the person's list: this device's own, or as their devices say it.
+func (self *Sidecar) gitHostAccess(setup *GitHostSetup) func(ctx context.Context, address *GitHostAddress) (*GitHostAccess, error) {
+	return func(ctx context.Context, address *GitHostAddress) (*GitHostAccess, error) {
+		if cloud := self.gitHostCloud(); cloud != nil {
+			return (&gitHostCloudAuthority{cloud: cloud}).Access(ctx, address)
+		}
+		return setup.Access(ctx, address)
+	}
+}
+
+// What a push whose end nobody saw is looked up with, the same way.
+func (self *Sidecar) gitHostApproved(setup *GitHostSetup) func(ctx context.Context, repository string) (*gitHostOpenArgs, error) {
+	return func(ctx context.Context, repository string) (*gitHostOpenArgs, error) {
+		if cloud := self.gitHostCloud(); cloud != nil {
+			args, err := cloud.Open(&gitHostApprovedRun{repository: repository})
+			if err != nil {
+				return nil, err
+			}
+			return gitHostOpenApproved(args, repository)
+		}
+		return setup.openApproved(ctx, repository)
+	}
 }
 
 // Reads the key a host that isn't in the release's table shows, for the person to compare and confirm. ErrGitHostPort
@@ -215,15 +243,47 @@ func (self *GitHostSetup) HostKey(ctx context.Context, address *GitHostAddress, 
 	return probeGitHostKey(ctx, dial, address, self.settings)
 }
 
+// A person's outside hosts, as one device's Harness uses them.
+type gitHostSource interface {
+	// What a session opens with, for a run: its address, program and push are the caller's to set.
+	Open(run gitHostRun) (*gitHostOpenArgs, error)
+	// Where a repository's store is on this device, nil for nowhere, as on a page, whose worktrees keep their own.
+	Place(address *GitHostAddress) gitStorePlace
+	// Whether a yes to a repository would open it: there is a key for it, and its host is known. Nobody is asked
+	// before.
+	Ready(ctx context.Context, address *GitHostAddress) error
+	// Puts a repository on the person's list, or opens it to their cloud computers: what a git_repository_use the
+	// person approved does. The same again changes nothing.
+	Allow(ctx context.Context, address *GitHostAddress, reason GitHostAskReason) error
+	// Hears that a commit waits for the person's name and email.
+	WantPerson()
+}
+
+// A gitHostSource whose list and keys are on the person's other devices.
+type gitHostWaker interface {
+	// Waits a while for one of them to answer, once the person said yes to that.
+	Wake(ctx context.Context, address *GitHostAddress)
+}
+
 // A device's Harness as it uses the setup. See gitHostSource.
 type gitHostDevice struct {
 	*GitHostSetup
 	sidecar *Sidecar
 }
 
-// The outside hosts the Sidecar's git tool may use, nil on a cloud computer and on a page that isn't the person's device.
-func (self *Sidecar) gitHostDevice() *gitHostDevice {
+// A gitHostSource that knows the person too, whose name and email commits on outside hosts carry.
+type gitHostPersonSource interface {
+	gitHostSource
+	Person(ctx context.Context) (*GitPerson, error)
+}
+
+// The outside hosts the Sidecar's git tool may use: a cloud computer's are the person's devices' to open. Nil on an
+// enclave that works for nobody, and on a page that isn't the person's device.
+func (self *Sidecar) gitHostDevice() gitHostPersonSource {
 	if self.webFetchEnclave() {
+		if cloud := self.gitHostCloud(); cloud != nil {
+			return cloud
+		}
 		return nil
 	}
 	setup, err := self.GitHostSetup()

@@ -298,7 +298,13 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 ur devices                          the member's devices that are in, this one first, then the ones that wait
 ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
 ur devices refuse <sidecar_id>      takes one that waits, and that the person doesn't know, off the list
+ur devices list [--search=<text>] [--connected] [--all]
+                                    every device of the network, as the apps' Manage devices lists them
 ```
+
+- `ur devices list` asks for the person's own sign-in on the terminal. The connected devices come first, then the last
+  signed in, 100 of them, below how many there are. `--all` goes on to the end. `--search` finds a text in a name, a
+  description or the system and model, whatever its case, or a whole client id.
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
   name it says it has. The server lists these for the member's own devices alone. Without the server the rest is listed
@@ -336,6 +342,8 @@ ur login --invite='<link>'          joins that team, and asks for this device to
 - An invite is seen and taken back by whoever may invite somebody as its role. Its link is never shown again. Where the
   person joined first, `uninvite` says that `ur admin members remove` takes them out. The computer that made the invite
   also erases what it kept to check the link, and says on stderr where it couldn't.
+- Before any sign-in `ur login --invite` shows which team the link is for, the role, who invites and until when, and asks
+  on /dev/tty. A no, a refusal and a command without a terminal join nothing and exit with an error, `ur setup` with them.
 - The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
   hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
   link.
@@ -622,7 +630,18 @@ ur mail rule on [--keep=<sender>]... [--network=<net>]
 ur mail rule off [--network=<net>]
 ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
+ur mail spam [--json] [--network=<net>]
+                                    which model looks for spam, the ones that can be chosen, and whom a report tells
+ur mail spam model <model> [--network=<net>]
+                                    off for the filter alone, device for this device's own, or a name from the list
+ur mail spam report (on | off) [--provider] [--network=<net>]
+                                    whether a report tells URnetwork of spam that was sent through it, or with
+                                    --provider the sender's provider of other spam
 ```
+
+- `ur mail spam model` names who reads the mail of a model off this device, and asks on /dev/tty. `ur mail spam report on`
+  shows what a report sends and asks. `off`, `device` and turning a report off ask nothing. A report itself is a tap in an
+  app (§15.9): no command makes one, and `ur mail mark --spam` marks alone.
 
 - `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
   summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what
@@ -706,6 +725,9 @@ ur burner rotate <burner> [--stop-now] [--network=<net>]
 ur burner done <login> [--network=<net>]
 ur burner trash [--json] [--network=<net>]
 ur burner put-back <login> [--network=<net>]
+ur burner browsers [--network=<net>]
+ur burner browsers (allow | refuse) <number> [--network=<net>]
+ur burner browsers remove <browser> [--network=<net>]
 ```
 
 - They call the daemon methods the apps call, so what a person may see and change is decided there.
@@ -748,6 +770,18 @@ ur harness plan <agent> back <step>                   move a step that was cut b
 
 - A step goes by the number shown or by its id. The change is asked on /dev/tty after the plan is shown, and names the
   revision that was shown, so a plan that changed meanwhile isn't touched. Without a terminal it shows nothing.
+
+## ur harness jobs and queued (DESIGN-UI.md T25)
+
+```text
+ur harness jobs <agent> [--json]                      the agent's jobs, each with its id
+ur harness jobs <agent> stop <job>                    stops that job alone; the run goes on
+ur harness queued <agent> [--json]                    the messages that the agent hasn't been given
+ur harness queued <agent> back <message>              takes one of the person's own back, and prints its text
+```
+
+- In the console: `/jobs`, `/stop <job>`, `/queued` and `/back [message]`, whose text is in the composer again. A
+  message that the agent was given already says so. For the person alone: an agent's shell is refused.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -859,7 +893,7 @@ service-settings-7-9-admin-settings-command (QD-1131), in the shape `ur admin di
 
 ```text
 ur admin settings [--network=<name>]    the three as this device honors them, and the authorization features
-ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--network=<name>]
+ur admin settings [--mail-strict=on|off] [--record-cost=on|off] [--record-required=on|off] [--go-apps=on|off] [--direct-links=on|off] [--network=<name>]
                                         sign the options given into the config head, after a yes on /dev/tty
 ur admin settings --feature=<feature> [--network=<name>]
                                         turn an authorization feature on, after a yes on /dev/tty
@@ -876,6 +910,10 @@ ur admin settings --feature=<feature> [--network=<name>]
   `ur install` reads `record_required` from its running daemon and writes the fail-closed form while it is
   set; while it is set, the daemon reads a fail-open install as changed, so its runs taint until the install runs
   again.
+- `--direct-links` is on until an Owner or Admin turns it off: two devices of the network reach each other directly
+  where they can, faster and off the relays, which shows each one's internet address to the other. Off, everything
+  between them goes through relays, from each device's next verified base. Never direct, whatever it says: a guest, a
+  device of another network, and an exit that a model's calls leave by.
 - `--feature` turns on one of DESIGN-COMPUTE §16.6's authorization features, `agent_repos`, `compute_policy`,
   `listeners` or `enclaves` (CACL-M11-03), and no command turns one off. With no option the command prints each with
   whether this device may turn it on and, where not, why: this release does not implement it, the services serving
@@ -1005,6 +1043,32 @@ ur admin changes sign <change> [--network=<name>] [--device]
 - A change that takes more than one admin waits 3 days at the most. A later change of the admins takes its place.
 - A change that this `ur` can't put in words isn't signed. One of a device is signed by `ur approve`.
 
+## ur admin group-roles (§7.5, §7.6; DESIGN-UI TM8)
+
+```text
+ur admin group-roles [list] [--network=<name>]
+                                        the groups at the team's sign-in provider, the role each stands for, who waits
+                                        for one, and who left a group and still has its role
+ur admin group-roles follow <role> <group> [--network=<name>]
+                                        the role follows the group from then on
+ur admin group-roles unfollow <role> [--network=<name>]
+                                        it follows none any more; whoever has it keeps it
+ur admin group-roles give (--all | <person>...) [--lose-inboxes] [--network=<name>]
+                                        gives the people named the role of their group
+ur admin group-roles take <person>... [--lose-inboxes] [--network=<name>]
+                                        takes it from somebody who left, where that takes a person's word
+```
+
+- `<role>` is a role's name or an own role's id, `<group>` the provider's name for it or the access rules', and `<person>`
+  an address or a member_id. Owner follows no group.
+- Nobody gets a role by a group alone, since what the provider says comes through the server. Each person is named with
+  their member_id and devices before the question on /dev/tty.
+- Whoever leaves the group loses the role by themselves, with no command. `take` is for an Admin without whom the team
+  would ask fewer signatures.
+- A change may be several steps: the access rules, then what is signed. Each is planned again just before it is made, and
+  the first that isn't as it was shown ends it. What was made stays, and the list shows what is left.
+- A warning of the access rules takes a yes of its own, as with `ur acl`.
+
 ## ur admin team (§20.4)
 
 ```text
@@ -1084,7 +1148,8 @@ ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
 ```text
 ur admin auth-keys [list] [--network=<net>]
                                         the keys that bring devices in: every one for an Owner or Admin, else one's own
-ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]
+ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--name=<name>]
+                          [--role=<role> | --tag=<tag>] [--pre-approved] [--network=<net>]
                                         a key for `ur connect --token`: a day and one device, unless it says more
 ur admin auth-keys revoke <auth_key_id> [--network=<net>]
 ```
@@ -1093,6 +1158,13 @@ ur admin auth-keys revoke <auth_key_id> [--network=<net>]
   neither list nor end one.
 - `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
   it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+- `--role` and `--tag` make the key's devices a role's or a tag's, not a person's. The person has to own the tag.
+  `--pre-approved` lets them in without a question. This device signs that, for as many devices and as long as the key says,
+  and `revoke` ends it first. A network whose storage is on one device has no such keys.
+- `--name` is what the key is called in the network's encrypted config. The server doesn't know it. The list shows the
+  names, and how many devices each key still lets in, where `ur` runs on a device of that network. `ur devices` says of
+  each device what let it in: another device of the same person, somebody of the Team, or a key by its name, its maker and
+  its role.
 
 ## ur admin idp (§7.6)
 
@@ -1102,6 +1174,9 @@ ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<clien
 ur admin idp secret <idp_id> [--device]
                                         a new client secret
 ur admin idp remove <idp_id> [--device]
+ur admin idp key [make|new] [--device]  the key that a private_key_jwt provider checks sign-ins with, and its address
+ur admin idp key use <key_id> [--device]
+                                        the new key takes over
 ur admin idp require (on|off) [--device]
                                         whether the Team takes its provider's sign-ins alone
 ur admin idp readmit <member> --network=<name>
@@ -1111,11 +1186,15 @@ ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]
 ur admin idp repair require off [--network=<name>]
 ```
 
-- The first five are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
+- The first seven are each one command that the person reads and agrees to in the browser, or with `--device` by its code.
   The changes are an Owner's alone; an Admin may list. `ur` says on /dev/tty what a change does and asks first, and
   refuses a change that an agent's program asks for.
 - A client secret is typed on /dev/tty and never shown. The command that the person agrees to holds a commitment to it, and
   the secret follows once they agreed.
+- `key` prints the key address, and each key with its id, how it stands and its public half as text. The server keeps the
+  private half. `make` makes the first key, which `ur admin idp add` needs before it adds a `private_key_jwt` provider.
+  `new` makes the next one beside the one in use, and `key use` switches once the provider has it. The old one stays
+  readable for a day.
 - `require on` works once that Owner signed in through the provider themselves within seven days.
 - `remove` says whom it leaves outside. `readmit` lets one of them back in, by address or id: an Owner or an Admin signs in
   on /dev/tty, reads who comes back to which Team, and says yes. While the Team still takes only another provider's
@@ -1139,6 +1218,17 @@ ur team delete <team>
 - `delete` is an Owner's alone. They sign in on /dev/tty, read what the apps say, and type the Team's name; there is no
   `--yes`. Once the server said that the Team is gone, this computer erases what it keeps of it. A subscription in the App
   Store has to be cancelled first, which the server says.
+
+## ur admin public-address (§12.5)
+
+```text
+ur admin public-address [list]          the network's public address, and those that end, each with when
+ur admin public-address claim           takes the network's name as its public address, or changes it to that
+ur admin public-address give-back       gives it back for good
+```
+
+- An Owner or Admin signs in on /dev/tty. An address given back, or that another took the place of, answers for 90 days
+  and is nobody's ever again, this network's included. It is named before the yes.
 
 ## ur admin domain-mail (§15.9.1, §12.8; owner decision 1430)
 

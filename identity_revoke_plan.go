@@ -152,6 +152,8 @@ type deviceRevokeDerivation struct {
 	reason bridge.SidecarRevokeReason
 	// whether a SidecarRevoke is signed: false for a target whose standing revocation already covers the plan
 	signsRevoke bool
+	// the target lives on a person's sign-in, which its removal may end (identity_revoke_sign_out.go)
+	onSignIn bool
 	// the entry that revoked the target, 0 while it stands
 	revokedAt uint64
 	// since_n is the position after the tip, which a Suspend signed ahead of the revocation takes
@@ -347,6 +349,7 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 		revokedAt:      target.Row.GetRevokedAt(),
 		at:             pin,
 		targetMemberId: target.MemberId,
+		onSignIn:       configRowSignsOut(target.Row),
 	}
 	standingSinceN := uint64(0)
 	if derivation.revokedAt != 0 {
@@ -584,6 +587,18 @@ func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePla
 // with §5.6's code for every refusal, ErrSidecarDevicesPrecondition while Locked or Unenrolled, and
 // ErrSidecarActNoAuthority while no verified state is installed. Signs nothing; the plan is kept for RevokeDevice.
 func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*DeviceRevokePlan, error) {
+	derivation, err := self.previewDeviceRevoke(sidecarId, reason, lostAt, sinceN)
+	if err != nil {
+		return nil, err
+	}
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
+	plan.SignOut = self.planSignOut(ctx, derivation)
+	return plan, nil
+}
+
+// PreviewDeviceRevoke's plan as the log gives it, kept for RevokeDevice.
+func (self *Sidecar) previewDeviceRevoke(sidecarId Id, reason string, lostAt time.Time, sinceN uint64) (*deviceRevokeDerivation, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
 		return nil, err
@@ -597,7 +612,5 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	plan := self.previewCloudRevoke(ctx, derivation)
-	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
-	return plan, nil
+	return derivation, nil
 }
