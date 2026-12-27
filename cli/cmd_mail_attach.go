@@ -1,6 +1,7 @@
 // The files that --attach adds to a message (§15.10; DESIGN-UI.md B12), as a desktop app that uses this daemon adds them:
 // each is copied to the daemon in parts under a draft of this one message (mail.attach_file), sent with it, and let go
-// of whatever became of it. They are copied only after the person's yes, whose question names them.
+// of whatever became of it. They are copied only after the person's yes, whose question names them. The files of a
+// message that is sent on go the same way, each read from the daemon a part at a time (mail.read_file).
 
 package cli
 
@@ -30,12 +31,13 @@ type urMailAttachment struct {
 	path      string
 	name      string
 	byteCount int64
+	// one of a message's files, in path's place
+	ofMessage *urMailReadFileParams
 }
 
 // The files paths name, each a plain one and all of them within what one message takes.
 func urMailAttachmentsOf(paths []string) ([]*urMailAttachment, error) {
-	settings := sidecar.DefaultMailDraftSettings()
-	files, byteCount := []*urMailAttachment{}, int64(0)
+	files := []*urMailAttachment{}
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil {
@@ -45,13 +47,77 @@ func urMailAttachmentsOf(paths []string) ([]*urMailAttachment, error) {
 			// a pipe or a device would hold the open, and a folder has no bytes
 			return nil, fmt.Errorf("%s is no plain file", sidecar.HarnessSanitizeLine(path))
 		}
-		byteCount += info.Size()
 		files = append(files, &urMailAttachment{path: path, name: filepath.Base(path), byteCount: info.Size()})
 	}
-	if settings.FileMaxCount < len(files) || settings.FilesMaxByteCount < byteCount {
-		return nil, fmt.Errorf("%w: %d files and %d MB together", errUrMailFilesTooLarge, settings.FileMaxCount, settings.FilesMaxByteCount/1_000_000)
+	return files, checkUrMailAttachments(files)
+}
+
+// The files of message id, as it was sent: the question names all of them, so one that can't be named is an error.
+func urMailMessageAttachmentsOf(ctx context.Context, cli *urCli, network string, id string) ([]*urMailAttachment, error) {
+	reply := &urMailReadSentReply{}
+	if err := cli.callDaemon(ctx, urMethodMailReadSent, &urMailMessageParams{Network: network, Id: id}, false, reply); err != nil {
+		return nil, err
+	}
+	if reply.Message == nil {
+		return nil, errUrMailSaveNone
+	}
+	files := []*urMailAttachment{}
+	for _, file := range reply.Message.Files {
+		files = append(files, &urMailAttachment{
+			name: file.Name, byteCount: file.ByteCount, ofMessage: &urMailReadFileParams{Network: network, Id: id, File: file.Number},
+		})
+	}
+	err := checkUrMailAttachments(files)
+	if err == nil && len(files) < reply.Message.FileCount {
+		err = errUrMailFilesTooLarge
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w. --no-files sends the message without its files, and ur mail save saves them", err)
 	}
 	return files, nil
+}
+
+// Whether files are within what one message takes.
+func checkUrMailAttachments(files []*urMailAttachment) error {
+	settings, byteCount := sidecar.DefaultMailDraftSettings(), int64(0)
+	for _, file := range files {
+		byteCount += file.byteCount
+	}
+	if settings.FileMaxCount < len(files) || settings.FilesMaxByteCount < byteCount {
+		return fmt.Errorf("%w: %d files and %d MB together", errUrMailFilesTooLarge, settings.FileMaxCount, settings.FilesMaxByteCount/1_000_000)
+	}
+	return nil
+}
+
+// One of a message's files, read from the daemon a part at a time.
+type urMailMessageFileReader struct {
+	ctx    context.Context
+	cli    *urCli
+	params *urMailReadFileParams
+	// what the file came to when the person was asked
+	byteCount int64
+	part      []byte
+}
+
+func (self *urMailMessageFileReader) Read(data []byte) (int, error) {
+	if len(self.part) == 0 {
+		if self.params.Offset == self.byteCount {
+			return 0, io.EOF
+		}
+		part, err := readUrMailFilePart(self.ctx, self.cli, self.params)
+		if err != nil {
+			return 0, err
+		}
+		if part.File.ByteCount != self.byteCount || part.Offset != self.params.Offset || len(part.Data) == 0 ||
+			self.byteCount < part.Offset+int64(len(part.Data)) {
+			return 0, errUrMailFileChanged
+		}
+		self.part = part.Data
+		self.params.Offset += int64(len(part.Data))
+	}
+	count := copy(data, self.part)
+	self.part = self.part[count:]
+	return count, nil
 }
 
 // What the question says of files, "" for none.
@@ -71,11 +137,18 @@ func urMailAttachmentWords(files []*urMailAttachment) string {
 
 // Copies one file to the draft draftId, part by part.
 func attachUrMailFile(ctx context.Context, cli *urCli, network string, draftId sidecar.Id, file *urMailAttachment) (*sidecar.MailDraftFile, error) {
-	source, err := os.Open(file.path)
-	if err != nil {
-		return nil, err
+	var source io.Reader
+	if file.ofMessage != nil {
+		params := *file.ofMessage
+		source = &urMailMessageFileReader{ctx: ctx, cli: cli, params: &params, byteCount: file.byteCount}
+	} else {
+		opened, err := os.Open(file.path)
+		if err != nil {
+			return nil, err
+		}
+		defer opened.Close()
+		source = opened
 	}
-	defer source.Close()
 	upload, part := sidecar.NewId(), make([]byte, urMailAttachPartByteCount)
 	for offset := int64(0); ; {
 		count, err := io.ReadFull(source, part)

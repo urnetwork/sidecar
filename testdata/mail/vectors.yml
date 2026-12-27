@@ -441,6 +441,20 @@ messages:
       burners: "otter-4821"
       burners: "heron-1093"
       verified_time_ms: 1793923200000
+  - name: forward-addresses
+    type: MailForward
+    hex: "0a19656c73657768657265406f7574736964652e6578616d706c651880e89ef19a342215616e6e4061636d652e726f6f742e6578616d706c65289ba201300238014202010242010348015080a0b89a9b34"
+    text: |
+      address: "elsewhere@outside.example"
+      addresses: "ann@acme.root.example"
+      verified_time_ms: 1793923200000
+      day: 20763
+      day_count: 2
+      day_left_count: 1
+      recent: "\001\002"
+      recent: "\003"
+      pause: MAIL_FORWARD_PAUSE_REFUSED
+      pause_time_ms: 1794009600000
   - name: reverse-alias
     type: MailReverseAlias
     hex: "0a16736f6d656f6e654073656e6465722e6578616d706c65122173686f70406f747465722d343832312e61636d652e726f6f742e6578616d706c65"

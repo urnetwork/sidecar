@@ -446,7 +446,11 @@ func (self *CalendarTransport) DiscoverCaldav(ctx context.Context, args *Calenda
 		// an exit could read a credential sent in the clear (§23.6's Checked at save)
 		return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 	case plainHttp:
-		if _, sidecar, err := egress.overlay.Resolve(ctx, name); err != nil || !sidecar {
+		_, sidecar, err := egress.overlay.Resolve(ctx, name)
+		if err != nil {
+			return nil, calendarRefusal(CalendarCodeUnreachable, err)
+		}
+		if !sidecar {
 			return nil, calendarRefusal(CalendarCodeAddressRefused, errCalendarDiscoveryAddress)
 		}
 	case private:

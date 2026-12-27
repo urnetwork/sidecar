@@ -43,10 +43,10 @@
 // What T2 leaves out here, each named so no reader takes it for covered:
 //
 //   - Google's SEV-SNP machines, whose evidence is a Shielded VM's too: fs145_google.go's schedules.
-//   - A real release's registers for Google's machines: no tool writes enclave-measurements.json yet, so outside this
-//     world every Google enclave is refused before it is made.
-//   - Which chips AWS's machines have. The AWS VM here is on an AMD Genoa chip, as the wizard's m6a is not: a Milan chip
-//     is refused until something proves who holds the machine (attest_verifier.go).
+//   - A real release's registers for Google's machines, which build's cloud/gcpmeasure writes from recorded boots of the
+//     image (enclave-measurements.json). A release without them makes no Google enclave.
+//   - Which chips AWS's machines have. The AWS VM here is on an AMD Genoa chip, as the wizard's m6a is not:
+//     cloud_enclave_aws_custody_test.go has a Milan's.
 //   - Recorded reports from the clouds: the TEE here is synthetic; 22.9's clouds row runs the real ones (T4).
 //   - The lifecycle clauses. A restart is scope4_restart.go's schedule, and an image update's planned move, make before
 //     break (cloud_enclave_update.go), is fs145_app_update.go's. A delete of a VM that holds the store, refused

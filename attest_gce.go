@@ -289,13 +289,13 @@ func attestVerifyGceEndorsement(args *attestGceEndorsementArgs) (*AttestGceEndor
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the signing certificate: %w", err)
 	}
-	bundleDer, err := fields.bytesOnce(attestGceFieldCaBundle)
+	bundleBytes, err := fields.bytesOnce(attestGceFieldCaBundle)
 	if err != nil {
 		return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 	}
 	bundle := []*x509.Certificate{}
-	if 0 < len(bundleDer) {
-		if bundle, err = x509.ParseCertificates(bundleDer); err != nil {
+	if 0 < len(bundleBytes) {
+		if bundle, err = attestGceParseCertificates(bundleBytes); err != nil {
 			return refuse(AttestTeeCheckFormat, "the CA bundle: %w", err)
 		}
 	}

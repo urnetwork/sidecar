@@ -85,7 +85,7 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	// the migration, export and import methods beside them (storage-daemon-migrate), the restore's, those of what a store
 	// left here, and ur takeout's
 	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon),
-		sidecar.DaemonStorageLeftMethods(daemon), sidecar.DaemonTakeoutMethods(daemon))
+		sidecar.DaemonStorageLeftMethods(daemon), sidecar.DaemonStoragePageMethods(daemon), sidecar.DaemonTakeoutMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.

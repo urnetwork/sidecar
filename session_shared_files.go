@@ -8,7 +8,7 @@
 //	index     versions 2 to 4, of SHA-1 or SHA-256. One that is split over two files, or that doesn't read, gives no
 //	          names: the copy then has what was said and no files
 //	size      each file and all of them are bounded, so that the copy's folder has room for work. What doesn't fit is
-//	          counted, and its person sees the number
+//	          counted, as is a file with a secret that this device knows, and its person sees the number
 
 package sidecar
 
@@ -302,8 +302,8 @@ func (self *sharedFiles) read(name string, byteCount int64) (content []byte, too
 	return content, false, err
 }
 
-// Copies the files into workspace, up to half of what it holds, but those that held takes. How many it copied, and how many
-// were too large or too many.
+// Copies the files into workspace, up to half of what it holds, but those that held takes for their secrets. How many it
+// copied, and how many it left out: too large, too many or held.
 func (self *sharedFiles) copyTo(ctx context.Context, workspace *harnessWorkspace, held func(content []byte) bool) (copied int, left int, err error) {
 	room := workspace.CapByteCount() / 2
 	for _, name := range self.names {
@@ -322,7 +322,11 @@ func (self *sharedFiles) copyTo(ctx context.Context, workspace *harnessWorkspace
 			left += 1
 			continue
 		}
-		if content == nil || held(content) {
+		if content == nil {
+			continue
+		}
+		if held(content) {
+			left += 1
 			continue
 		}
 		_, err = workspace.WriteFile(name, content)

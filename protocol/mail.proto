@@ -348,6 +348,19 @@ message MailForward {              // forward, mailboxes only: the verified addr
   string address = 1;
   repeated string burners = 2;     // the opted-in burners, each a <blabel>
   uint64 verified_time_ms = 3;     // when address confirmed its 6-digit code
+  repeated string addresses = 4;   // the member's own opted-in addresses, each <local>@<net>.<root>
+  uint32 day = 5;                  // the UTC day the counts are of, in days since the epoch
+  uint32 day_count = 6;            // the forwards queued that day
+  uint32 day_left_count = 7;       // the messages that stayed in the mailbox alone that day, past the day's most
+  repeated bytes recent = 8;       // the effect keys of the newest forwards, oldest first
+  MailForwardPause pause = 9;      // why nothing is forwarded until address confirms a new code
+  uint64 pause_time_ms = 10;       // ms since the epoch
+}
+
+enum MailForwardPause {
+  MAIL_FORWARD_PAUSE_UNSPECIFIED = 0;  // forwarding runs
+  MAIL_FORWARD_PAUSE_REFUSED = 1;      // address's mail server refused one forward after another
+  MAIL_FORWARD_PAUSE_STOPPED = 2;      // a message from address asked to stop
 }
 
 message MailReverseAlias {         // ra/<h>/<token>, mailboxes only (15.10)

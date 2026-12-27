@@ -416,6 +416,10 @@ func (self *Sidecar) signRoleChange(ctx context.Context, memberId Id, role bridg
 		return nil, err
 	}
 	act.lifetime = self.settings.RoleChangeTimeout
+	if loseInboxes && self.asksInBrowser() {
+		// the page said that the person takes the loss, so the key origin's sheet says it to them
+		act.losses = inboxKeysSaid(self.roleKeysLost(ctx, memberId, role))
+	}
 	act.ready = func() error {
 		_, err := shown()
 		return err
@@ -444,7 +448,7 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 		if check == nil {
 			return nil, ErrSidecarActPresence
 		}
-	} else if err := self.confirmTeamAct(ctx, countersigned, func() []*ApprovalLine { return self.signedActFacts(act.statements) }); err != nil {
+	} else if err := self.confirmTeamAct(ctx, countersigned, act.facts); err != nil {
 		return nil, err
 	}
 	result := &SidecarRoleResult{ProposalId: hex.EncodeToString(act.proposalId(0))}

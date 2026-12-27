@@ -339,23 +339,30 @@ func (self *CloudWizard) claimStoreHolder(ctx context.Context, claimed *CloudSta
 // Deletes the stack as the person confirmed it. Where a record counts this is Delete, after the facts they were shown
 // still hold. Where none does, the cloud is asked again, and what goes is the labelled server they read about.
 func (self *CloudWizard) DeleteConfirmed(ctx context.Context, args *CloudDeleteArgs) error {
+	_, err := self.deleteConfirmed(ctx, args)
+	return err
+}
+
+// See DeleteConfirmed and Erase.
+func (self *CloudWizard) deleteConfirmed(ctx context.Context, args *CloudDeleteArgs) (*CloudErased, error) {
 	if args == nil {
-		return cloudRefusal(CloudCodeInvalid, "no stack")
+		return nil, cloudRefusal(CloudCodeInvalid, "no stack")
 	}
 	read, err := self.args.Stacks.Read(ctx, args.StackId)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if read.Record == nil && read.Claim != nil {
 		return self.deleteClaimed(ctx, read, args)
 	}
-	if args.FactsSha256 != "" {
+	// once the server and its disk are gone there is none to compare with the one that was shown
+	if args.FactsSha256 != "" && (read.Record == nil || !read.Record.isErasedOfPaid()) {
 		_, _, facts, err := self.facts(ctx, &args.CloudFactsArgs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if facts.Sha256 != args.FactsSha256 {
-			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
+			return nil, cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
 		}
 	}
 	return self.deleteStack(ctx, args.StackId, args.DeleteStore, args.Removed)
@@ -384,40 +391,46 @@ func (self *CloudWizard) deletableClaimed(ctx context.Context, args *CloudDelete
 }
 
 // Deletes a claimed stack only while the server still matches the facts that were shown, finishing a delete begun earlier.
-func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead, args *CloudDeleteArgs) error {
+func (self *CloudWizard) deleteClaimed(ctx context.Context, read *CloudStackRead, args *CloudDeleteArgs) (*CloudErased, error) {
 	if args.FactsSha256 == "" {
-		return cloudRefusal(CloudCodeUnchecked, cloudUncheckedText)
+		return nil, cloudRefusal(CloudCodeUnchecked, cloudUncheckedText)
 	}
 	begun := self.begunDelete(args.StackId)
 	if begun != nil && begun.isGone && begun.Sha256 == args.FactsSha256 {
-		return self.endClaimedDelete(ctx, read)
+		return &CloudErased{}, self.endClaimedDelete(ctx, read)
 	}
 	adapter, facts, err := self.deletableClaimed(ctx, args, begun)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if self.network.cloudConfirms() {
 		mayHoldStore := facts.StoreHolderId != nil
 		if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudDeleted, record: facts.record(read.Claim), loses: cloudLoses(mayHoldStore)}); err != nil {
-			return err
+			return nil, err
 		}
 		// the question may have stood for minutes: what it said holds still, or nothing goes
 		if adapter, facts, err = self.deletableClaimed(ctx, args, begun); err != nil {
-			return err
+			return nil, err
 		}
 		if (facts.StoreHolderId != nil) != mayHoldStore {
-			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
+			return nil, cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
 		}
+	}
+	indexerStands, err := self.endIndexer(ctx, read.Claim.Record, true)
+	if err != nil {
+		return nil, err
 	}
 	self.setBegunDelete(args.StackId, facts)
 	testHookBarrier("cloud.delete.vm", hex.EncodeToString(args.StackId[:]))
-	if err := adapter.Delete(ctx, facts.resources); err != nil {
-		return err
+	erased, _, err := self.eraseStack(ctx, read, adapter, facts.resources)
+	if err != nil {
+		return nil, err
 	}
+	erased.IndexerStands = indexerStands
 	gone := *facts
 	gone.isGone = true
 	self.setBegunDelete(args.StackId, &gone)
-	return self.endClaimedDelete(ctx, read)
+	return erased, self.endClaimedDelete(ctx, read)
 }
 
 // This device's part of a claimed server that is off the cloud or the list: its key and the claim.
@@ -448,8 +461,8 @@ func (self *CloudWizard) setBegunDelete(stackId Id, facts *CloudStackFacts) {
 	self.begunDeletes[stackId] = facts
 }
 
-// Takes a stack only a claim names off the list, with this device's key for it. No cloud is asked or changed: a server
-// that still runs goes on running.
+// Takes a stack only a claim names off the list, with this device's key for it, and ends the designation of its indexer
+// enclave where none of its devices is let in. No cloud is asked or changed: a server that still runs goes on running.
 func (self *CloudWizard) Forget(ctx context.Context, stackId Id) error {
 	read, err := self.args.Stacks.Read(ctx, stackId)
 	if err != nil {
@@ -462,6 +475,9 @@ func (self *CloudWizard) Forget(ctx context.Context, stackId Id) error {
 		return cloudRefusal(CloudCodeUnknownStack, "no such stack")
 	}
 	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudDropped, record: read.Claim.Record, isPress: true}); err != nil {
+		return err
+	}
+	if _, err := self.endIndexer(ctx, read.Claim.Record, true); err != nil {
 		return err
 	}
 	return self.endClaimedDelete(ctx, read)

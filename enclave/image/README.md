@@ -64,4 +64,6 @@ SIDECAR_ENCLAVE_CONTAINER=ur-enclave-container SIDECAR_ENCLAVE_TEMPLATE_TOOLS=<f
 
 The final two recipe arguments are `debian cloud:gcp` or `ubuntu cloud:aws`. Omitting the cloud argument retains the broker service. Each explicit variant verifies the early firewall before reading its own metadata and leaves the broker launch volume unused. It writes the framed evidence and first enrollment only on the fixed serial terminal. The admission, maker and role are checked before the settings take effect. An indexer needs the verified data volume and a separate Community network designation to serve the store.
 
-Keep publication blocked until the actual cloud supplies a distinct, measured scratch source and the provider's data mapping is verified on that exact image. The existing profile, evidence and independent release approvals still apply.
+The scratch disk is a third disk of 32 GiB that the cloud makes and deletes with the machine. The guest finds it and the data disk by the names that the cloud attached them by, which it asks each NVMe disk for (`enclave_cloud_disk_names.go`): `ur-scratch` and `ur-data` at Google, `/dev/sdg` and `/dev/sdf` at AWS. The image needs none of the clouds' udev rules. Scratch is formatted only on a disk that is empty or was scratch before.
+
+The build repository's `cloud/record-boot.zsh` starts the exact image with these three disks before it is published. An image whose machine doesn't get through its boot there has no measurements and can't be released.

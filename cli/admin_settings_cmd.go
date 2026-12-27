@@ -1,7 +1,7 @@
 // ur admin settings (§7.9's Settings fields; owner decisions 302, 305; QD-204; question
 // service-settings-7-9-admin-settings-command, built on its recommendation):
 //
-//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>]
+//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--direct-links=<direct_links>]
 //	ur admin settings --feature=<feature>
 //
 // Each value is on or off. With no option it prints them as this device honors them: mail_strict, §15.4's
@@ -60,7 +60,7 @@ const (
 var _ = registerUrAdminPart(&urAdminPart{
 	word: "settings",
 	usage: []string{
-		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--network=<network>]",
+		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--go-apps=<go_apps>] [--self-admit=<self_admit>] [--direct-links=<direct_links>] [--network=<network>]",
 		"  ur admin settings --feature=<feature> [--network=<network>]",
 	},
 	run: runUrAdminSettings,
@@ -79,6 +79,7 @@ type urAdminSettingsParams struct {
 	RecordRequired string `json:"record_required,omitempty"`
 	GoApps         string `json:"go_apps,omitempty"`
 	SelfAdmit      string `json:"self_admit,omitempty"`
+	DirectLinks    string `json:"direct_links,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
 	// admin.settings.tags.activate's alone: the review the person confirmed, as admin.settings.tags answered it.
@@ -96,7 +97,10 @@ type urAdminSettingsReply struct {
 	RecordRequired string `json:"record_required,omitempty"`
 	GoApps         string `json:"go_apps,omitempty"`
 	// Absent from a daemon that could not say, or an older one.
-	SelfAdmit string `json:"self_admit,omitempty"`
+	SelfAdmit   string `json:"self_admit,omitempty"`
+	DirectLinks string `json:"direct_links,omitempty"`
+	// This device may change them for the person signed in to it.
+	MayChange bool `json:"may_change,omitempty"`
 	// Each authorization feature as this device sees it, in bit order; absent where the daemon could not say.
 	Features []*sidecar.AuthFeatureStatus `json:"features,omitempty"`
 	// The head's records whose signer no longer stands, for an Owner or Admin to file anew (QD-1207); empty while every
@@ -204,6 +208,7 @@ func urAdminSettingsReplyOf(honored *sidecar.ConfigTeamSettings) *urAdminSetting
 		RecordCost:     urAdminSettingsWord(honored.RecordCost),
 		RecordRequired: urAdminSettingsWord(honored.RecordRequired),
 		GoApps:         urAdminSettingsWord(honored.GoApps),
+		DirectLinks:    urAdminSettingsWord(honored.DirectLinks),
 	}
 }
 
@@ -231,6 +236,9 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 		return nil, err
 	}
 	if change.SelfAdmit, err = urAdminSettingsValue("--self-admit", params.SelfAdmit); err != nil {
+		return nil, err
+	}
+	if change.DirectLinks, err = urAdminSettingsValue("--direct-links", params.DirectLinks); err != nil {
 		return nil, err
 	}
 	return change, nil
@@ -261,6 +269,9 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				reply := urAdminSettingsReplyOf(honored)
 				urAdminSettingsSelfAdmit(call.Sidecar, reply)
+				if links, err := call.Sidecar.DirectLinks(); err == nil {
+					reply.MayChange = links.MayChange
+				}
 				// the features read the same verified state; a failure leaves them out rather than failing the settings
 				if statuses, err := call.Sidecar.AuthFeatureStatuses(); err == nil {
 					reply.Features = statuses
@@ -347,6 +358,7 @@ func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error
 		RecordRequired: urOptionString(options, "--record-required"),
 		GoApps:         urOptionString(options, "--go-apps"),
 		SelfAdmit:      urOptionString(options, "--self-admit"),
+		DirectLinks:    urOptionString(options, "--direct-links"),
 		Feature:        urOptionString(options, "--feature"),
 	}
 	if _, err := urAdminSettingsChangeOf(params); err != nil {
@@ -426,6 +438,9 @@ func printUrAdminSettings(cli *urCli, reply *urAdminSettingsReply) {
 	case "off":
 		cli.printf("self_admit:      off: only an Owner's or Admin's device lets in a new one\n")
 	}
+	if reply.DirectLinks != "" {
+		cli.printf("direct_links:    %s: %s\n", reply.DirectLinks, urAdminSettingsDirectLinksText(reply.DirectLinks))
+	}
 	if !reply.Team {
 		cli.printf("this network names no team record or directory: record_cost changes nothing until it does\n")
 	}
@@ -498,6 +513,14 @@ func printUrAdminSettingsFeature(cli *urCli, status *sidecar.AuthFeatureStatus) 
 	cli.printf("%s\n", line)
 }
 
+// What direct_links does as it stands.
+func urAdminSettingsDirectLinksText(word string) string {
+	if word == "off" {
+		return "everything between the network's devices goes through relays"
+	}
+	return "the network's devices reach each other directly where they can, which shows each one's internet address to the other"
+}
+
 // Prints the settings, or signs the change after a yes on /dev/tty.
 func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params, err := urAdminSettingsParamsOf(options)
@@ -507,7 +530,8 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.Feature != "" {
 		return runUrAdminSettingsFeature(ctx, cli, params)
 	}
-	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" && params.SelfAdmit == "" {
+	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.GoApps == "" && params.SelfAdmit == "" &&
+		params.DirectLinks == "" {
 		reply := &urAdminSettingsReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminSettingsShow, params, false, reply); err != nil {
 			return err
@@ -530,6 +554,9 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if params.SelfAdmit != "" {
 		changes = append(changes, "self_admit "+params.SelfAdmit)
+	}
+	if params.DirectLinks != "" {
+		changes = append(changes, "direct_links "+params.DirectLinks)
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Sign the network's ServiceSettings with %s?", strings.Join(changes, ", ")))
 	if err != nil {

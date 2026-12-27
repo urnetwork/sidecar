@@ -20,6 +20,8 @@ const (
 	ProgramTemplateChangeRemove = "remove"
 	// The rule's text becomes a draft's, which its report says helps.
 	ProgramTemplateChangeDraft = "draft"
+	// The first skill for a library, which its report says helps (§54.6).
+	ProgramTemplateChangeAdd = "add"
 	// What sets the branch of these changes apart: ur/evals/rules-20261214.
 	templateEvalMark = "rules-"
 )
@@ -45,6 +47,9 @@ func (self *templateChangesList) measured(proposal *templateEvalProposal, limit 
 	finding := proposal.finding()
 	if self.refused[finding.changeKey()] || self.room <= len(self.findings) {
 		return false
+	}
+	if proposal.change == ProgramTemplateChangeAdd {
+		return self.added(proposal, finding)
 	}
 	rule, _ := templateEvalRuleOf(self.files, proposal.rule.name(), limit)
 	if rule == nil || rule.text != proposal.rule.text {
@@ -92,6 +97,9 @@ func (self *ProgramTemplateDeliveredFinding) evalLine() string {
 	}
 	if self.Change == ProgramTemplateChangeRemove {
 		return "remove `" + place + "`"
+	}
+	if self.Change == ProgramTemplateChangeAdd {
+		return "add the skill `" + place + "`"
 	}
 	return "edit `" + place + "` for " + self.Rule
 }

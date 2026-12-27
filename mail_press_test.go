@@ -96,6 +96,7 @@ func TestMailMethodsSayWhosePressItIs(t *testing.T) {
 		"id.create":                SidecarActionAliasCreate,
 		"id.group_create":          SidecarActionAliasCreate,
 		"id.rm":                    SidecarActionAliasDelete,
+		"mail.forward":             SidecarActionMail,
 		"mail.on_approval.address": SidecarActionAliasCreate,
 		"mail.on_approval.send":    SidecarActionMail,
 		"mail.send":                SidecarActionMail,
