@@ -3453,7 +3453,7 @@ transfer  evs reports transfer and payload deltas in 60 s usage batches whose ba
 
 - *A copy that is ahead.* Two copies of one storage are of two moments. Once the older one took the lost holder's place, the newer one holds what is lost elsewhere. So before a pass writes anything, each repository that stands in the log has to be in the storage in use, and each ref's head there at a later version of the same history, or at the same version with the same chain. The later head's window names the copy's newest pushes at their versions; where it begins after them, the ref's log page does, at log/ or in a container. What can't be found there counts as missing, and a repository of which the log at the storage in use has no row counts as standing, since that log's own newest entries may be what was lost. A copy that is ahead isn't changed and says so, and nothing deletes a copy without the same comparison.
 - *A copy of another storage.* Where the network uses a storage with another Genesis, the copy of the old one stays, since nobody may have brought its files along. It gets no pass, and no second copy begins beside it.
-- **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was.
+- **What it has comes back** on "Bring files back", picked there in place of files on the copy's own device: the copy read as an export that this device signs, with no second copy of its objects on the disk. All that follows is an export's: the comparison, the choice, the 12 words where the copy is of another storage. Its log may have entries that the storage's lost with its holder; an export with such a log is refused, this device's own copy isn't, since the device replayed that log itself and only reads. The copy stays as it was. Who may read what comes back is judged by today's log only where that went on from the copy's. Where the two went apart, or where that can't be told any more, somebody new to the repository it comes into must have been able to read it in both logs. Else they are named and the line can't be chosen, so nobody whom a lost entry shut out reads what was written after it.
 - *Deleting one that is ahead* takes an Owner's yes on their own device, to a question of its own. A copy that a yes is about to put in the holder's place can't be deleted.
 - *After a move to the hosted storage* a copy goes once the network's log holds its end, it was not ahead, and no entry since names another device for the storage. Otherwise it stays, and the page keeps its row.
 - *What no page does:* bring what a copy that is ahead, or of another storage, holds into the storage in use.
@@ -3912,8 +3912,15 @@ moves     an island into the network store; a local store into the hosted one af
           each repo closes, its last changes arrive and the copy is compared; the destination proves it to the source
           (proof, below); only then does the source free its copy. Clients switch at the end. No enclave is offered as
           a place while none can be pushed to: a plain computer in the person's cloud holds the store instead. In a
-          network of several people a repo that only another person's devices may administer, their vault, mailbox or
-          secrets, isn't the mover's to move: the review names it, it is left out, and the owner's own devices bring it
+          network of several people (owner decision 1619) the device that takes the storage gets no right to what
+          another member keeps, whichever way the storage goes: their vault, mailbox and secrets, and a folder that
+          only their devices administer. The person reads before the yes whose folders stay, and at the end again.
+          Each member's own device then brings its member's part by itself: one repo at a time closes, is copied,
+          compared, proven, opens at the new place and is freed at the old one. Nobody is asked, no log moves, and
+          our servers get no report. The old store stays open to exactly that until nothing in it is in use. Another
+          device of the same member goes on with a part whose device said nothing for a day. Until then such a repo
+          can't be read at the new place. A repo whose only administering devices were removed stays where it was,
+          which the page says before the yes
 driver    the wizard runs on an Owner's consented, not read_only device (§8.5) and drives the source holder's daemon,
           which does the moving, by a store route the mover's Sidecar answers to an admitted Owner's device, the
           engine exposing the driver's signed steps, which the driver performs against the destination itself

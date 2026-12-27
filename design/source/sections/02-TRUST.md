@@ -746,7 +746,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v124, updated 2026-12-27 for what the first launch adds (owner decision 1593) and for the end of a removed device's sign-in
 # (owner decision 1592). api-5 keeps with each binding the app's own client and the session of the sign-in that the device
 # lives on, and api-7 the ids of the removals appended here whose effects are owed; api sees, and keeps nowhere, which other
-# devices a removal, or the question before it, may leave a sign-in to. api-1 names a sign-in for one command of ur and the
+# devices a removal, or the question before it, may leave a sign-in to. For a network whose log is at home api-5 also keeps
+# which devices were let in, by whom, and the public halves of their presence keys (owner decision 1610). api-1 names a sign-in for one command of ur and the
 # plans paid twice, api-3 a Team's sign-in keys and the groups that its provider sends, api-9 each side's signed statement of
 # a share, api-11 the one use of a signed act on a member, api-13 the end of what a network stores after its plan and the
 # mails about it, compute-6 another plan from the next renewal, and smtp-2 the address that URnetwork's own test mail asks
@@ -858,8 +859,8 @@ api-4:
   owner: §7.7
 api-5:
   service: api
-  store: sidecar_identity, sidecar_identity_binding
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
+  store: sidecar_identity, sidecar_identity_binding, sidecar_let_in, sidecar_presence_key
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time, whether the device says that it runs in a browser, and, for a device that a person signed in on, its app's own client and the session of the sign-in it lives on, so that its removal ends that sign-in); only for a network whose log is at home, which of its devices were let in, whose they are, by which device and how, whether it is a browser, and when, and the public halves of their presence keys with their end (POST /sidecar/let-in; owner decision 1610); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record); and kept nowhere, the other devices of its member that a device's verified log admits, which it names with a removal it signed on Community and with the question what a removal would sign out (POST /sidecar/removal-preview, asked before a person confirms one and for an approval that would remove a device), with the device it is about
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15
