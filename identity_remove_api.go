@@ -18,6 +18,12 @@
 //	        config post is (D-TEAM-29: again before each post or retry), and dropped unposted where its Worker holds a
 //	        leaf again; a record is dropped once api answers, a removal or a refusal alike, and stays on a lost answer,
 //	        a 401 (this device's token refused, not the removal), a 408, a 429, a 5xx, no token or an unavailable api
+//	stays   api ends the removed device's sign-in to URnetwork too, unless another device lives on it that the log admits
+//	        with the removal in it, as after a person started over on the same app (owner decision 1592). api holds no
+//	        log and believes no row of its own there, so each post names the member's other devices that stand in this
+//	        device's verified log; none is named after a compromise, or where no log is at hand, and the sign-in ends
+//	refused what api refused is told where the act was a person's (DeviceRevocation.StillSignedIn): the log takes the
+//	        device out all the same, but its app stays signed in until somebody else removes it
 //	replaced  the client a re-enrollment or a re-pair replaced (§5.6) goes the same way, with no statement: where api
 //	        leaves its removal unanswered (finishBinding), its record, kind 2, holds that client's own token, the only
 //	        credential that removes it. Its post goes with that token on every tier, and any refusal but a 408 or a 429
@@ -32,6 +38,8 @@
 //	        at a time, and at each repost of the pending statements, ahead of them: the daemon's at each generation's
 //	        start, which is how a removal outlives a kill, and PostPendingStatements (postPendingStatements); a
 //	        replaced client's goes at the start too, beside them
+//
+// After a restore of api's database this device's removals since the backup go again: identity_remove_again.go.
 //
 // Pro and Team (StorageMode hosted) keep no record: their revocation lands at api's own log, as today. Nothing here
 // creates or unwraps a key.
@@ -70,6 +78,12 @@ const (
 	sidecarPendingRemoveStaleHeaderLength = sidecarPendingRemoveHeaderLength + 16 + 16
 )
 
+// api's refusals of a signed removal that leave nothing signed in.
+const (
+	sidecarRemoveNoSubject = "no_subject"
+	sidecarRemoveNotLocal  = "not_local"
+)
+
 // One removal at api not yet answered.
 type sidecarPendingRemove struct {
 	// the statement's id, §7.9's, as its pending/ record names it, or a replaced client's id
@@ -80,6 +94,10 @@ type sidecarPendingRemove struct {
 	replacedByJwt string
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
+	// api's refusal, once it gave one: never kept
+	refusal *SidecarApiError
+	// api answered it, a removal or a refusal: never kept
+	answered bool
 	// the name the record was read by, empty for one not kept yet
 	name string
 }
@@ -108,6 +126,68 @@ func sidecarRemovesAtApi(signedType bridge.SignedType, body []byte) bool {
 		return sidecarRemovesAtApi(inner, proposal.GetStatement())
 	}
 	return false
+}
+
+// The device that a statement of signedType with body removes as lost, itself or as what a proposal carries: the one
+// removal whose sign-in stays where another admitted device lives on it.
+func sidecarRemovesLost(signedType bridge.SignedType, body []byte) (Id, bool) {
+	if signedType == bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL {
+		proposal := &protocol.AuthorityProposal{}
+		if proto.Unmarshal(body, proposal) != nil {
+			return Id{}, false
+		}
+		signedType, body = bridge.SignedType(proposal.GetStatementType()), proposal.GetStatement()
+	}
+	if signedType != bridge.SignedType_SIGNED_SIDECAR_REVOKE {
+		return Id{}, false
+	}
+	revoke := &bridge.SidecarRevoke{}
+	if proto.Unmarshal(body, revoke) != nil || revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST {
+		return Id{}, false
+	}
+	sidecarId, err := IdFromBytes(revoke.GetSidecarId())
+	return sidecarId, err == nil
+}
+
+// The devices of removedId's member that stand at state once removedId is out: persons' own, no tagged or ephemeral one.
+// A removal as lost takes no other device's standing, so state may be from before it.
+func sidecarAdmittedWithout(state *ConfigState, removedId Id) []Id {
+	memberId, untagged := configRowMember(state.SidecarRow(removedId))
+	if !untagged {
+		return nil
+	}
+	admitted := []Id{}
+	for _, sidecarId := range state.SidecarIds() {
+		row := state.SidecarRow(sidecarId)
+		if rowMemberId, untagged := configRowMember(row); untagged && rowMemberId == memberId && sidecarId != removedId &&
+			!row.GetEphemeral() && gkmRowStanding(row) {
+			admitted = append(admitted, sidecarId)
+		}
+	}
+	return admitted
+}
+
+// The devices whose sign-ins stay with remove, by the log as this device verified it: none where it holds no log now.
+func (self *Sidecar) admittedWith(remove *sidecarPendingRemove) []Id {
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(remove.signed, signed) != nil {
+		return nil
+	}
+	removedId, lost := sidecarRemovesLost(bridge.SignedType(signed.GetType()), signed.GetBody())
+	if !lost {
+		return nil
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil
+	}
+	return sidecarAdmittedWithout(state, removedId)
+}
+
+// Whether a refusal leaves the removed device signed in: any but that api knows no such device, or that the network's
+// log is api's, which applies the revocation itself.
+func (self *sidecarPendingRemove) leavesSignedIn() bool {
+	return self.refusal != nil && self.refusal.Code != sidecarRemoveNoSubject && self.refusal.Code != sidecarRemoveNotLocal
 }
 
 // Whether this device's revocations remove the client at api: on Community, any mode but hosted.
@@ -335,12 +415,13 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 		}
 	}
 	testHookBarrier("identity.remove_api.post.before", remove.id)
-	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed)
+	err := self.sidecarApi.RemoveClientSigned(ctx, remove.signed, self.admittedWith(remove))
 	testHookBarrier("identity.remove_api.post.after", remove.id)
 	if err != nil && !sidecarRemoveAnswered(err) {
 		return err
 	}
-	if err != nil {
+	remove.answered = true
+	if errors.As(err, &remove.refusal) {
 		self.log.Warningf("[identity]api refused the removal of statement %s: %s", remove.id, err)
 	} else if own {
 		self.noteOwnClientRemoved()

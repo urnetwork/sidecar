@@ -192,7 +192,7 @@ func (self *storageMigrationRun) activate(ctx context.Context, repo *SidecarMigr
 	destination := self.destination.Repo(repo.RepoId)
 	if self.whole != nil {
 		// the import the repo came into its store by goes along, before any device reads the repo here
-		if err := carryEvsImported(ctx, self.source, destination, self.migration.MigrationId); err != nil {
+		if err := carryEvsImported(ctx, self.source, destination, repo.arrivesUnder(self.migration.MigrationId)); err != nil {
 			return err
 		}
 	}

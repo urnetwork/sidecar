@@ -93,13 +93,13 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 		},
 		"storage on the person's own devices": {
 			billing: `{"team":false,"subscriptions":[],"not_for_sale":"own_storage"}`,
-			says:    []string{"kept on your own devices", "isn't possible yet"},
-			never:   []string{"coming soon", "$", "ur admin team", "ur storage migrate"},
+			says:    []string{"kept on your own devices", "takes none at the moment"},
+			never:   []string{"coming soon", "yet", "$", "ur admin team", "ur storage migrate"},
 		},
 		"the same, and it can move": {
 			billing: `{"team":false,"subscriptions":[],"not_for_sale":"own_storage","move":true,"offer":` + testAdminTeamOffer + `,"pro":[{"market":"stripe"}]}`,
 			says:    []string{"$30.00 a month", "Your UR Pro ends.", "ur storage migrate. You pay nothing before your settings have arrived."},
-			never:   []string{"coming soon", "ur admin team", "isn't possible yet"},
+			never:   []string{"coming soon", "ur admin team", "takes none at the moment"},
 		},
 		"the same with no price": {
 			billing: `{"team":true,"subscriptions":[],"not_for_sale":"own_storage","move":true}`,

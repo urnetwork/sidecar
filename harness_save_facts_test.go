@@ -25,15 +25,6 @@ func testHarnessSaveFacts(text string) []*ApprovalLine {
 	return harnessSaveFact(func(facts *harnessSaveFacts) { facts.whole(HarnessSaveFactInstructions, text) })
 }
 
-// testFactTexts of each sheet.
-func testSheetTexts(sheets [][]*ApprovalLine) [][]string {
-	texts := [][]string{}
-	for _, facts := range sheets {
-		texts = append(texts, testFactTexts(facts))
-	}
-	return texts
-}
-
 // The lines as text, each value on its own: "2 role: role_admin" of the second thing.
 func testFactTexts(facts []*ApprovalLine) []string {
 	texts := []string{}
@@ -287,7 +278,7 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 	device, person, none := "device: studio | "+deviceId.String(), "member: "+memberId.String(), "address: not_read"
 	said := map[bridge.SignedType]bool{
 		// by the access view (TestEveryTeamAccessChangeIsSaid), and the two that carry another
-		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true,
+		bridge.SignedType_SIGNED_ADMIN_SET: true, bridge.SignedType_SIGNED_MEMBER_REVOKE: true, bridge.SignedType_SIGNED_ROLE_RIGHTS: true, bridge.SignedType_SIGNED_ROLE_FOLLOW: true,
 		bridge.SignedType_SIGNED_SIDECAR_ADMIT: true, bridge.SignedType_SIGNED_AUTHORITY_PROPOSAL: true, bridge.SignedType_SIGNED_AUTHORITY_COSIGN: true,
 	}
 	for _, statement := range []struct {

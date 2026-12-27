@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// A schedule has no right to use a missing local credential merely
-// because its launching machine held one.
+// A schedule uses only the plan its person signed in to on the device that
+// runs it, never one that another device of theirs holds.
 package sidecar
 
 import (
@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-// A successful check still needs a usable copy on this exact device.
-func TestScheduledPlanNeedsLocalSeal(t *testing.T) {
+// A successful check still needs a login on this exact device.
+func TestScheduledPlanNeedsALoginHere(t *testing.T) {
 	world, member, definitions, desktop := newTestPlanWorld(t)
-	entry, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("synthetic-renew", "synthetic-access", testPlanHostIdDesktop))
+	_, err := desktop.plans.Save(t.Context(), testPlanChatGptSave("synthetic-renew", "synthetic-access", testPlanHostIdDesktop))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +25,11 @@ func TestScheduledPlanNeedsLocalSeal(t *testing.T) {
 		return nil
 	}
 	if checkScheduledPlanCopy(t.Context(), selection, PlanIdChatGpt, check, other.plans) != ErrScheduledPlanEnded {
-		t.Fatal("a machine with no copy could run")
+		t.Fatal("a machine that never signed in could run")
 	}
-	other.syncConnection(t, entry.RepoId)
-	desktop.syncConnection(t, entry.RepoId)
+	if _, err := other.plans.Save(t.Context(), testPlanChatGptSave("synthetic-renew-here", "synthetic-access-here", testPlanHostIdLaptop)); err != nil {
+		t.Fatal(err)
+	}
 	if err := checkScheduledPlanCopy(t.Context(), selection, PlanIdChatGpt, check, other.plans); err != nil {
 		t.Fatal(err)
 	}

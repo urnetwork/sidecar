@@ -89,6 +89,18 @@ type gitHostAuthority interface {
 	Signer(ctx context.Context, keyId Id) (signer ssh.Signer, release func(), err error)
 }
 
+// A gitHostAuthority whose keys are on another device (git_host_cloud.go), used in place of its Signer.
+type gitHostRemoteAuthority interface {
+	// A signer of one login for the repository's program, by what the host proved of the connection.
+	RemoteSigner(ctx context.Context, repository *GitHostRepository, program gitHostProgram, proof *gitHostProof) (gitHostRemoteSigner, error)
+}
+
+// Such a signer, which says why it didn't sign: the handshake alone would call it a key that the host refused.
+type gitHostRemoteSigner interface {
+	ssh.Signer
+	failure() error
+}
+
 // The run a repository is opened for.
 type gitHostRun interface {
 	// Whether it has read anything untrusted; true where that can't be told.
@@ -111,7 +123,7 @@ type gitHostOpenArgs struct {
 	Dial func(ctx context.Context, host string, port int) (net.Conn, error)
 	// Dials a host the person gave the device's own connection, and no other (git_host_own.go). Nil where there is none.
 	DialOwn func(ctx context.Context, host string, port int) (net.Conn, error)
-	// Whether this is one of the person's cloud computers.
+	// Whether this is one of the person's cloud computers. DialOwn is never used there.
 	CloudComputer bool
 
 	// The address as the agent wrote it.
@@ -186,8 +198,9 @@ func gitHostOpen(ctx context.Context, args *gitHostOpenArgs) (*gitHostSession, e
 		if dialPort == 0 {
 			dialPort = gitHostDefaultPort
 		}
-		if access.ownConnection(allowed.HostName()) {
-			if dial = args.DialOwn; dial == nil || args.CloudComputer {
+		// a cloud computer has the one way its mode gives it, which carries the port or not
+		if !args.CloudComputer && access.ownConnection(allowed.HostName()) {
+			if dial = args.DialOwn; dial == nil {
 				return nil, ErrGitHostPort
 			}
 		}
@@ -261,6 +274,9 @@ func (self *gitHostSession) connect(ctx context.Context, args *gitHostOpenArgs, 
 	checkHostKey := gitHostKeyCallback(repository.Address.HostName(), pins)
 	release := func() {}
 	defer func() { release() }()
+	remote, signsElsewhere := args.Authority.(gitHostRemoteAuthority)
+	var remoteSigner gitHostRemoteSigner
+	conn, proof := net.Conn(self.conn), &gitHostProof{}
 	config := &ssh.ClientConfig{
 		User:              repository.Address.User,
 		HostKeyAlgorithms: gitHostKeyAlgorithms(pins),
@@ -274,6 +290,12 @@ func (self *gitHostSession) connect(ctx context.Context, args *gitHostOpenArgs, 
 				return nil, ErrGitHostKeyChanged
 			}
 			asked = true
+			if signsElsewhere {
+				if remoteSigner, signerErr = remote.RemoteSigner(ctx, repository, args.Program, proof); signerErr != nil {
+					return nil, signerErr
+				}
+				return []ssh.Signer{remoteSigner}, nil
+			}
 			signer, held, err := args.Authority.Signer(ctx, repository.KeyId)
 			if err != nil {
 				signerErr = err
@@ -286,7 +308,13 @@ func (self *gitHostSession) connect(ctx context.Context, args *gitHostOpenArgs, 
 			return []ssh.Signer{signer}, nil
 		})},
 	}
-	client, channels, requests, err := ssh.NewClientConn(self.conn, repository.Address.HostName(), config)
+	if signsElsewhere {
+		conn, config.KeyExchanges = &gitHostProofConn{gitHostConn: self.conn, proof: proof}, gitHostProofKeyExchanges
+	}
+	client, channels, requests, err := ssh.NewClientConn(conn, repository.Address.HostName(), config)
+	if remoteSigner != nil && signerErr == nil {
+		signerErr = remoteSigner.failure()
+	}
 	switch {
 	case err == nil:
 	case hostErr != nil:

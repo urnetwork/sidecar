@@ -110,7 +110,7 @@ func (self *urDaemonNetwork) approvalRevokePlan(ctx context.Context, network str
 	if err != nil {
 		return nil, err
 	}
-	return running.PreviewApprovalRevoke(approvalId)
+	return running.PreviewApprovalRevoke(ctx, approvalId)
 }
 
 // What a target answers of §7.10's cleanup, beside the approvals: the list a cleanup item's revoke signs, which the
@@ -264,6 +264,20 @@ func (self *urDaemonNetwork) admissionSignsOut(ctx context.Context, items []*sid
 	return running.AdmissionSignsOut(ctx, items)
 }
 
+// What a target answers of the sign-ins that a revoke answer ends: Sidecar.ApprovalSignOuts. Optional, as
+// urAdmissionClaimsTarget is.
+type urApprovalSignOutsTarget interface {
+	approvalSignOuts(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]string
+}
+
+func (self *urDaemonNetwork) approvalSignOuts(ctx context.Context, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]string {
+	running, err := self.approveSidecar(ctx)
+	if err != nil {
+		return nil
+	}
+	return running.ApprovalSignOuts(ctx, items)
+}
+
 // approvals.decide's params.
 type urDecideParams struct {
 	Network    string     `json:"network,omitempty"`
@@ -303,6 +317,12 @@ func urApproveMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			func(ctx context.Context, network string, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]*sidecar.SidecarSignsOut {
 				if signing, ok := target.(urAdmissionSignsOutTarget); ok {
 					return signing.admissionSignsOut(ctx, items)
+				}
+				return nil
+			},
+			func(ctx context.Context, network string, items []*sidecar.SidecarApprovalItem) map[sidecar.Id]string {
+				if asked, ok := target.(urApprovalSignOutsTarget); ok {
+					return asked.approvalSignOuts(ctx, items)
 				}
 				return nil
 			}),
@@ -670,6 +690,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
 		urPrintRevokeLoses(tty, revokePlan.Loses, urRevokeLosesAlarm)
+		urPrintRevokeSignOut(tty, revokePlan)
 		urPrintInboxNote(tty, revokePlan.Items)
 		urPrintMovedRepoNote(tty, revokePlan.Items)
 		if 1 < revokePlan.Signatures {

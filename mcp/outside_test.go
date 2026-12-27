@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -212,8 +213,22 @@ func TestMcpOutsideAssistantOverHttp(t *testing.T) {
 	testOutsideRefused(t, err, errMcpOutsidePort)
 	_, err = testOutsideCall(t, session, "test_read", map[string]any{})
 	testOutsideRefused(t, err, errMcpOutsideUnknown)
-	if err := session.Subscribe(ctx, &gomcp.SubscribeParams{URI: McpAclGrantsUri}); err == nil {
-		t.Fatal("an assistant outside URnetwork subscribes")
+	// it is told of no change, so it can't watch the network
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, env.server.URL,
+		strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"resources/subscribe","params":{"uri":"`+McpAclGrantsUri+`"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"} {
+		request.Header.Set(name, value)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if body, err := io.ReadAll(response.Body); err != nil || !strings.Contains(string(body), `"code":-32601`) {
+		t.Fatalf("a subscription is answered %s, %v", body, err)
 	}
 
 	env.over.Store(true)

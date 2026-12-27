@@ -48,7 +48,6 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	laptop.api.SetPersonalOwner(networkId, ownerId)
 	settings := enginenet.DefaultEnginesSettings()
 	settings.FollowBeforeExchange = true
-	settings.EvsInstanceFormat = sidecar.EvsRepoFormat2
 	engines := enginenet.NewEngines(t, laptop.net, settings)
 	engines.OpenNetwork(networkId)
 	limits := func(tier string, hosted bool) {

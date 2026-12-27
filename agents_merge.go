@@ -1157,7 +1157,7 @@ func (self *agentsMergeRun) plan(ctx context.Context) (*AgentsMergePlan, error) 
 		}
 		if status.Status != nil {
 			agent.status = &agentsMergeCopy{
-				path: agentStatusPath(agent.To), versioning: agentStatusVersioning(self.destination),
+				path: agentStatusPath(agent.To), versioning: EvsVersioningOff,
 				source: &agentsMergeSource{
 					path: agentStatusPath(agent.From), version: status.Version, maxByteCount: agentStatusReadByteCount(settings),
 				},

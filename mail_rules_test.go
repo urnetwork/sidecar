@@ -1,12 +1,11 @@
 //go:build !ios_extension && !sidecar_http
 
-// What a person is told of mail in a network made before its default rules (mail_rules.go): something on a person's
-// device to which no rule gives an address, nothing once a rule does.
+// What a person is told of mail in a network whose policy gives them no address (mail_rules.go): something on a person's
+// device to which no rule gives one, nothing once a rule does.
 
 package sidecar
 
 import (
-	"errors"
 	"slices"
 	"testing"
 
@@ -21,7 +20,7 @@ func TestMailRulesHeldByWhoHasAnAddress(t *testing.T) {
 		dana     bool
 		amir     bool
 	}{
-		{name: "a network made before the rules"},
+		{name: "no rules"},
 		{name: "one with them", features: AuthFeatureMailRules, dana: true, amir: true},
 		{name: "a document that says nothing of mail", features: AuthFeatureMailRules, policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["*"], "allow": ["*"] } ] }`},
@@ -52,52 +51,13 @@ func TestMailRulesHeldByWhoHasAnAddress(t *testing.T) {
 
 func TestMailRulesStatusSaysWhoChangesIt(t *testing.T) {
 	owner, dana := NewId(), NewId()
-	admins, pausing := []Id{owner}, []Id{NewId()}
-	for _, c := range []struct {
-		name     string
-		feature  AuthFeatureStatus
-		memberId Id
-		document bool
-		want     *MailRulesStatus
-	}{
-		{name: "an Owner's device in an older network", feature: AuthFeatureStatus{Implemented: true, Supported: true, SupportKnown: true, MayTurnOn: true, PausingKnown: true, PausingMore: true}, memberId: owner,
-			want: &MailRulesStatus{Admin: true, MayTurnOn: true, PausingMore: true}},
-		{name: "a Member's", feature: AuthFeatureStatus{Implemented: true, Supported: true, SupportKnown: true}, memberId: dana, want: &MailRulesStatus{}},
-		{name: "services that lack it", feature: AuthFeatureStatus{Implemented: true, SupportKnown: true}, memberId: dana, want: &MailRulesStatus{ServicesLack: true}},
-		{name: "an Owner's offline", feature: AuthFeatureStatus{Implemented: true}, memberId: owner, want: &MailRulesStatus{Admin: true}},
-		{name: "on, and not installed here yet", feature: AuthFeatureStatus{On: true, Implemented: true, Supported: true, SupportKnown: true}, memberId: dana},
-		{name: "on, and a document that gives nothing", feature: AuthFeatureStatus{On: true, Implemented: true}, memberId: dana, document: true, want: &MailRulesStatus{On: true}},
-	} {
-		c.feature.AdminMemberIds, c.feature.PausingSidecarIds = admins, pausing
-		got := mailRulesStatusOf(&c.feature, c.memberId, c.document)
-		if (got == nil) != (c.want == nil) {
-			t.Errorf("%s: %+v", c.name, got)
-			continue
-		}
-		if got != nil && (got.On != c.want.On || got.Admin != c.want.Admin || got.MayTurnOn != c.want.MayTurnOn || got.ServicesLack != c.want.ServicesLack || got.PausingMore != c.want.PausingMore ||
-			!slices.Equal(got.AdminMemberIds, admins) || !slices.Equal(got.PausingSidecarIds, pausing)) {
-			t.Errorf("%s: %+v", c.name, got)
+	admins := []Id{owner}
+	for memberId, admin := range map[Id]bool{owner: true, dana: false} {
+		if status := mailRulesStatusOf(admins, memberId); status.Admin != admin || !slices.Equal(status.AdminMemberIds, admins) {
+			t.Errorf("an Owner or Admin %t: %+v", admin, status)
 		}
 	}
-	// a client with no Sidecar can neither tell nor turn it on
-	client := &MailClient{}
-	if client.rulesStatus() != nil || client.TurnOnRules(t.Context()) == nil || client.rulesRefusal(ErrMailConfigNoGrant) != ErrMailConfigNoGrant {
+	if (&MailClient{}).rulesStatus() != nil {
 		t.Error("a client that is bound to nothing speaks of rules")
-	}
-}
-
-// An address refused in an older network names who can change that; one the network's own policy refuses doesn't.
-func TestMailRulesRefusalNamesWhoTurnsThemOn(t *testing.T) {
-	required := &AuthFeatureRequiredError{Feature: AuthFeatureMailRules, AdminMemberIds: []Id{NewId()}, Err: ErrAuthFeatureOff}
-	err := mailRulesRefusalOf(ErrMailConfigNoGrant, &MailRulesStatus{}, required)
-	named := &AuthFeatureRequiredError{}
-	if !errors.Is(err, ErrMailConfigNoGrant) || !errors.Is(err, ErrAuthFeatureOff) || !errors.As(err, &named) || named != required {
-		t.Errorf("an older network's refusal is %v", err)
-	}
-	if err := mailRulesRefusalOf(ErrMailConfigNoGrant, &MailRulesStatus{On: true}, required); err != ErrMailConfigNoGrant {
-		t.Errorf("a policy's refusal is %v", err)
-	}
-	if err := mailRulesRefusalOf(ErrMailConfigNoGrant, &MailRulesStatus{}, nil); err != ErrMailConfigNoGrant {
-		t.Errorf("a refusal once they are on is %v", err)
 	}
 }

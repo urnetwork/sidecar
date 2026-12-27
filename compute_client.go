@@ -483,11 +483,6 @@ func (self *ComputeClient) AutoRenew(ctx context.Context) (*ComputeAutoRenew, er
 	return api.ComputeAutoRenew(ctx)
 }
 
-// Refuse legacy changes before opening a client or contacting a broker.
-func (self *ComputeClient) SetAutoRenew(ctx context.Context, change *ComputeAutoRenewChange) (*ComputeAutoRenew, error) {
-	return nil, computeRenewalUnavailable()
-}
-
 // A labeler over one read of the client's sources, for a view whose charges name the enclaves of charged.
 func (self *ComputeClient) labeler(ctx context.Context, charged ...*Id) *ComputeLabeler {
 	labeler := NewComputeLabeler(ctx, self.sources, self.settings, self.inferSettings, self.log)

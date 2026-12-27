@@ -1,30 +1,22 @@
 //go:build !ios_extension && !sidecar_http
 
-// The person's plan logins (DESIGN-COMPUTE §30.6; R-PLAN-2, R-PLAN-7, R-PLAN-10, D-PLAN-2; PLAN-M12-03): the connection
-// store's records of kind plan (plan_login.go), read and written through that store, so a login takes its seals,
-// versionless writes and conflict rules and no second store exists.
+// The person's plan logins on this device (DESIGN-COMPUTE §30.6; R-PLAN-2, R-PLAN-7, R-PLAN-10): the connection store's
+// records of kind plan (plan_login.go), kept in the device's own sealed state (plan_device_store.go) and read and
+// written through that store's code.
 //
-//   - List and Get: the person's logins, found among their own secret repos as their connections are, never in
-//     connections_list and toward no member's 16 connections. A person holds one account per plan: where two devices
-//     signed in at once and two logins stand, every device reads the same one, the first connected (then the lower
-//     repo id), and the other is its signer's to end.
-//   - Save: a sign-in's new login (PLAN-M12-05, -06 call it), the person's confirmed act on their own device that is not
-//     read_only, under a plan the newest verified policy lists on, its endpoints on the plan's signed hosts, written
-//     create-only with both tokens sealed before the first is used. A second account of a plan is refused here: the
-//     replace that names both is the sign-in's (PLAN-M12-05).
-//   - Open: this device's copy of the renewal and access tokens and its host id, for one renewal or call, cleared by
-//     the caller; while opened they are in the daemon's secret matcher (ComputeCustodySource, through the connection
-//     store's registration), so no tool result, log or record carries one. A device with no copy yet asks for one by
-//     the keeper's ask file (oauth_seal_ask.go) and answers ErrPlanWaitingForDevice, "Waiting for another of your
-//     devices"; any device that holds the tokens seals it a copy at its next sync.
-//   - Update: the record's state, exit or host ids, never its tokens, which only a sign-in's Save and a renewal's
-//     write (plan_renew.go) write.
+//   - List and Get: this device's logins, never in connections_list and toward no member's 16 connections. One account
+//     stands per plan.
+//   - Save: a sign-in's new login, the person's confirmed act on their own device that is not read_only, under a plan the
+//     newest verified policy lists on, its endpoints on the plan's signed hosts, written create-only with both tokens
+//     sealed before the first is used. A second account of a plan is refused here: the sign-in asks the person first.
+//   - Open: the renewal and access tokens and the host id, for one renewal or call, cleared by the caller; while opened
+//     they are in the daemon's secret matcher (ComputeCustodySource), so no tool result, log or record carries one. A
+//     login that no longer opens, as after the device's keychain was lost, is marked for a new sign-in.
+//   - Update: the record's state, exit or choices, never its tokens, which only a sign-in's Save and a renewal's write
+//     (plan_renew.go) write.
 //
-// Who: every call is refused on a tagged sidecar, another member's device, a device not consented and, for a change, a
-// read_only one (the connection store's own check), and on an agents' enclave, which holds no copy until PLAN-M14-01's
-// per-enclave switch (plans30-cathedral-copy). On Community the repos are the network's current store, so an island
-// keeps its own login (R-PLAN-10). Safe for concurrent use: saveLock makes one Save at a time on this device; every
-// write is held to the version it read.
+// Who: the person on their own device alone (planDeviceSelf). Safe for concurrent use: saveLock makes one Save at a time;
+// every write is held to the version it read.
 
 package sidecar
 
@@ -47,10 +39,8 @@ var (
 	ErrPlanNotConnected = errors.New("no login of the plan")
 	// The person holds a login of the plan already: a person holds one account per plan (§30.5).
 	ErrPlanLoginStands = errors.New("the person holds a login of the plan already")
-	// An enclave without an eligible sponsor or enabled copy.
-	ErrPlanEnclave = errors.New("this enclave has no authorized plan login")
-	// This device holds no copy of the login yet: it asked, and a device that holds it seals one at its next sync.
-	ErrPlanWaitingForDevice = errors.New("Waiting for another of your devices")
+	// An enclave asked for a login, or to be the exit of a person who did not choose it.
+	ErrPlanEnclave = errors.New("plans: this enclave serves no plan here")
 )
 
 // A definition source that reads a policy the device fetches only once it is wanted.
@@ -67,6 +57,8 @@ type planStoreArgs struct {
 	Settings *PlanSettings
 	// Whether this sidecar is an agents' enclave, read at each use; nil for never.
 	Enclave func() bool
+	// This device's own state, where it keeps its host id and the accounts that signed in (plan_known.go).
+	Notes func() (SidecarStore, error)
 }
 
 // The person's plan logins on one device: see the file header.
@@ -76,9 +68,14 @@ type PlanStore struct {
 	definitions PlanDefinitionSource
 	settings    *PlanSettings
 	enclave     func() bool
+	known       *planKnown
 
 	// one Save at a time on this device, held across its I/O
 	saveLock sync.Mutex
+
+	limitLock sync.Mutex
+	// by login: closed as it leaves its limit (limitOver)
+	limitOvers map[Id]chan struct{}
 }
 
 // A store over args.
@@ -94,13 +91,13 @@ func newPlanStore(args *planStoreArgs) (*PlanStore, error) {
 	if enclave == nil {
 		enclave = func() bool { return false }
 	}
-	return &PlanStore{supportLog: SupportLogOrNone(nil), connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave}, nil
+	return &PlanStore{supportLog: SupportLogOrNone(nil), connections: args.Connections, definitions: args.Definitions, settings: settings, enclave: enclave,
+		known: &planKnown{notes: args.Notes, settings: settings}, limitOvers: map[Id]chan struct{}{}}, nil
 }
 
-// This device as a keeper of its person's plan logins: the connection store's member.
-// An enclave needs a scoped sealer, which rechecks its authorization on every operation.
+// This device as its person's: the connection store's member, and never an enclave.
 func (self *PlanStore) member(change bool) (*deviceSealSelf, Id, error) {
-	if _, scoped := self.connections.sealer.host.(*planDeviceSealHost); self.enclave() && !scoped {
+	if self.enclave() {
 		return nil, Id{}, ErrPlanEnclave
 	}
 	return self.connections.member(change)
@@ -158,14 +155,6 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	return entries, nil
 }
 
-// list for a sign-in, which must not end because another of the person's devices signs in at the same moment: listed
-// again while a repo is still settling (connectionRepoUnsettled), SignInRepoWaitCount times.
-func (self *PlanStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
-	return listSettledRepos(ctx, self.connections.clock, self.settings.SignInRepoWait, self.settings.SignInRepoWaitCount, func() ([]*ConnectionEntry, error) {
-		return self.list(ctx, memberId)
-	})
-}
-
 // The first of entries that is a standing login of planId, in List's order; nil for none.
 func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 	for _, entry := range entries {
@@ -179,21 +168,11 @@ func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 // The person's login of planId: the first connected where two stand (see the file header). ErrPlanNotConnected for
 // none.
 func (self *PlanStore) Get(ctx context.Context, planId string) (*ConnectionEntry, error) {
-	return self.get(ctx, planId, self.list)
-}
-
-// Get for a sign-in: see listSettled.
-func (self *PlanStore) getSettled(ctx context.Context, planId string) (*ConnectionEntry, error) {
-	return self.get(ctx, planId, self.listSettled)
-}
-
-// Get by list, one of this store's two.
-func (self *PlanStore) get(ctx context.Context, planId string, list func(ctx context.Context, memberId Id) ([]*ConnectionEntry, error)) (*ConnectionEntry, error) {
 	_, memberId, err := self.member(false)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := list(ctx, memberId)
+	entries, err := self.list(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -216,14 +195,14 @@ type PlanSaveArgs struct {
 	Subject   string
 	// The scopes the token answer granted.
 	Scopes []string
-	// The client the tokens were minted for: ChatGPT's registered for this person, or the policy's.
+	// The client the tokens were minted for: the one OpenAI issued for this person, or the policy's.
 	ClientId string
 	// Read here and never kept: the caller clears them after.
 	RefreshToken []byte
 	AccessToken  []byte
 	// When the access token lapses.
 	AccessExpiresAt time.Time
-	// This device's host id, hex of HostIdByteCount random bytes.
+	// This device's host id, a UUID's bytes in hex.
 	HostId string
 	// The exit the plan's calls leave by; empty is device (Q-PLAN-7).
 	Egress ModelEgress
@@ -300,24 +279,6 @@ func (self *PlanStore) draft(args *PlanSaveArgs, definition *PlanDefinition, pol
 	return connection, nil
 }
 
-// nil once this device knows that its network can keep a plan's login. An answer still on its way is waited for, so the
-// login a company gave is not lost to a change another device made meanwhile.
-func (self *PlanStore) awaitKept(ctx context.Context) error {
-	admitted, err := self.connections.repos.awaitVersionlessAdmitted(ctx, self.settings.SignInGateWaitMax)
-	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		// the sign-in itself ended
-		return err
-	case err != nil:
-		// no answer came, as also while no client of the network's store runs: a device that just started, or whose store
-		// changes
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnheard, err)
-	case !admitted:
-		return fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless)
-	}
-	return nil
-}
-
 // Saves a sign-in's new login: see the file header. The saved entry, as read back once written, before which the
 // caller uses neither token.
 func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*ConnectionEntry, error) {
@@ -332,9 +293,6 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return nil, err
 	}
 	store := self.connections
-	if err := self.awaitKept(ctx); err != nil {
-		return nil, err
-	}
 	definition, policyVersion, err := self.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
@@ -351,7 +309,7 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
-	entries, err := self.listSettled(ctx, memberId)
+	entries, err := self.list(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -391,9 +349,9 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		return entry, err
 	}()
 	if err == nil {
-		// another device's sign-in of the same plan may have landed meanwhile: the first connected stands
+		// another sign-in of the same plan may have landed meanwhile: the first connected stands
 		var standing []*ConnectionEntry
-		if standing, err = self.listSettled(ctx, memberId); err == nil {
+		if standing, err = self.list(ctx, memberId); err == nil {
 			if winner := planLoginOf(standing, definition.Id); winner != nil && winner.RepoId != repoId {
 				err = ErrPlanLoginStands
 			}
@@ -427,7 +385,7 @@ func (self *PlanOpened) RefreshToken() []byte {
 	return self.opened.RefreshToken()
 }
 
-// The shared access token; nil before one is written.
+// The access token; nil before one is written.
 func (self *PlanOpened) AccessToken() []byte {
 	return self.opened.accessToken
 }
@@ -449,8 +407,7 @@ func (self *PlanOpened) Clear() {
 	}
 }
 
-// The person's login of planId opened on this device: see PlanOpened. ErrPlanWaitingForDevice where this device holds
-// no copy yet, having asked for one.
+// The person's login of planId opened on this device: see PlanOpened.
 func (self *PlanStore) Open(ctx context.Context, planId string) (*PlanOpened, error) {
 	entry, err := self.Get(ctx, planId)
 	if err != nil {
@@ -459,58 +416,82 @@ func (self *PlanStore) Open(ctx context.Context, planId string) (*PlanOpened, er
 	return self.openRepo(ctx, entry.RepoId)
 }
 
-// repoId's plan login opened on this device.
+// repoId's plan login opened on this device. One that does not open is marked for a new sign-in, which this answers.
 func (self *PlanStore) openRepo(ctx context.Context, repoId Id) (*PlanOpened, error) {
-	if _, scoped := self.connections.sealer.host.(*planDeviceSealHost); self.enclave() && !scoped {
+	if self.enclave() {
 		return nil, ErrPlanEnclave
 	}
 	opened, err := self.connections.open(ctx, repoId, ConnectionKindPlan)
+	if err == nil && len(opened.RefreshToken()) == 0 {
+		opened.Clear()
+		err = ErrDeviceSealNoEntry
+	}
 	if errors.Is(err, ErrDeviceSealNoEntry) {
-		// the store poked the keeper, which asks (oauth_seal_ask.go)
-		return nil, fmt.Errorf("%w: %w", ErrPlanWaitingForDevice, err)
+		planId := ""
+		if _, err := self.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
+			planId = connection.Plan.Id
+			if connection.State == ConnectionStateRemoved || connection.State == ConnectionStateRejected {
+				return nil, nil
+			}
+			connection.reject(ConnectionReasonInvalidGrant)
+			return connection, nil
+		}); err != nil {
+			return nil, err
+		}
+		return nil, planRefusal(PlanCodeSignInRequired, planId, err, "this device can't open the login any more: sign in again")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(opened.RefreshToken()) == 0 {
-		opened.Clear()
-		return nil, fmt.Errorf("%w: no renewal token opened", ErrPlanWaitingForDevice)
-	}
 	return &PlanOpened{RepoId: opened.RepoId, Version: opened.Version, Connection: opened.Connection, opened: opened}, nil
 }
 
+// Takes a plan's login out of use for reason: a new sign-in is needed.
+func (self *Connection) reject(reason ConnectionReason) {
+	self.State, self.Reason = ConnectionStateRejected, reason
+	self.Plan.LimitedUntilMs, self.Plan.LimitUnknown = 0, false
+}
+
+// Takes a plan's login out of use for reason, one that a new sign-in does not change.
+func (self *Connection) turnOff(reason ConnectionReason) {
+	self.State, self.Reason = ConnectionStateOff, reason
+	self.Plan.LimitedUntilMs, self.Plan.LimitUnknown = 0, false
+}
+
 // Changes repoId's plan login by change, a copy of the record as read, held to the version read and applied again
-// after a lost race: its state, exit or host ids. change answers nil to write nothing; a change of a token is refused.
+// after a lost race: its state, exit or choices. change answers nil to write nothing; a change of a token is refused.
 // The entry as it stands after.
 func (self *PlanStore) Update(ctx context.Context, repoId Id, change func(connection *Connection) (*Connection, error)) (*ConnectionEntry, error) {
 	if _, _, err := self.member(true); err != nil {
 		return nil, err
 	}
-	return self.connections.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
+	entry, err := self.connections.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
 		if connection.Kind != ConnectionKindPlan {
 			return nil, ErrConnectionNotFound
 		}
 		return change(connection)
 	})
+	if err == nil && entry != nil && entry.Connection.State != ConnectionStateLimited {
+		self.limitLock.Lock()
+		defer self.limitLock.Unlock()
+		if over, ok := self.limitOvers[repoId]; ok {
+			close(over)
+			delete(self.limitOvers, repoId)
+		}
+	}
+	return entry, err
 }
 
-// Records hostId as this device's for repoId's login where the record keeps none for it yet; a device keeps the one it
-// made (§30.5's step 2).
-func (self *PlanStore) KeepHostId(ctx context.Context, repoId Id, hostId string) (*ConnectionEntry, error) {
-	if len(hostId) != 2*self.settings.HostIdByteCount || !planHexValid(hostId, 2*self.settings.HostIdByteCount) {
-		return nil, fmt.Errorf("%w: a host id that is not this device's random bytes", ErrConnectionInvalid)
+// Closed once repoId's login, at its limit now, leaves it: its time came, the person asked again or signed out.
+func (self *PlanStore) limitOver(repoId Id) <-chan struct{} {
+	self.limitLock.Lock()
+	defer self.limitLock.Unlock()
+	over, ok := self.limitOvers[repoId]
+	if !ok {
+		over = make(chan struct{})
+		self.limitOvers[repoId] = over
 	}
-	me, _, err := self.member(true)
-	if err != nil {
-		return nil, err
-	}
-	return self.Update(ctx, repoId, func(connection *Connection) (*Connection, error) {
-		if connection.Plan.HostId(me.SidecarId) != "" {
-			return nil, nil
-		}
-		connection.Plan.Hosts = append(connection.Plan.Hosts, &PlanHost{SidecarId: me.SidecarId, HostId: hostId})
-		return connection, nil
-	})
+	return over
 }
 
 // What a renewal writes (plan_renew.go): the next renewal token and its access token, in one write, under the
@@ -526,10 +507,9 @@ type planRenewalWrite struct {
 	Scopes []string
 }
 
-// Writes a renewal's answer as the login's next generation, both tokens sealed anew for this device and every device
-// that holds a copy, the attempt cleared, in one write held to the version read; or, the record having moved past the
-// attempt (the person signed in again, or another device's answer), writes nothing and answers false: the caller drops
-// both tokens unused. A login rejected because this attempt's answer was lost is restored by it (§25.7).
+// Writes a renewal's answer as the login's next generation, both tokens sealed anew, the attempt cleared, in one write
+// held to the version read; or, the record having moved past the attempt (the person signed in again), writes nothing
+// and answers false: the caller drops both tokens unused. A login rejected because this attempt's answer was lost is restored by it (§25.7).
 func (self *PlanStore) writeRenewal(ctx context.Context, args *planRenewalWrite) (*ConnectionEntry, bool, error) {
 	if args == nil || args.Attempt == nil || len(args.RefreshToken) == 0 || len(args.AccessToken) == 0 {
 		return nil, false, fmt.Errorf("%w: a renewal write without its attempt or tokens", ErrConnectionInvalid)
@@ -588,7 +568,7 @@ func (self *PlanStore) writeRenewal(ctx context.Context, args *planRenewalWrite)
 	return entry, written, nil
 }
 
-// This Sidecar's plan logins (§30.6), over its connection store and its plan definitions, refused on an enclave and
+// This Sidecar's plan logins (§30.6), over its own state and its plan definitions, refused on an enclave and
 // wherever the Sidecar cannot read whether it is one; or an error wrapping ErrComputeComponentUnavailable that says why
 // there are none.
 func (self *Sidecar) PlanStore() (*PlanStore, error) {

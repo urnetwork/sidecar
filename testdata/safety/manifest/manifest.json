@@ -5,7 +5,8 @@
     "name": "confusables-16.0.0.txt",
     "url": "https://release.example/ur/2026.11.27-test/confusables-16.0.0.txt",
     "byte_count": 677000,
-    "sha256": "9df3733579769b268e1f8f7c7df7f2c2c4f1e7bf620c89f4aee5d843a4a96580"
+    "sha256": "9df3733579769b268e1f8f7c7df7f2c2c4f1e7bf620c89f4aee5d843a4a96580",
+    "index_sha256": "b024e51d43434439fcfed6e7d6f4c6b15c198e58b931cbc710ecaa38aff65cdd"
   },
   "runtimes": [
     {
@@ -16,7 +17,8 @@
         "name": "libonnxruntime.1.22.0.dylib",
         "url": "https://release.example/ur/2026.11.27-test/libonnxruntime.1.22.0.dylib",
         "byte_count": 31000000,
-        "sha256": "26ce1a1580f693873b6268fef54c5f0d0607f2896cad02ce2894c0c899a11575"
+        "sha256": "26ce1a1580f693873b6268fef54c5f0d0607f2896cad02ce2894c0c899a11575",
+        "index_sha256": "d06322d959a29d46de1d6e4f90f03ba2a5e18084b0b7bb5f26c780c07b89c982"
       }
     },
     {
@@ -27,7 +29,8 @@
         "name": "libonnxruntime.so.1.22.0",
         "url": "https://release.example/ur/2026.11.27-test/libonnxruntime.so.1.22.0",
         "byte_count": 21000000,
-        "sha256": "abb35c616421af72198ad7c2aeeef38516f08f6a7afb2a728cf0068a8a712ddc"
+        "sha256": "abb35c616421af72198ad7c2aeeef38516f08f6a7afb2a728cf0068a8a712ddc",
+        "index_sha256": "1d3ad3f3df98db7d94853bc8083716fe002da7e489f96500654308700ea8e972"
       }
     },
     {
@@ -38,7 +41,8 @@
         "name": "libonnxruntime-arm64.so.1.22.0",
         "url": "https://release.example/ur/2026.11.27-test/libonnxruntime-arm64.so.1.22.0",
         "byte_count": 19000000,
-        "sha256": "17d46d4991b2edd5e445342a72ba0cb7cf09e4849b5e98c16408ce11e05c7388"
+        "sha256": "17d46d4991b2edd5e445342a72ba0cb7cf09e4849b5e98c16408ce11e05c7388",
+        "index_sha256": "8acbd4c6fef0e164906aa98edfa6c468ab844aff14bcc10a88681013e7b2f673"
       }
     },
     {
@@ -49,50 +53,61 @@
         "name": "onnxruntime.dll",
         "url": "https://release.example/ur/2026.11.27-test/onnxruntime.dll",
         "byte_count": 14000000,
-        "sha256": "340d600392818df2413382dc7d8325c360d83ea49a262d31760348484bbc10b5"
+        "sha256": "340d600392818df2413382dc7d8325c360d83ea49a262d31760348484bbc10b5",
+        "index_sha256": "bbdc9e3e1440dbfa0aa822fd4ddf3217f0b29cdc2024f8387d0b6793370b7fa2"
       }
     }
   ],
   "models": [
     {
-      "name": "Llama-Prompt-Guard-2-22M-ur-int8",
+      "name": "prompt-injection-guard-small",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
       "device_classes": [
         "phone"
       ],
+      "memory_min_byte_count": 4294967296,
       "threshold_basis_points": 2000,
       "auto": true,
       "model": {
-        "name": "Llama-Prompt-Guard-2-22M-ur-int8.onnx",
-        "url": "https://release.example/ur/2026.11.27-test/Llama-Prompt-Guard-2-22M-ur-int8.onnx",
+        "name": "prompt-injection-guard-small.onnx",
+        "url": "https://release.example/ur/2026.11.27-test/prompt-injection-guard-small.onnx",
         "byte_count": 71000000,
-        "sha256": "58ae5bbc1abcf2411c00c18724a8d2d740f471b2f57a77badcfeae2f4f4b4af9"
+        "sha256": "58ae5bbc1abcf2411c00c18724a8d2d740f471b2f57a77badcfeae2f4f4b4af9",
+        "index_sha256": "db107c29a3ab299305b1747028d99daca1a183a28a25c0d65d3b8ec3b4458900"
       },
       "vocabulary": {
-        "name": "Llama-Prompt-Guard-2-ur.spm.model",
-        "url": "https://release.example/ur/2026.11.27-test/Llama-Prompt-Guard-2-ur.spm.model",
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://release.example/ur/2026.11.27-test/prompt-injection-guard.vocabulary",
         "byte_count": 4305025,
-        "sha256": "0c7e0de28a70f3c4f8d98ff2d64cbfbbe4c49c80a79096f5edc783417d8edc27"
+        "sha256": "0c7e0de28a70f3c4f8d98ff2d64cbfbbe4c49c80a79096f5edc783417d8edc27",
+        "index_sha256": "9bc75bab458e358872f85923e98ab1cd73f8f33936fbd7076afa2305efadde22"
       }
     },
     {
-      "name": "Llama-Prompt-Guard-2-86M-ur-int8",
+      "name": "prompt-injection-guard-base",
+      "publisher": "Horizon Labs",
+      "license": "Apache-2.0",
       "device_classes": [
         "laptop",
         "desktop"
       ],
+      "memory_min_byte_count": 4294967296,
       "threshold_basis_points": 1800,
       "auto": false,
       "model": {
-        "name": "Llama-Prompt-Guard-2-86M-ur-int8.onnx",
-        "url": "https://release.example/ur/2026.11.27-test/Llama-Prompt-Guard-2-86M-ur-int8.onnx",
+        "name": "prompt-injection-guard-base.onnx",
+        "url": "https://release.example/ur/2026.11.27-test/prompt-injection-guard-base.onnx",
         "byte_count": 300000000,
-        "sha256": "55d0110245c5f39c097f27ad3c87a6980274ce10945204f347ff62561bcaf062"
+        "sha256": "55d0110245c5f39c097f27ad3c87a6980274ce10945204f347ff62561bcaf062",
+        "index_sha256": "fa4e0ca69f4fdff61b3b7aad56956460f56cdba851992f5df76ac1e58b6f3d1c"
       },
       "vocabulary": {
-        "name": "Llama-Prompt-Guard-2-ur.spm.model",
-        "url": "https://release.example/ur/2026.11.27-test/Llama-Prompt-Guard-2-ur.spm.model",
+        "name": "prompt-injection-guard.vocabulary",
+        "url": "https://release.example/ur/2026.11.27-test/prompt-injection-guard.vocabulary",
         "byte_count": 4305025,
-        "sha256": "0c7e0de28a70f3c4f8d98ff2d64cbfbbe4c49c80a79096f5edc783417d8edc27"
+        "sha256": "0c7e0de28a70f3c4f8d98ff2d64cbfbbe4c49c80a79096f5edc783417d8edc27",
+        "index_sha256": "9bc75bab458e358872f85923e98ab1cd73f8f33936fbd7076afa2305efadde22"
       }
     }
   ]

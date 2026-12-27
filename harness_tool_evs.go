@@ -138,7 +138,7 @@ var (
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
 	errHarnessEvsGitRef      = errors.New("EVS_GIT_REF: the repo's ref is git-mode, and this device has no local tier to commit through")
-	errHarnessEvsVersioning  = errors.New("versioning off is refused here: outside format 2, in a locked repo or on a git-mode ref every version is kept")
+	errHarnessEvsVersioning  = errors.New("versioning off is refused here: in a locked repo or on a git-mode ref every version is kept")
 	errHarnessEvsCollected   = errors.New("this version was replaced and is versionless, so evs keeps none of its content: read the path's newest version")
 	errHarnessEvsDropped     = errors.New("EVS_DROPPED: this version's history was dropped, so nothing of it is read")
 	errHarnessEvsSecret      = errors.New("the content holds what reads as a secret, which a shared repo never takes: write it to your vault, or leave it out")
@@ -169,6 +169,7 @@ var errHarnessEvsPrefixRules = map[string]error{
 	"unavailable": errors.New("EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy"),
 	"base":        errors.New("EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes"),
 	"tag":         errors.New("EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes"),
+	"merge":       errors.New("EVS_PREFIX_RULE (merge): the merge brings files into this shared branch that this device may not change there: push it as a new branch or to a branch of your own, or merge this branch into main"),
 }
 
 // Registers the six tools.
@@ -1078,7 +1079,7 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(repoId, protocol.AclAction_ACL_ACTION_WRITE)); err != nil {
 		return nil, err
 	}
-	if in.Versioning == EvsVersioningOff && (!network.EvsFormat2Admitted() || network.EvsRepoLocked(repoId)) {
+	if in.Versioning == EvsVersioningOff && network.EvsRepoLocked(repoId) {
 		return nil, errHarnessEvsVersioning
 	}
 	plan := &harnessEvsWritePlan{repoId: repoId, path: path, base: in.BaseVersion, basePushId: basePushId, baseQueued: baseQueued, remove: remove, message: in.Message,

@@ -69,6 +69,10 @@ type ComputeCheckoutRequest struct {
 	// A compute tier (§48.5), alone: Checkout in subscription mode, replacing the network's Pro subscription on Stripe
 	// with proration; zero for a pack.
 	Tier sidecar.ComputeTier
+	// The tier holds from the next renewal and nothing is charged now (compute_tier_renewal.go), where the plan still
+	// renews as RenewsTier, zero for one that doesn't renew.
+	AtRenewal  bool
+	RenewsTier sidecar.ComputeTier
 }
 
 // A checkout's answer: the session, the refusal, or a tier changed in place.
@@ -78,6 +82,8 @@ type ComputeCheckoutAnswer struct {
 	// The network's tier on Stripe moved to the one asked for on its own subscription, which Stripe prorates (§48.6,
 	// D-BAL-8): no session to open, the change made.
 	Changed bool
+	// For a change from the next renewal: that renewal.
+	StartTime time.Time
 	// Beside balance_cap and daily_limit: the most §48.7 sells that the limits let through now, on its steps, which the
 	// device fills in; zero for none, and then when a day's or week's limit lets one through again, nil for the cap's.
 	MaxNanoUsd int64
@@ -237,6 +243,9 @@ func computeCheckoutCheck(settings *model.ComputeLedgerSettings, request *Comput
 		return fmt.Errorf("%w: a negative setting", ErrComputeCheckoutArgs)
 	}
 	thresholdSet := request.BelowNanoUsd != 0 || request.TopUpPackCredits != 0 || request.MonthLimitNanoUsd != 0
+	if (request.AtRenewal || request.RenewsTier != 0) && (!request.AtRenewal || request.Tier == 0 || request.RenewsTier == request.Tier) {
+		return fmt.Errorf("%w: a change from the next renewal names a tier and the one that renews now", ErrComputeCheckoutArgs)
+	}
 	if request.Tier != 0 {
 		if request.Credits != 0 || request.AutoRenew != 0 || thresholdSet {
 			return fmt.Errorf("%w: a compute tier opens alone", ErrComputeCheckoutArgs)

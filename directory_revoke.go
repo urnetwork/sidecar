@@ -215,21 +215,6 @@ func (self *DirectoryClient) revocations() *directoryRevocations {
 	}).(*directoryRevocations)
 }
 
-// Appends drafts back to back with the pump held, so no push leaves between them and one push carries them all.
-func (self *recordWriter) appendTogether(drafts ...*RecordDraft) ([][]*RecordEntryRef, error) {
-	self.pumpLock.Lock()
-	defer self.pumpLock.Unlock()
-	refs := [][]*RecordEntryRef{}
-	for _, draft := range drafts {
-		appended, err := self.Append(draft)
-		if err != nil {
-			return refs, err
-		}
-		refs = append(refs, appended)
-	}
-	return refs, nil
-}
-
 // The journal's file of repoId.
 func directoryRevokeJournalName(repoId Id) string {
 	return directoryRevokeJournalDirectory + hex.EncodeToString(repoId[:])
@@ -380,32 +365,15 @@ func (self *DirectoryClient) RevokeRepo(ctx context.Context, args *DirectoryRevo
 	if err := DirectoryCheckErasureRequest(request); err != nil {
 		return nil, err
 	}
-	drafts := []*RecordDraft{
-		{Kind: RecordKindAnnounce, Source: RecordSourceApprover, NoSession: true, Body: marker},
-		{Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request},
-	}
+	// The marker is an r/ overwrite, purged about a minute later, and the request an entry of its own push; the journal,
+	// written first, files the same request once whatever the kill (RECORD-M10-03).
 	var refs [][]*RecordEntryRef
-	if self.carriesFiles() {
-		// format 2: the marker is an r/ overwrite, purged about a minute later, and the request an entry of its own
-		// push; the journal, written first, files the same request once whatever the kill (RECORD-M10-03)
-		if err = self.carryItem(ctx, marker); err == nil {
-			var appended []*RecordEntryRef
-			appended, err = self.writer.Append(drafts[1])
-			refs = [][]*RecordEntryRef{{}, appended}
-		}
-	} else if together, ok := self.writer.(interface {
-		appendTogether(drafts ...*RecordDraft) ([][]*RecordEntryRef, error)
-	}); ok {
-		refs, err = together.appendTogether(drafts...)
-	} else {
-		for _, draft := range drafts {
-			var appended []*RecordEntryRef
-			appended, err = self.writer.Append(draft)
-			if err != nil {
-				break
-			}
-			refs = append(refs, appended)
-		}
+	if err = self.carryItem(ctx, marker); err == nil {
+		var appended []*RecordEntryRef
+		appended, err = self.writer.Append(&RecordDraft{
+			Kind: RecordKindErasureRequest, Source: RecordSourceApprover, NoSession: true, Body: request,
+		})
+		refs = [][]*RecordEntryRef{{}, appended}
 	}
 	if err != nil {
 		// the journal stands unfiled: the next revoke of this repo appends the same marker and request

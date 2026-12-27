@@ -46,6 +46,9 @@ type SidecarMigrationToHosted struct {
 	LeftStore string `json:"left_store,omitempty"`
 	// It ended before the log stopped, with nothing moved, and the next yes takes its record away.
 	Ended bool `json:"ended,omitempty"`
+	// The log went home from the hosted store, which takes it back only for a plan that keeps the storage there
+	// (storage_upgrade_again.go). It goes on here until then, and the person can still call the move off.
+	WaitsForPlan bool `json:"waits_for_plan,omitempty"`
 }
 
 // A paired device that a yes lets in.
@@ -91,6 +94,13 @@ func (self *storageTeamMover) Agree(ctx context.Context, look *StorageTeamLook, 
 	}
 	// a move whose record is lost goes on where it is: its log takes no entry here any more, and nobody is let in
 	goesOn := hosted.State == ConfigLogMoveWriting || hosted.State == ConfigLogMoveAdopted
+	returningId, returning, err := source.returning(ctx, hosted)
+	if err != nil {
+		return nil, err
+	}
+	if returning {
+		goesOn, hosted.MoveId = true, returningId
+	}
 	var current *StorageTeamLook
 	if goesOn {
 		if !bytes.Equal(hosted.GenesisSha256, source.ref.GenesisSha256) {

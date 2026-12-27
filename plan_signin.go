@@ -1,37 +1,32 @@
 //go:build !ios_extension && !sidecar_http
 
-// Signing in to a plan (DESIGN-COMPUTE §30.5, §30.6's What it holds and A new device rows; R-PLAN-1, D-PLAN-1; PLAN-M12-05
-// and -06; QD-1771, QD-1772, QD-1777): the person's act, on one of their own devices, through the company's own page, from
-// which the plan's login is kept (plan_store.go). What the two sign-ins share is here; ChatGPT's browser sign-in is
-// plan_signin_chatgpt.go and Grok's device code plan_signin_grok.go.
+// Signing in to a plan (DESIGN-COMPUTE §30.5; R-PLAN-1, D-PLAN-1; PLAN-M12-05 and -06; QD-1777): the person's act, on one
+// of their own devices, through the company's own page, from which this device keeps the plan's login (plan_store.go). What
+// the two sign-ins share is here; ChatGPT's browser sign-in is plan_signin_chatgpt.go and Grok's device code
+// plan_signin_grok.go. The way is the companies' own for other apps: OpenAI's Sign in with ChatGPT, whose client, scopes
+// and API the signed policy's plans line names, and xAI's OAuth, whose line stands once xAI has given this app a client.
 //
-//	dark       PlanSettings.SignInOn is false until the owner's check of both companies' sign-in pages and terms is
-//	           recorded (QD-1772): every sign-in, and every Replace, is refused before anything else is read or sent.
-//	           The values the check confirms (addresses, client ids, scopes, the referrer) are the signed policy's plans
-//	           line, never this code's, so turning it on changes no code
 //	who        only a person, by their own confirmed act (an app's UI, or `ur plan connect` on /dev/tty), never an MCP
 //	           session, a hook or an unconfirmed control call, so never an agent; on their own approval-capable device
 //	           that is not read_only, never a tagged sidecar, another member's device or an agents' enclave (the plan
 //	           store's member)
-//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a network
-//	           that can keep its login, waited for while the device hears whether it can (ErrPlanSigninUnkept
-//	           otherwise, ErrPlanSigninUnheard where no answer came); for Grok, the notice first
-//	           (plan_signin_grok.go);
-//	           then plan:<id> acknowledged at its current version (PlanDisclosureCheck); only then the network, by the
-//	           exit the person chose for the plan (§30.8), device unless they chose another
+//	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a device
+//	           whose own store answers now, since it keeps the login (ErrPlanDeviceStore); for Grok, the notice first
+//	           (plan_signin_grok.go); then plan:<id> acknowledged at its current version (PlanDisclosureCheck);
+//	           only then the network, by the exit the person chose for the plan (§30.8), device unless they chose another
 //	discovery  the issuer's OIDC metadata at its origin, the plans line's issuer: its issuer on that origin, and every
 //	           endpoint it names that the sign-in uses on one of the plan's two signed hosts, or the sign-in is refused
-//	host id    16 random bytes this device makes once and keeps in its own state (§30.5's step 2), the same for every
-//	           sign-in it makes, each device its own; sent at ChatGPT's registration, and kept in the login's hosts
+//	name       this app signs in as URnetwork, by the name the plans line gives and no other (PlanDefinition.check)
+//	account    the ID token's, its signature by a key the company publishes (plan_jwks.go) and its claims checked; the
+//	           granted scopes must hold the one that lets the plan be used, or the login is not kept (ErrPlanNoPermission)
 //	kept       the login is saved before its first use (§30.5's step 4): a new login, or, where the person's login of the
 //	           same account stands, its next generation of both tokens, any renewal in flight dropped late
-//	accounts   a person holds one account per plan: a sign-in as another account than the standing login's holds its
+//	accounts   this device holds one account per plan: a sign-in as another account than the standing login's holds its
 //	           tokens and answers PlanSecondAccountError, naming both, and only the person's confirmation then
-//	           (ConfirmReplace) ends the standing login at the company and keeps the new one. Two devices that sign in at
-//	           once end with one login: the first connected stands (PlanStore.Save), and the other's sign-in is written
-//	           as its next generation, the first's tokens then unused at the company until they lapse
-//	replace    a Replace's sign-in (plan_end.go) holds to the login it replaces: the same iss and sub, written as that
-//	           login's next generation, else ErrPlanAccountMismatch with nothing written
+//	           (ConfirmReplace) ends the standing login at the company and keeps the new one. While an account of the plan
+//	           is at its limit no other takes its place, not after a disconnect either (ErrPlanAnotherAtLimit)
+//	refused    a company that takes no sign-in from this app (ErrPlanCompanyRefused), or lets the account's plan in no
+//	           other app (ErrPlanNotEligible), is told so to the person, and nothing else of Sidecar changes
 //
 // No token, code, verifier or host id reaches an error, a log line or a result here; testHookSecret sees each value
 // received. Tests run on computetest's fakes: no code here names a company's address, client id or scope.
@@ -40,8 +35,6 @@ package sidecar
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,17 +47,10 @@ import (
 	"time"
 )
 
-// The name of this device's host id in its own state, and the note's format: identifiers.
-const (
-	planHostIdNoteName          = "plan-host-id"
-	planHostIdNoteFormat uint32 = 1
-	// OIDC Discovery's path below an issuer.
-	planDiscoveryPath = "/.well-known/openid-configuration"
-)
+// OIDC Discovery's path below an issuer.
+const planDiscoveryPath = "/.well-known/openid-configuration"
 
 var (
-	// PlanSettings.SignInOn is off: no plan signs in on this build until the owner's check (QD-1772).
-	ErrPlanSigninDark = errors.New("ChatGPT, Grok and Google plans can't be connected yet")
 	// A sign-in asked by anyone but the person on their own approval-capable device.
 	ErrPlanSigninRefused = errors.New("plans: only a person signs in to a plan, by their own act on their own approval-capable device")
 	// The plan signs in another way, or not on this device: ChatGPT's redirect on ur.io (QD-1777), a phone with no app scheme.
@@ -79,26 +65,27 @@ var (
 	ErrPlanSigninDenied = errors.New("plans: the person declined at the company")
 	// The device code lapsed before the person answered: nothing was kept.
 	ErrPlanSigninLapsed = errors.New("plans: the code lapsed before the person answered")
-	// A Replace's sign-in named another account than the login it replaces: nothing was written.
-	ErrPlanAccountMismatch = errors.New("plans: the sign-in names another account than the login it replaces")
+	// A confirmation or a write for another account than the login that stands: nothing was written.
+	ErrPlanAccountMismatch = errors.New("plans: the sign-in names another account than the login that stands")
 	// The company's metadata names an issuer or an endpoint off the plan's signed hosts, or none the sign-in needs.
 	ErrPlanDiscovery = errors.New("plans: the company's sign-in metadata does not hold to the plan's signed hosts")
 	// The company refused the sign-in: its code alone, never its description.
 	ErrPlanSigninFailed = errors.New("plans: the company refused the sign-in")
-	// The company knows the account and does not let its plan in, which a new sign-in does not change (§30.3).
-	ErrPlanTierRefused = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
+	// The company takes no sign-in from this app.
+	ErrPlanCompanyRefused = errors.New("plans: the company takes no sign-in from this app")
+	// The company knows the account and does not let its plan be used in another app, which a new sign-in does not change
+	// (§30.3).
+	ErrPlanNotEligible = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
+	// The person did not allow the use of the plan at the company's page: nothing was kept.
+	ErrPlanNoPermission = errors.New("plans: the use of the plan was not allowed at the company")
 	// The company could not be reached, or its answer never came. Nothing was kept.
 	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
-	// The network is not in the rollout a login's record needs (EvsFormat2GateName). It is asked before the company is,
-	// since a login that cannot be kept would be granted and thrown away.
-	ErrPlanSigninUnkept = errors.New("plans: your network cannot keep a plan's login yet, so the company was not asked for one")
-	// This device has not heard whether the network is in it, as one that is offline or just started: ErrPlanSigninUnkept
-	// would say no for a network that may well keep the login.
-	ErrPlanSigninUnheard = errors.New("plans: this device has not heard yet whether your network can keep a plan's login: check its connection and try again")
-	// The login's record kept moving under the act, or another device holds its renewal: nothing about who asked.
-	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed by another of your devices: try again")
+	// This device's own store, which alone keeps a login, does not answer or takes no write.
+	ErrPlanDeviceStore = errors.New("plans: this device cannot keep a login just now: check its free space and try again")
+	// The login kept moving under the act, or its renewal runs: nothing about who asked.
+	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed: try again")
 	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
-	ErrPlanVaultUnanswered = errors.New("plans: your vault did not take or give the login just now: check this device's connection and try again")
+	ErrPlanVaultUnanswered = errors.New("plans: your vault did not answer just now: check this device's connection and try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,
@@ -143,13 +130,15 @@ type PlanSigninArgs struct {
 	PlanId string
 	// The person's locale, for the disclosure's summary where it is not acknowledged yet.
 	Locale string
-	// Grok: the person saw the notice that xAI's page names Grok Build and that xAI may suspend their account, and went
-	// on (plan_signin_grok.go). Nothing leaves before it.
+	// The person asks for another account than the one that signed in here last: the company's page is not told of that one.
+	Another bool
+	// Grok: the person saw the notice that xAI decides whether other apps may use the plan, and went on
+	// (plan_signin_grok.go). Nothing leaves before it.
 	NoticeAccepted bool
 	// The exit the plan's calls and its sign-in leave by (§30.8); empty is device.
 	Egress ModelEgress
-	// A phone's ChatGPT sign-in: the app's private-use scheme (RFC 8252 section 7.1), whose redirect lands in the app
-	// alone and never on any host; a computer's takes the loopback and leaves it empty.
+	// A phone's ChatGPT sign-in: the app's private-use scheme (RFC 8252 section 7.1), which the loopback's page goes on
+	// to with nothing of the sign-in, so that the app is in front again; a computer leaves it empty.
 	AppScheme string
 }
 
@@ -167,8 +156,6 @@ type planSigninArgs struct {
 	ApprovalCapable func() (bool, error)
 	// The client a sign-in's requests leave by, over the plan's exit.
 	Http PlanHttpSource
-	// This device's own state, where it keeps its host id.
-	Notes func() (SidecarStore, error)
 	// Nil reads the store's.
 	Settings *PlanSettings
 	Clock    Clock
@@ -182,37 +169,26 @@ type PlanSignin struct {
 	disclosures     func() (PlanConnectDisclosure, error)
 	approvalCapable func() (bool, error)
 	http            PlanHttpSource
-	notes           func() (SidecarStore, error)
 	settings        *PlanSettings
 	clock           Clock
-
-	// one host id made at a time on this device, held across the note's I/O
-	hostIdLock sync.Mutex
 }
 
 // Sign-ins over args.
 func newPlanSignin(args *planSigninArgs) (*PlanSignin, error) {
-	if args == nil || args.Store == nil || args.Disclosures == nil || args.ApprovalCapable == nil || args.Http == nil || args.Notes == nil {
-		return nil, errors.New("plans: a sign-in needs its store, disclosures, approval capability, exit and notes")
+	if args == nil || args.Store == nil || args.Disclosures == nil || args.ApprovalCapable == nil || args.Http == nil {
+		return nil, errors.New("plans: a sign-in needs its store, disclosures, approval capability and exit")
 	}
 	settings := args.Settings
 	if settings == nil {
 		settings = args.Store.settings
 	}
 	return &PlanSignin{store: args.Store, disclosures: args.Disclosures, approvalCapable: args.ApprovalCapable, http: args.Http,
-		notes: args.Notes, settings: settings, clock: clockOrReal(args.Clock)}, nil
+		settings: settings, clock: clockOrReal(args.Clock)}, nil
 }
 
 // The connection store's settings: the request bounds, the flow's life and the ID token's checks.
 func (self *PlanSignin) oauth() *OauthSettings {
 	return self.store.connections.settings
-}
-
-// The login a Replace's sign-in holds to (plan_end.go): its repo and its account.
-type planReplaceTarget struct {
-	repoId  Id
-	iss     string
-	subject string
 }
 
 // A sign-in's checks done and its company reached: this device, the plan's definition, the client over its exit and
@@ -225,16 +201,11 @@ type planSigninStart struct {
 	exit          func() *ServiceExit
 	doer          connectHttpDoer
 	discovery     *planDiscovery
-	// a Replace's; nil for a sign-in of the person's own
-	replace *planReplaceTarget
 }
 
-// Holds a sign-in of kind to the file header's dark, who and before rows, then reads the company's metadata through
-// the plan's exit: what the flow goes on with. A Replace names its target.
-func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind string, replace *planReplaceTarget) (*planSigninStart, error) {
-	if !self.settings.SignInOn {
-		return nil, ErrPlanSigninDark
-	}
+// Holds a sign-in of kind to the file header's who and before rows, then reads the company's metadata through the
+// plan's exit: what the flow goes on with.
+func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind string) (*planSigninStart, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrPlanSigninRefused
 	}
@@ -245,7 +216,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if !capable {
 		return nil, ErrPlanSigninRefused
 	}
-	me, _, err := self.store.member(true)
+	me, memberId, err := self.store.member(true)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
@@ -257,12 +228,21 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if definition.SignIn.Kind != kind {
 		return nil, fmt.Errorf("%w: the plan signs in another way", ErrPlanSigninPlatform)
 	}
-	if err := self.store.awaitKept(ctx); err != nil {
+	// before the company is asked: a login this device cannot keep would be granted and thrown away
+	if _, err := self.store.list(ctx, memberId); ctx.Err() != nil {
+		return nil, ctx.Err()
+	} else if err != nil {
 		return nil, err
 	}
 	if kind == PlanSignInDeviceCode && !args.NoticeAccepted {
 		// before the disclosure and before anything leaves (§30.5's step 3)
 		return nil, &PlanNoticeRequiredError{PlanId: definition.Id, Text: PlanGrokNotice}
+	}
+	if args.Another {
+		// before the person is sent to choose one that could not be kept
+		if err := self.store.known.checkAnother(definition.Id, "", "", self.clock.Now()); err != nil {
+			return nil, err
+		}
 	}
 	disclosures, err := self.disclosures()
 	if err != nil {
@@ -299,65 +279,10 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 		return nil
 	}
 	return &planSigninStart{me: me, definition: definition, policyVersion: policyVersion, egress: egress, doer: doer, exit: exit,
-		discovery: discovery, replace: replace}, nil
+		discovery: discovery}, nil
 }
 
-// This device's host id: made once, 16 random bytes in lowercase hex, kept in its own state and the same for every
-// sign-in it makes after (§30.5's step 2).
-func (self *PlanSignin) hostId() (string, error) {
-	self.hostIdLock.Lock()
-	defer self.hostIdLock.Unlock()
-	notes, err := self.notes()
-	if err != nil {
-		return "", err
-	}
-	byteCount := self.settings.HostIdByteCount
-	if reader, err := notes.Open(planHostIdNoteName); err == nil {
-		content, readErr := io.ReadAll(io.LimitReader(reader, int64(self.settings.SignInResponseMaxByteCount)))
-		reader.Close()
-		if readErr != nil {
-			return "", readErr
-		}
-		note := &planHostIdNote{}
-		if err := json.Unmarshal(content, note); err != nil || note.Format != planHostIdNoteFormat ||
-			len(note.HostId) != 2*byteCount || !planHexValid(note.HostId, 2*byteCount) {
-			return "", errors.New("plans: this device's host id note does not read")
-		}
-		return note.HostId, nil
-	} else if !errors.Is(err, ErrSidecarStoreAbsent) {
-		return "", err
-	}
-	value := make([]byte, byteCount)
-	if _, err := rand.Read(value); err != nil {
-		return "", err
-	}
-	note := &planHostIdNote{Format: planHostIdNoteFormat, HostId: hex.EncodeToString(value)}
-	content, err := json.Marshal(note)
-	if err != nil {
-		return "", err
-	}
-	writer, err := notes.Create(planHostIdNoteName)
-	if err != nil {
-		return "", err
-	}
-	defer writer.Close()
-	if _, err := writer.Write(content); err != nil {
-		return "", err
-	}
-	if err := writer.Commit(); err != nil {
-		return "", err
-	}
-	return note.HostId, nil
-}
-
-// This device's host id as its own state keeps it.
-type planHostIdNote struct {
-	Format uint32 `json:"format"`
-	HostId string `json:"host_id"`
-}
-
-// A plan's client that names the plans line's referrer on every request (§30.5's step 3: each request tells xAI it comes
-// from URnetwork).
+// A plan's client that names the plans line's referrer, this app's own, on every request (§30.5's step 3).
 type planReferrerDoer struct {
 	doer     connectHttpDoer
 	referrer string
@@ -379,7 +304,7 @@ type planDiscovery struct {
 	AuthorizationEndpoint       string `json:"authorization_endpoint"`
 	TokenEndpoint               string `json:"token_endpoint"`
 	RevocationEndpoint          string `json:"revocation_endpoint"`
-	RegistrationEndpoint        string `json:"registration_endpoint"`
+	JwksUri                     string `json:"jwks_uri"`
 	DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
 	IssParameterSupported       bool   `json:"authorization_response_iss_parameter_supported"`
 }
@@ -415,11 +340,11 @@ func planDiscover(ctx context.Context, doer connectHttpDoer, definition *PlanDef
 	if err := json.Unmarshal(body, discovery); err != nil {
 		return nil, fmt.Errorf("%w: it does not read", ErrPlanDiscovery)
 	}
-	if planOrigin(discovery.Issuer) != issuerOrigin || discovery.TokenEndpoint == "" {
-		return nil, fmt.Errorf("%w: an issuer off the plan's issuer host, or no token endpoint", ErrPlanDiscovery)
+	if planOrigin(discovery.Issuer) != issuerOrigin || discovery.TokenEndpoint == "" || discovery.JwksUri == "" {
+		return nil, fmt.Errorf("%w: an issuer off the plan's issuer host, or no token endpoint or signing keys", ErrPlanDiscovery)
 	}
 	for _, endpoint := range []string{discovery.AuthorizationEndpoint, discovery.TokenEndpoint, discovery.RevocationEndpoint,
-		discovery.RegistrationEndpoint, discovery.DeviceAuthorizationEndpoint} {
+		discovery.JwksUri, discovery.DeviceAuthorizationEndpoint} {
 		if endpoint != "" && !definition.AllowsUrl(endpoint) {
 			// a token goes to no host the plans line does not list (§30.4)
 			return nil, fmt.Errorf("%w: an endpoint off the plan's signed hosts", ErrPlanDiscovery)
@@ -495,15 +420,22 @@ type planSigninCore struct {
 	standingRepoId Id
 }
 
-// The ID token's account, its checks held (oauth_idtoken.go): iss the discovered issuer, aud the client, the nonce the
-// flow's or, for a device code, none.
-func (self *planSigninCore) identity(answer *connectTokenAnswer, clientId string, nonce string) (*connectIdentity, error) {
+// The ID token's account, its signature (plan_jwks.go) and its checks held (oauth_idtoken.go): iss the discovered
+// issuer, aud the client, the nonce the flow's or, for a device code, none.
+func (self *planSigninCore) identity(ctx context.Context, answer *connectTokenAnswer, clientId string, nonce string) (*connectIdentity, error) {
 	settings := self.signin.oauth()
 	if answer.idToken == "" {
 		return nil, fmt.Errorf("%w: the company answered no ID token, so the sign-in names no account", ErrConnectIdToken)
 	}
 	token, err := ParseConnectIdToken(answer.idToken, settings.TokenResponseMaxByteCount)
 	if err != nil {
+		return nil, err
+	}
+	keys, err := self.start.keys(ctx, self.signin)
+	if err != nil {
+		return nil, err
+	}
+	if err := planVerifyIdToken(answer.idToken, keys); err != nil {
 		return nil, err
 	}
 	if err := token.Check(&ConnectIdTokenExpect{
@@ -552,9 +484,6 @@ func (self *planSigninCore) check(ctx context.Context) error {
 		return err
 	}
 	signin := self.signin
-	if !signin.settings.SignInOn {
-		return ErrPlanSigninDark
-	}
 	if capable, err := signin.approvalCapable(); err != nil || !capable {
 		return ErrPlanSigninRefused
 	}
@@ -588,23 +517,19 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 	}
 	store := self.signin.store
 	definition := self.start.definition
-	if target := self.start.replace; target != nil {
-		if got.identity.iss != target.iss || got.identity.subject != target.subject {
-			return nil, false, ErrPlanAccountMismatch
-		}
-		entry, err := self.write(ctx, target.repoId, got)
-		if err != nil {
-			return nil, false, err
-		}
-		return &PlanSigninResult{Entry: entry, How: PlanSigninAgain}, false, nil
+	if !slices.Contains(got.answer.scopes, definition.SignIn.PlanScope) {
+		return nil, false, ErrPlanNoPermission
+	}
+	if err := store.known.checkAnother(definition.Id, got.identity.iss, got.identity.subject, self.signin.clock.Now()); err != nil {
+		return nil, false, err
 	}
 	for range self.signin.settings.SignInSaveAttempts {
-		standing, err := store.getSettled(ctx, definition.Id)
+		standing, err := store.Get(ctx, definition.Id)
 		switch {
 		case errors.Is(err, ErrPlanNotConnected):
 			entry, err := self.save(ctx, got)
 			if errors.Is(err, ErrPlanLoginStands) {
-				// another device's sign-in landed first: read it again
+				// another sign-in on this device landed first: read it again
 				continue
 			}
 			if err != nil {
@@ -616,13 +541,15 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 		}
 		connection := standing.Connection
 		if connection.Issuer != nil && connection.Issuer.Iss == got.identity.iss && connection.Subject == got.identity.subject {
-			// signing in again as the same account, or a second device's sign-in at once: one login stays, with this
-			// sign-in's tokens as its next generation
+			// signing in again as the same account: one login stays, with this sign-in's tokens as its next generation
 			entry, err := self.write(ctx, standing.RepoId, got)
 			if err != nil {
 				return nil, false, err
 			}
 			return &PlanSigninResult{Entry: entry, How: PlanSigninAgain}, false, nil
+		}
+		if connection.State == ConnectionStateLimited {
+			return nil, false, ErrPlanAnotherAtLimit
 		}
 		account := ""
 		if connection.Account != nil {
@@ -658,10 +585,7 @@ func (self *planSigninCore) save(ctx context.Context, got *planSigninAnswer) (*C
 		Egress:          self.start.egress,
 		Exit:            self.start.exit(),
 	})
-	self.report(err)
-	if err == nil && self.signin.signedIn != nil {
-		self.signin.signedIn(ctx, entry)
-	}
+	self.saved(ctx, entry, got, err)
 	return entry, err
 }
 
@@ -685,11 +609,25 @@ func (self *planSigninCore) write(ctx context.Context, repoId Id, got *planSigni
 		AccessExpiresAt: expiresAt,
 		HostId:          got.hostId,
 	})
+	self.saved(ctx, entry, got, err)
+	return entry, err
+}
+
+// What follows a save: its outcome in the support log, the account among those known here, and the plan's models read.
+func (self *planSigninCore) saved(ctx context.Context, entry *ConnectionEntry, got *planSigninAnswer, err error) {
 	self.report(err)
-	if err == nil && self.signin.signedIn != nil {
+	if err != nil {
+		return
+	}
+	store := self.signin.store
+	if err := store.known.remember(&planKnownAccount{PlanId: self.start.definition.Id, Iss: got.identity.iss, Subject: got.identity.subject,
+		Name: got.identity.account.Name, ClientId: got.clientId}); err != nil {
+		// the login stands: the next sign-in is a first one to the company
+		store.connections.log.Warningf("[plans]a sign-in was not noted: %v", err)
+	}
+	if self.signin.signedIn != nil {
 		self.signin.signedIn(ctx, entry)
 	}
-	return entry, err
 }
 
 // Reports only the result of saving a sign-in, never a credential or an account.
@@ -775,7 +713,8 @@ func (self *planSigninCore) confirmReplace(ctx context.Context, origin SidecarAc
 	ctx, done := store.connections.saveContext(ctx)
 	defer done()
 	ender := &planEnder{store: store, http: self.signin.http, clock: self.signin.clock}
-	ended, err := ender.end(ctx, standing, self.start.me, false)
+	// one the company could not be told of goes from here as well: Ended says so
+	ended, err := ender.end(ctx, standing, self.start.me, true)
 	if err != nil {
 		return nil, err
 	}
@@ -819,9 +758,8 @@ type planSignInWrite struct {
 	HostId          string
 }
 
-// Writes a sign-in of the login's own account as its next generation (§30.5, §30.6): both tokens sealed anew for every
-// device of the person, any renewal in flight ended (its answer then late, dropped unused), the login active, this
-// device's host id kept. ErrPlanAccountMismatch, with nothing written, where the record names another account.
+// Writes a sign-in of the login's own account as its next generation (§30.5, §30.6): both tokens sealed anew, any
+// renewal in flight ended (its answer then late, dropped unused), the login active, this device's host id kept. ErrPlanAccountMismatch, with nothing written, where the record names another account.
 func (self *PlanStore) writeSignIn(ctx context.Context, args *planSignInWrite) (*ConnectionEntry, error) {
 	if args == nil || len(args.RefreshToken) == 0 || len(args.AccessToken) == 0 || args.AccessExpiresAt.IsZero() ||
 		args.ClientId == "" || !serviceClientPattern.MatchString(args.ClientId) || args.Endpoints == nil {
@@ -884,9 +822,11 @@ func (self *PlanStore) writeSignIn(ctx context.Context, args *planSignInWrite) (
 		connection.Plan.AccessToken = access
 		connection.Plan.AccessGeneration = generation
 		connection.Plan.AccessExpiresMs = args.AccessExpiresAt.UnixMilli()
-		connection.Plan.LimitedUntilMs = 0
+		if connection.State != ConnectionStateLimited {
+			// signing in again ends no limit of the account's
+			connection.State, connection.Reason = ConnectionStateActive, ""
+		}
 		connection.Refresh = nil
-		connection.State, connection.Reason = ConnectionStateActive, ""
 		if connection.Plan.HostId(me.SidecarId) == "" {
 			connection.Plan.Hosts = append(connection.Plan.Hosts, &PlanHost{SidecarId: me.SidecarId, HostId: args.HostId})
 		}
@@ -913,5 +853,5 @@ func (self *PlanNoticeRequiredError) Error() string {
 	return "plans: show the notice first: " + self.Text
 }
 
-// The notice before a Grok sign-in, in the design's words (§30.5's step 3, Q-PLAN-4, QD-1771).
-const PlanGrokNotice = "xAI's page will say Grok Build, not URnetwork. xAI hasn't approved URnetwork, and may block this or suspend your Grok account."
+// The notice before a Grok sign-in, in the design's words (§30.5's step 3).
+const PlanGrokNotice = "xAI decides whether other apps may use your plan, and can stop this at any time."

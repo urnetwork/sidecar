@@ -57,6 +57,8 @@ type harnessGuest struct {
 // Whom a text or a result is for, as the agent it comes from knew it: its guests, none for the person's own work.
 type harnessWork struct {
 	guests []harnessGuest
+	// nobody started it (plan_work.go)
+	background bool
 }
 
 // The work that the guest at device asks for under grant.
@@ -79,7 +81,7 @@ func (self *harnessAgent) currentWork() *harnessWork {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return &harnessWork{guests: slices.Clone(self.guests)}
+	return &harnessWork{guests: slices.Clone(self.guests), background: self.background}
 }
 
 // Whether the agent works for a guest now, alone or beside its person.
@@ -98,6 +100,7 @@ func (self *harnessAgent) takeWork(origin *HarnessOrigin, starts bool) {
 	defer self.stateLock.Unlock()
 	if starts {
 		self.guestsHeld = ""
+		self.background = self.startsBackgroundWithLock(origin)
 	}
 	if starts && (origin.work != nil || origin.Kind == HarnessOriginPerson || origin.Kind == HarnessOriginSchedule) {
 		self.guests = nil
@@ -115,8 +118,17 @@ func (self *harnessAgent) takeWork(origin *HarnessOrigin, starts bool) {
 // Names the agent's guests in message, which is about to be journaled, where it is a text. The model's own messages and
 // the results of its calls follow a text and say nothing.
 func (self *harnessAgent) stampGuests(message *HarnessPiMessage) error {
-	if guests := self.currentWork().guests; len(guests) != 0 && message.Role() == HarnessPiRoleUser {
-		return message.SetField(harnessGuestsMember, guests)
+	if message.Role() != HarnessPiRoleUser {
+		return nil
+	}
+	work := self.currentWork()
+	if work.background {
+		if err := message.SetField(harnessBackgroundMember, true); err != nil {
+			return err
+		}
+	}
+	if len(work.guests) != 0 {
+		return message.SetField(harnessGuestsMember, work.guests)
 	}
 	return nil
 }
@@ -134,6 +146,7 @@ func (self *harnessAgent) restoreGuests(message *HarnessPiMessage) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.guests = guests
+	self.background = message.Field(harnessBackgroundMember) != nil
 }
 
 // The budgets that one priced call of the agent spends: its run's and those above it, and its guests' limits.

@@ -124,3 +124,21 @@ func (self *Sidecar) SignRoleFollow(ctx context.Context, roleKey string, group s
 	}
 	return self.runRoleAct(ctx, act, check)
 }
+
+// The group that the log says the role follows, as the policy calls it, "" for none. The devices take the role from whoever
+// left it, also from one who was given the role by hand since (directory_roles_leave.go), which a plan that gives it says.
+func (self *Sidecar) followedGroupShown(state *ConfigState, role ConfigFollowRole) string {
+	if len(state.roleFollows[role].GetGroupSha256()) == 0 {
+		return ""
+	}
+	view, err := self.teamAccessView()
+	if err != nil {
+		return ""
+	}
+	group := view.followedGroup(role)
+	if !state.RoleFollowsGroup(role, group) {
+		// the policy names another one, and no device acts on it
+		return ""
+	}
+	return DirectoryGroupShown(group)
+}

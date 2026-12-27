@@ -80,11 +80,6 @@ type ConfigLogSettings struct {
 	// Maximum lifetime of a new ordinary Delegation from its entry time (§7.8). All readers of a log use the same
 	// value. A non-positive value uses the default of 90 days.
 	DelegationMaxLifetime time.Duration
-	// The client-checked prefix write rules' settings, whose Enabled says whether the log takes a RepoPrefixRules
-	// (acl_statement.go): off at launch, where the log refuses each at its position as a type whose rule this release
-	// does not carry (QD-1032). Every verifier of one network's log, api's included, must hold the same switch. Nil is
-	// DefaultAclPrefixSettings.
-	AclPrefix *AclPrefixSettings
 	// The network's signing keys by hash (signing_keys.go; §6.9's keys row; D-TEAM-44), which rows name by
 	// bridge.SigningKeyHash alone: IdentityKey and DelegationKey read a row's hash, then this store, and the log
 	// keeps here each key its Genesis, SidecarAdmits and Delegations carry. Nil gives the log a memory-only store of
@@ -105,7 +100,6 @@ func DefaultConfigLogSettings() *ConfigLogSettings {
 		StateAtCacheCount:         8,
 		Recovery:                  DefaultConfigRecoverySettings(),
 		DelegationMaxLifetime:     90 * 24 * time.Hour,
-		AclPrefix:                 DefaultAclPrefixSettings(),
 		AclSpendCheck:             defaultAclSpendCheck(),
 	}
 }
@@ -685,6 +679,14 @@ func (self *Sidecar) OwnSessionId() (Id, bool) {
 func configRowMemberDevice(row *bridge.SidecarRow) bool {
 	_, untagged := configRowMember(row)
 	return untagged && !row.GetEphemeral() && !configRowPaired(row)
+}
+
+// Whether the removal of the row's device as lost or as used by somebody else signs its app out of URnetwork too (owner
+// decision 1592): a person's device, which lives on their own sign-in. A server's, a quick burner's and one that an auth
+// key let in live on none.
+func configRowSignsOut(row *bridge.SidecarRow) bool {
+	_, untagged := configRowMember(row)
+	return untagged && !row.GetEphemeral() && len(row.GetDelegationId()) == 0
 }
 
 // Whether the row carries the read_only capability (D-TEAM-24).

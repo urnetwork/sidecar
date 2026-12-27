@@ -58,12 +58,6 @@ type StorageStateRecord struct {
 	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
 	// The phone's backup switch: nil keeps the settings' OsBackup.
 	Backup *bool `json:"backup,omitempty"`
-	// What the person chose for storage format 2 in the store this device holds: nil keeps the settings' Format2, Purge
-	// and Drop. It is this holder's alone and never moves with the store to another one.
-	Format2 *StorageFormat2 `json:"format2,omitempty"`
-	// Whether that choice was made for the network's store, else for this device's island. The other one, whose content
-	// the question never spoke of, starts as the settings have it.
-	Format2Network bool `json:"format2_network,omitempty"`
 	// The mode and holder the newest limits gave, for an offline start.
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
@@ -81,6 +75,11 @@ type StorageStateRecord struct {
 	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
 	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
 	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The store that the person's own choice brings the network's storage into on this device, from their yes to the end
+	// of the move or its taking back (storage_home_mover.go), and whether this device holds the network's store by such a
+	// choice, which an app or a browser does by no other (owner decision 1593).
+	StoreHome *storageStateStoreRef `json:"store_home,omitempty"`
+	StoreHere bool                  `json:"store_here,omitempty"`
 	// The store an export brought back to this device, from before its first object: beside the store in use until its
 	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
 	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
@@ -278,6 +277,7 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	}
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreHome = self.StoreHome.clone()
 	record.StoreFollowed = self.StoreFollowed.clone()
 	record.StoreFollowOver = self.StoreFollowOver.clone()
 	if self.NetworkStoreUsed != nil {
@@ -299,10 +299,6 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 			Directory: bytes.Clone(own.Directory), GenesisSha256: bytes.Clone(own.GenesisSha256), LeftSha256: bytes.Clone(own.LeftSha256),
 			LeftHeld: own.LeftHeld, Copied: own.Copied,
 		})
-	}
-	if self.Format2 != nil {
-		format2 := *self.Format2
-		record.Format2 = &format2
 	}
 	if self.StoreMerge != nil {
 		record.StoreMerge = self.StoreMerge.clone()
@@ -362,15 +358,6 @@ func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings)
 	default:
 		return settings.CacheByteCount
 	}
-}
-
-// Storage format 2 in the store this device holds, the network's or its island: the person's choice for that one, else
-// settings'.
-func (self *StorageStateRecord) format2(settings *SidecarStorageSettings, network bool) StorageFormat2 {
-	if self.Format2 != nil && self.Format2Network == network {
-		return self.Format2.normalized()
-	}
-	return StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
 }
 
 // The cache of the record, by network.

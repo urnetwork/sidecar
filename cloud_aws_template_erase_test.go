@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page
+
 package sidecar
 
 // What the role may delete, as the scope test compares it (cloud_aws_template_test.go): each by the stack's own tag, name

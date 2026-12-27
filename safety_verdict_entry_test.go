@@ -32,7 +32,7 @@ func testSafetyAllowVerdict() *sidecar.SafetyVerdict {
 	return &sidecar.SafetyVerdict{
 		Verdict: sidecar.SafetyVerdictAllow, Reason: sidecar.SafetyReasonClean, Rules: []sidecar.SafetyRule{}, AutoMode: true,
 		Score: 1200, Threshold: 2000, WhereInput: 0,
-		Model: sidecar.SafetyModelPromptGuard86M, ModelSha256: testSafetyModelSha256, Release: "2026.11.27-test",
+		Model: sidecar.SafetyModelGuardBase, ModelSha256: testSafetyModelSha256, Release: "2026.11.27-test",
 		Inputs: []*sidecar.SafetyInput{
 			{Index: 0, EntryId: &entryId, Pointer: "/content/0", Sha256: sha256.Sum256([]byte("page")), ByteCount: 4,
 				Held: sidecar.SafetyInputHeldWhole, Score: &sidecar.SafetyScore{BasisPoints: 1200, WindowCount: 2, Window: 1}},
@@ -59,7 +59,7 @@ func TestSafetyVerdictEntryAllowBody(t *testing.T) {
 	body := entry.Body
 	if !bytes.Equal(body.GetApprovalId(), approvalId.Bytes()) || !bytes.Equal(body.GetActionId(), actionId[:]) ||
 		body.GetVerdict() != 1 || body.GetReason() != 1 || body.GetScore() != 1200 || body.GetThreshold() != 2000 ||
-		body.GetModel() != sidecar.SafetyModelPromptGuard86M || hex.EncodeToString(body.GetModelSha256()) != testSafetyModelSha256 ||
+		body.GetModel() != sidecar.SafetyModelGuardBase || hex.EncodeToString(body.GetModelSha256()) != testSafetyModelSha256 ||
 		body.GetRunCount() != 2 || body.GetDayCount() != 7 || body.GetDurationMs() != 1500 || body.GetRelease() != "2026.11.27-test" ||
 		len(body.GetRules()) != 0 {
 		t.Errorf("the body %v", body)

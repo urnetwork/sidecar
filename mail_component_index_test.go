@@ -11,12 +11,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The mail component's own looks (mail_component_index.go) at a group inbox that a real store holds: none while the
-// network's format has no index, then the one build that old mail needs, and nothing more at the looks after it.
+// The mail component's own looks (mail_component_index.go) at a group inbox that a real store holds: none by a build
+// that writes no index, then the one build that old mail needs, and nothing more at the looks after it.
 func TestMailComponentBuildsTheIndexOfOldMail(t *testing.T) {
 	index := newMailIndexTestWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	gate := false
-	index.writer.test.client.SetFormat2Source(func() bool { return gate })
+	// a build of before the index
+	index.writer.test.client.settings.MaxFormat = EvsRepoFormat1
 	for _, subject := range []string{"Old ledger", "Older ledger"} {
 		index.deposit(testMailIngestMessage(subject, "turnips counted in the spring"))
 		if pass := index.ingest(); pass.Ingested != 1 {
@@ -57,10 +57,10 @@ func TestMailComponentBuildsTheIndexOfOldMail(t *testing.T) {
 	}
 	client.passIndexBuild(t.Context(), lookTimes)
 	if through := builtThrough(); through != 0 || len(lookTimes) != 0 {
-		t.Fatalf("built through %d before the network's format has an index, looks %v", through, lookTimes)
+		t.Fatalf("built through %d by a build that writes no index, looks %v", through, lookTimes)
 	}
 
-	gate = true
+	index.writer.test.client.settings.MaxFormat = EvsRepoFormat2
 	client.passIndexBuild(t.Context(), lookTimes)
 	first := builtThrough()
 	if first == 0 {

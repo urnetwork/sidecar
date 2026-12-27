@@ -101,7 +101,7 @@ func TestCoreIsAskedAgainOnceTheLogAdmitsTheDevice(t *testing.T) {
 
 	asked("as the device comes online")
 	reply(fmt.Sprintf(open, ""))
-	if !EvsFormat2AdmittedBy(generation.currentCore()) {
+	if !testCoreListsTheGate(generation.currentCore()) {
 		t.Fatal("the first answer is not held")
 	}
 
@@ -111,11 +111,11 @@ func TestCoreIsAskedAgainOnceTheLogAdmitsTheDevice(t *testing.T) {
 	world.publish()
 	world.caughtUp(client)
 	asked("once the log admits the device")
-	if !EvsFormat2AdmittedBy(generation.currentCore()) {
+	if !testCoreListsTheGate(generation.currentCore()) {
 		t.Error("the answer held is dropped while core is asked again")
 	}
 	backoff := reply(`{"version":"8"}`)
-	if backoff != DefaultPushClientSettings().RetryMinInterval || !EvsFormat2AdmittedBy(generation.currentCore()) {
+	if backoff != DefaultPushClientSettings().RetryMinInterval || !testCoreListsTheGate(generation.currentCore()) {
 		t.Errorf("a read that failed is tried again after %s, and the answer held stands %t", backoff, generation.currentCore() != nil)
 	}
 	clock.Advance(backoff)

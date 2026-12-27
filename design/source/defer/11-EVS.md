@@ -154,7 +154,7 @@ Stage: v1 (M6, M10)
 - **Why:** Team ships at M6 and format 2 at M10 (owner decisions 55, 163, 169).
 - **Launch instead:** Format 1 (v0a) with the local tier (v0b), both at M2. Format 1 reserves format 2's numbers and refuses data that uses them as FORMAT_UNSUPPORTED.
 - **Lost:** Until M6: retention and the directory. Until M10: versionless files, search and drops.
-- **Dark in code:** Built in the same run on the `sidecar` branches. §19.11's `format2` gate, with its purge and drop modes, holds format 2 to internal networks and design partners first.
+- **Dark in code:** Built in the same run on the `sidecar` branches. Format 2 has no gate: every repo starts in it, and purge and drop delete from the first day (owner decisions 1583, 1585).
 - **Held:** Nothing.
 - **To bring back:** Nothing to bring back: each ships when its milestone's gate passes (§23.6).
 

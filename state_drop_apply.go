@@ -450,18 +450,18 @@ func newSidecarHistoryDropEvent(drop *SidecarHistoryDrop) (SidecarEvent, error) 
 }
 
 // evs's report of a drop (EvsDropStatus.state) as the state a device shows (§11.7's states row): a drop whose
-// deletions a hold defers is reported done already (owner decision 184), and observe mode's, verified with nothing
-// deleted on the server, reads done too, since D-TEST-18's mode changes only whether the server deletes. False for a
-// state evs does not name.
+// deletions a hold defers is reported done already (owner decision 184), while observe mode's, checked with nothing
+// deleted, is still being carried out, since its job runs again once deletion is on (owner decision 1385). False for
+// a state evs does not name.
 func SidecarDropStateOf(state protocol.EvsDropState) (SidecarDropState, bool) {
 	switch state {
 	case protocol.EvsDropState_EVS_DROP_PENDING:
 		return SidecarDropPending, true
 	case protocol.EvsDropState_EVS_DROP_CANCELLED:
 		return SidecarDropCancelled, true
-	case protocol.EvsDropState_EVS_DROP_EXECUTING:
+	case protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropState_EVS_DROP_OBSERVED:
 		return SidecarDropExecuting, true
-	case protocol.EvsDropState_EVS_DROP_DONE, protocol.EvsDropState_EVS_DROP_OBSERVED:
+	case protocol.EvsDropState_EVS_DROP_DONE:
 		return SidecarDropDone, true
 	case protocol.EvsDropState_EVS_DROP_REFUSED:
 		return SidecarDropRefused, true

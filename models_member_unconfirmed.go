@@ -22,6 +22,9 @@
 //
 // What a browser wrote of automatic approvals with nobody behind it waits in the same way (safety_modes_proof.go).
 //
+// What the person said should have been asked (safety_marks.go) counts from every version alike, and asks nothing: each
+// only narrows, and has its own way to end.
+//
 // The standing instructions limit nothing this file could compare: the newest text that counts is used, and another one
 // of a device passed over is only shown beside it until the person says which they want. A choice that limits nothing,
 // the default model, a pick or a tier's, is passed over with the version that holds it, and the page names it as not used
@@ -173,6 +176,9 @@ type memberSetting struct {
 	isAsked bool
 	// whether it is a text, of which the counting one is used whatever a version passed over says
 	isText bool
+	// for things the person said once each, which only narrow, nil for any other setting: what every version says counts
+	// with nothing to answer, and the person's next version, made at millis, takes it in as this gives it
+	keep func(value json.RawMessage, millis int64) json.RawMessage
 }
 
 // The setting's path joined with dots.
@@ -183,6 +189,7 @@ func (self *memberSetting) name() string {
 // The settings that limit what runs, what leaves the device or what passes unasked, by name.
 var memberSettings = func() []*memberSetting {
 	settings := []*memberSetting{
+		{path: []string{harnessAutoMarksKey}, stricter: bothSafetyMarks, keep: keepSafetyMarks},
 		{path: []string{harnessApprovalsKey}, floor: harnessModelsJson(map[string]string{"mode": safetyApprovalModeAsk}), stricter: stricterApprovals},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldAllow}, stricter: stricterAllow, isAsked: true},
 		{path: []string{harnessModelsKeyName, harnessModelsFieldTiers}, stricter: stricterTiers, isAsked: true},
@@ -365,7 +372,7 @@ func (self *MemberHarnessConfigRead) limit(fold *memberSettingsFold, isUnread bo
 		self.namePassedOver(passedOver)
 	}
 	held := self.Unconfirmed
-	self.Unconfirmed = nil
+	self.Unconfirmed, self.kept = nil, nil
 	for _, setting := range memberSettings {
 		name := setting.name()
 		own, _ := self.Key(setting.path...)
@@ -392,6 +399,12 @@ func (self *MemberHarnessConfigRead) limit(fold *memberSettingsFold, isUnread bo
 			continue
 		}
 		isOwn := harnessJsonSame(own, value)
+		if setting.keep != nil {
+			if !isOwn {
+				self.kept = append(self.kept, &MemberHarnessConfigEdit{Path: setting.path, Value: value})
+			}
+			continue
+		}
 		entry := &MemberHarnessConfigUnconfirmed{Name: name, Value: value, Ask: folded.ask || !comparable || isUnread && setting.isAsked}
 		if !isOwn {
 			entry.SidecarId, entry.TimeMillis = folded.sidecarId, folded.timeMillis
@@ -516,7 +529,10 @@ func (self *MemberHarnessConfigRead) loadUnconfirmed() {
 		if entry == nil || entry.Name == "" {
 			continue
 		}
-		if setting := memberSettingOf(entry.Name); setting != nil && setting.isText {
+		if setting := memberSettingOf(entry.Name); setting != nil && setting.keep != nil {
+			// never one to answer
+			continue
+		} else if setting != nil && setting.isText {
 			entry.Value, _ = self.Key(setting.path...)
 			entry.Theirs, entry.Ask = nil, false
 		} else if setting != nil {
@@ -550,6 +566,11 @@ func (self *MemberHarnessConfigRead) show() {
 			data = edited
 		}
 		// where a parent is no object the key it would stand in doesn't read, which refuses by itself
+	}
+	for _, edit := range self.kept {
+		if edited, err := applyHarnessConfigEdit(data, edit); err == nil {
+			data = edited
+		}
 	}
 	object, err := parseHarnessJsonObject(data, 0, len(data))
 	if err != nil {
@@ -593,8 +614,8 @@ func isPathWithin(path []string, prefix []string) bool {
 
 // The edits that make one write of edits: each setting they touch first at the value that counts, so that an edit within
 // one starts from what the person saw, and with it answered; and what stays unconfirmed, and the devices passed over,
-// kept in the file.
-func (self *MemberHarnessConfigRead) editsWithAnswers(path string, edits []*MemberHarnessConfigEdit, maxCount int) ([]*MemberHarnessConfigEdit, error) {
+// kept in the file. millis is the time of the write.
+func (self *MemberHarnessConfigRead) editsWithAnswers(path string, edits []*MemberHarnessConfigEdit, maxCount int, millis int64) ([]*MemberHarnessConfigEdit, error) {
 	first, rest := []*MemberHarnessConfigEdit{}, []*MemberHarnessConfigUnconfirmed{}
 	for _, entry := range self.Unconfirmed {
 		path := strings.Split(entry.Name, ".")
@@ -609,6 +630,11 @@ func (self *MemberHarnessConfigRead) editsWithAnswers(path string, edits []*Memb
 		} else if memberSettingOf(entry.Name) != nil {
 			first = append(first, &MemberHarnessConfigEdit{Path: path, Value: entry.Value})
 		}
+	}
+	// what is kept is written into the person's own version, before an edit that starts from it
+	for _, edit := range self.kept {
+		setting := memberSettingOf((&memberSetting{path: edit.Path}).name())
+		first = append(first, &MemberHarnessConfigEdit{Path: edit.Path, Value: setting.keep(edit.Value, millis)})
 	}
 	all := append(first, edits...)
 	if len(self.PassedOverDevices) == 0 && len(self.Unconfirmed) == 0 {
@@ -730,7 +756,7 @@ func memberSettingsAnswerChange(answers []MemberSettingAnswer) (MemberHarnessCon
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			value = nil
 		}
-		if setting == nil {
+		if setting == nil || setting.keep != nil {
 			return nil, fmt.Errorf("%w: %s", ErrMemberSettingAnswer, answer.Name)
 		}
 		if _, _, err := setting.stricter(setting.floor, value); err != nil {

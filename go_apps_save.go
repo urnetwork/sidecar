@@ -4,8 +4,9 @@ package sidecar
 
 // go_apps_save.go -- what a person lets a Go app do that takes their presence key in a browser (owner decision 1294): to
 // open an address, and to spend more in a day. It is asked for where the vault's file is written, as harness_save.go has
-// it, so no call of a page gets around it. Nothing else of a Go app takes it: not to run or to stop one, not to withdraw
-// a permission, not a smaller budget.
+// it, so no call of a page gets around it. To start one on another device takes it too: that one goes on there while no
+// page is open. Nothing else of a Go app takes it: not to run one in the page or to stop one, not to withdraw a permission,
+// not a smaller budget.
 
 import (
 	"context"
@@ -47,6 +48,16 @@ func goAppPublishSaving(key string, sha256 string, permissions []*GoAppPermissio
 		return nil
 	}
 	return &harnessSaving{save: HarnessSaveGoAppPublish, content: fmt.Appendf(nil, "%q %s\n%s", key, sha256, content)}
+}
+
+// What the person confirms with a start on another device: which file there, and the addresses it keeps from the file
+// before.
+func goAppRunOnSaving(key string, sha256 string, deviceId Id, kept []*GoAppPermission) *harnessSaving {
+	content := fmt.Appendf(nil, "%q %s %s\n", key, sha256, deviceId)
+	if publish := goAppPublishSaving(key, sha256, kept); publish != nil {
+		content = append(content, publish.content...)
+	}
+	return &harnessSaving{save: HarnessSaveGoAppRunOn, content: content}
 }
 
 // What the person confirms with a daily budget.

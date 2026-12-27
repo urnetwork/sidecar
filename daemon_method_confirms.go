@@ -45,7 +45,7 @@ func DaemonMethodNeedsNoYes(method string) string {
 // The methods without a confirmation, by the reason. Never changes.
 var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesReads: {
-		"admin.auth_keys.names", "admin.network", "bridge.forwarding.changes",
+		"admin.auth_keys.names", "admin.auth_keys.pre_approve.check", "admin.network", "bridge.forwarding.changes",
 		"compute.mismatches", "connections.leave.plan", "enclave.kept",
 		"enclave.kept_by_indexer", "evs.mount.find", "evs.mount.listen", "evs.names", "id.admin", "login.admission", "record.vault.wants",
 		"status.lfs_prune", "storage.join_status",
@@ -58,7 +58,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"approvals.list", "approvals.requests", "approvals.revoke_plan", "approvals.settings",
 		"approvals.unlock.policy", "areas",
 		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
-		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "cloud.clouds",
+		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "calendar.proposed",
+		"calendar.proposed.answers", "cloud.clouds",
 		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.charges",
 		"compute.disclosure.list", "compute.disclosure.policy_version", "compute.invoice", "compute.low",
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
@@ -124,15 +125,16 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.sends", "program.instructions", "redactions.display", "redactions.stores", "storage.left", "support.auto",
 		"support.auto_preview",
 		"acl.push.plan", "acl.source", "approvals.standing", "assistants.status", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
-		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
+		"compute.budget.raise", "compute.budgets", "devices.keep", "directory.access", "directory.cancel", "evs.folders", "evs.folders.names", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
-		"mail.detach_file", "mail.drafts",
+		"mail.browser.address", "mail.browser.fill", "mail.browser.logins", "mail.browser.pair", "mail.browser.passkey.create",
+		"mail.browser.passkey.get", "mail.browser.state", "mail.browser.unpair", "mail.detach_file", "mail.drafts",
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
 		"old_versions.check", "old_versions.drops", "old_versions.files", "old_versions.folder", "old_versions.places",
-		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
+		"provider_key.enclave", "provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
 		"provider_key.usage", "record.log.refused", "record.log.refused.open", "settings.review", "status.versionless",
 		"storage.bring_back.page", "storage.conflicts", "storage.conflicts.save", "takeout.measure", "takeout.status", "team.access",
 		"team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.agents", "team.agents.answers",
@@ -140,7 +142,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"tls.name_choices",
 		"tls.name_check", "tls.name_forget", "tls.name_link", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
-		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
+		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.egress_status", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
 	},
 	daemonNeedsNoYesProof: {

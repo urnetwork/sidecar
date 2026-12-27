@@ -30,9 +30,6 @@ func newEvsTestOvertakenWriter(t *testing.T) *evsTestWriter {
 }
 
 func (self *evsTestWriter) admitFormat2() {
-	self.server.format2 = true
-	self.test.client.SetFormat2Source(func() bool { return true })
-	self.test.client.EnableFormat2Reader()
 }
 
 // Requires the newest version of path on world's ref to be version.

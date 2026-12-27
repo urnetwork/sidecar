@@ -256,14 +256,16 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errors.New("storage limits: no api")
 	}
 	networkId := self.enrolledNetworkId()
-	limits, graceReason, err := api.limitsWithGraceReason(ctx)
+	answer, err := api.limitsAnswer(ctx)
 	if err != nil {
 		return err
 	}
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimitsWithReason(networkId, limits, graceReason)
+	self.setNetworkStorageLimitsWithReason(networkId, &answer.QuotaLimits, answer.GraceReason)
+	// by the mode that these limits give
+	self.noteRestoredSince(answer.RestoredSinceMs)
 	return nil
 }
 
@@ -442,4 +444,11 @@ func (self *Sidecar) storageModeForNetwork(required *Id) (StorageMode, *Id, stri
 	id := identity.SidecarId
 	// Route selection runs while following the config log. It only needs the local holder's identity.
 	return StorageModeIsland, &id, ""
+}
+
+// Whether api lets the network's storage leave our servers for a device of its own, whatever its plan is. False until
+// this device heard it.
+func (self *Sidecar) storageGoesHome() bool {
+	limits, ok := self.StorageLimits()
+	return ok && limits != nil && limits.StorageHomeOpen
 }

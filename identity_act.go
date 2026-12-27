@@ -31,7 +31,8 @@
 // unconfirmed control call's, signs only §5.8's own-resource filings, a closed list of types (sidecarOwnResourceTypes),
 // and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it; and the RepoCreate of an agents or an
 // agent repo, which registering an agent makes unasked (sidecarAgentRepoCreate), or of a Team's directory or team record,
-// in the act of the device that files them (sidecarTeamRepoCreate).
+// in the act of the device that files them (sidecarTeamRepoCreate). SidecarActStanding, which
+// no call carries, signs one type more (identity_act_standing.go).
 //
 // On every leg: root Id, no connect type. An act is used by one goroutine; Run once.
 
@@ -45,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -67,6 +69,9 @@ const (
 	SidecarActHook
 	// A control-mode call no person confirmed.
 	SidecarActUnconfirmed
+	// No one's call: this device's own filing of what a person said before, whose content the log's rows give
+	// (identity_act_standing.go).
+	SidecarActStanding
 )
 
 // The check an act runs when the log covers it: given the act's countersigned bytes, the presence key's evidence over
@@ -242,6 +247,8 @@ type sidecarAct struct {
 	ran      bool
 	// each statement's Signed bytes once Run signed them, in act order
 	signed [][]byte
+	// api refused one of the act's removals, so its device's app stays signed in (identity_remove_api.go)
+	stillSignedIn bool
 }
 
 // A new act of origin's, at the installed authority's pin. ErrSidecarActNoAuthority with none installed and
@@ -291,7 +298,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if !ok || (purpose != bridge.SignedPurposeAuthority && purpose != bridge.SignedPurposeAcl && purpose != bridge.SignedPurposeBridge && !sidecarOwnResourceTypes[signedType]) {
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
-	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !sidecarAgentRepoCreate(signedType, statement) &&
+	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !self.standingFiles(signedType) && !sidecarAgentRepoCreate(signedType, statement) &&
 		!(self.teamRepo && sidecarTeamRepoCreate(signedType, statement)) && !(self.leftRepo && sidecarLeftRepoCreate(signedType, statement)) &&
 		!((self.mailboxAdmin || self.movedAdmin) && sidecarMailboxAdminAdd(signedType, statement, self.identity.SidecarId)) {
 		return ErrSidecarActMode
@@ -870,6 +877,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 		}
 	}
 	self.sidecar.postRemovesAtApi(ctx, others)
+	self.stillSignedIn = slices.ContainsFunc(others, (*sidecarPendingRemove).leavesSignedIn)
 	pins := make([]*bridge.AuthPin, 0, len(signedStatements))
 	for _, pending := range signedStatements {
 		pin, err := self.sidecar.postPendingInOrder(ctx, pending)

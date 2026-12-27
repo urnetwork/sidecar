@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -19,6 +20,50 @@ type planListedModel struct {
 	ContextWindow int64         `json:"context_window"`
 	MaxOutput     int64         `json:"max_output,omitempty"`
 	Efforts       []InferEffort `json:"efforts,omitempty"`
+	Images        bool          `json:"images,omitempty"`
+}
+
+// The company's word for a model it offers the person (OpenAI's visibility).
+const planModelListed = "list"
+
+// The models of a company's answer, OpenAI's list for plans or the usual one, each with what the plan's definition says
+// where the company says nothing. false where it does not read.
+func planListOf(raw []byte, definition *PlanDefinition) ([]planListedModel, bool) {
+	type listed struct {
+		Slug          string        `json:"slug"`
+		Id            string        `json:"id"`
+		Visibility    *string       `json:"visibility"`
+		Visible       *bool         `json:"visible"`
+		ContextWindow int64         `json:"context_window"`
+		MaxOutput     int64         `json:"max_output"`
+		Efforts       []InferEffort `json:"efforts"`
+	}
+	var answer struct {
+		Models []listed `json:"models"`
+		Data   []listed `json:"data"`
+	}
+	if json.Unmarshal(raw, &answer) != nil || (answer.Models == nil) == (answer.Data == nil) {
+		return nil, false
+	}
+	defaults := definition.ModelDefaults
+	models := []planListedModel{}
+	for _, one := range slices.Concat(answer.Models, answer.Data) {
+		model := planListedModel{
+			Id: cmp.Or(one.Slug, one.Id), Visible: one.Visible == nil || *one.Visible, ContextWindow: cmp.Or(one.ContextWindow, defaults.ContextWindow),
+			MaxOutput: cmp.Or(one.MaxOutput, defaults.MaxOutput), Efforts: one.Efforts, Images: defaults.Images,
+		}
+		if one.Visibility != nil {
+			model.Visible = *one.Visibility == planModelListed
+		}
+		if model.Efforts == nil {
+			model.Efforts = slices.Clone(defaults.Efforts)
+		}
+		if model.ContextWindow < model.MaxOutput {
+			model.MaxOutput = model.ContextWindow
+		}
+		models = append(models, model)
+	}
+	return models, true
 }
 
 // An authenticated gateway list can read only the plans its grant covers.
@@ -90,12 +135,16 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		if output == 0 {
 			output = model.ContextWindow
 		}
+		modalities := []InferModality{InferModalityText}
+		if model.Images {
+			modalities = append(modalities, InferModalityImage)
+		}
 		harnessSettings := binding.bindStrength(definition, efforts)
 		strength, measured, _ := binding.strength.harness()
 		entry := &InferCatalogEntry{
 			Kind: InferCatalogKindPlan, Provider: definition.Id, Model: names[i].Model, Label: ComputeLabelNone,
 			Efforts: efforts, DefaultEffort: efforts[0], ContextWindow: model.ContextWindow, MaxOutput: output,
-			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: strength,
+			Tools: true, Modalities: modalities, HarnessStrength: strength,
 			Measured: measured, MeasuredOn: binding.strength.MeasuredOn, Frontier: binding.strength.Frontier,
 			HarnessSettings: harnessSettings,
 			PlanName:        "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
@@ -110,9 +159,6 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 // A direct selection never contacts the broker. A catalog refresh may ask
 // the provider. Resolving a call reads only its already admitted list.
 func (self *planPath) join(ctx context.Context, base *InferCatalog, provider string) *InferCatalog {
-	if !self.settings.SignInOn {
-		return base
-	}
 	store, err := self.store()
 	if err != nil {
 		return base
@@ -159,7 +205,7 @@ func (self *planPath) join(ctx context.Context, base *InferCatalog, provider str
 // Whether the list of repoId's login is old enough to ask the company again, a refresh that has just failed aside.
 func (self *planPath) listDue(repoId Id, login *PlanLogin) bool {
 	now := self.clock.Now()
-	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 ||
+	if self.settings.ModelListInterval <= 0 ||
 		login.ModelsAtMs > 0 && now.Before(time.UnixMilli(login.ModelsAtMs).Add(self.settings.ModelListInterval)) {
 		return false
 	}
@@ -236,7 +282,7 @@ func (self *planPath) refreshBeside(ctx context.Context, store *PlanStore, defin
 // Never overwrite a newer answer or let a failed list end a valid sign-in.
 func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition *PlanDefinition, selection *planSelection, login *PlanLogin) {
 	now := self.clock.Now()
-	if !self.settings.SignInOn || self.settings.ModelListInterval <= 0 {
+	if self.settings.ModelListInterval <= 0 {
 		return
 	}
 	release, begun := self.beginList(selection.repoId)
@@ -256,27 +302,26 @@ func (self *planPath) refresh(ctx context.Context, store *PlanStore, definition 
 	}
 	kept := false
 	defer func() { self.listAnswered(selection.repoId, kept) }()
-	var models struct {
-		Object string            `json:"object"`
-		Data   []planListedModel `json:"data"`
-	}
+	var models []planListedModel
+	read := false
 	err = self.request(ctx, selection, definition.Id, nil, nil, func(reader io.Reader) error {
 		raw, err := io.ReadAll(reader)
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(raw, &models)
+		models, read = planListOf(raw, definition)
+		return nil
 	})
-	if err != nil || models.Object != "list" || models.Data == nil || len(models.Data) > self.infer.ProviderModelIdMaxCount {
+	if err != nil || !read || len(models) > self.infer.ProviderModelIdMaxCount {
 		return
 	}
-	updated := &PlanLogin{ModelsAtMs: now.UnixMilli(), Models: models.Data}
+	updated := &PlanLogin{ModelsAtMs: now.UnixMilli(), Models: models}
 	rows := self.entries(selection, definition, updated)
 	if _, err := newInferCatalog(rows, nil, "", self.infer); err != nil {
 		return
 	}
 	visible := []planListedModel{}
-	for _, model := range models.Data {
+	for _, model := range models {
 		if model.Visible {
 			visible = append(visible, model)
 		}
@@ -306,7 +351,7 @@ func (self *Sidecar) planSignedIn(ctx context.Context, entry *ConnectionEntry) {
 		return
 	}
 	path, _ := core.remotePaths.paths[InferCatalogKindPlan].(*planPath)
-	if path == nil || !path.settings.SignInOn {
+	if path == nil {
 		return
 	}
 	path.signedIn(ctx, entry)

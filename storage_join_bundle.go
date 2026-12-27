@@ -130,6 +130,7 @@ func (self *Sidecar) admitByStoreBundle(ctx context.Context, networkId Id, entry
 		var err error
 		if pending, err = self.signBundleAdmission(admission, verified.log); err != nil {
 			self.log.Warningf("[storage]the auth key signs no admission: %s", err)
+			self.noteAuthKeyRefused(true)
 			return nil, "the auth key does not admit this device"
 		}
 		if err := self.keepPendingStatement(pending); err != nil {
@@ -153,6 +154,7 @@ func (self *Sidecar) admitByStoreBundle(ctx context.Context, networkId Id, entry
 		if err := self.dropPendingStatement(pending); err != nil {
 			self.log.Warningf("[storage]the refused admission was not dropped: %s", err)
 		}
+		self.noteAuthKeyRefused(true)
 		return nil, "the store refused the auth key's admission"
 	}
 	if err := self.dropPendingStatement(pending); err != nil {

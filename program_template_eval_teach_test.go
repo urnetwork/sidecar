@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A library's first skill as a run of the eval suite (DESIGN-COMPUTE §54.6, INTEGRATION SKO-8), over a repository whose
 // history proves its tasks, with rooms in memory and agents a table scripts. The mining, the split, the statistics, the
@@ -197,8 +197,13 @@ func TestProgramTemplateEvaluationTeaches(t *testing.T) {
 	if !slices.Equal(notes, []string{templateOwnTasksPath + "/bad.yaml: not a task, which needs task and check", "done (your own): its check passes before any work, so it can't show a skill's help"}) {
 		t.Errorf("the run notes %q", notes)
 	}
+	if len(agents.evidence) != 1 {
+		t.Fatalf("the drafting model is asked %d times", len(agents.evidence))
+	}
+	// the first module, which needs no skill, may be among the six that are drawn
 	evidence := agents.evidence[0]
-	if len(agents.evidence) != 1 || strings.Contains(evidence, ": passed") || !strings.Contains(evidence, ": failed") || !strings.Contains(evidence, "A kit is opened, used and closed.") ||
+	passed, failed := strings.Count(evidence, ": passed"), strings.Count(evidence, ": failed")
+	if passed != 0 && passed != 3 || passed+failed != 18 || !strings.Contains(evidence, "A kit is opened, used and closed.") ||
 		strings.Contains(evidence, "want ") || strings.Contains(evidence, "_test") {
 		t.Fatalf("the drafting model reads %q", evidence)
 	}

@@ -743,7 +743,6 @@ func TestEvsReadOfflineRemembersVerifiedDropAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -907,7 +906,6 @@ func TestEvsReadOfflineRestoresFlatDropEvidenceAfterInterruptedUpgrade(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -958,7 +956,6 @@ func TestEvsReadOfflineRechecksDropPublishedBetweenEvidenceScans(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(witness.Close)
-	witness.EnableFormat2Reader()
 	second := newStorageCurrentRemoteTestHolder(t, writer.server)
 	witnessDevice := newStorageCurrentRemoteTestDevice(t, second, nil)
 	if err := witness.SetStoreEndpoint(witnessDevice.CurrentStore().Evs()); err != nil {
@@ -1028,7 +1025,6 @@ func TestEvsReadOfflinePendingDropReachesItsCutoffAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(restarted.Close)
-	restarted.EnableFormat2Reader()
 	if err := restarted.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -2081,7 +2077,6 @@ func TestEvsReadOfflineRequiresLegacyPathImportAfterMirrorReplay(t *testing.T) {
 	base := reader.client
 	adapter := evsReadOfflineAdapterClient(t, base)
 	reader.client = adapter
-	adapter.EnableFormat2Reader()
 	if err := adapter.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}
@@ -2105,7 +2100,6 @@ func TestEvsReadOfflineRequiresLegacyPathImportAfterMirrorReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(importer.Close)
-	importer.EnableFormat2Reader()
 	if err := importer.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)
 	}

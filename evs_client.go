@@ -168,8 +168,7 @@ type EvsClientArgs struct {
 	PrivateCreate func(ctx context.Context, client *EvsClient, args *EvsCreateRepoArgs) error
 	// One follow of the authorization log now, answering once it ran (ConfigClient.CatchUp, within its FollowTimeout
 	// and ctx): what the push sender asks once after evs's gate refuses a push that creates or re-creates a shared
-	// ref, whose pin evs held at or above the repo's newest rule set (DESIGN-DETAILS 16.2.9, 8.2.5; QD-803) until
-	// QD-1032 reverted that clause, and which the gate's predicate still closes on. It runs
+	// ref, whose pin evs holds at or above the repo's newest rule set (DESIGN-DETAILS 16.2.9, 8.2.5; QD-803). It runs
 	// with the write's locks held and applies entries on the caller's goroutine, so no entry callback may wait on
 	// that write. Nil on a leg with no follower, which skips the follow.
 	ConfigFollow func(ctx context.Context) error
@@ -192,6 +191,9 @@ type EvsClientArgs struct {
 	// Whether this device's connection costs by the byte now (Sidecar.SetMetered), on which a mount's trim reads nothing
 	// back (evs_local_trim.go). Nil for one that does not.
 	Metered func() bool
+	// Called with each repo that the hosted evs answers 409 SHREDDING for, on the caller's goroutine, so it must not
+	// block (evs_repo_ended.go). Nil for none.
+	RepoEnded func(repoId Id)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -292,8 +294,8 @@ type EvsClient struct {
 	// each repo's sealed mirror, one per repo so its puts serialize (evs_mirror_layout.go)
 	repoIdMirrors      map[Id]*EvsMirrorStore
 	mirrorSegmentCache *evsClientSegmentCache
-	// format 2's reader, nil until a composition installs it (EnableFormat2Reader, evs_verify_format2.go), and each
-	// repo's ur/index and ur/lfs ref ids, derived once
+	// format 2's reader, set once at construction, nil on the ios_extension leg (evs_verify_format2.go), and each repo's
+	// ur/index and ur/lfs ref ids, derived once
 	format2Reads       evsFormat2Reader
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
@@ -307,10 +309,7 @@ type EvsClient struct {
 	cacheCapByteCount int64
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
-	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
-	// answers false
-	format2Source func() (admitted bool, known bool)
-	// The first host to bind this client's rollout for its network also owns the component's approval lookups.
+	// The first host of the client's own device to bind it, which owns the component's approval lookups (BindEvs).
 	effectLookupSidecar *Sidecar
 	// a new path's versioning rules, from the composition's config state (evs_write_versionless.go); nil reads as
 	// no rule
@@ -382,6 +381,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			clock:              clock,
 			fetches:            runtime.GOOS == "js",
 			offline:            browserOffline,
+			repoEnded:          args.RepoEnded,
 		},
 		pins:           sharedEvsClientPinStore(args.Store, args.Settings),
 		hintedVersions: map[evsRefKey]uint64{},
@@ -403,6 +403,9 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 			PeerAuthenticated: args.PeerAuthenticated, observeStoreMove: args.observeStoreMove, repoRoute: args.repoRoute,
 			observeStoreStop: args.observeStoreStop,
 		})
+	}
+	if evsNewFormat2Reader != nil {
+		self.format2Reads = evsNewFormat2Reader()
 	}
 	self.cacheCapByteCount = args.Settings.CacheByteCount
 	if args.CacheCap != nil {

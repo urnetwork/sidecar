@@ -166,7 +166,12 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 	}
 	buffer := make([]byte, self.settings.ObjectStreamChunkByteCount)
 	reply := &protocol.EvsStoreObjectsReply{}
-	for _, candidate := range candidates {
+	hashedByteCount := int64(0)
+	for i, candidate := range candidates {
+		if self.settings.ObjectListHashByteCount <= hashedByteCount {
+			candidates, more = candidates[:i], true
+			break
+		}
 		digest, byteCount, err := hashBlobObject(ctx, candidate.cluster, candidate.info.Key, buffer)
 		if errors.Is(err, sidecar.ErrBlobNotFound) {
 			continue
@@ -175,6 +180,7 @@ func (self *EvsEngine) listStoreObjects(ctx context.Context, clusters []sidecar.
 			return nil, err
 		}
 		reply.Objects = append(reply.Objects, &protocol.EvsListedObject{Key: candidate.info.Key, ByteCount: uint64(byteCount), Sha256: digest})
+		hashedByteCount += byteCount
 	}
 	if more && 0 < len(candidates) {
 		reply.After = candidates[len(candidates)-1].info.Key

@@ -101,7 +101,9 @@ func (self *mlsTestStore) List(prefix string) ([]SidecarStoreEntry, error) {
 			entries = append(entries, SidecarStoreEntry{Name: name, ByteCount: int64(len(content))})
 		}
 	}
-	slices.SortFunc(entries, func(first SidecarStoreEntry, second SidecarStoreEntry) int { return strings.Compare(first.Name, second.Name) })
+	slices.SortFunc(entries, func(first SidecarStoreEntry, second SidecarStoreEntry) int {
+		return strings.Compare(first.Name, second.Name)
+	})
 	return entries, nil
 }
 

@@ -363,7 +363,7 @@ type DropJobDeps struct {
 	Horizon DropHorizonSource
 	// Reports whether a segment cluster is too busy to take more deletes. Nil uses the hosted cluster's drive figures.
 	SegmentClusterBusy func(ctx context.Context, clusterId string) bool
-	// §19.11's drop mode. nil reads observe.
+	// §19.11's drop mode. nil: the host's own; a host without gates is refused.
 	Format2 Format2Gate
 	// The holds a resumed held job reads. nil reads hold/ through a HoldCache of the job's own.
 	Holds *HoldCache
@@ -449,9 +449,9 @@ func NewDropJob(host *sidecar.ServiceHost, deps *DropJobDeps) (*DropJob, error) 
 	if holds == nil {
 		holds = NewHoldCache(host.Blobs, clock, nil)
 	}
-	format2 := deps.Format2
-	if format2 == nil {
-		format2 = ClosedFormat2Gate{}
+	format2, err := jobFormat2Gate(host, deps.Format2)
+	if err != nil {
+		return nil, err
 	}
 	horizon := deps.Horizon
 	if horizon == nil {

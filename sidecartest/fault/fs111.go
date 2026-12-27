@@ -45,7 +45,7 @@ var Fs111 = Register("FS-111", "", []Tier{TierT2, TierT3}, Fs111CutFencesAPaused
 
 // fs74.go's world, writerB the repo's admin: the eraser.
 func fs111EvsWorldSettings() *EvsWorldSettings {
-	settings := fs74EvsWorldSettings()
+	settings := DefaultEvsWorldSettings()
 	for _, device := range settings.Devices {
 		if device.Name == "writerB" {
 			device.Admin = true

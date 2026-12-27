@@ -103,6 +103,9 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 	if err != nil || source == nil {
 		return nil, err
 	}
+	if source.ref.Mode == StorageModeIsland && self.sidecar.storageJoinIslandWaits() {
+		return nil, nil
+	}
 	hosted, err := hostedLogStand(ctx, source.api)
 	if err != nil {
 		return nil, err
@@ -114,6 +117,11 @@ func (self *storageTeamMover) Look(ctx context.Context) (*StorageTeamLook, error
 			// device's
 			return nil, nil
 		}
+		return self.lookOn(ctx, source)
+	}
+	if _, returning, err := source.returning(ctx, hosted); err != nil {
+		return nil, err
+	} else if returning {
 		return self.lookOn(ctx, source)
 	}
 	return self.lookAt(ctx, source)
