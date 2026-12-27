@@ -310,7 +310,7 @@ type urDaemonNetwork struct {
 	endedForGood atomic.Bool
 	// the URnetwork app started this daemon (--app-started), and its erase was asked for (app_daemon_left.go)
 	appStarted   bool
-	erasesLeft   atomic.Bool
+	erasesLeft   atomic.Pointer[[]sidecar.Id]
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -1130,8 +1130,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return
 		}
 		cli.inApp.waitForLate()
-		if network != nil && network.erasesLeft.Load() {
-			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, sidecar.SidecarActConfirmed))
+		if network != nil && network.erasesLeft.Load() != nil {
+			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, *network.erasesLeft.Load(), sidecar.SidecarActConfirmed))
 		}
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
