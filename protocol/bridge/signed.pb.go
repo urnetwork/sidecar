@@ -146,7 +146,8 @@ const (
 	// The withdrawn 0x180B remains unused.
 	SignedType_SIGNED_HUMAN_INPUT SignedType = 6156
 	// 0x19xx §17: 17.8's statements in row order (purpose bridge), then WindowDelegation and ShareCert
-	// (purpose window-delegation).
+	// (purpose window-delegation), and what a network says of a share it gives or takes (purpose bridge), which is no
+	// statement of a log and never folds into one.
 	SignedType_SIGNED_BRIDGE_BLOCK      SignedType = 6401
 	SignedType_SIGNED_BRIDGE_ADDRESS    SignedType = 6402
 	SignedType_SIGNED_BRIDGE_ROUTE      SignedType = 6403
@@ -156,6 +157,7 @@ const (
 	SignedType_SIGNED_BRIDGE_WITHDRAW   SignedType = 6407
 	SignedType_SIGNED_WINDOW_DELEGATION SignedType = 6408
 	SignedType_SIGNED_SHARE_CERT        SignedType = 6409
+	SignedType_SIGNED_SHARE_STATEMENT   SignedType = 6410
 )
 
 // Enum value maps for SignedType.
@@ -243,6 +245,7 @@ var (
 		6407: "SIGNED_BRIDGE_WITHDRAW",
 		6408: "SIGNED_WINDOW_DELEGATION",
 		6409: "SIGNED_SHARE_CERT",
+		6410: "SIGNED_SHARE_STATEMENT",
 	}
 	SignedType_value = map[string]int32{
 		"SIGNED_TYPE_NONE":           0,
@@ -327,6 +330,7 @@ var (
 		"SIGNED_BRIDGE_WITHDRAW":     6407,
 		"SIGNED_WINDOW_DELEGATION":   6408,
 		"SIGNED_SHARE_CERT":          6409,
+		"SIGNED_SHARE_STATEMENT":     6410,
 	}
 )
 
@@ -569,7 +573,7 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\xa6\x11\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\xc3\x11\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
@@ -653,7 +657,8 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\x13SIGNED_BRIDGE_ALIAS\x10\x862\x12\x1b\n" +
 	"\x16SIGNED_BRIDGE_WITHDRAW\x10\x872\x12\x1d\n" +
 	"\x18SIGNED_WINDOW_DELEGATION\x10\x882\x12\x16\n" +
-	"\x11SIGNED_SHARE_CERT\x10\x892\"\x06\b\x824\x10\x824B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
+	"\x11SIGNED_SHARE_CERT\x10\x892\x12\x1b\n" +
+	"\x16SIGNED_SHARE_STATEMENT\x10\x8a2\"\x06\b\x824\x10\x824B.Z,github.com/urnetwork/sidecar/protocol/bridgeb\x06proto3"
 
 var (
 	file_protocol_bridge_signed_proto_rawDescOnce sync.Once
