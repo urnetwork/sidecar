@@ -359,6 +359,10 @@ func TestHumanInputSavedElsewhere(t *testing.T) {
 		if string(values.byField[named]) != want || host.calls != prompts || host.prompt.Destination.Warning != warning {
 			t.Fatalf("%d dialogs, the last warning %q", host.calls, host.prompt.Destination.Warning)
 		}
+		// what the warning says, for a dialog that has its own words
+		if saved := host.prompt.SavedFor; (len(saved) == 1 && saved["Demo"] == "https://demo.example:443") != (warning != "") || warning == "" && len(saved) != 0 {
+			t.Fatalf("the last dialog of %d says that values are saved for %q", host.calls, saved)
+		}
 	}
 	check("synthetic violet", "", 1)
 	if fields := host.prompt.Fields; len(fields) != 1 || fields[0] != named {
