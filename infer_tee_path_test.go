@@ -2050,6 +2050,9 @@ func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	if len(attestations) != 1 || attestations[0].Attest.GetInstanceId() != "instance-a3" {
 		t.Fatal("the caller did not see the serving instance's attestation alone")
 	}
+	if attestations[0].requestId != invokes[len(invokes)-1].RequestId {
+		t.Fatal("the attestation does not name the request the serving instance was sent")
+	}
 	world.requireNoPromptOutside(t)
 	world.requireNoOtherPath(t)
 	if 0 < len(world.endpointsOf("teetwo")) {
@@ -2220,8 +2223,13 @@ func TestTeePathRefusesAnAnswerThatSealedNoUsage(t *testing.T) {
 	if len(world.watch.Mismatches()) != 0 || len(world.disputes.filed()) != 0 {
 		t.Fatal("the device compared a charge without sealed counts")
 	}
-	if _, invokes := world.broker.asked(); len(invokes) != 1 {
+	_, invokes := world.broker.asked()
+	if len(invokes) != 1 {
 		t.Fatalf("%d invokes", len(invokes))
+	}
+	// the broker charged it, so the attestation names the id its record needs (§6.8)
+	if id := attestations[0].requestId; id == (Id{}) || id != invokes[0].RequestId {
+		t.Fatalf("the attestation names the request %s, the broker charged %s", id, invokes[0].RequestId)
 	}
 	world.requireNoOtherPath(t)
 }

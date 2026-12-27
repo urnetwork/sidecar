@@ -764,8 +764,9 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	if usage.Kind != sidecar.InferEventUsage || usage.Usage.InputTokens != 20 || usage.Usage.OutputTokens != 2 || !usage.Usage.ChargeUnknown() {
 		t.Errorf("the last event %+v", usage)
 	}
-	if events[0].Kind != sidecar.InferEventStart {
-		t.Errorf("the first event %s", events[0].Kind)
+	// the start names the id the broker charges the call under, for a call that ends before its usage (§6.8)
+	if events[0].Kind != sidecar.InferEventStart || !bytes.Equal(sidecar.InferEventRequestIdForTest(events[0]).Bytes(), asked[0].GetRequestId()) {
+		t.Errorf("the first event %s names the request %s, not the one asked for", events[0].Kind, sidecar.InferEventRequestIdForTest(events[0]))
 	}
 	body, err := kept[0].ModelCall(world.call("hello"))
 	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {

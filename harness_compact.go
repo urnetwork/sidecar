@@ -454,6 +454,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	var failure *InferError
 	var usage *InferUsage
 	var attestation *protocol.AttestationResult
+	var requestId Id
 	started, startedAt := false, self.harness.clock.Now()
 	asked := ctx
 	if mentor {
@@ -462,6 +463,9 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		defer end()
 	}
 	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), engine.observing(func(event *InferEvent) {
+		if event.requestId != (Id{}) {
+			requestId = event.requestId
+		}
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -502,7 +506,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	}
 	if recorder != nil && (started || usage != nil) {
 		recorder.recordSummaryCall(ctx, self.run.Id(), agentId, &InferModelCallArgs{Call: &InferCall{Entry: selection.Entry, Name: model},
-			Usage: usage, Attestation: attestation, StartedAt: startedAt}, recorded, vault)
+			Usage: usage, Attestation: attestation, ownRequestId: requestId, StartedAt: startedAt}, recorded, vault)
 	}
 	if trial != nil {
 		self.stateLock.Lock()
@@ -539,7 +543,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	}
 	if receipt != nil && (started || usage != nil) {
 		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
-		receipt.usage, receipt.attestation = usage, attestation
+		receipt.usage, receipt.attestation, receipt.requestId = usage, attestation, requestId
 		answered := err == nil && failure == nil && text.Len() != 0
 		receipt.cut = !answered
 		if answered {

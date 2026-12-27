@@ -605,6 +605,8 @@ type harnessTurnReceipt struct {
 	outputEntry *HarnessPiEntry
 	outputKey   string
 	consumed    bool
+	// a remote call's own request id once its provider answered, which names a call cut before its usage (§6.8)
+	requestId Id
 }
 
 // Reports whether the native writer returned a sealed reference.
@@ -1263,7 +1265,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 	}
 	usage := receipt.usage
 	args := &InferModelCallArgs{Call: &InferCall{Entry: selected.entry, Name: selected.name}, Usage: usage,
-		Attestation: receipt.attestation, StartedAt: receipt.startedAt}
+		Attestation: receipt.attestation, ownRequestId: receipt.requestId, StartedAt: receipt.startedAt}
 	if !receipt.startedAt.IsZero() {
 		args.Duration = now.Sub(receipt.startedAt)
 	}

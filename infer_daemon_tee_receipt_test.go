@@ -256,3 +256,40 @@ func TestDaemonInferRunRecordsDirectWithoutTeeReceipt(t *testing.T) {
 		t.Fatalf("the direct receipt has the wrong route or evidence: %v", body)
 	}
 }
+
+// A TEE or direct call whose stream breaks before its usage can still be charged, so its record names the request id its
+// events carried, never one the daemon makes up, which no charge holds (DESIGN-COMPUTE.md 6.8, 9.4).
+func TestDaemonInferRunNamesTheRequestOfACutCall(t *testing.T) {
+	verified := testDaemonTeeReceiptAttestation()
+	policy := testDaemonTeeReceiptPolicy(verified, ComputeLabelAp, false)
+	for _, model := range []string{"chutes-" + testDaemonTeeReceiptModel, "engy-glm-5.2-off"} {
+		requestId := NewId()
+		world := newTestInferRouterWorld(t, func(world *testInferRouterWorld) {
+			world.remote[0].Label = policy.Providers[0].Label
+			world.remote[0].Remote.ProviderModelId = verified.GetProviderModelId()
+			world.remote[0].Remote.Profiles = []string{verified.GetProfileId()}
+			world.checker = &testDaemonTeeReceiptChecker{policy: policy, floor: ComputeLabelAp}
+			world.tee.script = func(_ context.Context, _ *InferCall, emit InferEmit) error {
+				emit(&InferEvent{Kind: InferEventAttestation, Attest: verified, requestId: requestId})
+				emit(&InferEvent{Kind: InferEventText, Text: "The private"})
+				return newInferError(InferErrorEngineFailed, "the provider's stream broke")
+			}
+			world.direct.script = func(_ context.Context, _ *InferCall, emit InferEmit) error {
+				emit(&InferEvent{Kind: InferEventStart, requestId: requestId})
+				emit(&InferEvent{Kind: InferEventText, Text: "The private"})
+				return newInferError(InferErrorEngineFailed, "the provider's stream broke")
+			}
+		})
+		host := newTestInferDaemonHost(world.router)
+		reply, err := daemonInferRun(t.Context(), host.host, &DaemonInferRunParams{Model: model, Prompt: "Synthetic question."}, host.notify)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply.Error == nil || reply.Usage != nil || !reply.Recorded || len(host.writer.drafts) != 1 || testInferText(host.events) != "The private" {
+			t.Fatalf("%s: the cut call did not fail and record: %+v", model, reply)
+		}
+		if body, ok := host.writer.drafts[0].Body.(*protocol.ModelCallBody); !ok || body.GetRequestId() != requestId.String() {
+			t.Fatalf("%s: the record names the request %q, not the call's own %s", model, body.GetRequestId(), requestId)
+		}
+	}
+}
