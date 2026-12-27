@@ -14,10 +14,10 @@
 // default. A name no entry answers is unknown; the parse alone never makes a name exist.
 //
 // The catalog shows only what this device may use, and says why not of the rest: a local entry the device lacks the
-// memory, a build or an accelerator for is listed unavailable with the reason, which Resolve answers with, and so is
-// an entry the person's or the network's limits refuse (Limit, Refuse); a platform with no engine build lists no
-// local entry at all, saying so (macOS on Intel, Windows on arm64; §6.5). A filter or floor that leaves no remote
-// entry usable keeps the local ones and says why no remote one is offered.
+// memory, the speed, a build or an accelerator for is listed unavailable with the reason, which Resolve answers with, and
+// so is an entry the person's or the network's limits refuse (Limit, Refuse); a platform with no engine build lists no
+// local entry at all, saying so (§6.5). A filter or floor that leaves no remote entry usable keeps the local ones and
+// says why no remote one is offered.
 //
 // Traps it keeps: no catalog holds two entries of one name, or one model twice, so a catalog that would is refused
 // whole; no remote entry calls itself local; and nothing here reads a disclosure's text, which CTRUST renders from the
@@ -227,6 +227,9 @@ type InferDeviceCapabilities struct {
 	MemoryByteCount int64 `json:"memory_byte_count"`
 	// Whether the memory is unified, shared by CPU and GPU, as on Apple silicon (§6.5's largest default).
 	UnifiedMemory bool `json:"unified_memory"`
+	// How fast its processor reads its memory, in bytes a second, as measured on it (infer_engine_speed.go); 0 when not
+	// measured, which finds no model too slow for it.
+	MemoryBytesPerSecond int64 `json:"memory_bytes_per_second,omitempty"`
 	// What it can run a model on beyond its CPU, which every device has.
 	Accelerators []InferAccelerator `json:"accelerators"`
 }
@@ -793,10 +796,10 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 }
 
 // The local view (§6.3, §6.5): manifest's models as this device sees them, each listed unavailable, with the reason,
-// where the device lacks the memory, a build for its platform or an accelerator the model runs on. A platform with no
-// engine build, one the manifest pins no engine for, a device whose platform is unknown, or a manifest with no model
-// lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused, however it was
-// made, with ErrInferManifestInvalid.
+// where the device lacks the memory, is too slow (infer_engine_speed.go), or has no build for its platform or no
+// accelerator the model runs on. A platform the manifest pins no engine for, a device whose platform is unknown, or a
+// manifest with no model lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused,
+// however it was made, with ErrInferManifestInvalid.
 func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabilities, settings *InferSettings) (*InferCatalog, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("%w: no manifest", ErrInferCatalogInvalid)
@@ -810,10 +813,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this build's release manifest lists no local model"
 	case device == nil || device.Platform == "":
 		localUnavailable = "this device's platform is unknown"
-	case slices.Contains(inferUnbuiltPlatforms, device.Platform):
-		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
 	case manifest.Engine(device.Platform) == nil:
-		localUnavailable = "this build pins no local engine for this device's platform"
+		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
 	}
 	if localUnavailable != "" {
 		catalog, err := newInferCatalog(nil, device, localUnavailable, settings)
@@ -854,6 +855,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		case !device.holdsMemory(model.MinMemoryByteCount, settings):
 			unavailable = fmt.Sprintf("it needs %.1f GiB of memory, and this device has %.1f GiB",
 				float64(model.MinMemoryByteCount)/inferGibByteCount, float64(device.MemoryByteCount)/inferGibByteCount)
+		case device.tooSlowFor(model.DecodeByteCount, settings):
+			unavailable = device.tooSlowReason(model.DecodeByteCount)
 		case len(files) == 0:
 			unavailable = "no build of it serves this device's platform"
 		case !runnable:

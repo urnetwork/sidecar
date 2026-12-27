@@ -3,6 +3,24 @@
   "support": true,
   "engines": [
     {
+      "platform": "darwin/amd64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "libCLiteRTLM_mac.dylib",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/CLiteRTLM_mac.xcframework.zip",
+          "byte_count": 151189392,
+          "sha256": "680db1cd5d8b183b96b8b9e3607d4939915411f924719a75402dc2aa3fc4d83a",
+          "deflated": {
+            "offset": 2676,
+            "byte_count": 50956389,
+            "archive_byte_count": 51011238
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
       "platform": "darwin/arm64",
       "version": "v0.21.0",
       "libraries": [
@@ -75,6 +93,24 @@
       "gpu_plugins": []
     },
     {
+      "platform": "windows/arm64",
+      "version": "v0.21.0",
+      "libraries": [
+        {
+          "name": "litert-lm.dll",
+          "url": "https://github.com/google-ai-edge/LiteRT-LM/releases/download/v0.21.0/litert_lm_c_api-1.2.0.zip",
+          "byte_count": 45163008,
+          "sha256": "43e4f8720c183dbdd8290fb50650a46a2a2eec8d6a092f48951aacb5e13e2d87",
+          "deflated": {
+            "offset": 20903417,
+            "byte_count": 17383157,
+            "archive_byte_count": 136488313
+          }
+        }
+      ],
+      "gpu_plugins": []
+    },
+    {
       "platform": "ios/arm64",
       "version": "v0.21.0",
       "libraries": [],
@@ -109,6 +145,7 @@
       ],
       "license": "Apache-2.0",
       "min_memory_byte_count": 6442450944,
+      "decode_byte_count": 675938304,
       "accelerators": [
         "cpu",
         "gpu"
@@ -155,6 +192,7 @@
       ],
       "license": "Apache-2.0",
       "min_memory_byte_count": 17179869184,
+      "decode_byte_count": 2027683840,
       "accelerators": [
         "cpu",
         "gpu"

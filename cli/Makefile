@@ -10,10 +10,9 @@ GO ?= go
 OUT ?= build
 TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 # ur-engine, the local engine's helper (DESIGN-COMPUTE §6.5, D-INFER-2; QD-1401), built with the ur_engine tag, which
-# selects the root's engine files, for the four targets with an engine build; macOS on Intel and Windows on
-# arm64 get remote models only. `make engine OUT=<directory>` lands each at <directory>/<os>/<arch>/ur-engine, .exe on
-# windows, beside that target's ur.
-ENGINE_TARGETS ?= darwin/arm64 linux/amd64 linux/arm64 windows/amd64
+# selects the root's engine files, for the same six targets. `make engine OUT=<directory>` lands each at
+# <directory>/<os>/<arch>/ur-engine, .exe on windows, beside that target's ur.
+ENGINE_TARGETS ?= darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
 # What apps and ur build Go apps with (DESIGN-COMPUTE §58.3; Q-WASM-9): `make go-apps OUT=<directory>` makes the toolchain
 # in <directory>/go-apps, a folder that isn't there yet, which the apps and ur.io take go-tool.wasm and the library from.

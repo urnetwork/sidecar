@@ -262,8 +262,7 @@ func TestInferRecommendedPerDeviceClass(t *testing.T) {
 		{device: testInferDevice("darwin/arm64", InferDeviceClassDesktop, 48, true, InferAcceleratorGpu), want: "local-gemma-4-26b-a4b-off"},
 		{device: testInferDevice("darwin/arm64", InferDeviceClassDesktop, 24, true), want: "local-gemma-4-e4b-off"},
 		{device: testInferDevice("darwin/arm64", InferDeviceClassDesktop, 4, true), want: ""},
-		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), want: ""},
-		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), want: ""},
+		{device: testInferDevice("freebsd/amd64", InferDeviceClassDesktop, 64, false), want: ""},
 		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), want: ""},
 		{device: testInferDevice("linux/amd64", "watch", 64, false), want: ""},
 	}
@@ -360,17 +359,16 @@ func TestInferLocalEntryUnavailableForMemory(t *testing.T) {
 	}
 }
 
-// A platform with no engine build lists no local entry at all, and says so (§6.5), as does a platform the manifest
-// pins no engine for, a device of unknown platform and a manifest of no model.
+// A platform the manifest pins no engine for lists no local entry at all, and says so (§6.5), as does a device of unknown
+// platform and a manifest of no model.
 func TestInferLocalCatalogWithoutAnEngine(t *testing.T) {
 	cases := []struct {
 		device *InferDeviceCapabilities
 		reason string
 		none   InferLocalNone
 	}{
-		{device: testInferDevice("darwin/amd64", InferDeviceClassDesktop, 64, false), reason: "darwin/amd64", none: InferLocalNoneUnsupported},
-		{device: testInferDevice("windows/arm64", InferDeviceClassLaptop, 32, false), reason: "windows/arm64", none: InferLocalNoneUnsupported},
-		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "pins no local engine", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("freebsd/amd64", InferDeviceClassDesktop, 64, false), reason: "freebsd/amd64", none: InferLocalNoneUnsupported},
+		{device: testInferDevice("windows/amd64", InferDeviceClassDesktop, 64, false), reason: "windows/amd64", none: InferLocalNoneUnsupported},
 		{device: testInferDevice("", InferDeviceClassDesktop, 64, false), reason: "platform is unknown", none: InferLocalNoneUnread},
 		{device: nil, reason: "platform is unknown", none: InferLocalNoneUnread},
 	}
@@ -412,7 +410,7 @@ func TestInferLocalCatalogRefusesAManifestNotWhole(t *testing.T) {
 	changes := []func(manifest *InferManifest){
 		func(m *InferManifest) { m.Models[0].Files[0].Sha256 = "" },
 		func(m *InferManifest) { m.Models[0].Files[0] = nil },
-		func(m *InferManifest) { m.Engines[0].Platform = "darwin/amd64" },
+		func(m *InferManifest) { m.Engines[0].Platform = "freebsd/amd64" },
 		func(m *InferManifest) { m.Models[1].Model = m.Models[0].Model },
 		func(m *InferManifest) { m.Version = 0 },
 	}
@@ -897,12 +895,12 @@ func TestInferCatalogJson(t *testing.T) {
 		decoded.Entries[0].HarnessStrength != HarnessStrengthStrong {
 		t.Fatalf("the catalog's JSON: %s", data)
 	}
-	none := testInferLocalCatalog(t, testInferManifest(), testInferDevice("darwin/amd64", InferDeviceClassLaptop, 12, false))
+	none := testInferLocalCatalog(t, testInferManifest(), testInferDevice("freebsd/amd64", InferDeviceClassLaptop, 12, false))
 	data, err = json.Marshal(none)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"local_unavailable":"no local engine is built for darwin/amd64`) {
+	if !strings.Contains(string(data), `"local_unavailable":"no local engine is built for freebsd/amd64`) {
 		t.Fatalf("the reason is not in the JSON: %s", data)
 	}
 }

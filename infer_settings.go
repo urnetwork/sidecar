@@ -109,6 +109,19 @@ type InferSettings struct {
 	// How long a loaded model stays with no call on it: 5 minutes. It holds gigabytes, and the next call loads it again
 	// in under a minute. Non-positive keeps it loaded.
 	EngineIdleTimeout time.Duration
+	// The least tokens a second that a device's memory must allow a model (infer_engine_speed.go): 4, about 3 words. The
+	// engine writes fewer, since it also computes. Below it the model is not offered. Non-positive finds no device too slow.
+	EngineMinDecodeTokensPerSecond float64
+	// How a device's memory is measured: the threads that read, 4 as the engine's own default, the bytes each reads over
+	// and over, 16 MiB, past what most processors hold in their cache, the samples, 5, of which the best counts, and how
+	// long each takes, 40 milliseconds, twice the coarsest tick of a Windows clock. No sample leaves every device unmeasured.
+	EngineSpeedThreadCount    int
+	EngineSpeedByteCount      int
+	EngineSpeedSampleCount    int
+	EngineSpeedSampleDuration time.Duration
+	// Wait before a device that was found too slow is measured again: 1 minute, since it may have been busy. Non-positive
+	// measures at each read.
+	EngineSpeedInterval time.Duration
 	// The memory the system must still leave an app that runs its engine itself before it loads a model, as a part of the
 	// model file's length: 1, since the engine packs the weights in memory of its own. Only iOS says what it leaves. Not
 	// measured on a phone yet: weights that stay mapped from the file would need less. Non-positive loads in any case.
@@ -389,6 +402,14 @@ func DefaultInferSettings() *InferSettings {
 		EngineCheckWaitTimeout:      2 * time.Second,
 		EngineIdleTimeout:           5 * time.Minute,
 		EngineAppMemoryFraction:     1,
+
+		EngineMinDecodeTokensPerSecond: 4,
+		EngineSpeedThreadCount:         4,
+		EngineSpeedByteCount:           16 * 1024 * 1024,
+		EngineSpeedSampleCount:         5,
+		EngineSpeedSampleDuration:      40 * time.Millisecond,
+		EngineSpeedInterval:            time.Minute,
+
 		EngineConfineSystemReadPaths: []string{
 			"/lib", "/lib64", "/usr/lib", "/usr/lib64", "/usr/local/lib",
 			"/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d",
