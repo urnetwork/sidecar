@@ -255,6 +255,9 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 			review.Notices = append(review.Notices, folder+": No licence: the author hasn't given others the right to use or copy this code. Import only if you have their permission.")
 		}
 	}
+	if program := programImportHarnessNamed(harness); program != nil {
+		review.Notices = append(review.Notices, program.notice())
+	}
 	if fields.Egress != "none" {
 		review.Notices = append(review.Notices, "The network's internet can still carry telemetry or update checks without a known switch.")
 	}
