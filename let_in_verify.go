@@ -5,8 +5,9 @@
 // from what the network's devices signed, which of them the network let in and what their presence keys are, and judges by
 // that as the log would.
 //
-//	itself   the device that began the network says so, once, and nobody can say it after it. One that recovery words let in
-//	         counts once its person has had no other for some days (server's sidecar_let_in_model.go)
+//	itself   the device that began the network says so, once, and nobody can say it after it. One that no counting device let
+//	         in, as after recovery words, counts once its person has had no other for some days (server's
+//	         sidecar_let_in_model.go)
 //	another  a device that counts hands in what it signed to let another in, once its own log shows that it took effect: the
 //	         SidecarAdmit, or its AuthorityProposal, or its AuthorityCosign with the proposal (VerifyAdmission)
 //	keys     a device that counts hands in its own KeyRegister and KeyRevoke of presence keys (VerifyKey). api gets the

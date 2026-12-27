@@ -497,11 +497,11 @@ paths:
           Admin where the other device is an Owner's or Admin's.
         - `signed`: the caller's own `KeyRegister` or `KeyRevoke` of a
           presence key. The server keeps the public key alone.
-        - `stands`: the caller was let in by no other device. The first
-          Owner's device to say so is taken as the one that began the network.
-          After it, a device is taken once it signed up 7 days ago and its
-          person has had no other device that counts for 7 days: the way back
-          for a person who lost them all.
+        - `stands`: the caller stands in the log, with `began` where it began
+          it. The first Owner's device that says `began` is taken at once. One
+          that no counting device let in is taken once it signed up 7 days ago
+          and its person has had no other device that counts for 7 days: the
+          way back for a person who lost them all.
 
         Statements of a device that has a live presence key carry that key's
         countersignature, and a browser's always do. Sending the same again
@@ -14357,7 +14357,10 @@ components:
           type: string
           format: byte
         stands:
-          description: The caller was let in by no other device. Without `signed`.
+          description: The caller stands in the network's log. Without `signed`.
+          type: boolean
+        began:
+          description: Beside `stands`, whether the caller began the network.
           type: boolean
         browser:
           description: Beside `stands`, whether the caller is a browser.

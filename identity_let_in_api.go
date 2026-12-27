@@ -4,7 +4,9 @@
 // of somebody else's device or access, and the statement of a member act, only from a device that the network let in, and
 // confirmed by its presence key (let_in_verify.go). It can't ask the log, so the devices hand it in:
 //
-//	itself   the device that began the network, or that recovery words let in, says that it stands
+//	itself   each says that it stands, and whether it began the network. api takes that at once from the one that did, before
+//	         any other counts, and from another once its person has had no other for some days: one that recovery words
+//	         let in, or whose own signer is gone before it said so
 //	another  who let a device in, or cosigned it, hands in what they signed, and only once this device's own verified log
 //	         shows the other let in by it. A proposal that the network's threshold never reached is never handed in
 //	keys     its own presence keys' KeyRegister and KeyRevoke
@@ -26,7 +28,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 
@@ -50,7 +51,7 @@ const (
 const (
 	// The device that sends it isn't let in as far as api knows.
 	SidecarLetInCodeNotLetIn = "not_let_in"
-	// It says that it stands by itself, and its person had another device that counts a few days ago.
+	// No device that api counts let it in, and its person had another that counts a few days ago.
 	SidecarLetInCodeWait = "wait"
 )
 
@@ -80,12 +81,10 @@ type sidecarLetIns struct {
 	answered      map[string]*sidecarLetInAnswer
 }
 
-// Whether the row's device was let in by no other: it began the network, or recovery words let it in.
-func letInByItself(sidecarId Id, row *bridge.SidecarRow) bool {
-	return len(row.GetDelegationId()) == 0 && !slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
-		signerId, err := IdFromBytes(signer)
-		return err == nil && signerId != sidecarId
-	})
+// Whether the row's device began the network: the genesis, which it signed itself, is its admission.
+func letInByGenesis(sidecarId Id, row *bridge.SidecarRow) bool {
+	signers := row.GetAdmissionSigners()
+	return len(signers) == 1 && bytes.Equal(signers[0], sidecarId.Bytes())
 }
 
 // What sidecarId has to tell api by the log that this state is of, as it is now, in entry order: nothing unless the device
@@ -103,10 +102,10 @@ func (self *ConfigState) letInsBy(sidecarId Id) []*sidecarLetInPost {
 	if _, untagged := configRowMember(row); !untagged || row.GetEphemeral() || !gkmRowStanding(row) {
 		return nil
 	}
-	letIns := []*sidecarLetInPost{}
-	if letInByItself(sidecarId, row) {
-		letIns = append(letIns, &sidecarLetInPost{id: "stands", wire: &sidecarLetInWire{Stands: true, Browser: state.browser(sidecarId)}})
-	}
+	// first, since api takes nothing else of a device that it doesn't count
+	letIns := []*sidecarLetInPost{{id: "stands", wire: &sidecarLetInWire{
+		Stands: true, Began: letInByGenesis(sidecarId, row), Browser: state.browser(sidecarId),
+	}}}
 	add := func(statement *configStatement, proposal *configStatement) {
 		wire := &sidecarLetInWire{}
 		var err error
@@ -206,6 +205,10 @@ func (self *Sidecar) tellLetIns(ctx context.Context, now bool) (wait time.Durati
 			if 0 < left && (wait == 0 || left < wait) {
 				wait = left
 			}
+			if 0 < left && letIn.wire.Stands {
+				// api takes nothing else of this device yet
+				break
+			}
 			continue
 		}
 		err := self.sidecarApi.letIn(ctx, letIn.wire)
@@ -224,7 +227,7 @@ func (self *Sidecar) tellLetIns(ctx context.Context, now bool) (wait time.Durati
 		}
 		refusal := &SidecarApiError{}
 		if !errors.As(err, &refusal) || refusal.Code == SidecarLetInCodeNotLetIn || refusal.Code == SidecarLetInCodeWait {
-			// api is away, or takes nothing else of this device yet
+			// api is away, or takes nothing else yet
 			break
 		}
 	}
@@ -341,15 +344,16 @@ func (self *Sidecar) followLetIns(ctx context.Context) {
 }
 
 // POST /sidecar/let-in's body: one of a config statement of the caller's, with the proposal where it is a cosign, and the
-// word that the caller stands by itself.
+// word that the caller stands, and whether it began the network.
 type sidecarLetInWire struct {
 	Signed   []byte `json:"signed,omitempty"`
 	Proposal []byte `json:"proposal,omitempty"`
 	Stands   bool   `json:"stands,omitempty"`
+	Began    bool   `json:"began,omitempty"`
 	Browser  bool   `json:"browser,omitempty"`
 }
 
-// POST /sidecar/let-in: api keeps whom the caller let in, or the caller's presence key, or that the caller stands by itself.
+// POST /sidecar/let-in: api keeps whom the caller let in, or the caller's presence key, or that the caller stands.
 // A repeat does nothing. A refusal is a *SidecarApiError with its code.
 func (self *SidecarApi) letIn(ctx context.Context, wire *sidecarLetInWire) error {
 	route := "POST /sidecar/let-in"

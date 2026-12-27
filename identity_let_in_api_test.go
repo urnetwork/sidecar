@@ -93,6 +93,11 @@ func TestWhoIsLetInGoesToApiOnce(t *testing.T) {
 		lets := func(posts []*sidecarLetInWire) []Id {
 			sidecarIds := []Id{}
 			for _, post := range posts {
+				if post.Stands {
+					// that the device stands goes first
+					sidecarIds = append(sidecarIds, world.selfId)
+					continue
+				}
 				admission, err := net.letInDevice(own).VerifyAdmission(post.Signed, post.Proposal, time.UnixMilli(net.timeMs))
 				if err != nil {
 					t.Fatal(err)
@@ -113,17 +118,20 @@ func TestWhoIsLetInGoesToApiOnce(t *testing.T) {
 			round("a log that api holds", true, nil, []Id{}, 0)
 			continue
 		}
-		round("api is away", false, []string{"lost"}, []Id{first.sidecarId}, letInMinRetryInterval)
+		self := world.selfId
+		round("api is away", false, []string{"lost"}, []Id{self}, letInMinRetryInterval)
 		round("at once", false, nil, []Id{}, letInMinRetryInterval)
 		world.clock.advance(letInMinRetryInterval)
-		round("a while later", false, []string{"no_subject"}, []Id{first.sidecarId}, 2*letInMinRetryInterval)
+		round("while api doesn't count the device", false, []string{SidecarLetInCodeWait}, []Id{self}, 2*letInMinRetryInterval)
+		round("ahead of a statement, while it doesn't", true, []string{SidecarLetInCodeWait}, []Id{self}, 4*letInMinRetryInterval)
+		round("ahead of a statement", true, []string{"", "no_subject"}, []Id{self, first.sidecarId}, letInMinRetryInterval)
 		net.admitDevice(own, second, 0)
-		round("another one", false, []string{SidecarLetInCodeNotLetIn}, []Id{second.sidecarId}, letInMinRetryInterval)
-		round("ahead of a statement, while the device doesn't count", true, []string{SidecarLetInCodeNotLetIn}, []Id{first.sidecarId}, 4*letInMinRetryInterval)
-		round("ahead of a statement", true, nil, []Id{first.sidecarId, second.sidecarId}, 0)
+		round("another one", false, nil, []Id{second.sidecarId}, letInMinRetryInterval)
+		world.clock.advance(letInMinRetryInterval)
+		round("a while later", false, nil, []Id{first.sidecarId}, 0)
 		round("all taken", true, nil, []Id{}, 0)
 		sidecar.letIns.restored(world.clock.Now().UnixMilli())
-		round("after a restore", false, nil, []Id{first.sidecarId, second.sidecarId}, 0)
+		round("after a restore", false, nil, []Id{self, first.sidecarId, second.sidecarId}, 0)
 		sidecar.letIns.restored(world.clock.Now().UnixMilli())
 		net.mustPost(own, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 		round("the same restore again", false, nil, []Id{}, 0)

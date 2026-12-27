@@ -20,11 +20,15 @@ func (self *testConfigNet) letInDevice(device testConfigDevice, keys ...*bridge.
 	}
 }
 
-// What device hands in by the log as it is now, whether it says that it stands by itself, and the statements beside that.
-func (self *testConfigNet) handsIn(device testConfigDevice) (stands bool, statements []*sidecarLetInWire) {
-	for _, letIn := range self.log.State().letInsBy(device.sidecarId) {
-		if letIn.wire.Stands {
-			stands = true
+// What device hands in by the log as it is now: that it stands, before all else, and whether it began the network, and the
+// statements after that.
+func (self *testConfigNet) handsIn(device testConfigDevice) (stands bool, began bool, statements []*sidecarLetInWire) {
+	for i, letIn := range self.log.State().letInsBy(device.sidecarId) {
+		if (i == 0) != letIn.wire.Stands {
+			self.t.Fatal("a device says first that it stands, and once")
+		}
+		if i == 0 {
+			stands, began = true, letIn.wire.Began
 			continue
 		}
 		statements = append(statements, letIn.wire)
@@ -32,9 +36,8 @@ func (self *testConfigNet) handsIn(device testConfigDevice) (stands bool, statem
 	return
 }
 
-// Each device hands in whom it let in and what the log took, and nothing else: the first says that it stands by itself, and
-// so does one that recovery words let in. One that somebody let in hands in nothing about itself, and a device of a person's
-// that the log took out hands in nothing at all.
+// Each device hands in that it stands, whom it let in and what the log took, and nothing else: the first alone says that it
+// began the network, not one that recovery words let in. A device of a person's that the log took out hands in nothing.
 func TestADeviceHandsInWhomTheLogSaysItLetIn(t *testing.T) {
 	net := newTestConfigNet(t)
 	member, laptop := net.consentedMember("somebody")
@@ -44,25 +47,25 @@ func TestADeviceHandsInWhomTheLogSaysItLetIn(t *testing.T) {
 	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 
 	now := time.UnixMilli(net.timeMs)
-	stands, statements := net.handsIn(net.owner)
-	if !stands || len(statements) != 1 {
-		t.Fatalf("the first device: stands %t, %d statements", stands, len(statements))
+	stands, began, statements := net.handsIn(net.owner)
+	if !stands || !began || len(statements) != 1 {
+		t.Fatalf("the first device: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
 	admission, err := net.letInDevice(net.owner).VerifyAdmission(statements[0].Signed, statements[0].Proposal, now)
 	if err != nil || admission.SidecarId != laptop.sidecarId || admission.MemberId != member || admission.Browser || !bytes.Equal(admission.IdentityPublicKey, laptop.publicKey()) {
 		t.Fatalf("whom the first device let in: %+v %v", admission, err)
 	}
-	stands, statements = net.handsIn(laptop)
-	if stands || len(statements) != 1 {
-		t.Fatalf("the laptop: stands %t, %d statements", stands, len(statements))
+	stands, began, statements = net.handsIn(laptop)
+	if !stands || began || len(statements) != 1 {
+		t.Fatalf("the laptop: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
 	if admission, err := net.letInDevice(laptop).VerifyAdmission(statements[0].Signed, nil, now); err != nil || admission.SidecarId != browser.sidecarId || !admission.Browser {
 		t.Errorf("the browser: %+v %v", admission, err)
 	}
-	if stands, statements := net.handsIn(browser); stands || len(statements) != 0 {
-		t.Errorf("the browser that was let in: stands %t, %d statements", stands, len(statements))
+	if stands, began, statements := net.handsIn(browser); !stands || began || len(statements) != 0 {
+		t.Errorf("the browser that was let in: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
-	if stands, statements := net.handsIn(lost); stands || len(statements) != 0 {
+	if stands, _, statements := net.handsIn(lost); stands || len(statements) != 0 {
 		t.Errorf("a device that is out: stands %t, %d statements", stands, len(statements))
 	}
 
@@ -71,8 +74,8 @@ func TestADeviceHandsInWhomTheLogSaysItLetIn(t *testing.T) {
 	if verdict := net.postByRecovery(key, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(back, nil, false, 0, 0)); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
-	if stands, statements := net.handsIn(back); !stands || len(statements) != 0 {
-		t.Errorf("a device that recovery words let in: stands %t, %d statements", stands, len(statements))
+	if stands, began, statements := net.handsIn(back); !stands || began || len(statements) != 0 {
+		t.Errorf("a device that recovery words let in: stands %t, began %t, %d statements", stands, began, len(statements))
 	}
 }
 
@@ -86,7 +89,7 @@ func TestAProposalIsHandedInOnceTheTeamAgreed(t *testing.T) {
 		t.Fatal(verdict.Refusal)
 	}
 	for _, device := range []testConfigDevice{team.adminB, team.adminC} {
-		if _, statements := team.handsIn(device); len(statements) != 0 {
+		if _, _, statements := team.handsIn(device); len(statements) != 0 {
 			t.Fatal("one signature of two was handed in")
 		}
 	}
@@ -95,7 +98,7 @@ func TestAProposalIsHandedInOnceTheTeamAgreed(t *testing.T) {
 	}
 	now := time.UnixMilli(team.timeMs)
 	for _, device := range []testConfigDevice{team.adminB, team.adminC} {
-		_, statements := team.handsIn(device)
+		_, _, statements := team.handsIn(device)
 		if len(statements) != 1 {
 			t.Fatalf("%d statements of a signer", len(statements))
 		}
@@ -104,7 +107,7 @@ func TestAProposalIsHandedInOnceTheTeamAgreed(t *testing.T) {
 			t.Errorf("a signer's word: %+v %v", admission, err)
 		}
 	}
-	_, cosigned := team.handsIn(team.adminC)
+	_, _, cosigned := team.handsIn(team.adminC)
 	other := testConfigMarshal(t, &protocol.AuthorityProposal{
 		Header: team.header(), StatementType: uint32(bridge.SignedType_SIGNED_SIDECAR_ADMIT),
 		Statement: testConfigMarshal(t, team.admission(team.device("a thief's", team.ownerMemberId), nil, false, 0, 0)),
@@ -183,7 +186,7 @@ func TestALetInDeviceConfirmsWithItsOwnKey(t *testing.T) {
 		first, second := newTestPresenceKey(t, "first "+device.sidecarId.String(), bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), newTestPresenceKey(t, "second "+device.sidecarId.String(), bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		net.registerPresenceKey(device, first)
 		net.registerPresenceKey(device, second)
-		_, statements := net.handsIn(device)
+		_, _, statements := net.handsIn(device)
 		if len(statements) != 2 {
 			t.Fatalf("%d statements of two keys", len(statements))
 		}
