@@ -1,4 +1,4 @@
-//go:build !sidecar_http
+//go:build !sidecar_http && !js
 
 package sidecar
 
@@ -101,6 +101,27 @@ func TestADeviceHeldOffReadsAsRefusedAtThePlatformsCount(t *testing.T) {
 	status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.DeviceLimit != nil })
 	if status.DeviceLimit.Used != 4 || status.DeviceLimit.Limit != 4 || status.DeviceLimitRetryAt.IsZero() {
 		t.Fatalf("held off until %s by %+v", status.DeviceLimitRetryAt, status.DeviceLimit)
+	}
+}
+
+// A second connection of the same client that is refused moves the hold's end. Though api says that there is room, the
+// device doesn't try again before the interval is over.
+func TestADeviceRefusedTwiceWaitsForItsNextLook(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestDeviceRoomPlatform(3)
+	settings := testSidecarSettings(platform)
+	settings.DeviceLimitRoomInterval = time.Hour
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	platform.awaitOpened(t, 1)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
+	platform.retryTime.Set(time.Now().Add(15 * time.Minute))
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.DeviceLimit != nil })
+	retryTime := time.Now().Add(20 * time.Minute)
+	platform.retryTime.Set(retryTime)
+	// what must not happen has no event to wait for
+	time.Sleep(200 * time.Millisecond)
+	if status := sidecar.Status(); status.DeviceLimit == nil || !status.DeviceLimitRetryAt.Equal(retryTime) {
+		t.Fatalf("held off until %s by %+v, want until %s", status.DeviceLimitRetryAt, status.DeviceLimit, retryTime)
 	}
 }
 

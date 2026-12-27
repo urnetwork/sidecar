@@ -8,7 +8,7 @@ import "context"
 type tlsNames struct{}
 
 // None.
-func newTlsNames(ctx context.Context, publisher *tlsPublisher, args *TlsComponentArgs) *tlsNames {
+func newTlsNames(ctx context.Context, publisher *tlsPublisher, manager *TlsCertManager, args *TlsComponentArgs) *tlsNames {
 	return nil
 }
 

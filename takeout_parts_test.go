@@ -479,4 +479,10 @@ func TestTakeoutProgramErased(t *testing.T) {
 			t.Errorf("%s: %q, before it %q", c.says, now, whole)
 		}
 	}
+	// one part of a session first, which leaves the rest in the history, and the whole of it later
+	for _, more := range [][]*SessionRunSize{runs(2, 0, 0), runs(1, 1, 0)} {
+		if before, now := takeoutProgramErased(program, cards, runs(1, 0, 0)), takeoutProgramErased(program, cards, more); before == now {
+			t.Errorf("a session that lost more is still %q", now)
+		}
+	}
 }

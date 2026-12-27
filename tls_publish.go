@@ -1077,6 +1077,11 @@ type TlsPublishArgs struct {
 	ClientCertificateDirectory string
 	// Records a probe's refusal. nil records none.
 	RecordProbeRefusal func(refusal TlsProbeRefusal)
+	// Gets certificates for hosts on the network's proved domains. nil gives no name an own address.
+	Own TlsOwnCertificates
+	// What Own does by itself, its orders and renewals: run while the names are held, until ctx ends. nil where the host
+	// runs it.
+	RunOwn func(ctx context.Context)
 	// The network's verified config, which a publish's GrantActivate is waited on in before its listen
 	// (AclGrantFiler.awaitGrant): a ConfigClient, whose follower installs each state in Grants' engine before WaitFor
 	// answers. nil reads the Sidecar's standing config follower's client.

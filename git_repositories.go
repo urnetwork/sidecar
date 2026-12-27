@@ -126,6 +126,7 @@ const (
 	GitRepositoryCodeFull          = "full"
 	GitRepositoryCodeHolderOffline = "holder_offline"
 	GitRepositoryCodeNoTeam        = "no_team"
+	GitRepositoryCodeNotConfirmed  = "not_confirmed"
 	GitRepositoryCodeTaken         = "taken"
 	GitRepositoryCodeUnfinished    = "unfinished"
 )
@@ -146,6 +147,7 @@ var gitRepositoryRefusals = []gitRefusal{
 	{err: ErrComputeComponentUnavailable, code: GitHostCodeUnavailable, message: "Repositories can't be made on this device."},
 	{err: ErrGitRepositoryNetwork, code: GitHostCodeUnreachable, message: "The network can't be reached. Nothing was made."},
 	{err: ErrGitRepositoryUnfinished, code: GitRepositoryCodeUnfinished, message: "It isn't finished yet. Try again with the same name."},
+	{err: ErrSidecarActPresence, code: GitRepositoryCodeNotConfirmed, message: "You didn't confirm it, so nothing was made."},
 }
 
 // err as a refusal about a repository, nil for one that is none.
@@ -263,6 +265,9 @@ type gitRepositoryNetwork interface {
 	private(ctx context.Context, team bool) (gitRepositoryChoice, error)
 	// Whether there is a team, as far as this device knows without asking.
 	hasTeam() bool
+	// Has the person confirm that the team sees the new repository of that name, where the page that asks for it isn't
+	// taken at its word. ErrSidecarActPresence for a no.
+	confirmShown(ctx context.Context, name string) error
 	create(ctx context.Context, args *EvsCreateRepoArgs) error
 	// The general repositories this device opens, but those known to hold files and no git history.
 	open() ([]*gitRepositoryOpen, error)
@@ -294,6 +299,12 @@ func (self *GitHostSetup) MakeRepository(ctx context.Context, args *GitRepositor
 	}
 	if self.network == nil {
 		return nil, ErrComputeComponentUnavailable
+	}
+	if args.Team {
+		// before anything is written, and while no other repository waits for the person's answer
+		if err := self.network.confirmShown(ctx, name); err != nil {
+			return nil, err
+		}
 	}
 	self.makeLock.Lock()
 	defer self.makeLock.Unlock()
@@ -613,6 +624,11 @@ func (self *gitRepositorySidecarNetwork) directory() bool {
 // See gitRepositoryNetwork: api's last word on the tier, where no directory stands and members may ask for access.
 func (self *gitRepositorySidecarNetwork) hasTeam() bool {
 	return self.directory() || self.sidecar.offersTeamProjects()
+}
+
+// See gitRepositoryNetwork.
+func (self *gitRepositorySidecarNetwork) confirmShown(ctx context.Context, name string) error {
+	return self.sidecar.confirmNewRepoShown(ctx, name)
 }
 
 // See gitRepositoryNetwork.

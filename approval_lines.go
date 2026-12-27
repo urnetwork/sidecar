@@ -269,11 +269,12 @@ const (
 	ApprovalLineLocalPort  = "local_port"
 	ApprovalLineProtocols  = "protocols"
 	ApprovalLineWeight     = "weight"
-	// A public name for a port (approval_lines_name.go): the whole name, the program behind it, and that strangers can
-	// reach it.
-	ApprovalLinePublicName  = "public_name"
-	ApprovalLinePortProgram = "port_program"
-	ApprovalLineStrangers   = "strangers"
+	// A public name for a port (approval_lines_name.go): the whole name, the second one of a page on a person's own domain,
+	// the program behind it, and that strangers can reach it.
+	ApprovalLinePublicName     = "public_name"
+	ApprovalLinePublicNameAlso = "public_name_also"
+	ApprovalLinePortProgram    = "port_program"
+	ApprovalLineStrangers      = "strangers"
 	// A message to URnetwork's support: the item it continues, what it is about, who reads it, and the app's log and the
 	// files in it.
 	ApprovalLineSupportItem = "support_item"

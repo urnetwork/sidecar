@@ -313,6 +313,11 @@ func (self *DirectoryClient) Sync(ctx context.Context) (err error) {
 	if directoryAfterRead != nil {
 		directoryAfterRead(self, directoryId, entries)
 	}
+	if err == nil {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.readId = directoryId
+	}
 	return err
 }
 

@@ -144,6 +144,16 @@ func (self *FakeStripe) LosePaygoFingerprint(lost bool) {
 	}
 }
 
+// The current setup's session, "" for none: the last part of its page's address.
+func (self *FakeStripe) PaygoSession() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.paygo == nil {
+		return ""
+	}
+	return self.paygo.session
+}
+
 // Complete the current setup through the same signed notification queue.
 func (self *FakeStripe) CompletePaygo() error {
 	self.stateLock.Lock()
@@ -178,6 +188,10 @@ func (self *FakeStripe) InvoicePaygo(invoiceId string, kind string, blocks int64
 		m.invoice = map[string]any{"id": invoiceId, "object": "invoice", "customer": m.customer, "currency": "usd",
 			"parent": map[string]any{"subscription_details": map[string]any{"metadata": m.metadata, "subscription": m.sub}},
 			"lines":  fakeStripeList(lines, "/v1/invoices/"+invoiceId+"/lines")}
+	}
+	m.invoice["amount_paid"] = int64(0)
+	if kind == "invoice.paid" {
+		m.invoice["amount_paid"] = blocks * 500
 	}
 	self.emitWithLock(kind, m.invoice)
 	return nil
@@ -221,7 +235,7 @@ func (self *FakeStripe) servePaygo(request *http.Request, form url.Values) (int,
 		m.setups = append(m.setups, m.setup)
 		m.session = self.newIdWithLock("cs")
 		m.setupMetadata = fakeStripeMetadata(form, "metadata")
-		return http.StatusOK, map[string]any{"id": m.session, "url": "https://checkout.example/" + m.session}
+		return http.StatusOK, map[string]any{"id": m.session, "url": self.stripe.CheckoutUrlBase + m.session}
 	case "GET /v1/prices/price_test_compute_block", "GET /v1/prices/price_test_team_compute_block":
 		return http.StatusOK, map[string]any{"id": request.PathValue("id"), "active": true, "billing_scheme": "per_unit", "unit_amount": 500, "currency": "usd",
 			"recurring": map[string]any{"interval": "month", "interval_count": 1, "usage_type": "metered", "meter": "mtr_test_compute_blocks"}}

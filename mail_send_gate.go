@@ -28,7 +28,8 @@
 //	          repeats after its queue committed (AU4) reads the receipt before keeping or depositing again. The outbox's
 //	          Lookup, which the client registers on its gate for kind mail, reconciles a reserved use at a restart
 //	answer    the delivery's MailSendResult; *ApprovalPendingError while a person's decision is awaited; a retry of a
-//	          send whose use is done answers its send_id and when it was sent, the effect not run again (AU4)
+//	          send whose use is done answers its send_id and when it was sent, the effect not run again (AU4), but for
+//	          one that surely nobody has, which asks anew (mail_send_stands.go)
 //	holder    on Community, where another device holds the member's store, the effect is a SidecarEffectHolder: a send
 //	          that spends an I-8 decision, to a recipient with no approval record, waits for the holder (D-SMTP-24,
 //	          §16.6's spend step 3), refused retryably with its *EvsHolderOfflineError before any use is reserved, so

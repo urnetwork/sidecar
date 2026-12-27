@@ -133,6 +133,19 @@ func TestUnsignedMemberRemovalsAreTheConfigsMembersApiDropped(t *testing.T) {
 	}
 }
 
+// A Sidecar answers for its newest verified state, and for a list that names nobody it calls nobody removed.
+func TestSidecarUnsignedMemberRemovals(t *testing.T) {
+	net, member, _, _ := newTestConfigMemberRemoveNet(t)
+	other, _ := net.consentedMember("staying")
+	core, _, _, _ := newTestMemberRemoveSidecar(t, net)
+	if owed, err := core.UnsignedMemberRemovals([]Id{net.ownerMemberId, other}); err != nil || !slices.Equal(owed, []Id{member}) {
+		t.Errorf("owed: %v, %v", owed, err)
+	}
+	if owed, err := core.UnsignedMemberRemovals(nil); err != nil || len(owed) != 0 {
+		t.Errorf("owed of a list that names nobody: %v, %v", owed, err)
+	}
+}
+
 // An act authority that holds the test network's state, which the member's removal plans from, and says whether a
 // proposal pends.
 type testMemberRemoveAuthority struct {
