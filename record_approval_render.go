@@ -204,7 +204,7 @@ const approvalRenderMailSocket = "sock:smtp/25/mx"
 // kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	if aclHarnessGrantAction(action) {
-		return fmt.Sprintf("Allow device %x to manage existing agents on %s until %s. They can prompt, steer or stop agents using the sponsor’s budget. They cannot launch agents or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
+		return fmt.Sprintf("Allow device %x to manage existing sessions on %s until %s. They can prompt, steer or stop sessions using the sponsor’s budget. They cannot start sessions or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
 	}
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionMailTlsUnauthenticated:

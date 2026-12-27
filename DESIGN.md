@@ -35094,7 +35094,7 @@ Each term is defined once, with the section that owns it, updated to the edited 
 - **admission_alarm** (§5.6): The alarm a member's devices raise for an admission under that member they did not sign.
 - **admission (SidecarAdmit, SidecarRevoke)** (§7.9): The config statements, chained to the genesis and signed by an admin or scoped signer, admitting and revoking sidecars.
 - **affinity** (§9.7): Opt-in hashing that sends one dialer's streams to the same listener.
-- **agent** (§5.5): A harness process working through a sidecar, labeled on the sidecar's client, holding no key.
+- **agent** (§5.5): A harness process working through a sidecar, labeled on the sidecar's client, holding no key. What a person reads follows harness, session, agent, as [DESIGN-UI.md's Bot area](DESIGN-UI.md#bot) sets it.
 - **agent subkey** (§5.5): A per-agent key that signs only sealed provenance, never statements others act on.
 - **alias** (§12.5): An opt-in public name equal to network_name that may replace the opaque label in user-facing names.
 - **all partition** (§11.14): The index's older documents, one version each, rolled up from expired buckets; desktops and indexers keep it, others fetch on demand.
@@ -35365,7 +35365,7 @@ Each term is defined once, with the section that owns it, updated to the edited 
 - **RPO, RTO** (§19.6): Recovery point and time objectives, for drive and host failures only.
 - **rpt.bringyour.com** (§14.8): The platform host that receives reports and role mail, never routed by SNI.
 - **RS1-RS3** (§23.4): The sidecar product's three release stages: record and reach, the team layer and TLS edge, and inbox and assurance.
-- **run** (§16.7): One agent session the record covers.
+- **run** (§16.7): One agent session the record covers. In what a person reads, a leading agent's run is a session ([DESIGN-UI.md's Bot area](DESIGN-UI.md#bot)).
 - **RV1-RV4** (§16.7): The restore invariants: only the run's own edits, exact bytes or nothing, no stale preview, no other bytes discarded; not RS1-RS3.
 - **R, W, O (tool tiers)** (§16.5): MCP tool tiers: read, in-network write, and outward actions needing approval.
 - **safety number** (§10.4): A short fingerprint users compare to confirm a genesis key.
